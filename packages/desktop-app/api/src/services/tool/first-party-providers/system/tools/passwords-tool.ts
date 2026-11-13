@@ -4,14 +4,15 @@ import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { isDeviceCredentialService, readLocalSharedDeviceCredential, readTeamDeviceCredential,
-  shareKeychainDeviceCredential, type DeviceCredentialService } from '../../../../devices/team-device-credentials';
+  shareKeychainDeviceCredential, shareFileCredential, exportKeychainCredentials } from '../../../../devices/team-device-credentials';
 import { currentEnrollmentTeam } from '../../../../remote/team-enrollment-trust';
+import { PathManager } from '../../../../../utils/path-manager';
+import { readPrivateCredentialFile } from '../../../../devices/private-credential-file';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeInventoryAssignments,
 } from '../../../../devices/registered-device-service';
 import * as fs from 'fs';
-import * as crypto from 'crypto';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -94,27 +95,7 @@ const credentialUsername = (record: CredentialRecord): string | null =>
   toNonEmptyString(record.username) ??
   toNonEmptyString(record.login);
 
-const findSingleAccountsFile = (root: string): string | null => {
-  try {
-    const entries = fs.readdirSync(root, { withFileTypes: true });
-    const accountsFiles = entries
-      .filter(entry => entry.isDirectory())
-      .map(entry => path.join(root, entry.name, 'accounts.json'))
-      .filter(candidate => fs.existsSync(candidate));
-    return accountsFiles.length === 1 ? accountsFiles[0] : null;
-  } catch {
-    return null;
-  }
-};
-
-const resolveDeviceId = (): string =>
-  toNonEmptyString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ??
-  toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ID) ??
-  crypto
-    .createHash('sha256')
-    .update([os.hostname(), os.platform(), os.arch()].join(':'))
-    .digest('hex')
-    .slice(0, 16);
+const resolveDeviceId = (): string => getLocalSessionDeviceId();
 
 const resolveAccountsPath = (deviceId: string): string | null => {
   const explicitAccountFile = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ACCOUNTS_FILE);
@@ -132,28 +113,7 @@ const resolveAccountsPath = (deviceId: string): string | null => {
     return path.join(path.resolve(secretRoot), 'accounts', deviceId, 'accounts.json');
   }
 
-  const appDataRoot =
-    toNonEmptyString(process.env.AGLIT_USER_DATA_PATH) ??
-    (process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
-      : process.platform === 'win32'
-        ? path.join(
-            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-            'Aglit AI'
-          )
-        : path.join(os.homedir(), '.config', 'Aglit AI'));
-  const runtimeAccountsPath = path.join(appDataRoot, 'managed-accounts', deviceId, 'accounts.json');
-  if (fs.existsSync(runtimeAccountsPath)) {
-    return runtimeAccountsPath;
-  }
-  const singleRuntimeAccountsPath = findSingleAccountsFile(
-    path.join(appDataRoot, 'managed-accounts')
-  );
-  if (singleRuntimeAccountsPath) {
-    return singleRuntimeAccountsPath;
-  }
-
-  return null;
+  return path.join(PathManager.getUserDataPath(), 'managed-accounts', deviceId, 'accounts.json');
 };
 
 /** Tool execution authentication is enforced before this adapter. Resolve device
@@ -215,11 +175,12 @@ const readManagedCredential = (
     return null;
   }
 
-  const payload = JSON.parse(fs.readFileSync(accountsPath, 'utf8')) as {
+  const payload = readPrivateCredentialFile<{
     deviceId?: unknown;
     accounts?: unknown;
     providerAccounts?: unknown;
-  };
+  }>(accountsPath);
+  if (!payload || payload.deviceId !== deviceId) return null;
   const normalizedRequestedUsername = requestedUsername.toLowerCase();
   const records: CredentialRecord[] = [];
 
@@ -265,8 +226,8 @@ const readManagedCredential = (
     if (!username || username.toLowerCase() !== normalizedRequestedUsername) {
       continue;
     }
-    const password =
-      toNonEmptyString(providerRecord?.password) ?? toNonEmptyString(record.password);
+    // A password is scoped to its explicit provider, never every requested site.
+    const password = toNonEmptyString(providerRecord?.password);
     if (!password) {
       continue;
     }
@@ -295,7 +256,7 @@ const readLocalManagedSystemCredential = async (
   if (requestedUsername && requestedUsername !== username) return null;
   const accountsPath = resolveAccountsPath(deviceId);
   if (!accountsPath || !fs.existsSync(accountsPath)) return null;
-  const payload = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
+  const payload = readPrivateCredentialFile<any>(accountsPath);
   if (payload?.deviceId !== deviceId) return null;
   const records = [payload.accounts, payload.providerAccounts].flatMap(value =>
     Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []
@@ -390,7 +351,7 @@ export class PasswordsTool extends BaseTool {
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (!args || typeof args !== 'object' || Array.isArray(args) ||
         Object.keys(args).some(key => !permittedKeys.has(key)) ||
-        (args.action !== undefined && !['get', 'share_keychain', 'get_shared'].includes(args.action)) ||
+        (args.action !== undefined && !['get', 'share_keychain', 'share_file', 'export_keychain', 'get_shared'].includes(args.action)) ||
         (args.website !== undefined && typeof args.website !== 'string') ||
         (args.username !== undefined && typeof args.username !== 'string')) {
       return this.createErrorResult('Invalid password tool input');
@@ -399,29 +360,50 @@ export class PasswordsTool extends BaseTool {
     const action = args.action ?? 'get';
     const item = toNonEmptyString(args.keychain_item), account = toNonEmptyString(args.keychain_account);
     const teamId = toNonEmptyString(args.team_id);
-    if ((action === 'share_keychain' && (!isDeviceCredentialService(website) || !item || !account ||
+    if ((action === 'share_keychain' && (!website || !item || !account ||
           item.length > 300 || account.length > 300 || args.username !== undefined || args.team_id !== undefined)) ||
-        (action === 'get_shared' && (!isDeviceCredentialService(website) || !teamId || teamId.length > 255 || args.username !== undefined)) ||
+        (action === 'share_file' && (!website || !toNonEmptyString(args.username))) ||
+        (action === 'export_keychain' && (args.website !== undefined || args.username !== undefined)) ||
+        (action === 'get_shared' && (!website || !teamId || teamId.length > 255 ||
+          (isDeviceCredentialService(website) ? args.username !== undefined : !toNonEmptyString(args.username)))) ||
         (action !== 'share_keychain' && (args.keychain_item !== undefined || args.keychain_account !== undefined)) ||
         (action !== 'get_shared' && args.team_id !== undefined)) return this.createErrorResult('Invalid password tool input');
     if (action !== 'get') {
       if (!context?.employeeId || !context.sessionId) return this.createErrorResult('Original employee session required');
       const storage = container.resolve(FileStorageManager);
       try {
-        if (action === 'share_keychain') {
-          const sharing = await shareKeychainDeviceCredential(storage, context, website as DeviceCredentialService, item!, account!);
-          const result = { success: true, website, username: '', ...sharing };
+        if (action === 'export_keychain') {
+          const migration = await exportKeychainCredentials(storage, context);
+          const result = { success: migration.unavailable === 0, website: '', username: '', ...migration };
           return { content: [{type:'text', text:JSON.stringify(result)}], isError:false,
             _meta:{toolName:this.name,result} };
         }
-        const credential = await readLocalSharedDeviceCredential(storage, context, website as DeviceCredentialService, teamId!);
-        const result = credential ? { success:true, website, username:'', ...credential,
+        if (action === 'share_keychain') {
+          const sharing = await shareKeychainDeviceCredential(storage, context, website!, item!, account!);
+          const result = { success: true, website, username: isDeviceCredentialService(website) ? '' : account!, ...sharing };
+          return { content: [{type:'text', text:JSON.stringify(result)}], isError:false,
+            _meta:{toolName:this.name,result} };
+        }
+        if (action === 'share_file') {
+          const requested = toNonEmptyString(args.username)!;
+          const credential = website === 'system'
+            ? await readLocalManagedSystemCredential(requested, context)
+            : readManagedCredential(website!, requested);
+          if (!credential) return this.createErrorResult('No matching credential in the original private account file');
+          const sharing = await shareFileCredential(storage, context, website!, credential.username, credential.password);
+          const result = { success: true, website, username: credential.username, ...sharing };
+          return { content: [{type:'text', text:JSON.stringify(result)}], isError:false,
+            _meta:{toolName:this.name,result} };
+        }
+        const requested = toNonEmptyString(args.username) ?? undefined;
+        const credential = await readLocalSharedDeviceCredential(storage, context, website!, teamId!, requested);
+        const result = credential ? { success:true, website, username:requested ?? '', ...credential,
           team_id:teamId, source_device_id:getLocalSessionDeviceId() } :
-          {success:false, website, username:'', reason:'credential_not_configured'};
+          {success:false, website, username:requested ?? '', reason:'credential_not_configured'};
         return {content:[{type:'text',text:passwordResultText(result)}],isError:false,
           _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
       } catch {
-        return this.createErrorResult('Shared credential unavailable. Check the original Keychain prompt, team enrollment and source connection.');
+        return this.createErrorResult('Shared credential unavailable. Check the private credential file, team enrollment and source connection.');
       }
     }
     if (website === 'phone-passcode' || website === 'windows-pin' || website === 'chrome-remote-desktop') {
@@ -451,7 +433,9 @@ export class PasswordsTool extends BaseTool {
         _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
     }
     if (website === 'system') {
-      const credential = await readManagedSystemCredential(toNonEmptyString(args.username), context);
+      let credential: Awaited<ReturnType<typeof readManagedSystemCredential>>;
+      try { credential = await readManagedSystemCredential(toNonEmptyString(args.username), context); }
+      catch { return this.createErrorResult('Saved system credential unavailable. Check the private file and enrolled source connection.'); }
       const result = credential
         ? { success: true, website, ...credential }
         : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
@@ -493,9 +477,19 @@ export class PasswordsTool extends BaseTool {
       toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ??
       toNonEmptyString(process.env.GOOGLE_EMAIL) ??
       '';
-    const credential = username
-      ? (readManagedCredential(website, username) ?? readEnvCredential(website, username))
-      : null;
+    let credential: { username: string; password: string; source: string } | null = null;
+    try {
+      credential = username
+        ? (readManagedCredential(website, username) ?? readEnvCredential(website, username))
+        : null;
+      if (!credential && username && context?.employeeId && context.sessionId) {
+        const storage = container.resolve(FileStorageManager);
+        const shared = await readTeamDeviceCredential(storage, context, website, username);
+        if (shared) credential = { username, ...shared };
+      }
+    } catch {
+      return this.createErrorResult('Saved account credential unavailable. Check the private file and enrolled source connection.');
+    }
 
     if (!credential) {
       const result = {
