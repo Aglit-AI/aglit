@@ -22,6 +22,7 @@ export interface TerminalEvent {
 }
 
 const JOB_STATUS_REGEX = /^\[\d+\]\s+[+-]?\d+/;
+const MAX_PENDING_LINE_CHARS = 16_384;
 
 const generateEventId = (prefix: string): string =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -31,6 +32,7 @@ const generateEventId = (prefix: string): string =>
  */
 export class TerminalStreamParser {
   private buffer = '';
+  private pendingLineTruncated = false;
   private lastCommand?: string;
 
   constructor() {}
@@ -58,14 +60,22 @@ export class TerminalStreamParser {
     while ((newlineIndex = this.buffer.indexOf('\n')) !== -1) {
       const line = this.buffer.slice(0, newlineIndex);
       this.buffer = this.buffer.slice(newlineIndex + 1);
-      events.push(...this.parseLine(line, commandId));
+      events.push(...this.parseLine(line, commandId, this.pendingLineTruncated));
+      this.pendingLineTruncated = false;
     }
 
     // If buffer ends with prompt characters without newline, process it as a standalone line.
     const trimmedRemaining = cleanForComparison(this.buffer);
-    if (trimmedRemaining && PROMPT_REGEX.test(trimmedRemaining)) {
+    if (!this.pendingLineTruncated && trimmedRemaining && PROMPT_REGEX.test(trimmedRemaining)) {
       events.push(...this.parseLine(this.buffer, commandId));
       this.buffer = '';
+    }
+
+    // Event-history limits do not apply until a newline arrives. Keep a detached tail here
+    // so a long-running command without newlines cannot retain its entire output in memory.
+    if (this.buffer.length > MAX_PENDING_LINE_CHARS) {
+      this.buffer = Buffer.from(this.buffer.slice(-MAX_PENDING_LINE_CHARS), 'utf8').toString('utf8');
+      this.pendingLineTruncated = true;
     }
 
     return events;
@@ -75,18 +85,19 @@ export class TerminalStreamParser {
     if (!this.buffer) {
       return [];
     }
-    const events = this.parseLine(this.buffer, commandId);
+    const events = this.parseLine(this.buffer, commandId, this.pendingLineTruncated);
     this.buffer = '';
+    this.pendingLineTruncated = false;
     return events;
   }
 
-  private parseLine(line: string, commandId?: string): TerminalEvent[] {
+  private parseLine(line: string, commandId?: string, truncated = false): TerminalEvent[] {
     const trimmed = cleanForComparison(line);
     if (!trimmed) {
       return [];
     }
 
-    if (this.lastCommand && this.isCommandEcho(trimmed, this.lastCommand)) {
+    if (!truncated && this.lastCommand && this.isCommandEcho(trimmed, this.lastCommand)) {
       return [];
     }
 
@@ -100,7 +111,7 @@ export class TerminalStreamParser {
       commandId,
     };
 
-    if (JOB_STATUS_REGEX.test(trimmed)) {
+    if (!truncated && JOB_STATUS_REGEX.test(trimmed)) {
       return [
         {
           ...baseEvent,
@@ -109,7 +120,7 @@ export class TerminalStreamParser {
       ];
     }
 
-    if (PROMPT_REGEX.test(trimmed)) {
+    if (!truncated && PROMPT_REGEX.test(trimmed)) {
       return [
         {
           ...baseEvent,
