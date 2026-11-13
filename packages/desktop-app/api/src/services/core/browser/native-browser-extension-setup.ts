@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { browserExtensionRuntime } from '../../../utils/browser-extension-runtime';
@@ -45,8 +46,24 @@ export async function ensureNativeBrowserExtension(_source: string, employeeId: 
     readInstalledEmployeeIdentity(PathManager.getUserDataPath()) !== null;
   if (enrolled) await requireNativeBrowserInstallationOwner(employeeId);
   const userData = PathManager.getUserDataPath();
-  const { host, nativeHost } = browserExtensionRuntime();
-  const extension = host.inspect(userData);
+  const { host, nativeHost, resources } = browserExtensionRuntime();
+  // A protected or offline unpacked copy can block a filesystem call. Keep
+  // that inspection off Electron's event loop and fail closed after a deadline.
+  const extension = await new Promise<ReturnType<typeof host.inspect>>((resolve, reject) => {
+    const worker = new Worker(`const {parentPort,workerData}=require('node:worker_threads');try{parentPort.postMessage({result:require(workerData.host).inspect(workerData.userData)});}catch(error){parentPort.postMessage({error:error.message});}`, {
+      eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), userData },
+    });
+    let settled = false;
+    const finish = (error?: Error, result?: ReturnType<typeof host.inspect>) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); void worker.terminate();
+      if (error) reject(error); else resolve(result!);
+    };
+    const timer = setTimeout(() => finish(new Error('Browser extension inspection timed out; existing setup was preserved.')), 5000);
+    worker.once('message', message => finish(message.error ? new Error(message.error) : undefined, message.result));
+    worker.once('error', error => finish(error));
+    worker.once('exit', () => { if (!settled) finish(new Error('Browser extension inspection ended before acknowledgement.')); });
+  });
   if (extension.disabled) throw new NativeBrowserExtensionDisabledError();
   if (!extension.installed || !extension.enabled) return false;
   const file = host.nativeManifest('chrome');
