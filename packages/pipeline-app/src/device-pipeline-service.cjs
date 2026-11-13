@@ -772,6 +772,32 @@ function createDevicePipelineService(options = {}) {
       save();
       return;
     }
+    // New source replaces obsolete candidates, never an approved production
+    // candidate or an unresolved owner. Stop dispatching old work while its
+    // already admitted branches settle through their original receipts.
+    const newest=value.pendingSourceCommit;
+    if(newest && newest!==run.sourceCommit && !run.imported && !run.historicalOnly &&
+      ![...run.nodes,...value.nodes].some(node=>node.manualApproval===true &&
+        ((value.gates[node.key]??node.enabledByDefault)!==false ||
+         run.commands.find(command=>command.id===node.key)?.attempts.length ||
+         run.commands.find(command=>command.id===node.key)?.status==='succeeded'))){
+      for(const command of run.commands){
+        delete command.retryAt;
+        if(command.status==='pending' && command.attempts.every(attempt=>attempt.closureConfirmed===true)){
+          command.status='skipped';command.reason='Superseded by latest queued source';
+          delete command.capacityRetryAt;delete command.waitReason;
+        }
+      }
+      const stillOwned=run.commands.some(command=>command.status==='running' ||
+        command.attempts.some(attempt=>attempt.closureConfirmed!==true) ||
+        isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair));
+      run.supersededBy=newest;
+      run.status=stillOwned?'waiting':run.commands.some(command=>command.status==='failed')?'failed':'interrupted';
+      if(stillOwned)run.waitReason='Newer source queued; waiting for admitted work to close';
+      else {run.completedAt=now();delete value.activeRunId;value.lastRunId=run.id;}
+      if(value.status!=='configuration-error'){value.status=run.status;if(run.waitReason)value.waitReason=run.waitReason;}
+      saveRun(run);save();return;
+    }
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
       if(!command.cancelRequestedAt&&!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
