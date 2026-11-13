@@ -1,7 +1,5 @@
 import { memo } from 'react';
 
-import { Terminal } from 'lucide-react';
-
 import { stripTerminalFormatting } from '../live-stream/terminalTextUtils';
 
 export interface TerminalSessionPreviewItem {
@@ -58,8 +56,6 @@ export const TerminalActionTimelinePreview = memo(
     action,
     command,
     output,
-    outputUnchanged = false,
-    status,
     isError = false,
     isResponse,
     terminalLabel,
@@ -83,75 +79,58 @@ export const TerminalActionTimelinePreview = memo(
         aria-label={terminalLabel || 'Terminal'}
         className={`min-w-0 overflow-hidden rounded-md border bg-neutral-950 shadow-inner ${terminalBorderClass}`}
       >
-        <div className="px-2.5 py-2 font-mono">
-          {requestText ? (
-            <div className="grid min-w-0 grid-cols-[auto_1fr] items-start text-[10px] leading-[14px] text-neutral-100">
-              {normalizedCommand ? (
-                <span
-                  className="select-none whitespace-pre pr-1 text-emerald-400"
-                  aria-hidden="true"
-                >
-                  {'$ '}
-                </span>
-              ) : (
-                <Terminal size={11} className="mr-1 mt-0.5 shrink-0 text-neutral-500" />
-              )}
+        <div className="grid min-w-0 grid-cols-[auto_1fr] items-start px-2.5 py-2 font-mono text-[10px] leading-[14px]">
+          <span className="select-none whitespace-pre pr-1 text-emerald-400" aria-hidden="true">
+            {'$ '}
+          </span>
+          <div className="min-w-0">
+            {requestText ? (
               <div
                 className="min-w-0 whitespace-pre-wrap break-words text-neutral-100"
                 title={requestText}
               >
                 {normalizedCommand || requestText}
               </div>
-            </div>
-          ) : null}
-          {isResponse ? (
-            <div className={requestText ? 'mt-0.5 pl-[16px]' : undefined}>
-              {action === 'view' && outputUnchanged && resultText ? (
-                <div className="mb-1 text-[10px] leading-[14px] text-neutral-400">
-                  No new output · Showing previous read
-                </div>
-              ) : null}
-              {action === 'list' ? (
-                <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
-                  {sessions.map(session => (
-                    <div
-                      key={session.id}
-                      className="min-w-[132px] max-w-[190px] snap-start rounded border border-white/10 bg-white/5 px-2 py-1.5"
-                    >
+            ) : null}
+            {isResponse ? (
+              <div className={requestText ? 'mt-0.5' : undefined}>
+                {action === 'list' ? (
+                  <div className="flex snap-x gap-1.5 overflow-x-auto pb-0.5">
+                    {sessions.map(session => (
                       <div
-                        className="truncate text-[10px] font-medium text-neutral-200"
-                        title={session.name}
+                        key={session.id}
+                        className="min-w-[132px] max-w-[190px] snap-start rounded border border-white/10 bg-white/5 px-2 py-1.5"
                       >
-                        {session.name}
+                        <div
+                          className="truncate text-[10px] font-medium text-neutral-200"
+                          title={session.name}
+                        >
+                          {session.name}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                  {sessions.length === 0 ? (
-                    <span className="text-[10px] text-neutral-400">No terminal sessions</span>
-                  ) : null}
-                </div>
-              ) : resultText ? (
-                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-[14px] text-neutral-100">
-                  {resultText}
-                </pre>
-              ) : isError ? (
-                <div className="text-[10px] text-rose-300">Terminal action failed</div>
-              ) : (
-                <div
-                  className="text-[10px] leading-[14px] text-neutral-400"
-                  data-terminal-empty-state
-                >
-                  {status === 'running'
-                    ? 'The terminal is running; no new output was captured.'
-                    : 'No terminal output was captured for this action.'}
-                </div>
-              )}
-            </div>
-          ) : !requestText ? (
-            <div className="text-[10px] leading-[14px] text-neutral-400">
-              {action === 'snapshot' ? 'Preparing terminal snapshot…' : 'Reading terminal output…'}
-            </div>
-          ) : null}
+                    ))}
+                    {sessions.length === 0 ? (
+                      <span className="text-[10px] text-neutral-400">No terminal sessions</span>
+                    ) : null}
+                  </div>
+                ) : resultText ? (
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-[14px] text-neutral-100">
+                    {resultText}
+                  </pre>
+                ) : isError ? (
+                  <div className="text-[10px] text-rose-300">Terminal action failed</div>
+                ) : (
+                  <span className="sr-only" data-terminal-empty-state>
+                    No terminal output
+                  </span>
+                )}
+              </div>
+            ) : !requestText ? (
+              <div className="text-[10px] leading-[14px] text-neutral-400">
+                {action === 'snapshot' ? 'Preparing terminal snapshot…' : 'Reading terminal output…'}
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
     );
