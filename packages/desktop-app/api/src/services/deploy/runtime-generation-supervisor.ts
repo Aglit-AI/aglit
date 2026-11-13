@@ -1341,7 +1341,7 @@ const terminateGenerationAppRoot = async (
 
 const terminateProcessTree = async (
   rootPid: number | undefined,
-  options: { forceAfterMs?: number; preservePids?: ReadonlySet<number>; deliberateUserQuit?: boolean } = {}
+  options: { forceAfterMs?: number; preservePids?: ReadonlySet<number> } = {}
 ): Promise<void> => {
   if (!rootPid || !isPidAlive(rootPid)) {
     return;
@@ -1350,7 +1350,6 @@ const terminateProcessTree = async (
   const pids = (await listProcessTreePids(rootPid))
     .filter(pid => !options.preservePids?.has(pid))
     .reverse();
-  const owned = options.deliberateUserQuit ? await readProviderProcessOccurrences(pids) : null;
   for (const pid of pids) {
     try {
       process.kill(pid, 'SIGTERM');
@@ -1360,17 +1359,7 @@ const terminateProcessTree = async (
   }
   await waitForPidsToExit(pids, forceAfterMs);
   const remainingPids = pids.filter(isPidAlive);
-  if (remainingPids.length > 0 && owned) {
-    // Deliberate user Exit may stop work. Recheck native occurrences so a PID
-    // reused after the graceful signal can never be mistaken for our child.
-    const current = await readProviderProcessOccurrences(remainingPids);
-    for (const pid of remainingPids) {
-      const before = owned.get(pid), after = current.get(pid);
-      if (!before || !after || before.createdAt !== after.createdAt || before.executablePath !== after.executablePath) continue;
-      try { process.kill(pid, 'SIGKILL'); } catch { /* Already stopped. */ }
-    }
-    await waitForPidsToExit(remainingPids, 1500);
-  } else if (remainingPids.length > 0) {
+  if (remainingPids.length > 0) {
     console.warn(
       `[DeploySupervisor] Graceful process-tree shutdown timed out; preserving live pids ${remainingPids.join(', ')}`
     );
@@ -6888,7 +6877,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     // Reserve shutdown before stopping any root so health monitoring cannot
     // replace a process the user deliberately closed. Existing deployments keep
-    // their separate drain policy; only this native user Quit forces children.
+    // their separate drain policy; native Quit never forces provider children.
     this.isClosing = true;
     const generations = Object.values(this.state.generations).filter(candidate => isPidAlive(candidate.pid));
     await Promise.allSettled(generations.map(async candidate => {
@@ -6899,7 +6888,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const born = Date.parse(occurrence.createdAt);
       if (!retainedChild && (candidate !== generation || occurrence.createdAt !== expected.createdAt) &&
           (!Number.isFinite(born) || Math.abs(born - candidate.startedAt) > 30_000)) return;
-      await terminateProcessTree(candidate.pid, { forceAfterMs: 1500, deliberateUserQuit: true });
+      // Quit owns the native app, not provider sessions or their descendants.
+      // Never turn a shell exit into a process-tree Stop request.
+      try { process.kill(candidate.pid!, 'SIGTERM'); } catch { /* Already stopped. */ }
+      await waitForPidsToExit([candidate.pid!], 1500);
       if (!isPidAlive(candidate.pid)) { candidate.status = 'stopped';candidate.stoppedAt = now(); }
     }));
     // The owned runtime trees are stopped. Storage or media teardown must not
