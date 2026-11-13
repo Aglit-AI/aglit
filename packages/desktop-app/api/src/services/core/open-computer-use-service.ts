@@ -51,7 +51,8 @@ export class OpenComputerUseService {
   private readonly sessions=new Map<string,Session>();
   private readonly opening=new Map<string,Promise<Session>>();
   constructor(private readonly options:{onNativeCall?:(call:OpenAutomationNativeCall)=>Promise<void>;
-    focusWindow?:(target:OpenAutomationCapture['target'],assertCurrent:()=>Promise<void>)=>Promise<NativeWindowFocus>}={}){}
+    focusWindow?:(target:OpenAutomationCapture['target'],assertCurrent:()=>Promise<void>)=>Promise<NativeWindowFocus>;
+    captureWindowPreview?:(target:OpenAutomationCapture['target'],processId:number,assertCurrent:()=>Promise<void>)=>Promise<Value|undefined>}={}){}
   private key(employeeId:string,sessionId:string):string{
     if(!employeeId||!sessionId)throw Error('Computer employee and session are required.');
     return JSON.stringify([employeeId,sessionId]);
@@ -132,6 +133,24 @@ export class OpenComputerUseService {
     }
     await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
       invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:params.name,arguments:args,result,...(capture?{target:capture.target}:{})});
+    if(capture&&this.options.captureWindowPreview){
+      // The upstream app snapshot has no OS handle. A separate, genuinely
+      // window-scoped native frame supplies the preview; never relabel its image.
+      const text=result.content.filter((item:any)=>item.type==='text').map((item:any)=>item.text).join('\n');
+      const processId=Number(/^App=.+? \(pid (\d+)\)/m.exec(text)?.[1]);
+      if(Number.isSafeInteger(processId)&&processId>0){
+        let preview:Value|undefined;
+        try{preview=await this.options.captureWindowPreview(capture.target,processId,()=>this.admitted(session,invocation));}
+        catch{await this.admitted(session,invocation);}
+        if(preview){
+            const exact=preview._meta?.['aglit/openAutomationCapture'] as OpenAutomationCapture;
+            invocation.previews.set(JSON.stringify(capture.target),preview);
+            await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
+              invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:'capture_window',
+              arguments:{appId:exact.target.appId,windowId:exact.target.windowId},target:exact.target,result:preview});
+        }
+      }
+    }
     await this.admitted(session,invocation);return result;
   }
   async execute(employeeId:string,sessionId:string,code:string,toolReason:string,signal?:AbortSignal,captureOnly=false,

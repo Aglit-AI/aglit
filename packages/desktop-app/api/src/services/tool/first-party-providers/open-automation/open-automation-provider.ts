@@ -16,7 +16,8 @@ import { OpenBrowserUseService } from '../../../core/open-browser-use-service';
 import { getCodexNativeControlService, nativeControlContext, recordOpenAutomationNativeCall } from '../../../provider/adapters/codex-native-control-mirror';
 import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
+import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-extension-service';
 import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import { SystemPromptService } from '../../../core/system-prompt/system-prompt-service';
@@ -30,6 +31,36 @@ export async function disposeAllOpenAutomationProviders(): Promise<void> {
 export class OpenAutomationProvider implements FirstPartyToolProvider {
   name = 'open-automation'; requiresAuth = false;
   private service = new OpenComputerUseService({ onNativeCall: recordOpenAutomationNativeCall,
+    captureWindowPreview: async (target, processId, assertCurrent) => {
+      if (!['darwin', 'win32'].includes(process.platform)) return;
+      const desktop = this.desktop ??= container.resolve(DesktopService);
+      // Do not select one of several windows by title or foreground state.
+      // Capture a fresh frame of the sole window owned by the observed process.
+      const candidates = (await desktop.getWindows()).filter(window =>
+        window.ownerProcessId === processId && Number.isSafeInteger(window.id) && window.id > 0 &&
+        window.bounds.width > 0 && window.bounds.height > 0);
+      if (candidates.length !== 1) return;
+      const window = candidates[0];
+      if (window.title !== target.windowName) return;
+      if (process.platform === 'win32') {
+        const app = await resolveNativeWindowsApp(window.id, target.appId);
+        if (!app || app.pid !== processId) return;
+      } else if (window.appId !== target.appId) return;
+      await assertCurrent();
+      const bytes = await container.resolve(WindowRecordingService).captureWindowScreenshotBuffer({
+        id: String(window.id), numericId: window.id, title: window.title,
+        appId: window.appId, appName: window.ownerName, bounds: window.bounds,
+      }, {format:'png', allowFocus:false, allowRetry:false, allowBoundsFallback:false});
+      await assertCurrent();
+      const current = (await desktop.getWindows()).filter(item => item.ownerProcessId === processId &&
+        item.bounds.width > 0 && item.bounds.height > 0);
+      if (current.length !== 1 || current[0].id !== window.id || current[0].appId !== window.appId ||
+          current[0].title !== window.title || JSON.stringify(current[0].bounds) !== JSON.stringify(window.bounds)) return;
+      const bound = {...target, appId:window.appId, appName:window.ownerName, windowId:String(window.id)};
+      return {content:[{type:'image',mimeType:'image/png',data:bytes.toString('base64')}],isError:false,
+        _meta:{'aglit/openAutomationCapture':{version:1,backend:'open-computer-use',target:bound,
+          mimeType:'image/png',sha256:createHash('sha256').update(bytes).digest('hex')}}};
+    },
     focusWindow: async (target, assertCurrent) => {
       const desktop = this.desktop ??= container.resolve(DesktopService);
       const numericId = Number(target.windowId);
