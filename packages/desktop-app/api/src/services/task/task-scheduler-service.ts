@@ -5132,7 +5132,7 @@ export class TaskSchedulerService {
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
       | TaskRunDetail
       | undefined;
-    if (!latestRun || latestRun.status !== 'running') {
+    if (!latestRun || !['running', 'cancelled'].includes(latestRun.status)) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,
         ticketId: task.ticketId,
@@ -5175,7 +5175,9 @@ export class TaskSchedulerService {
       return false;
     }
 
-    if (!(await cancelOrphanedDurableTaskRun(this.durableRuntime, task.id, latestRun.id))) {
+    if (!(await cancelOrphanedDurableTaskRun(
+      this.durableRuntime, task.id, latestRun.id, this.leaseOwnerId
+    ))) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,
         runId: latestRun.id,
@@ -5193,7 +5195,6 @@ export class TaskSchedulerService {
       summary: `Task "${task.name || task.id}" orphaned run cancelled.`,
       errorDetails: auditReason,
     });
-    await this.taskService.updateTask(task.id, { status: 'active' });
     appendTaskSchedulerDebugLog('task.run.orphan_cancelled', {
       taskId: task.id,
       ticketId: task.ticketId,
