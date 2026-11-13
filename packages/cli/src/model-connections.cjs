@@ -15,16 +15,29 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   let view = await listModelConnections(control);
   if (view.selection.status === 'discovery-unavailable') return { view, connectionId: null, unavailable: true };
   if (selectChoice) {
-    const choices = view.connections.filter(value => value.models.length && (value.available || value.kind === 'remote') &&
+    let choices = view.connections.filter(value => value.models.length && value.available && !value.id.startsWith('local:pool:') &&
       (!provider || ['auto','aglit'].includes(provider) || value.models.some(model=>model.provider===provider)));
-    if (!choices.length) throw Error('No model connection is ready. Connect an account with aglit models.');
-    const id = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0].id);
+    // A saved host-default alias is not an additional credential.
+    choices = choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
+      !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
+    if (choices.some(value => value.kind === 'remote')) {
+      const inventory = await control('devices-list').catch(() => ({ devices: [] }));
+      choices = choices.map(value => ({ ...value, device_name: inventory.devices?.find(device => device.device_id === value.device_id)?.employee_name || value.device_id }));
+    }
+    const choice = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0]?.id);
+    if (choice?.addLocal) {
+      if (!question) throw Error('Connect a provider in Settings > AI Models, then rerun aglit models setup.');
+      await control('window', { mode: 'headed' });
+      await question('In Aglit, open Settings > AI Models and connect a provider (for example OpenAI).\nAfter saving your credentials, press Enter to refresh: ');
+      return chooseModelConnection(control, { provider, question, selectChoice });
+    }
+    const id = typeof choice === 'string' ? choice : choice?.connectionId;
     const selected = choices.find(value=>value.id===id); if (!selected) throw Error('Choose a listed model connection');
-    if (selected.kind === 'remote' && !selected.available)
-      await modelCommand(control,'register',undefined,{device:selected.device_id,fingerprint:selected.identity_fingerprint,name:selected.name},question);
-    view = await control('models-prefer',{connection_id:id});
-    if (view.selection.status !== 'selected' || view.selection.connection_id !== id) throw Error('Selected model connection is unavailable');
-    return {view,connectionId:id};
+    if (typeof choice !== 'string' && !selected.models.some(model => model.id === choice.modelId && model.provider === choice.provider))
+      throw Error('Choose a listed provider and model');
+    // Commit only after all prompts finish, through configure/models-setup.
+    // Cancelling a model choice must leave the saved connection unchanged.
+    return {view,connectionId:id,...(typeof choice === 'string' ? {} : {modelId:choice.modelId,provider:choice.provider})};
   }
   // Init/choose is an explicit connection action. Passive models-list never
   // prompts; reconnect only the saved/chosen endpoint, never every known host.
@@ -124,7 +137,7 @@ async function modelCommand(control, command, id, values, question, selectChoice
   if (command === 'unserve') return control('models-unpublish-all');
   if (command === 'setup' || command === 'choose') { const selected=await chooseModelConnection(control,{question,selectChoice});
     if(selected.unavailable)throw Error('Update the Aglit runtime to restore model discovery before configuring model proxying');
-    return command==='setup'?control('models-setup',{connection_id:selected.connectionId}):selected.view; }
+    return control('models-setup',{connection_id:selected.connectionId,...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {})}); }
   throw Error('Use aglit models list|register|prefer|remove|publish|unpublish|unserve|choose');
 }
 module.exports={chooseModelConnection,listModelConnections,modelCommand,validateModelCommand};

@@ -53,8 +53,33 @@ async function createUi(interactive) {
         return await answer(p.confirm({message:'Install unsigned Aglit Desktop '+clean(version)+'? Windows security settings still apply.',initialValue:false}));
       } finally { activeSpinner?.start('Verify and install Desktop'); }
     },
-    modelConnection: (connections, preferred) => answer(p.select({ message:'AI provider', initialValue:preferred,
-      options:connections.map(value=>({value:value.id,label:clean(value.name),hint:value.kind==='remote'?'Shared account':'This computer'})) })),
+    async modelConnection(connections, preferred) {
+      const devices = new Map();
+      for (const connection of connections.filter(value => value.kind === 'remote')) {
+        const id = connection.device_id;
+        if (!devices.has(id)) devices.set(id, { name: connection.device_name || id, accounts: [] });
+        devices.get(id).accounts.push(connection);
+      }
+      const local = connections.filter(value => value.kind === 'local');
+      const count = values => `${values.length} credential${values.length === 1 ? '' : 's'}`;
+      const sources = [...devices].map(([id, device]) => ({ value: id, label: clean(device.name), hint: count(device.accounts) + ' · proxy through this device' }));
+      if (local.length) sources.push({ value: 'local', label: 'Use credentials on this device', hint: count(local) });
+      sources.push({ value: 'add-local', label: 'Add credentials to this device', hint: 'OpenAI, Claude, Gemini and other providers' });
+      const source = await answer(p.select({ message: 'Where should AI requests run?', initialValue: sources[0].value, options: sources }));
+      if (source === 'add-local') return { addLocal: true };
+      const accounts = source === 'local' ? local : devices.get(source).accounts;
+      const providers = [...new Set(accounts.flatMap(value => value.models.map(model => model.provider)))];
+      const labels = { codex: 'OpenAI (ChatGPT / Codex)', openai: 'OpenAI', claude: 'Anthropic (Claude)', gemini: 'Google (Gemini)', grok: 'xAI (Grok)', copilot: 'GitHub Copilot' };
+      const provider = await answer(p.select({ message: 'Choose your AI provider', options: providers.map(value => ({ value, label: labels[value] || clean(value) })) }));
+      const eligible = accounts.filter(value => value.models.some(model => model.provider === provider));
+      const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose a credential',
+        initialValue: eligible.some(value => value.id === preferred) ? preferred : eligible[0].id,
+        options: eligible.map(value => ({ value: value.id, label: clean(value.name) })) }));
+      const connection = eligible.find(value => value.id === connectionId);
+      const models = connection.models.filter(model => model.provider === provider);
+      const modelId = await answer(p.select({ message: 'Choose your model', options: models.map(model => ({ value: model.id, label: clean(model.name || model.id), hint: model.name && model.name !== model.id ? clean(model.id) : undefined })) }));
+      return { connectionId, provider, modelId };
+    },
     async step(label, action) {
       const spinner = p.spinner(), previous = activeSpinner; activeSpinner = spinner; spinner.start(label);
       try { const value = await action(); spinner.stop(label); return value; }

@@ -185,6 +185,17 @@ export function initializeComputerUse(setup: NativeSetup): void {
       await restoreComputerUseCopilot(storage);
   });
   const modelService = async () => { await prepareComputerUseModelConnections(storage); await restoreComputerUseCopilotAccounts(storage); return userModelConnections(storage); };
+  const setupModel = async (connectionId: string, provider?: string, modelId?: string) => {
+    await account();
+    const service = await modelService();
+    const result = await require('./computer-use-model-setup.cjs').setupComputerUseModel(service, settings, connectionId, provider, modelId);
+    await prepareUserModelConnectionBroker(storage);
+    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
+    const { saveAgentModelSelection } = await import('../api/src/services/provider/agent-model-settings');
+    await saveAgentModelSelection(storage, employee.id, { provider: result.provider, model: result.model, connectionId },
+      () => service.assertCurrentOwner(), true);
+    return result;
+  };
   // Restore only the registered owner's saved connection routing; no automatic
   // endpoint enrollment, serving opt-in or preference change occurs at startup.
   void (async () => {
@@ -363,7 +374,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'disable': return disable();
       case 'models-login': return loginComputerUseCopilot(storage,input.reauth==='true');
       case 'models-login-status': return computerUseCopilotLoginState(storage,input.attempt_id);
-      case 'models-setup': { await account(); const result=await require('./computer-use-model-setup.cjs').setupComputerUseModel(await modelService(),settings,input.connection_id);await prepareUserModelConnectionBroker(storage);return result; }
+      case 'models-setup': return setupModel(input.connection_id, input.provider, input.model_id);
       case 'models-import': return importComputerUseCodexAccount(storage,input.home,input.name);
       case 'models-proxying': { const service=await modelService(),view=await service.snapshot();return service.setProxying(input.enabled==='true',view.revision); }
       case 'models-list': return (await modelService()).snapshot();
@@ -449,8 +460,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'configure': {
         await account();
         if (input.model_connection_id) {
-          await require('./computer-use-model-setup.cjs').setupComputerUseModel(await modelService(),settings,input.model_connection_id,input.provider);
-          await prepareUserModelConnectionBroker(storage);
+          await setupModel(input.model_connection_id, input.provider, input.model_id);
         }
         if (!input.model_connection_id && input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');

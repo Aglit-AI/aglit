@@ -326,7 +326,8 @@ async function main() {
     if(selected?.unavailable)throw Error('Update the Aglit runtime to restore model discovery, then rerun aglit init.');
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
-      ...(selected?.connectionId ? { model_connection_id: selected.connectionId } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
+      ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
+        ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
     if (process.platform === 'darwin') {
       ui.permissions();
     }
