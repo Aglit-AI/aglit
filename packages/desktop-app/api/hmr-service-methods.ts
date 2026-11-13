@@ -3,8 +3,22 @@ import ts from 'typescript';
 
 type Constructor = Function & { prototype: object };
 type Methods = Map<PropertyKey, PropertyDescriptor>;
-const serviceMethodScope = new AsyncLocalStorage<Map<Constructor, Methods>>();
-const generations = new Map<Constructor, Methods>();
+type Boundary = { prepare(candidate: Constructor): () => void };
+type MethodOwner = {
+  scope: AsyncLocalStorage<Map<Constructor, Methods>>;
+  generations: Map<Constructor, Methods>;
+  boundaries: WeakMap<Constructor, Boundary>;
+};
+// Source module re-evaluation must retain the owner of installed wrappers.
+// Otherwise a second boundary captures those wrappers as original methods.
+const ownerKey = Symbol.for('aglit.source-service-method-owner.v1');
+const host = process as typeof process & { [ownerKey]?: MethodOwner };
+const owner = host[ownerKey] ??= {
+  scope: new AsyncLocalStorage<Map<Constructor, Methods>>(),
+  generations: new Map<Constructor, Methods>(),
+  boundaries: new WeakMap<Constructor, Boundary>(),
+};
+const { scope: serviceMethodScope, generations, boundaries } = owner;
 const descriptors = (target: object): Methods => new Map(Reflect.ownKeys(target)
   .filter(key => key !== 'constructor').map(key => [key, Object.getOwnPropertyDescriptor(target, key)!]));
 
@@ -25,6 +39,8 @@ function layout(ctor: Constructor): string {
 /** A development-only method boundary. Keep DI tokens, instances, fields and
  * static stores; an in-flight call retains its method generation across await. */
 export function createServiceMethodBoundary(original: Constructor) {
+  const existing = boundaries.get(original);
+  if (existing) return existing;
   const initialLayout = layout(original);
   let current = descriptors(original.prototype);
   generations.set(original, current);
@@ -47,8 +63,9 @@ export function createServiceMethodBoundary(original: Constructor) {
     installed.add(key);
   };
   for (const [key, descriptor] of current) install(key, descriptor);
-  return {
+  const boundary = {
     prepare(candidate: Constructor) {
+      if (candidate === original) throw Error('Service candidate must contain fresh methods');
       if (layout(candidate) !== initialLayout) throw Error('Service constructor/state layout changed; explicit native update required');
       const next = descriptors(candidate.prototype);
       for (const key of current.keys()) {
@@ -77,4 +94,6 @@ export function createServiceMethodBoundary(original: Constructor) {
       };
     },
   };
+  boundaries.set(original, boundary);
+  return boundary;
 }
