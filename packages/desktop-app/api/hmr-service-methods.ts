@@ -10,7 +10,7 @@ const descriptors = (target: object): Methods => new Map(Reflect.ownKeys(target)
 
 function layout(ctor: Constructor): string {
   const source = ts.createSourceFile('service.js', '(' + ctor.toString() + ')', ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  let shape = '';
+  let shape: string | undefined;
   const visit = (node: ts.Node) => {
     if (ts.isClassExpression(node) || ts.isClassDeclaration(node)) {
       const retained = node.members.filter(member => ts.isConstructorDeclaration(member) || ts.isPropertyDeclaration(member));
@@ -18,7 +18,7 @@ function layout(ctor: Constructor): string {
     } else ts.forEachChild(node, visit);
   };
   visit(source);
-  if (!shape) throw Error('Service constructor layout unavailable');
+  if (shape === undefined) throw Error('Service constructor layout unavailable');
   return shape;
 }
 

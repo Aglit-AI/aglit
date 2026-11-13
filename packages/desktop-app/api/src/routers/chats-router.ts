@@ -301,7 +301,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     try {
       const helper = path.join(__dirname, '../../source-aide-service-hmr');
       const owner = (process as any)[Symbol.for('aglit.source-aide-service-hmr.v1')];
-      if (owner && owner.version !== 3) {
+      if (owner && owner.version !== 5) {
         delete require.cache[require.resolve(helper)];
         delete require.cache[require.resolve(path.join(__dirname, '../../hmr-service-methods'))];
       }
