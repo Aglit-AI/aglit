@@ -70,6 +70,18 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
     } catch { return res.status(400).json({ error: 'Invalid native voice request' }); }
     const { employeeId, callId } = req.body;
     const sessionId = req.params.sessionId;
+    const startedAt = Date.now();
+    let stage = 'authorization';
+    const log = (event: string, details: Record<string, unknown> = {}) => {
+      // Closed diagnostics only: never log an offer, native error text or account state.
+      const entry = { event, sessionId, callId, operation, stage,
+        residentOwner: usesResidentCodexOwner(), elapsedMs: Date.now() - startedAt, ...details };
+      if (process.env.AGLIT_DEV_COMPUTER_USE_ROOT) {
+        process.stderr.write(`[CodexVoiceRequest] ${JSON.stringify(entry)}\n`);
+      } else if (event === 'failed' || event === 'rejected') {
+        console.error('[CodexVoiceRequest]', entry);
+      }
+    };
     const native = customerGuestConsoleReceipt(req);
     const remote = (req as RemoteAccessRequest).authorizedSessionEventScope;
     const sourceOperator = () => isAuthenticatedLocalSdkRequest(req) &&
@@ -92,26 +104,42 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
       if (!stop && wasSessionUserCancelled(sessionId)) throw new Error('Stopped native chat');
     };
     try { await assertAuthorized(); }
-    catch { return res.status(403).json({ error: 'Original authenticated chat required' }); }
+    catch {
+      log('rejected', { category: 'authorization' });
+      return res.status(403).json({ error: 'Original authenticated chat required' });
+    }
     const cancelled = new AbortController();
     const disconnected = () => cancelled.abort();
     res.once('close', disconnected);
     try {
+      stage = stop ? 'stop' : 'native_offer';
+      log('started');
       if (stop) {
         await stopOwnedCodexVoice({ sessionId, employeeId, callId, assertAuthorized });
+        log('stopped');
         return res.json({ success: true });
       }
-      return res.json(await answerOwnedCodexVoice({ sessionId, employeeId, input: {
+      const answer = await answerOwnedCodexVoice({ sessionId, employeeId, input: {
         callId, sdp: req.body.sdp, voice: req.body.voice,
       }, assertAuthorized, signal: cancelled.signal,
-        prepareOwner: prepareVoiceOwner(req, storage, sessionId, employeeId, assertAuthorized),
-      }));
+        prepareOwner: async signal => {
+          stage = 'owner_preparation';
+          log('preparing_owner');
+          const ready = await prepareVoiceOwner(req, storage, sessionId, employeeId, assertAuthorized)(signal);
+          log('owner_prepared', { ready });
+          stage = 'native_offer';
+          return ready;
+        },
+      });
+      log('connected');
+      return res.json(answer);
     } catch (error) {
-      if (res.destroyed || res.writableEnded) return;
       // Native errors may echo SDP or account state. Publish only closed categories.
       const message = error instanceof Error ? error.message : '';
       const code = (error as {code?: unknown})?.code;
-      const category = code === -32601 ? 'unsupported'
+      const nativeStatus = /\b(?:HTTP|status|code)\s*[:=]?\s*([45]\d\d)\b/i.exec(message)?.[1];
+      const category = nativeStatus === '429' ? 'rate_limited'
+        : code === -32601 ? 'unsupported'
         : code === -32600 || code === -32602 ? 'invalid_request'
         : /disabled|not enabled/i.test(message) ? 'feature_disabled'
         : /401|403|unauthori[sz]ed|forbidden/i.test(message) ? 'authorization'
@@ -119,7 +147,29 @@ export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop:
         : /timed? out|too long/i.test(message) ? 'timeout'
         : /cancel|abort/i.test(message) ? 'cancelled'
         : /original native|chat.*ready/i.test(message) ? 'not_ready' : 'native_error';
-      return res.status(409).json({ error: 'Native Codex voice is unavailable for this chat', category,
+      const reason = new Map([
+        ['The original native conversation must be ready before starting Voice', 'native_owner_not_ready'],
+        ['The native chat owner is not ready for Voice', 'native_owner_missing'],
+        ['A native voice offer is already pending', 'offer_pending'],
+        ['A native voice call is already active in this chat', 'call_active'],
+        ['Invalid voice offer', 'invalid_offer'],
+        ['Voice start was cancelled', 'start_cancelled'],
+        ['Model account pool unavailable', 'model_account_pool_unavailable'],
+      ]).get(message) ?? category;
+      const failureTags = ['realtime', 'websocket', 'handshake', 'sdp', 'audio', 'model', 'account',
+        'quota', 'capacity', 'feature', 'protocol', 'transport', 'connection', 'credential', 'session',
+        'unsupported', 'invalid', 'failed', 'closed', 'busy', 'limit', 'permission', 'response',
+        'request', 'server', 'client'].filter(tag => new RegExp(`\\b${tag}\\b`, 'i').test(message));
+      log('failed', { category, reason, failureTags,
+        ...(nativeStatus ? { nativeStatus: Number(nativeStatus) } : {}), aborted: cancelled.signal.aborted,
+        responseClosed: res.destroyed || res.writableEnded,
+        ...(typeof code === 'number' && Number.isSafeInteger(code) ? { nativeCode: code } : {}) });
+      if (res.destroyed || res.writableEnded) return;
+      const rateLimited = category === 'rate_limited';
+      return res.status(rateLimited ? 429 : 409).json({
+        error: rateLimited ? 'Codex Voice is temporarily rate limited. Try again shortly.'
+          : 'Native Codex voice is unavailable for this chat', category,
+        ...(process.env.AGLIT_DEV_COMPUTER_USE_ROOT ? { diagnostic: { stage, reason, residentOwner: usesResidentCodexOwner() } } : {}),
         ...(typeof code === 'number' && Number.isSafeInteger(code) ? { nativeCode: code } : {}) });
     } finally { res.off('close', disconnected); }
   };
