@@ -650,7 +650,8 @@ class BrowserBackend {
         if (message.includes("Cannot access a chrome-extension:// URL of different extension")) {
           throw new Error(
             "Browser debugger blocked by a frame injected by another Chrome extension. " +
-            "No page action was performed. Use native computer controls for this exact tab; " +
+            "Debugger attachment failed; earlier steps in this call may have completed. " +
+            "Use native computer controls for this exact tab; " +
             "goto, reload and close remain available. Do not retry attachment or disable extensions automatically."
           );
         }
