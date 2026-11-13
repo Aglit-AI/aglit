@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { selectAccountIndex, accountRetryAt, accountAffinity } from '../../../provider/account-pool.cjs';
 import type { LiteLLMAccountTransport } from './litellm-account-transport';
+import { MODEL_REQUEST_MAX_BYTES } from './model-request-limits';
 
 export type ModelPoolAccount = Readonly<{
   ownerId: string;
@@ -54,7 +55,7 @@ export function createModelAccountPool(deps: {
       return [...new Set((await read()).filter(value => value.available && (value.expiresAt ?? Infinity) > now()).flatMap(value => [...value.models]))];
     },
     async dispatch(body: Buffer, signal: AbortSignal, affinityKey?: string) {
-      if (!Buffer.isBuffer(body) || !body.length || body.length > 4 * 1048576) throw unavailable();
+      if (!Buffer.isBuffer(body) || !body.length || body.length > MODEL_REQUEST_MAX_BYTES) throw unavailable();
       body = Buffer.from(body);
       const request = JSON.parse(body.toString('utf8'));
       affinityKey ??= accountAffinity(request) ?? undefined;

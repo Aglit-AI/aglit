@@ -7,6 +7,7 @@ import { userModelConnections, currentModelOwner } from './user-model-connection
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
+import { MODEL_REQUEST_MAX_BYTES } from '@aglit-ai/runtime-api/node/providers/model-request-limits';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerPreparationV1?: Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
@@ -103,7 +104,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       }
       if (req.method !== 'POST' || pathname !== '/v1/responses' || url.search) { res.writeHead(404);res.end();return; }
       const chunks: Buffer[]=[];let size=0;
-      for await(const chunk of req){size+=chunk.length;if(size>4*1048576)throw Error('Model request too large');chunks.push(chunk)}
+      for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>MODEL_REQUEST_MAX_BYTES)throw Object.assign(Error('Model request too large'),{code:'MODEL_REQUEST_TOO_LARGE'});chunks.push(chunk)}
       const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));validateNativeModelResponse(body);
       result=await service.dispatch({...body,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
       res.writeHead(result.response.status,{'content-type':result.response.headers.get('content-type')??'application/json'});
@@ -112,16 +113,18 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         const done=()=>{res.off('drain',drain);res.off('close',close)},drain=()=>{done();resolve()},close=()=>{done();reject(Error('Closed'))};res.once('drain',drain);res.once('close',close);
       })}res.end();
     } catch (error) {
+      const requestTooLarge = (error as NodeJS.ErrnoException | null)?.code === 'MODEL_REQUEST_TOO_LARGE';
       const accountBusy = (error as NodeJS.ErrnoException | null)?.code === 'AGLIT_CODEX_REFRESH_BUSY';
       console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');
       if (res.headersSent) {
         res.destroy();
       } else {
         const headers: Record<string, string> = { 'content-type': 'application/json' };
+        if (requestTooLarge) { headers.connection = 'close'; req.resume(); }
         if (accountBusy) headers['retry-after'] = '1';
-        res.writeHead(503, headers);
+        res.writeHead(requestTooLarge ? 413 : 503, headers);
         res.end(JSON.stringify({
-          error: accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
+          error: requestTooLarge ? 'Model request exceeds the 32 MiB limit' : accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
         }));
       }
     }

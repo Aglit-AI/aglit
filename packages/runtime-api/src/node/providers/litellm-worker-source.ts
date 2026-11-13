@@ -1,6 +1,8 @@
 /** Embedded in the native bundle. Credentials enter through the private stdin
  * pipe, never argv, environment, a token file, a listening port or logging. Each
  * invocation has its own interpreter, so provider globals cannot cross accounts. */
+import { MODEL_WORKER_ENVELOPE_MAX_BYTES } from './model-request-limits';
+
 export const LITELLM_VERSION = '1.106.6';
 export const litellmWorkerSource = String.raw`
 import asyncio, contextlib, importlib.metadata, json, logging, os, sys
@@ -29,7 +31,7 @@ async def run():
     import litellm
     litellm.suppress_debug_info = True
     litellm.telemetry = False
-    envelope = json.loads(sys.stdin.buffer.read(5 * 1048576))
+    envelope = json.loads(sys.stdin.buffer.read(${MODEL_WORKER_ENVELOPE_MAX_BYTES + 1}))
     binding, request = envelope['binding'], envelope['request']
     protocol = envelope.get('protocol', 'responses')
     provider = binding['provider']
