@@ -23,7 +23,9 @@ function load(f,options={}){
  let assertions=0,apiCalls=0;const commands=[];
  const admission={assertUnchanged(){assertions++;if(options.revoke)throw Error('revoked');}};
  const context={process,Error,Set,JSON,Boolean,command(program,args,opts){
-  commands.push(args);assert.equal(program,'git');assert.equal(opts.env.GIT_TERMINAL_PROMPT,'0');
+  commands.push(args);assert.equal(opts.env.GIT_TERMINAL_PROMPT,'0');
+  if(program==='ssh'){assert.deepEqual(Array.from(args),['-G','github-aglit-monorepo']);return options.sshConfig||'hostname github.com\nuser git\nport 22\n';}
+  assert.equal(program,'git');
   // get-url expands insteadOf; return the configured repository identity while
   // actual ls-remote/fetch use the local bare remote through Git's rewrite.
   if(args.includes('get-url'))return options.origin||'git@github.com:Aglit-AI/monorepo.git';
@@ -51,6 +53,11 @@ test('rewritten master cannot authorize an unrelated admitted source',t=>{
 });
 test('wrong repository and revoked capability fail before publication',t=>{
  const f=fixture(t);assert.throws(()=>load(f,{origin:'git@github.com:other/repository.git'}).run(),/release-head-unavailable/);assert.throws(()=>load(f,{revoke:true}).run(),/revoked/);
+});
+test('existing deploy-key SSH alias must resolve to GitHub git on port 22',t=>{
+ const f=fixture(t),origin='git@github-aglit-monorepo:Aglit-AI/monorepo.git';
+ const g=load(f,{origin});g.run();assert.equal(g.apiCalls,0);assert.ok(g.commands.some(args=>args[0]==='-G'));
+ for(const sshConfig of ['hostname other.example\nuser git\nport 22\n','hostname github.com\nuser other\nport 22\n','hostname github.com\nuser git\nport 2222\n'])assert.throws(()=>load(f,{origin,sshConfig}).run(),/release-head-unavailable/);
 });
 test('unbranded admission retains existing GitHub source check',t=>{
  const f=fixture(t),g=load(f);g.run({assertUnchanged(){}});assert.equal(g.apiCalls,1);assert.equal(g.commands.length,0);

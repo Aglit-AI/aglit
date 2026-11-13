@@ -273,7 +273,17 @@ function latestSourceAdmission(packageName,platform,source,admission){
     const options={env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'},timeout:30000,maxBuffer:65536};
     const git=args=>command('git',['--no-replace-objects',...args],options).trim();
     const origins=git(['remote','get-url','--all','origin']).split('\n');
-    need(origins.length===1&&require('../../packages/pipeline-app/src/device-pipeline-repository.cjs').repositoryIdentity(origins[0])==='github.com/aglit-ai/monorepo','release-head-unavailable');
+    need(origins.length===1,'release-head-unavailable');
+    const identity=require('../../packages/pipeline-app/src/device-pipeline-repository.cjs').repositoryIdentity(origins[0]);
+    if(identity!=='github.com/aglit-ai/monorepo'){
+      // Existing deploy-key accounts use SSH Host aliases. Resolve only their
+      // configuration; no connection, credential or host-trust change occurs.
+      const alias=/^(?:git@([A-Za-z0-9.-]+):|ssh:\/\/git@([A-Za-z0-9.-]+)(?::22)?\/)Aglit-AI\/monorepo(?:\.git)?$/i.exec(origins[0]);
+      need(alias,'release-head-unavailable');
+      const config=command('ssh',['-G',alias[1]||alias[2]],options);
+      const values=key=>config.split(/\r?\n/).filter(line=>line.startsWith(key+' ')).map(line=>line.slice(key.length+1));
+      need(JSON.stringify(values('hostname'))==='["github.com"]'&&JSON.stringify(values('user'))==='["git"]'&&JSON.stringify(values('port'))==='["22"]','release-head-unavailable');
+    }
     const head=()=>{
       const value=git(['ls-remote','--exit-code','origin','refs/heads/master']);
       const match=/^([a-f0-9]{40})\trefs\/heads\/master$/.exec(value);
