@@ -1,3 +1,5 @@
+const { visibleUserMessage } = require('./prompt.cjs');
+
 /** Codex's RPC voice field is an enum. These transport aliases preserve the
  * selected Grok voice without sending an unknown enum to the shared harness. */
 const grokWireVoices = Object.freeze({ eve: 'maple', ara: 'juniper', rex: 'breeze', sal: 'sol', leo: 'cove' });
@@ -61,6 +63,40 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
         call.threadId = await thread.getThreadId();
         if (typeof call.threadId !== 'string' || !call.threadId) throw new Error('Native chat is not ready for Voice.');
         if (!current()) throw new Error('Voice start was cancelled.');
+        stage = 'native_history';
+        // Supply visible conversation explicitly rather than relying on thread
+        // attachment to populate the realtime conversation. Prefer bounded pages.
+        const history = await Promise.race([
+          rpc.request('thread/turns/list', { threadId: call.threadId, limit: 20, sortDirection: 'desc', itemsView: 'full' })
+            .then(result => {
+              if (!Array.isArray(result?.data)) throw new Error('Invalid native voice history.');
+              return result.data.slice().reverse();
+            }).catch(async error => {
+              if (error?.code !== -32601 || !current()) throw error;
+              const result = await rpc.request('thread/read', { threadId: call.threadId, includeTurns: true });
+              if (result?.thread?.id !== call.threadId || !Array.isArray(result.thread.turns))
+                throw new Error('Native conversation history is unavailable for Voice.');
+              return result.thread.turns.slice(-20);
+            }),
+          answer,
+        ]);
+        if (!current()) throw new Error('Voice start was cancelled.');
+        const context = [];
+        let remaining = 24000;
+        const items = history.flatMap(turn => Array.isArray(turn?.items) ? turn.items : []);
+        for (let index = items.length - 1; index >= 0 && context.length < 40 && remaining > 0; index--) {
+          const item = items[index];
+          const role = item.type === 'userMessage' ? 'user' : item.type === 'agentMessage' ? 'assistant' : null;
+          if (!role) continue;
+          const raw = role === 'assistant' ? item.text : Array.isArray(item.content)
+            ? item.content.filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n') : '';
+          if (typeof raw !== 'string') continue;
+          const text = (role === 'user' ? visibleUserMessage(raw) : raw).trim().slice(0, Math.min(4000, remaining));
+          if (!text) continue;
+          context.unshift({ role, text });
+          remaining -= text.length;
+        }
+        timing('voice-history-ready');
         stage = 'thread/realtime/start';
         timing('voice-start-submit');
         // AVAS requires the quicksilver=v2 header emitted by native realtime v3.
@@ -73,7 +109,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
             clientManagedHandoffs: false,
             initialItems: [{ role: 'developer', text:
               'You are connected to this same Codex chat and its computer tools. Delegate requests to use the browser, apps, files or terminal to the backing Codex agent in this thread. Report completed actions only from its actual tool results; retain its existing permissions and approvals.' +
-              (thread.voiceInstructions ? '\n' + thread.voiceInstructions : '') }],
+              (thread.voiceInstructions ? '\n' + thread.voiceInstructions : '') }, ...context],
           }).then(() => timing('voice-start-ack')),
         ]);
         if (!current()) throw new Error('Voice start was cancelled.');

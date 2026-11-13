@@ -1,7 +1,7 @@
 export interface CodexVoiceRpc {
   readonly generation: number;
   readonly provider: string;
-  request(method: 'thread/realtime/start' | 'thread/realtime/stop', params: Record<string, unknown>): Promise<any>;
+  request(method: 'thread/read' | 'thread/turns/list' | 'thread/realtime/start' | 'thread/realtime/stop', params: Record<string, unknown>): Promise<any>;
   subscribe(listener: (message: { method?: string; params?: any }) => void): () => void;
 }
 export interface CodexVoiceGateway {
