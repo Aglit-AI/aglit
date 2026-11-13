@@ -8,6 +8,8 @@ The canonical `p1_browser_use` provider retains employee/session admission and a
 
 The adapter rejects browser-wide and cross-target CDP commands. The pinned upstream download watcher reports browser-global events, so this adapter does not expose download waiting or path lookup without exact-tab provenance.
 
+Chrome can reject debugger attachment when another extension injects a protected frame (for example, password AutoFill on a login page). Aglit reports that conflict without retrying or changing extension permissions. Session-owned navigation, reload and close use Chrome's exact-tab APIs and remain available without debugger attachment. Use native computer controls for interaction with the blocked page; after normal navigation to a public verification form, an explicit reload can clear retained login frames. This recovery does not provide debugger access to the protected frame.
+
 Source compilation, archive qualification and transport ACL checks do not establish installed-browser or chat-display acceptance. Verify the actual authorized Dev employee chat's previews, advancing live frames, focus, stop and revocation before retiring the historical proprietary payload from source.
 
 Open **Manage website scripts** in the popup to add, edit, enable, or delete JavaScript. Choose HTTP/HTTPS match patterns and grant access on save. Scripts run in Chrome's isolated USER_SCRIPT world, without extension messaging or native-host access. Changes apply on the next page load. This basic manager does not implement Tampermonkey GM_* functions, metadata import, or @require. Chrome 138+ requires **Allow User Scripts** in extension details; Chrome 136–137 requires Developer mode. Stored scripts use local Chrome storage and do not leave the profile.

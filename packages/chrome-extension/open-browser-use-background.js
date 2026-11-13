@@ -609,6 +609,36 @@ class BrowserBackend {
     return {success:true,tabId:id,status:"handoff"};
   }
 
+  // Tab lifecycle uses Chrome's exact-tab API, not the debugger. A page may
+  // contain a protected frame belonging to another extension and still needs
+  // to remain navigable and closable by its owning automation session.
+  async navigateTab(params) {
+    await this.requireSessionTab(params, "navigateTab");
+    const tabId = requireTabId(params, "navigateTab");
+    const url = new URL(params.url);
+    if (!["http:", "https:", "file:"].includes(url.protocol) && url.href !== "about:blank") {
+      throw new Error("Tab navigation requires an HTTP, HTTPS, file or about:blank URL");
+    }
+    await chrome.tabs.update(tabId, { url: url.href });
+    return { tabId };
+  }
+
+  async reloadTab(params) {
+    await this.requireSessionTab(params, "reloadTab");
+    const tabId = requireTabId(params, "reloadTab");
+    await chrome.tabs.reload(tabId);
+    return { tabId };
+  }
+
+  async closeTab(params) {
+    await this.requireSessionTab(params, "closeTab");
+    const tabId = requireTabId(params, "closeTab");
+    await chrome.tabs.remove(tabId);
+    this.attachedTabs.delete(tabId);
+    this.cursorByTabId.delete(tabId);
+    return { tabId };
+  }
+
   async attach(params) {
     await this.requireSessionTab(params, "attach");
     const tabId = requireTabId(params, "attach");
@@ -616,9 +646,15 @@ class BrowserBackend {
       try {
         await chrome.debugger.attach({ tabId }, "1.3");
       } catch (error) {
-        if (!String(error?.message ?? error).includes("Another debugger")) {
-          throw error;
+        const message = String(error?.message ?? error);
+        if (message.includes("Cannot access a chrome-extension:// URL of different extension")) {
+          throw new Error(
+            "Browser debugger blocked by a frame injected by another Chrome extension. " +
+            "No page action was performed. Use native computer controls for this exact tab; " +
+            "goto, reload and close remain available. Do not retry attachment or disable extensions automatically."
+          );
         }
+        throw error;
       }
       this.attachedTabs.add(tabId);
     }

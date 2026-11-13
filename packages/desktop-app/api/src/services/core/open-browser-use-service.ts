@@ -35,7 +35,7 @@ const rpcMethods = new Set([
   'getInfo', 'getTabs', 'getUserTabs', 'createTab', 'claimUserTab', 'attach', 'detach', 'executeCdp',
   'moveMouse', 'waitForFileChooser', 'setFileChooserFiles',
   'getUserHistory', 'readClipboardText', 'writeClipboardText', 'readClipboard', 'writeClipboard',
-  'nameSession', 'turnEnded', 'focusTab', 'markHandoff',
+  'nameSession', 'turnEnded', 'focusTab', 'markHandoff', 'navigateTab', 'reloadTab', 'closeTab',
 ]);
 
 /** Open-source native browser executor. The canonical provider admits unrestricted
@@ -195,8 +195,8 @@ export class OpenBrowserUseService {
     await this.admitted(session, invocation);
     // Closing destroys the only original capture target. Persist its final frame
     // through the same audited screenshot path before sending the close command.
-    if (method === 'executeCdp' && params.method === 'Page.close') {
-      await this.capturePreview(session, invocation, tabId(record(params.target).tabId));
+    if (method === 'closeTab' || method === 'executeCdp' && params.method === 'Page.close') {
+      await this.capturePreview(session, invocation, tabId(params.tabId ?? record(params.target).tabId));
     }
     const callId = randomUUID();
     let result: any;
@@ -227,7 +227,7 @@ export class OpenBrowserUseService {
     if (suppliedId !== undefined) id = tabId(suppliedId);
     const target = this.target(session, id);
     if (target && id) {
-      if (method === 'detach' || method === 'executeCdp' && ['Page.captureScreenshot', 'Page.close'].includes(params.method)) {
+      if (method === 'detach' || method === 'closeTab' || method === 'executeCdp' && ['Page.captureScreenshot', 'Page.close'].includes(params.method)) {
         invocation.previewTabs.delete(id);
       } else {
         invocation.previewTabs.add(id);
@@ -294,10 +294,19 @@ export class OpenBrowserUseService {
         {target:{tabId:id}, method:'Page.captureScreenshot', commandParams:{format:'png'}});
       return {content:[{type:'image',data:record(image).data,mimeType:'image/png'}]};
     }
-    if (method === 'closeTab') {
+    if (['navigateTab', 'reloadTab', 'closeTab'].includes(method)) {
       const id = tabId(params.tabId);
-      await this.native(session, invocation, 'attach', {tabId:id});
-      return this.native(session, invocation, 'executeCdp', {target:{tabId:id},method:'Page.close',commandParams:{}});
+      try {
+        return await this.native(session, invocation, method, params);
+      } catch (error) {
+        // Only an old extension's explicit missing handler permits the legacy
+        // path. A denied, failed or uncertain mutation must never be replayed.
+        if ((error instanceof Error ? error.message : String(error)) !== `No handler registered for method: ${method}`) throw error;
+        await this.native(session, invocation, 'attach', {tabId:id});
+        return this.native(session, invocation, 'executeCdp', {target:{tabId:id},
+          method:{navigateTab:'Page.navigate',reloadTab:'Page.reload',closeTab:'Page.close'}[method],
+          commandParams:method === 'navigateTab' ? {url:params.url} : {}});
+      }
     }
     return this.native(session, invocation, method, params);
   }
