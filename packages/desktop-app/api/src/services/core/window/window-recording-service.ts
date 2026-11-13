@@ -1735,6 +1735,8 @@ export class WindowRecordingService {
   async captureWindowScreenshotBuffer(
     windowInfo: WindowCaptureRequest,
     options?: {
+      /** Exact-window evidence must never fall back to a display crop. */
+      allowBoundsFallback?: boolean;
       format?: 'webp' | 'jpeg' | 'png';
       quality?: number;
       width?: number;
@@ -1792,7 +1794,7 @@ export class WindowRecordingService {
         height
       );
     } catch (error) {
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' && options?.allowBoundsFallback !== false) {
         console.warn(
           '[WindowRecordingService] Electron window capture failed; using Windows bounds fallback:',
           error
