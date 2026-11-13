@@ -24,6 +24,28 @@ function prepared(userData) {
       fs.existsSync(metadata) && read(metadata).extensionId !== id) throw Error('Prepared combined Aglit extension required');
   return {root, id, version: manifest.version};
 }
+// A user may load a prepared unpacked extension from a more accessible folder.
+// Accept that copy only when its complete, bounded file tree matches preparation.
+function preparedCopy(candidate, original) {
+  try {
+    if (!path.isAbsolute(candidate) || fs.realpathSync(candidate) !== path.resolve(candidate)) return false;
+    let count = 0, bytes = 0;
+    const compare = (left, right, depth = 0) => {
+      if (++count > 256 || depth > 16) return false;
+      const a = fs.lstatSync(left), b = fs.lstatSync(right);
+      if (a.isSymbolicLink() || b.isSymbolicLink()) return false;
+      if (a.isDirectory() && b.isDirectory()) {
+        const names = fs.readdirSync(left).sort(), copied = fs.readdirSync(right).sort();
+        return names.length === copied.length && names.every((name, i) =>
+          name === copied[i] && compare(path.join(left, name), path.join(right, name), depth + 1));
+      }
+      if (!a.isFile() || !b.isFile() || a.nlink !== 1 || b.nlink !== 1 ||
+          a.size !== b.size || (bytes += a.size) > 16777216) return false;
+      return fs.readFileSync(left).equals(fs.readFileSync(right));
+    };
+    return compare(original, candidate);
+  } catch { return false; }
+}
 function browserRoot() {
   return process.platform === 'darwin' ? path.join(os.homedir(),'Library/Application Support/Google/Chrome') :
     process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data') : path.join(os.homedir(),'.config/google-chrome');
@@ -42,7 +64,9 @@ function inspect(userData, chromeRoot = browserRoot()) {
         if (!record || typeof record.path !== 'string') continue;
         let root = extension.root;
         const preparedPath = id === extension.id && path.isAbsolute(record.path) && path.resolve(record.path) === path.resolve(extension.root);
-        if (!preparedPath && id === store.extensionId) {
+        const copiedPath = !preparedPath && id === extension.id && record.location === 4 && preparedCopy(record.path, extension.root);
+        if (copiedPath) root = path.resolve(record.path);
+        if (!preparedPath && !copiedPath && id === store.extensionId) {
           const extensionsRoot = path.join(chromeRoot,profile,'Extensions');
           root = path.resolve(extensionsRoot,record.path);
           if (!root.startsWith(path.join(extensionsRoot,id)+path.sep)) continue;
@@ -53,7 +77,7 @@ function inspect(userData, chromeRoot = browserRoot()) {
                 manifest.version !== extension.version.split('.').slice(0,3).join('.') ||
                 !['background.js','open-browser-use-background.js'].every(file=>fs.readFileSync(path.join(root,file)).equals(fs.readFileSync(path.join(extension.root,file))))) continue;
           } catch { continue; }
-        } else if (!preparedPath) continue;
+        } else if (!preparedPath && !copiedPath) continue;
         const disabled = record.state === 0 || Array.isArray(record.disable_reasons) && record.disable_reasons.length > 0;
         const enabled = !disabled && (record.state === 1 || record.state === undefined &&
           (record.disable_reasons === undefined || Array.isArray(record.disable_reasons) && record.disable_reasons.length === 0));
