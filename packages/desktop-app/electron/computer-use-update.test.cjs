@@ -25,8 +25,10 @@ test('native updater advances during active work and validates candidate continu
       drain:async()=>({activeProviderInvocations:busy,activeWebRtcSessions:0}),quit:()=>quit++});
     assert.equal((await control('update-status')).busy,false);
     assert.equal((await control('update-status')).activeProviderInvocations,1);
-    assert.equal((await control('update-prepare')).quitting,true);
-    timers.shift()(); assert.equal(quit,1);
+    const prepared=await control('update-prepare');
+    assert.equal(prepared.quitting,false);
+    assert.equal(prepared.activation,'next-launch');
+    assert.equal(timers.length,0); assert.equal(quit,0);
     current.deviceId='another-device'; await assert.rejects(control('update-accept'),/continuity/); assert.ok(fs.existsSync(file));
     current.deviceId=hold.deviceId; hold.sourceCommit='c'.repeat(40);save();
     await assert.rejects(control('update-accept'),/continuity/);assert.ok(fs.existsSync(file));
@@ -34,9 +36,11 @@ test('native updater advances during active work and validates candidate continu
     assert.equal((await control('update-accept')).accepted,true); assert.equal(fs.existsSync(file),false);
     assert.equal((await control('update-accept')).pid,42);
     current.deviceId='changed-after-accept';await assert.rejects(control('update-accept'),/continuity/);current.deviceId=hold.deviceId;
-    busy=0;assert.equal((await control('update-prepare')).quitting,true);
-    busy=1;timers.shift()();await new Promise(setImmediate);assert.equal(quit,2);
-    busy=0;await control('update-prepare');timers.shift()();await new Promise(setImmediate);assert.equal(quit,3);
+    for (const active of [0,1,12]) {
+      busy=active;
+      assert.equal((await control('update-prepare')).quitting,false);
+      assert.equal(timers.length,0); assert.equal(quit,0);
+    }
     const dispatcher=esbuild.transformSync(fs.readFileSync(path.join(__dirname,'../api/src/services/sdk/computer-use-control.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;
     const dispatchModule={exports:{}};const nativeProcess={argv:['node','fixture','--computer-use'],env:{}};
     vm.runInNewContext(dispatcher,{module:dispatchModule,exports:dispatchModule.exports,require,process:nativeProcess});

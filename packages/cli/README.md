@@ -46,7 +46,7 @@ that computer, sign in, and approve Anywhere Access there.
 ## Manage this installation
 
 - `aglit status` shows the local installation and connection status.
-- `aglit update` applies an available update.
+- `aglit update` installs an available update without closing active chats or screen capture. A running Desktop keeps its current version until its next normal launch; the CLI updates immediately.
 - `aglit uninstall` removes the runtime and its local Aglit profile, including its history. Run `npm uninstall -g @aglit-ai/cli` afterward to remove the CLI.
 - `aglit --help` lists all commands and options.
 

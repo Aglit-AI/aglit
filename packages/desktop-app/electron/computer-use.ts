@@ -1,4 +1,3 @@
-import { retireIdleCodexNativeOwnersForUpdate } from '../api/src/services/provider/provider-process-manager-service';
 import {selectedAccountServerOrigin} from '../api/src/services/user/account-server-state';
 import {requireApplicationAuthorization} from '../api/src/services/user/account-server-service';
 import { createTeamEnrollmentClient } from '@aglit-ai/runtime-api/provider/teams';
@@ -195,8 +194,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
-    prepareIdle: async () => { await retireIdleCodexNativeOwnersForUpdate(); },
-    drain: getRuntimeDrainStatus, quit: () => { app.emit('before-quit-for-update');app.quit(); },
+    drain: getRuntimeDrainStatus,
   });
   const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
   const applicationControl = require('./computer-use-application.cjs').createApplicationControl({

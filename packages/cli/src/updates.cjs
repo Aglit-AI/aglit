@@ -467,7 +467,29 @@ async function acceptCandidate(config, pid, runtime, original) {
   return result;
 }
 async function recoverActivation(ownedLock = false) {
-  const file = path.join(installation.root, 'update-transaction.json'); if (!fs.existsSync(file)) return {recovered: false};
+  const file = path.join(installation.root, 'update-transaction.json');
+  if (!fs.existsSync(file)) {
+    const pendingFile = path.join(installation.root, 'pending-update.json');
+    if (!ownedLock && fs.existsSync(pendingFile)) {
+      const prepared = privateJson(pendingFile), installed = installation.readInstallation();
+      if (prepared.kind === 'aglit-cli-pending-update-v1' && prepared.activation === 'next-launch' &&
+          prepared.previousArchive === installed.sha256 && runtimeStopped(installed)) {
+        const unlock = lock(path.join(installation.root, 'updating.lock'));
+        if (!unlock) return {recovered: false, updating: true};
+        try {
+          const policy = settings();
+          const fresh = privateJson(pendingFile), current = installation.readInstallation();
+          if (fresh.previousArchive !== current.sha256 || fresh.activation !== 'next-launch' ||
+              fresh.policy?.channel !== policy.channel || fresh.policy.revision !== policy.revision && !policy.automatic)
+            return {recovered: false};
+          return await activatePreparedUpdate({prepared: fresh, installed: current, cli: {version: fresh.cliVersion},
+            cancelled: () => need(!fs.existsSync(path.join(installation.root, 'updater-stop.json')), 'Update cancelled before launch'),
+            selected: policy.channel, policy});
+        } finally { unlock(); }
+      }
+    }
+    return {recovered: false};
+  }
   const unlock = ownedLock ? () => {} : lock(path.join(installation.root, 'updating.lock')); if (!unlock) return {recovered: false, updating: true};
   try {
     const tx = privateJson(file), current = installation.readInstallation();
@@ -491,10 +513,9 @@ async function recoverActivation(ownedLock = false) {
         fs.unlinkSync(file); const pending = path.join(installation.root, 'pending-update.json'); if (fs.existsSync(pending)) fs.unlinkSync(pending);
         return {recovered: true, accepted: true, runtimePid: measured.pid};
       }
-      if (!runtimeStopped(current)) {
-        const result = await control(config, 'update-prepare'); need(result.quitting && Number.isSafeInteger(result.pid), 'Candidate cannot safely retire for recovery');
-        const deadline = Date.now() + 30000; while (live(result.pid) && Date.now() < deadline) await delay(250);
-      }
+      // Recovery does not own a running candidate's chats either. Keep its
+      // transaction and original profile until normal exit permits rollback.
+      if (!runtimeStopped(current)) return {recovered: false, recoveryPending: true, reason: 'candidate-running'};
       need(runtimeStopped(current), 'Candidate process remains active; recovery preserved');
     } else {
       need(current.sha256 === tx.previous.sha256 && current.executable === tx.previous.executable, 'Installation changed outside interrupted update');
@@ -592,10 +613,24 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     need(runtime.executable.startsWith(path.join(installation.root, 'runtimes') + path.sep), 'Invalid staged Desktop generation');
     installation.canonical(runtime.executable); installation.verifyRuntime(runtime.executable, runtime); cancelled();
     const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
-    let original, retiring = null;
+    let original;
     try { original = rememberStatus(await control(config, 'status')); }
     catch { need(runtimeStopped(installed), 'Desktop is running but unavailable; stop it normally before updating'); original = offlineStatus(installed); }
     if (original.enabled) need(original.email, 'Restore the current Desktop sign-in before applying an update');
+    // Installing an update never owns the lifetime of an existing Desktop or
+    // its Codex stdio connections. Select the CLI now; launch the verified
+    // Desktop generation only after the original host exits normally.
+    if (!runtimeStopped(installed)) {
+      const newlyStaged = prepared.activation !== 'next-launch';
+      writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
+      const current = state();
+      if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
+        savePointer({...current, current: candidate, previous: current.current});
+        writeStartup();
+      }
+      return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
+        runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
+    }
     const transaction = path.join(installation.root, 'update-transaction.json');
     const activation = path.join(installation.root, 'update-activation.json');
     const before = {kind: 'aglit-cli-activation-recovery-v1', previous: installed, previousCli: {current: state().current, previous: state().previous}, candidate, runtime, original, policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}};
@@ -603,19 +638,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     let launched = null, switched = false, oldRetired = false, accepted = false;
     try {
       cancelled();
-      if (!runtimeStopped(installed)) {
-        let ready; try { ready = await control(config, 'update-status'); }
-        catch { return {updated: false, deferred: true, reason: 'legacy-runtime-needs-normal-exit', availableVersion: cli.version}; }
-        if (!ready?.supported) return {updated: false, deferred: true, reason: 'unsupported-update-handoff', availableVersion: cli.version};
-        // Native prepare acknowledges normal shutdown even while work is active.
-        // Preserve the exact-owner retirement receipt before switching generations.
-        cancelled(); writeJson(transaction, {...before, retirementRequested: true}); retiring = await control(config, 'update-prepare');
-        if (!retiring?.quitting) return {updated: false, deferred: true, reason: 'runtime-retirement-not-acknowledged', availableVersion: cli.version};
-        need(Number.isSafeInteger(retiring.pid) && retiring.pid > 0 && retiring.pid === original.pid, 'Runtime retirement acknowledgement required');
-        const deadline = Date.now() + 30000;
-        while (live(retiring.pid) && Date.now() < deadline) await delay(250);
-        need(!live(retiring.pid), 'Runtime is still closing; update remains staged');
-      }
+      need(runtimeStopped(installed), 'Desktop started during activation; update remains staged');
       oldRetired = true; cancelled();
       need(runtimeStopped(installed), 'A legacy Desktop started during activation; update remains staged');
       const authoritative = installation.readInstallation(); need(authoritative.sha256 === installed.sha256 && authoritative.executable === installed.executable, 'Installation changed during update');
@@ -637,7 +660,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       await acceptCandidate(config, launched.pid, runtime, original);
       accepted = true;
       let windowRestored = true;
-      if ((retiring?.mode || original.mode) === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
+      if (original.mode === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
       try { fs.unlinkSync(pendingFile); fs.unlinkSync(transaction); } catch { /* Accepted runtime stays active; next start settles only metadata. */ }
       return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored, softwareRetention: collectSoftwareRetention()};
     } catch (error) {
@@ -645,13 +668,10 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       // A candidate can be retired only through its own authenticated
       // handoff. Never kill an unproven process or start two profile owners.
       let candidateStopped = runtimeStopped(runtime);
-      if (launched && !candidateStopped) {
-        try { const closing = await control(config, 'update-prepare'); if (closing.quitting && closing.pid === launched.pid) {
-          const deadline = Date.now() + 30000; while (live(launched.pid) && Date.now() < deadline) await delay(250); candidateStopped = !live(launched.pid);
-        } } catch { /* Preserve any busy or uncertain candidate for recovery. */ }
-      }
+      // Never stop a running candidate to roll back an update. It may already
+      // own a resumed chat; retain recovery metadata until its normal exit.
       let restored = false;
-      if (candidateStopped && (oldRetired || switched || retiring?.quitting)) {
+      if (candidateStopped && (oldRetired || switched)) {
         try {
           removeHold(runtime);
           writeJson(path.join(installation.root, 'installation.json'), installed); savePointer(before.previousCli); writeStartup();
