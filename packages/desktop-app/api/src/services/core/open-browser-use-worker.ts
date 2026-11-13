@@ -69,7 +69,10 @@ const cdp = async (id, method, commandParams = {}) => {
   return rpc('executeCdp', {target:{tabId:id}, method, commandParams});
 };
 const evaluate = async (id, expression) => {
-  const result = await cdp(id, 'Runtime.evaluate', { expression, returnByValue:true, awaitPromise:true });
+  // Renew Aglit's bounded background-render lease on the exact admitted page.
+  // This presentation event grants no account, device or tool authority.
+  const activeExpression = '(()=>{window.dispatchEvent(new Event("aglitBrowserAutomationActivity"));return ('+expression+')})()';
+  const result = await cdp(id, 'Runtime.evaluate', { expression:activeExpression, returnByValue:true, awaitPromise:true });
   if (result?.exceptionDetails) {
     const details=result.exceptionDetails, exception=details.exception;
     // CDP's text is usually only "Uncaught"; retain the actual page error.

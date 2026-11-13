@@ -30,7 +30,7 @@ import {
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
 } from '../../../constants/sessionHistoryPagination';
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
-import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
+import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
@@ -402,7 +402,7 @@ const MiniChat = memo(function MiniChat({
         // hidden. Read visibility at delivery time: the observer can deliver a queued entry
         // before React processes visibilitychange. Preserve the last foreground intersection
         // so returning to the tab does not unmount and reload every visible chat.
-        if (document.visibilityState === 'hidden') {
+        if (!readDocumentVisibility()) {
           return;
         }
         const entry = entries[0];
@@ -417,7 +417,7 @@ const MiniChat = memo(function MiniChat({
     );
     const hydrationObserver = new window.IntersectionObserver(
       entries => {
-        if (document.visibilityState !== 'hidden') {
+        if (readDocumentVisibility()) {
           setHasEnteredHydrationRange(Boolean(entries[0]?.isIntersecting));
         }
       },

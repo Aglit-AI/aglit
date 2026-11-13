@@ -128,8 +128,10 @@ export class OpenComputerUseService {
       });
     }
     if(typeof args.app==='string'&&args.app.trim()){
-      if(capture)invocation.previewApps.delete(args.app);
-      else if(params.name!=='get_app_state')invocation.previewApps.add(args.app);
+      // An explicit observation owns the returned AX indexes, including queries
+      // and text-only snapshots. A hidden preview must not replace that state.
+      if(capture||params.name==='get_app_state'||params.name==='query')invocation.previewApps.delete(args.app);
+      else invocation.previewApps.add(args.app);
     }
     await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
       invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:params.name,arguments:args,result,...(capture?{target:capture.target}:{})});
