@@ -69,7 +69,7 @@ async function install(){
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   try{const response=await fetch('http://127.0.0.1:'+host.port+'/__aglit_staging_revision',{signal:AbortSignal.timeout(2000)});const result=await response.json();
-   if(response.ok&&result.sourceSha===artifact.sourceSha&&result.artifactSha256===digest(path.join(__dirname,'manifest.json'))){fs.unlinkSync(path.join(state,'transfer.lock/source'));fs.rmdirSync(path.join(state,'transfer.lock'));console.log('Staging activated '+artifact.sourceSha+'; candidate lease remains held for acceptance');return;}
+   if(response.ok&&result.sourceSha===artifact.sourceSha&&result.artifactSha256===digest(path.join(__dirname,'manifest.json'))){const owner=path.join(state,'transfer.lock/owner');if(fs.existsSync(owner))fs.unlinkSync(owner);fs.unlinkSync(path.join(state,'transfer.lock/source'));fs.rmdirSync(path.join(state,'transfer.lock'));console.log('Staging activated '+artifact.sourceSha+'; candidate lease remains held for acceptance');return;}
   }catch{}
   await new Promise(resolve=>setTimeout(resolve,500));
  }
