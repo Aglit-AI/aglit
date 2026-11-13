@@ -12765,16 +12765,6 @@ if (shouldStartElectronApp) {
         catch { /* Diagnostics must never change cleanup or active-work ownership. */ }
       };
       traceShutdown('begin');
-      if (deliberateUserQuitRequested) {
-        // Stop active work before any asynchronous capture/recording cleanup.
-        // A stuck cleanup cannot prevent an explicit Close or tray Exit.
-        try { killAllProviderInvocations('SIGTERM'); } catch { /* Continue quitting. */ }
-        const quitDeadline = setTimeout(() => {
-          try { killAllProviderInvocations('SIGKILL'); } catch { /* Continue quitting. */ }
-          app.exit(0);
-        }, 2000);
-        quitDeadline.unref?.();
-      }
       try {
         traceShutdown('native-automation');
         await closeCustomerNativeAutomationPreparation();
@@ -12868,18 +12858,8 @@ if (shouldStartElectronApp) {
 
         traceShutdown('desktop-recordings', 'completed');
         traceShutdown('provider-invocations');
-        // Kill active provider invocations that should not survive app shutdown.
-        // CLI providers (Codex/Grok/Claude/...) stay alive on supervised generation
-        // SIGTERM so a managed replace can drain without aborting in-flight turns.
-        try {
-          if (
-            !(isSupervisedRuntimeGeneration && gracefulQuitRequestedFromSignal && !isUpdaterQuit)
-          ) {
-            killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
-          }
-        } catch (error) {
-          console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
-        }
+        // Closing or updating the app is not an explicit Stop request. Provider
+        // invocations are never signalled by app-exit cleanup.
 
         traceShutdown('provider-invocations', 'completed');
         if (!isUpdaterQuit && !isInstallingUpdate) {
