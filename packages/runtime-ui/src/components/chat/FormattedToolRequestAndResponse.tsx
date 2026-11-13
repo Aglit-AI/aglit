@@ -989,11 +989,14 @@ function FormattedToolRequestAndResponseComponent({
         : null;
     return (
       <div className="min-w-0 space-y-2">
-        {browserCode ? <FileTextContent content={browserCode} language="javascript" /> : null}
+        {browserCode ? (
+          <FileTextContent content={browserCode} language="javascript"
+            heightClassName="max-h-36 [&_[data-code-preview]]:max-h-36" />
+        ) : null}
         <StandardVisualActionPreview
-        fallback={showApprovalFallback && !showResponse ? (
+        fallback={browserCode && !showResponse ? null : showApprovalFallback && !showResponse ? (
           <ApprovalRequestFallback args={argsRecord} reason={fallbackReason} previewUnavailable />
-        ) : browserCode && !showResponse ? null : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
+        ) : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
           ? renderBrowserExecuteJavascript('Browser')
           : showResponse ? fallbackResponse : fallbackRequest}
         toolId={typedToolId}

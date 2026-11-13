@@ -31,6 +31,16 @@ const execution = (result?: unknown, isError = false) => ({
 });
 
 describe('browser execution without a captured image', () => {
+  it('shows approval code once without reporting a missing screenshot', () => {
+    const markup = renderToStaticMarkup(createElement(FormattedToolRequestAndResponse, {
+      execution: execution() as any, showResponse: false, showHeader: false,
+      showApprovalFallback: true,
+    }));
+    expect(textContent(markup)?.match(/cua\.getState/g)).toHaveLength(1);
+    expect(textContent(markup)).not.toMatch(/screenshot|Request details/i);
+    expect(markup).toContain('max-h-36');
+    expect(markup).not.toContain('class="h-36');
+  });
   it('shows the code before a response exists', () => {
     const markup = renderToStaticMarkup(createElement(FormattedToolRequestAndResponse, {
       execution: execution() as any, showResponse: false, showHeader: false,

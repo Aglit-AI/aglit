@@ -105,7 +105,7 @@ export function ApprovalRequestFallback({
       {previewUnavailable ? (
         <div className="flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1.5 text-[10px] leading-[14px] text-neutral-600" role="status">
           <ImageOff size={12} aria-hidden="true" />
-          Screenshot unavailable. Review the request details below.
+          No screenshot attached to this request.
         </div>
       ) : null}
       <ToolPreviewHeader title="Request details" />
