@@ -1773,7 +1773,8 @@ export class WindowRecordingService {
       );
     }
 
-    if (process.platform === 'darwin' && !this.isElectronContext) {
+    if (process.platform === 'darwin' && (!this.isElectronContext ||
+        (!PathManager.isDevMode() && process.env.AGLIT_LOCAL_GUEST !== '1'))) {
       return await this.captureWindowScreenshotViaScreenCaptureKitToBuffer(
         windowInfo,
         format,
@@ -1867,7 +1868,8 @@ export class WindowRecordingService {
 
     verboseLog(`📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel}`);
 
-    if (process.platform === 'darwin' && !this.isElectronContext) {
+    if (process.platform === 'darwin' && (!this.isElectronContext ||
+        (!PathManager.isDevMode() && process.env.AGLIT_LOCAL_GUEST !== '1'))) {
       return await this.captureDisplayScreenshotViaScreenCaptureKitToBuffer(
         displayId,
         format,
