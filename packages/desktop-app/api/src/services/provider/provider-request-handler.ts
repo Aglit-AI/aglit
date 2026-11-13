@@ -6,6 +6,8 @@ import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
 import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnectionId } from './model-connection-broker';
+import { userModelConnections } from './user-model-connections';
+import { isNativeCodexConnection } from './native-codex-connection';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
@@ -3764,8 +3766,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         selectedProviderForSession = selectedAccountProvider;
         selectedModelForSession = catalogSelection.model;
         selectedProviderTransport = 'local';
-        modelConnectionEnv = selectedAccountProvider === 'codex' && directCodexConnectionId
-          ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: directCodexConnectionId,
+        const connection = directCodexConnectionId && selectedAccountProvider === 'codex'
+          ? (await (await userModelConnections(storageManager)).snapshot(catalogSelection.model,
+              { connectionId: directCodexConnectionId, provider: 'codex' })).connections
+              .find(value => value.id === directCodexConnectionId)
+          : undefined;
+        modelConnectionEnv = isNativeCodexConnection(connection, catalogSelection.model)
+          ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: directCodexConnectionId!,
               AGLIT_NATIVE_CODEX_MODEL: catalogSelection.model }
           : await buildNativeModelConnectionEnvironment();
       }
