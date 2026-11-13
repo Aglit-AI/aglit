@@ -30,6 +30,10 @@ export const stageActivityStyle = `
 .release-stage .step-employee{margin:0;overflow-wrap:anywhere;font-size:11px}
 @media(max-width:700px){.platform-branches{gap:24px}.release-stage{width:320px}.pipeline-controls .workflow-row{grid-template-columns:minmax(0,1fr) auto}}
 .step-connector{display:grid;align-self:center;place-items:center;width:26px;height:24px;font-size:19px;font-weight:700;line-height:1;color:#737373}
+.step-connector.paused{color:#92400e;background:#fef3c7;border-radius:6px}
+button.step-connector{border:1px solid currentColor;cursor:pointer;padding:0}
+button.step-connector:disabled{cursor:default;opacity:.55}
+button.step-connector:focus-visible{outline:2px solid #2563eb;outline-offset:3px}
 .step-connector.completed{color:#166534;background:#dcfce7;border-radius:6px}
 .step-connector.stopped{color:#991b1b;background:#fee2e2;border-radius:6px}
 .pipeline-history{margin-top:24px;font-size:12px}.pipeline-history>summary{font-weight:550;cursor:pointer}.pipeline-history>.saved-workflows{margin-top:12px}

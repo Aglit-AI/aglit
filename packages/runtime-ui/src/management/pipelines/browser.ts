@@ -405,7 +405,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const queued = view.target?.queuedSourceCommit;
     if (queued && queued !== commit) append(container, element('small', 'Queued ' + short(queued), 'muted'));
   }
-  function appendProgression(flow: HTMLElement, next: HTMLElement) {
+  function appendProgression(flow: HTMLElement, next: HTMLElement, view?: Queue, step?: Step) {
     const previous = flow.lastElementChild;
     if (previous) {
       const states = previous instanceof HTMLElement && previous.dataset.stepStatus
@@ -413,8 +413,22 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         : Array.from(previous.querySelectorAll<HTMLElement>('[data-step-status]'), card => card.dataset.stepStatus);
       const tone = states.length && states.every(status => status === 'Success') ? ' completed'
         : states.some(status => ['Failed', 'Cancelled', 'Skipped'].includes(status ?? '')) ? ' stopped' : '';
-      const arrow = element('span', '↓', 'step-connector' + tone);
-      arrow.setAttribute('aria-hidden', 'true');
+      const management = view?.management;
+      const enabled = step ? management?.gates[step.id] !== false : true;
+      const approval = step?.manualApproval === true && !enabled;
+      const label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
+      const arrow = view && step && management
+        ? actionButton(enabled ? '↓' : 'Ⅱ', () => changeDevicePipeline(view, 'deviceGate',
+            { enabled: !enabled, expectedRevision: management.revision }, { commandId: step.id }))
+        : element('span', '↓');
+      arrow.className = 'step-connector' + (!enabled ? ' paused' : tone);
+      if (view && step && management) {
+        arrow.setAttribute('aria-label', label + ' progression to ' + stepName(step));
+        arrow.setAttribute('aria-pressed', String(!enabled));
+        arrow.title = label + ' progression to ' + stepName(step);
+        (arrow as HTMLButtonElement).disabled = !management.canManage || !fresh(view) || needsSignIn ||
+          nativeRequests.has(view.definition.id) || approval && !management.activeRunId;
+      } else arrow.setAttribute('aria-hidden', 'true');
       append(flow, arrow);
     }
     append(flow, next);
@@ -435,14 +449,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         const key = (scope ? scope + '/' : '') + entry.id;
         const command = view.definition.steps.find(step => step.id === key);
         if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
-        appendProgression(flow, renderStep(view, command, entry.name ?? entry.id));
+        appendProgression(flow, renderStep(view, command, entry.name ?? entry.id), view, command);
         if (entry.workflows?.length) {
           const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
           box.setAttribute('aria-label', (entry.name ?? entry.id) + ' workflows');
           append(box, element('h3', 'Workflows'), rows);
           for (const item of entry.workflows) {
             const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
-            if (workflow) appendProgression(rows, renderStep(view, workflow, item.name ?? item.id));
+            if (workflow) appendProgression(rows, renderStep(view, workflow, item.name ?? item.id), view, workflow);
           }
           append(flow, box);
         }
@@ -466,12 +480,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     const flow = element('div', undefined, 'release-workflow');
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
-      appendProgression(flow, renderStep(view, stage.command, stage.name));
+      appendProgression(flow, renderStep(view, stage.command, stage.name), view, stage.command);
       if (stage.workflows.length) {
         const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
         box.setAttribute('aria-label', stage.name + ' workflows');
         append(box, element('h3', 'Workflows'), rows);
-        for (const workflow of stage.workflows) appendProgression(rows, renderStep(view, workflow));
+        for (const workflow of stage.workflows) appendProgression(rows, renderStep(view, workflow), view, workflow);
         append(flow, box);
       }
     }
