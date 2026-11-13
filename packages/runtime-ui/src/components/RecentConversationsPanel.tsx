@@ -3309,7 +3309,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               <div className="mt-0.5 space-y-0.5">
                                 {assistantPreviewText ? (
                                   <div
-                                    className={`flex min-w-0 items-center gap-1 text-[13px] text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
+                                    className={`flex min-w-0 items-center gap-1 text-[13px] ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : 'text-neutral-600'}`}
                                   >
                                     <span className="min-w-0 flex-1 truncate">
                                       {assistantPreviewText}

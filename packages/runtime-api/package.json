@@ -115,6 +115,10 @@
       "types": "./provider/history-import/import-provider-codex.d.cts",
       "default": "./provider/history-import/import-provider-codex.cjs"
     },
+    "./provider/codex-history-index": {
+      "types": "./provider/codex-history-index.d.cts",
+      "default": "./provider/codex-history-index.cjs"
+    },
     "./provider/codex-history": {
       "types": "./provider/codex-history.d.cts",
       "default": "./provider/codex-history.cjs"

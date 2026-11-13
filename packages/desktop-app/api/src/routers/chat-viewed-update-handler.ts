@@ -22,6 +22,17 @@ export const createChatViewedUpdateHandler = (storage: FileStorageManager) => {
       ) {
         throw new ViewedUpdateConflict('Authenticated participant changed');
       }
+      const nativeUpdate = await scope.readNativeUpdate?.();
+      if (nativeUpdate) {
+        const current = await updates.read(scope, scope.participantEmail);
+        // Native catalogue timestamps have second precision. Preserve existing
+        // message journals and their acknowledgments for the same or newer second.
+        if (!current.latestRevision ||
+            Math.floor(Number(current.latestRevision.slice(0, 16)) / 1000) <
+              Math.floor(Date.parse(nativeUpdate.occurredAt) / 1000)) {
+          await updates.recordUpdate(scope, nativeUpdate);
+        }
+      }
       const result =
         req.method === 'GET'
           ? await updates.read(scope, scope.participantEmail)
