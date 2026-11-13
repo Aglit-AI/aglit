@@ -1630,7 +1630,9 @@ def measure_mac_inspection(stage, operation, *args):
 
 def inspect_mac(installer, zipped, package):
     need(sys.platform == 'darwin', 'native-mac-inspection-required')
-    requirement = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"'
+    publisher = ('JXF6MR68Q8', 'Allen Wang') if package == 'desktop-app' else ('8DVJD3J343', 'Aglit AI, Inc.')
+    team, name = publisher
+    requirement = f'=anchor apple generic and certificate leaf[subject.OU] = "{team}" and certificate leaf[subject.CN] = "Developer ID Application: {name} ({team})"'
     measure_mac_inspection('dmg-signature', run, ['/usr/bin/codesign', '--verify', '--strict', '-R', requirement, str(installer)])
     if package == 'host-app':
         run(['/usr/bin/xcrun', 'stapler', 'validate', str(installer)])

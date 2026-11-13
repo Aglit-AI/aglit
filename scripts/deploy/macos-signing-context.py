@@ -120,7 +120,7 @@ def main():
                 cert_value=cf.CFArrayGetValueAtIndex(certificates,cert_index)
                 der=keep(sec.SecCertificateCopyData(cert_value))
                 cert_bytes=c.string_at(cf.CFDataGetBytePtr(der),cf.CFDataGetLength(der))
-                if hashlib.sha1(cert_bytes).hexdigest()=='037d572d42c4c78722434cc7d3932889aae140b0':
+                if hashlib.sha1(cert_bytes).hexdigest()=='736f7c4a5fd0613affbea1085d3efcd9cd62d005':
                     if public_key:raise ValueError()
                     public_key=keep(sec.SecCertificateCopyKey(cert_value))
                     owned_leaf=cert_value

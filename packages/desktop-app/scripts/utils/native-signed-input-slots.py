@@ -78,7 +78,7 @@ def contract(value):
     keys = {'version', 'identity', 'team', 'entitlements', 'entitlementsSha512', 'hardenedRuntime',
             'timestamp', 'requirements', 'additionalArguments', 'keychain'}
     need(set(value) == keys and value['version'] == 1 and re.fullmatch(r'[a-fA-F0-9]{40}', value['identity'])
-         and value['team'] == '8DVJD3J343' and value['hardenedRuntime'] is True
+         and value['team'] == 'JXF6MR68Q8' and value['hardenedRuntime'] is True
          and value['timestamp'] == 'default' and value['requirements'] is None
          and value['additionalArguments'] == [] and re.fullmatch(r'[a-f0-9]{128}', value['entitlementsSha512']),
          'Exact supported per-file signing contract required')

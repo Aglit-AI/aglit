@@ -19,9 +19,9 @@ function command(program, args) {
 function sealMacNativeProvenance(appPath, entitlementsPath, keychain) {
   command('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
   const signature = command('/usr/bin/codesign', ['-dv', '--verbose=4', appPath]);
-  const identity = signature.match(/^Authority=(Developer ID Application: Aglit AI, Inc\. \(8DVJD3J343\))$/m)?.[1];
-  if (!identity || !/^TeamIdentifier=8DVJD3J343$/m.test(signature)) {
-    throw new Error('Final native provenance requires the existing Aglit Developer ID');
+  const identity = signature.match(/^Authority=(Developer ID Application: Allen Wang \(JXF6MR68Q8\))$/m)?.[1];
+  if (!identity || !/^TeamIdentifier=JXF6MR68Q8$/m.test(signature)) {
+    throw new Error('Final native provenance requires the Allen Wang Developer ID');
   }
   const root = path.join(appPath, 'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app');
   const manifestPath = path.join(root, 'build-info.json');

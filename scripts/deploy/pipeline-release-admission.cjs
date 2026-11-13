@@ -98,7 +98,8 @@ function nativeAdmission(prepared, platform, allowUnsignedWindows, allowUnnotari
   if (platform === 'mac') {
     const display = nativeCommand('/usr/bin/codesign', ['--display', '--verbose=4', app], 'Mac signing identity verification');
     const flags=[...display.stderr.matchAll(/^CodeDirectory .*?flags=0x([a-f0-9]+)/gmi)];
-    if (!/^Authority=Developer ID Application:/m.test(display.stderr) || !/^TeamIdentifier=8DVJD3J343$/m.test(display.stderr) || flags.length!==1 || !(parseInt(flags[0][1],16)&0x10000)) {
+    const publisherTeam = allowUnnotarizedManagedMac ? 'JXF6MR68Q8' : '8DVJD3J343';
+    if (!/^Authority=Developer ID Application:/m.test(display.stderr) || !display.stderr.split(/\r?\n/).includes('TeamIdentifier=' + publisherTeam) || flags.length!==1 || !(parseInt(flags[0][1],16)&0x10000)) {
       throw Error('Aglit Developer ID and hardened runtime are required');
     }
     if(allowUnnotarizedManagedMac)return 'signed-managed-vm';

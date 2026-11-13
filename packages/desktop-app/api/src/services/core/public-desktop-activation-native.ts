@@ -114,7 +114,7 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
     assertRunning();
     await runNative('/usr/bin/ditto',['-x','-k',zip,extracted],signal,600000);assertRunning();
     appPath=path.join(extracted,'Aglit AI.app');
-    await runNative('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',appPath],signal,120000);assertRunning();
+    await runNative('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"',appPath],signal,120000);assertRunning();
     // Desktop runs inside the VM and is distributed with its Developer ID
     // signature. Notarization belongs to the public Host installer; requiring
     // its ticket here would reject the normal signed Desktop release.

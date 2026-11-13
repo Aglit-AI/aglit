@@ -132,7 +132,7 @@ function prepareSharedReleasePayload(options) {
     if(options.allowUnnotarizedManagedMac){
       const result=spawnSync('/usr/bin/codesign',['--display','--verbose=4',app],{encoding:'utf8',timeout:15000,maxBuffer:65536});
       const flags=[...(result.stderr||'').matchAll(/^CodeDirectory .*?flags=0x([a-f0-9]+)/gmi)];
-      if(result.status!==0||!/^Authority=Developer ID Application:/m.test(result.stderr)||!/^TeamIdentifier=8DVJD3J343$/m.test(result.stderr)||flags.length!==1||!(parseInt(flags[0][1],16)&0x10000))throw Error('Signed managed Mac VM publisher or hardened runtime mismatch');
+      if(result.status!==0||!/^Authority=Developer ID Application:/m.test(result.stderr)||!/^TeamIdentifier=JXF6MR68Q8$/m.test(result.stderr)||flags.length!==1||!(parseInt(flags[0][1],16)&0x10000))throw Error('Signed managed Mac VM publisher or hardened runtime mismatch');
     }
     const plist = path.join(app, 'Contents', 'Info.plist');
     if (command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', plist]) !== 'ai.aglit.desktop') {
