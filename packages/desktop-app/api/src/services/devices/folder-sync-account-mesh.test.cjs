@@ -1,0 +1,51 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs/promises'),syncFs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm');
+const {transformSync}=require('esbuild');
+const {FolderSyncCore}=require('./folder-sync-core.cjs');
+const moduleValue={exports:{}};
+vm.runInNewContext(transformSync(syncFs.readFileSync(path.join(__dirname,'account-folder-sync.ts'),'utf8'),{loader:'ts',format:'cjs'}).code,
+  {module:moduleValue,exports:moduleValue.exports,Buffer,AbortSignal,require:()=>({})});
+const {AccountFolderSync}=moduleValue.exports;
+test('an account replica discovers and edits another replica while the original is offline',async t=>{
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'aglit-account-mesh-')));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const group='11111111-1111-4111-a111-111111111111',pin='a'.repeat(64);
+  const ids=['original','agle','miki'],engines=new Map(),scopes=new Map();
+  const endpoint=device_id=>({device_id,employee_id:device_id,folder_id:'folder',identity_fingerprint:pin});
+  let offline=false,requests=0;
+  const registry={groups:[{id:group,source:endpoint('original')}],teams:[],
+    devices:ids.map(device_id=>({device_id,identity_fingerprint:pin}))};
+  for(const id of ids){
+    const scope={employeeId:id,deviceId:id,ownerId:'owner'};scopes.set(id,scope);
+    const account=new AccountFolderSync({}, {},async()=>scope);
+    account.admission=async()=>({registry});
+    const engine=new FolderSyncCore({profile:id,root:path.join(dir,id),authorize:async()=>{},
+      connection:async()=>endpoint(id),selectPeers:(record,peers)=>account.peers(record,peers),
+      request:async(record,operation,input)=>{
+        assert.ok(++requests<300,'mesh transfer converges');
+        const peer=record.folder.source.device_id;
+        if(offline&&peer==='original')throw Error('Original computer unavailable');
+        return engines.get(peer).exchange(scopes.get(peer),{...input,folder_id:'folder'});
+      }});
+    engines.set(id,engine);
+    const folder={id:'folder',name:'Project',enabled:true,excludes:[],account_group_id:group};
+    if(id==='original'){
+      const source=path.join(dir,'source');await fs.mkdir(source);
+      await fs.writeFile(path.join(source,'shared.txt'),'original snapshot');
+      await engine.configure(scope,[{...folder,role:'share',path:source}]);
+    }else await engine.configure(scope,[{...folder,role:'follow',source:endpoint('original')}]);
+  }
+  const run=id=>engines.get(id).run(scopes.get(id),'folder');
+  const file=id=>path.join(engines.get(id).locations(id,'folder').source,'shared.txt');
+  await run('agle');assert.equal(await fs.readFile(file('agle'),'utf8'),'original snapshot');
+  offline=true;
+  await run('miki');
+  assert.equal(await fs.readFile(file('miki'),'utf8'),'original snapshot','new replica bootstraps from the existing replica');
+  await fs.writeFile(file('miki'),'edited on miki');await run('miki');await run('agle');
+  assert.equal(await fs.readFile(file('agle'),'utf8'),'edited on miki');
+  await fs.writeFile(file('agle'),'edited on agle');await run('agle');await run('miki');
+  assert.equal(await fs.readFile(file('miki'),'utf8'),'edited on agle');
+  await fs.unlink(file('miki'));await run('miki');await run('agle');
+  await assert.rejects(fs.access(file('agle')),{code:'ENOENT'});
+});

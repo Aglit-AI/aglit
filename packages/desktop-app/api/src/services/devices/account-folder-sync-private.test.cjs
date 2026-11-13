@@ -12,7 +12,7 @@ function fixture(){
   {module,exports:module.exports,Buffer,AbortSignal,require:id=>deps[id]??{}});
  const service=new module.exports.AccountFolderSync({userDataPath:'fixture'},{},async()=>{});
  const record={scope:{ownerId:'owner',deviceId:'local',employeeId:'local-employee'},folder:{account_group_id:'group',source:{device_id:'peer',identity_fingerprint:fingerprint,employee_id:'peer-employee',folder_id:'peer-folder'}}};
- service.admission=async()=>({registry:{devices:[{device_id:'peer',identity_fingerprint:fingerprint,public_key:'fixture-key'}]}});
+ service.admission=async()=>({registry:{groups:[],teams:[],devices:[{device_id:'peer',identity_fingerprint:fingerprint,public_key:'fixture-key'}]}});
  return {service,record,calls};
 }
 test('account folder bytes use the enrolled private tunnel and explicit peer employee',async()=>{

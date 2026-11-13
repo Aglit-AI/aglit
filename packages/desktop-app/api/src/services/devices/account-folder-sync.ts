@@ -274,6 +274,18 @@ export class AccountFolderSync {
     const unique=new Map<string,RuntimeApi.FolderSyncSource>();
     for(const peer of peers)if(peer.device_id!==record.scope.deviceId&&registered.get(peer.device_id)===peer.identity_fingerprint)
       if(!unique.has(peer.device_id)||peer===source)unique.set(peer.device_id,peer);
+    // A new replica has not learned the document's members yet. Discover other
+    // enrolled account computers without requiring the original source online.
+    // The receiving device still admits the exact account group and resolves its
+    // own installed employee and local folder before accepting any file bytes.
+    const group=registry.groups.find(group=>group.id===record.folder.account_group_id);
+    const team=group?.team_id?registry.teams.find(team=>team.team_id===group.team_id):undefined;
+    for(const device of registry.devices) {
+      if(device.device_id===record.scope.deviceId||unique.has(device.device_id)||
+        group?.team_id&&!team?.device_ids.includes(device.device_id))continue;
+      unique.set(device.device_id,{device_id:device.device_id,identity_fingerprint:device.identity_fingerprint,
+        employee_id:record.scope.employeeId,folder_id:record.folder.account_group_id!+'.'+device.device_id});
+    }
     return [...unique.values()];
   }
   async request(record:FolderSyncRecord,input:unknown,authentication?:{challenge_id:string;code:string}){
