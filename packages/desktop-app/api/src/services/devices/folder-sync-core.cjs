@@ -640,11 +640,11 @@ class FolderSyncCore {
       receipt.files[name]=entry.hash;receipt.executables[name]=entry.executable;
     }
     if(initial){delete receipt.initializing;delete receipt.seeded;delete receipt.import_local_files;}
-    const awaitingSource=Boolean(record.folder.source)&&(!receipt.source_confirmed_at||receipt.source_unavailable===true);
+    const awaitingSource=Boolean(record.folder.source)&&(!receipt.source_confirmed_at||receipt.source_unavailable===true)&&!(record.folder.account_group_id&&receipt.peer_confirmed_at);
     receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource?'pending':'current';
     receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':'';
     receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));
-    receipt.last_synced_at=record.folder.source?(receipt.source_confirmed_at||''):new Date(this.now()).toISOString();
+    receipt.last_synced_at=record.folder.source?([receipt.source_confirmed_at,record.folder.account_group_id&&receipt.peer_confirmed_at].filter(Boolean).sort().at(-1)||''):new Date(this.now()).toISOString();
     await this.persist(context);
   }
   async reserve(bytes,request=false) {
@@ -761,9 +761,18 @@ class FolderSyncCore {
           const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});
         if(!outgoing&&response.idle&&!peerWant.length&&!missing){
           const source=record.folder.source;
-          if(source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]))
-            await this.locked(record,async context=>{delete context.receipt.source_unavailable;context.receipt.source_confirmed_at=new Date(this.now()).toISOString();
-              if(context.receipt.initializing)await this.apply(record,context,true);else await this.persist(context);});
+          const original=source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]);
+          await this.locked(record,async context=>{
+            if(original){delete context.receipt.source_unavailable;context.receipt.source_confirmed_at=new Date(this.now()).toISOString();}
+            // Only a complete manifest carrying the pinned original member may
+            // initialize a replica through another admitted account peer. Two
+            // empty newcomers must not certify each other's incomplete snapshot.
+            const seeded=source&&context.document.members().some(member=>
+              ['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>member[key]===source[key]));
+            if(record.folder.account_group_id&&seeded)context.receipt.peer_confirmed_at=new Date(this.now()).toISOString();
+            if(context.receipt.initializing&&(original||record.folder.account_group_id&&seeded))await this.apply(record,context,true);
+            else await this.persist(context);
+          });
           await this.locked(record,async context=>{
             const key=sessionKey;
             if(context.receipt.peer_sessions?.[key]===sessionId){delete context.receipt.peer_sessions[key];await atomic(context.location.receipt,JSON.stringify(context.receipt));}
@@ -793,7 +802,7 @@ class FolderSyncCore {
       }
       const offered=[...unique.values()];
       const peers=this.selectPeers?await this.selectPeers(record,offered):offered,source=record.folder.source;
-      if(!Array.isArray(peers)||peers.some(peer=>!unique.has(JSON.stringify(peer))))throw Error('Invalid authorized synchronization peers');
+      if(!Array.isArray(peers)||peers.length>256||peers.some(peer=>!peer||Object.hasOwn(peer,'workspace_id')||!id(peer.employee_id)||!id(peer.folder_id)||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(peer.device_id||'')||!/^[a-f0-9]{64}$/.test(peer.identity_fingerprint||'')||(!record.folder.account_group_id&&!unique.has(JSON.stringify(peer)))))throw Error('Invalid authorized synchronization peers');
       const primary=source?peers.find(peer=>JSON.stringify(peer)===JSON.stringify(source)):undefined;
       const others=peers.filter(peer=>peer!==primary),peerKey=scope.employeeId+'/'+folderId,cursor=this.peerCursors.get(peerKey)||0;
       // Keep the configured source responsive even when another enrolled peer is
@@ -805,7 +814,7 @@ class FolderSyncCore {
       reportSyncEnginePhase('peer-selection',syncEngineTimingEnabled?performance.now():0,{offered:offered.length,peers:peers.length,selected:selected.length});
       const failures=[];let sourceFailure,connected=0,pending=selected.length<peers.length&&nextCursor!==0;
       for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}}
-      if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});throw sourceFailure;}
+      if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});if(!connected)throw sourceFailure;}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
         if(initialRevision===context.document.heads()&&!failures.length&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
