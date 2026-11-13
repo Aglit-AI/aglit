@@ -51,6 +51,9 @@ export function createServiceMethodBoundary(original: Constructor) {
     prepare(candidate: Constructor) {
       if (layout(candidate) !== initialLayout) throw Error('Service constructor/state layout changed; explicit native update required');
       const next = descriptors(candidate.prototype);
+      for (const key of current.keys()) {
+        if (!next.has(key)) throw Error('Service method removed; explicit native update required: ' + String(key));
+      }
       for (const [key, descriptor] of next) {
         const prior = current.get(key);
         if (prior && ((typeof prior.value === 'function') !== (typeof descriptor.value === 'function') ||
