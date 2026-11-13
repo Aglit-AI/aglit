@@ -1,10 +1,11 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { GitBranch } from 'lucide-react';
 
+import { TaskChatLink } from '../../../../tasks/TaskChatLink';
 import { TaskActivityCard } from '../../../shared/TaskActivityCard';
 import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 import { resolveToolPreviewMetadata } from '../../../utils/toolPreview';
-import type { ToolResponseProps } from '../../shared';
+import { extractTypedOutput, type ToolResponseProps } from '../../shared';
 import { isTaskMessage } from './TaskMessagePreview';
 
 const record = (value: unknown): Record<string, any> =>
@@ -13,20 +14,31 @@ const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
 const isTaskUpdate = (action: unknown): boolean =>
   action === 'update' || action === 'continue' || action === 'pause_until';
+// Local creations have no employee handoff. Keep their successful audited receipt
+// in the same persistent activity timeline as delegated tasks.
+const localCreationTask = (tool: ToolExecutionRecord): Record<string, any> | undefined => {
+  if (normalizeToolIdentifier(String(tool.toolId ?? tool.toolName)) !== 'p1_task' ||
+      tool.arguments?.action !== 'create' || typeof tool.arguments?.employee_id === 'string' ||
+      tool.isError) return undefined;
+  const output = extractTypedOutput<Record<string, unknown>>(tool.result, resolveToolPreviewMetadata(tool));
+  const task = record(output?.task);
+  return output?.success === true && text(task.id) ? task : undefined;
+};
 export const isTaskAssignment = (tool: ToolExecutionRecord): boolean =>
   !isTaskMessage(tool) &&
   ['p1_task', 'p1_employee'].includes(
     normalizeToolIdentifier(String(tool.toolId ?? tool.toolName))
   ) &&
-  (isTaskUpdate(tool.arguments?.action)
+  (Boolean(localCreationTask(tool)) || (isTaskUpdate(tool.arguments?.action)
     ? !tool.isError && Boolean(assignmentKey(tool))
     : typeof tool.arguments?.employee_id === 'string' &&
       (tool.arguments?.action === 'create' ||
-        (tool.arguments?.action === 'run' && !tool.isError && Boolean(assignmentKey(tool)))));
+        (tool.arguments?.action === 'run' && !tool.isError && Boolean(assignmentKey(tool))))));
 const assignmentKey = (tool: ToolExecutionRecord): string | undefined => {
   const reference = record(resolveToolPreviewMetadata(tool)?.employeeTask);
   return (
-    text(record(reference.handoff).task_id) ?? text(record(reference.delegation).employeeTaskId)
+    text(record(reference.handoff).task_id) ?? text(record(reference.delegation).employeeTaskId) ??
+    text(localCreationTask(tool)?.id)
   );
 };
 
@@ -75,7 +87,7 @@ export function TaskAssignmentPreview({
   const reference = record(meta.employeeTask);
   const handoff = record(reference.handoff);
   const update = isTaskUpdate(args.action);
-  const operationResult = record(record(reference.employee).result ?? meta.result);
+  const operationResult = record(record(reference.employee).result ?? extractTypedOutput(result, meta));
   const operationTask = record(operationResult.task);
   const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
   const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
@@ -84,6 +96,16 @@ export function TaskAssignmentPreview({
     text(record(reference.manager).ticketId) ??
     text(record(reference.delegation).canonicalTicketId) ??
     text(operationTask.ticketId);
+  if (args.action === 'create' && typeof args.employee_id !== 'string' &&
+      response && !isError && operationResult.success === true && text(operationTask.id)) {
+    const identity = [ticket, title].filter(Boolean).join(': ');
+    return (
+      <TaskActivityCard icon={GitBranch} navigation={meta.navigation}>
+        <span>{text(managerName) ? `${text(managerName)} created task ` : 'Created task '}</span>
+        {meta.navigation ? identity : <TaskChatLink task={operationTask}>{identity}</TaskChatLink>}
+      </TaskActivityCard>
+    );
+  }
   const requestedContent =
     args.action === 'continue'
       ? (text(args.message) ?? text(args.objective))
