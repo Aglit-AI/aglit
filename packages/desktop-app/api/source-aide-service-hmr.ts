@@ -11,7 +11,7 @@ export function installAideServiceHmr(): void {
       !require('../shared/computer-use-development.cjs').readComputerUseDevelopment()) return;
   const key = Symbol.for('aglit.source-aide-service-hmr.v1');
   const previous = (process as any)[key];
-  if (previous?.version === 2) return;
+  if (previous?.version === 3) return;
   previous?.close();
   const statusKey = Symbol.for('aglit.native-source-router-handoff.v1');
   const native = (process as any)[statusKey];
@@ -20,6 +20,7 @@ export function installAideServiceHmr(): void {
     ['./src/services/task/aide-controller-service', 'AideControllerService'],
     ['./src/services/task/chat-aide-admission-service', 'ChatAideAdmissionService'],
     ['./src/services/task/task-scheduler-service', 'TaskSchedulerService'],
+    ['./src/services/tool/first-party-providers/system/tools/chat-tool', 'ChatTool'],
   ];
   const boundaries = specifications.map(([name, exported]) => {
     const file = require.resolve(name), loaded = require.cache[file];
@@ -72,7 +73,7 @@ export function installAideServiceHmr(): void {
     watched.on('error', error => console.warn('[source-api] AIDE method watcher error: ' + error.message));
     watchers.push(watched);
   }
-  const owner = Object.freeze({ version: 2, refresh, close() { clearTimeout(timer); for (const watcher of watchers) watcher.close(); } });
+  const owner = Object.freeze({ version: 3, refresh, close() { clearTimeout(timer); for (const watcher of watchers) watcher.close(); } });
   (process as any)[key] = owner;
   // Extend the existing native source receipt; the outer watcher still checks
   // exact serving PID and hashes through its authenticated native control.

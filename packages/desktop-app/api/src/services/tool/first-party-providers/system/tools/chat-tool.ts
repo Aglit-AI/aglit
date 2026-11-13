@@ -485,8 +485,8 @@ export class ChatTool extends ChatInvocationTool {
     sessionId: string,
     context?: ToolExecutionContext
   ): boolean {
-    // Coordination delivers information to the existing owner; only user input or
-    // a scheduler dispatch may turn that delivery into a new task continuation.
+    // Coordination retains agent attribution and cannot clear human Stop or approval
+    // state. It may still request a continuation through the normal dispatcher.
     if (
       context?.metadata?.userInitiated === true ||
       (context?.sessionId === sessionId && this.resolveTaskRuntimeIdentity(context))
@@ -820,7 +820,8 @@ export class ChatTool extends ChatInvocationTool {
       const messageId = clientMessageId ?? randomUUID();
       const shouldWake =
         (explicitInactiveResume ?? true) &&
-        (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
+        (!isEmployeeReportContext(context) || shouldWakeForEmployeeReport(context)) &&
+        (context?.metadata?.completionProofFollowUp !== true || explicitInactiveResume === true) &&
         !acceptedEmployeeReport &&
         this.sessionExists(sessionPath);
       if (!passiveCoordination) await this.persistTaskRuntimeIdentity(sessionPath, context);
@@ -946,7 +947,9 @@ export class ChatTool extends ChatInvocationTool {
               ? `Your message was delivered to the waiting request_clarification in session ${sessionId}.`
               : resumedInactiveSession
                 ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
-                : `Message queued for session ${sessionId}. It will be injected into the next tool response.`,
+                : shouldWake
+                  ? `Message accepted for session ${sessionId}; provider wake requested but not started. It remains queued for the existing owner or guarded dispatch.`
+                  : `Message queued for session ${sessionId} without waking it. No response is expected until the session continues.`,
           },
         ],
         isError: false,
@@ -2063,6 +2066,38 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (!awaitResponse) {
+      let resumedCoordination = false;
+      const reportScope = getEmployeeReportScope(context);
+      const acceptedReport = reportScope
+        ? isAcceptedEmployeeReport(
+            context,
+            await container.resolve(TaskService).getTaskForExecution(reportScope.taskId),
+            employeeId,
+            sessionId
+          )
+        : false;
+      if (
+        passiveCoordination &&
+        !acceptedReport &&
+        (!isEmployeeReportContext(context) || shouldWakeForEmployeeReport(context)) &&
+        context?.metadata?.completionProofFollowUp !== true
+      ) {
+        // Use the durable dispatcher, including its Stop and native-owner guards,
+        // rather than treating an accepted agent message as permanently passive.
+        const dispatcher = getFollowUpDispatcher();
+        const record = await dispatcher.prepare({
+          employeeId,
+          sessionId,
+          sessionPath,
+          messageId: args.client_message_id?.trim() || `${sessionId}:timeline:${persistedMessage.sequence}`,
+          userInitiated: false,
+        });
+        await dispatcher.ready(record);
+        resumedCoordination = await dispatcher.dispatch(record).catch(error => {
+          console.warn('[ChatTool] Coordination follow-up remains durably pending', error);
+          return false;
+        });
+      }
       if (!passiveCoordination && !activeProviderOwnsSession) {
         this.scheduleBackgroundInvocation({
           employeeId,
@@ -2085,7 +2120,11 @@ export class ChatTool extends ChatInvocationTool {
         content: [
           {
             type: 'text',
-            text: this.buildQueuedFollowUpSummary(sessionId, message, attachments.length),
+            text: passiveCoordination
+              ? resumedCoordination
+                ? `Message accepted for session ${sessionId}; the idle provider was restarted.`
+                : `Message accepted for session ${sessionId}; a provider response has not been observed. It remains queued for the existing owner or guarded dispatch.`
+              : this.buildQueuedFollowUpSummary(sessionId, message, attachments.length),
           },
         ],
         isError: false,

@@ -25,6 +25,9 @@ consumer are deferred for an explicit restart rather than updating some consumer
 and leaving others stale. AIDE has explicit service-method boundaries: its original
 DI tokens, scheduler instance, static locks and stores survive replacement. Async
 calls retain one service-method generation, including calls to another AIDE service.
+The source chat tool also uses this explicit method boundary, so changes to its
+send/queue handlers reach the existing tool instance without replacing the native
+runtime. Tool dependencies and other tools are not implicitly admitted.
 Constructor/state-layout changes are rejected. Service instances, the native
 container, gateways, listeners and unrelated routes are never rebuilt as an automatic fallback.
 
