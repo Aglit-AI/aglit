@@ -15,12 +15,8 @@ async function install(){
  const current=path.join(state,'current'),slots=path.join(state,'releases');
  fs.mkdirSync(slots,{recursive:true,mode:0o700});
  const lock=path.join(state,'candidate.lock');
- if(fs.existsSync(lock)){
-  const prior=privateJson(path.join(lock,'owner.json'));
-  if(prior.version!==1||!/^[a-f0-9]{40}$/.test(prior.sourceSha)||!/^[a-f0-9]{64}$/.test(prior.artifactSha256)||!Number.isFinite(Date.parse(prior.createdAt)))throw Error('Original staging candidate owner required');
-  const retained=path.join(state,'retained-candidates');fs.mkdirSync(retained,{recursive:true,mode:0o700});
-  fs.renameSync(lock,path.join(retained,prior.sourceSha+'-'+require('node:crypto').randomUUID()));
- }
+ // Exclusive creation keeps the deployed candidate reserved until acceptance
+ // closes its lease. Never archive or replace another candidate implicitly.
  fs.mkdirSync(lock,{mode:0o700});
  fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),createdAt:new Date().toISOString()}),{mode:0o600});
  const previous=fs.existsSync(current)?fs.realpathSync(current):null;
