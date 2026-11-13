@@ -754,14 +754,11 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     if (!options.includeMessages) {
       const result = await owner.request('thread/read', { threadId: binding.threadId, includeTurns: false });
       if (result?.thread?.id !== binding.threadId) throw Error('Native chat identity changed');
-      await persistNativeSessionHistory(storage, scope,
-        nativeThreadBinding(scope, binding.threadId, typeof result.thread.path === 'string' ? result.thread.path : undefined), false);
       return { ...conversation, messages: [],
         title: result.thread.name || result.thread.preview || conversation.title,
         sessionContext: { ...conversation.sessionContext, nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId } };
     }
     const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) });
-    await persistNativeSessionHistory(storage, scope, read.binding, false);
     const all = read.conversation.messages as any[];
     // The original delivery session can already contain a verified final reply
     // while the native index reports an empty thread. Keep that saved page for
