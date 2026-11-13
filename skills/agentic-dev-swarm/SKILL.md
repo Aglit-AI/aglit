@@ -9,7 +9,7 @@ Deliver an inspectable edit-to-screen loop: one shared `dev-swarm` branch, one r
 
 ## Refresh instructions on resumption
 
-At task start/resumption, and when explicitly told instructions changed, re-read the authoritative repository's current development rules, this skill and its proof template. Discover the current open rolling PR. Do not assume an already-running chat automatically received a file update, or that an old prompt/PR still defines delivery. This refresh does not authorize cross-chat messages.
+At task start/resumption, and when explicitly told instructions changed, re-read the authoritative repository's current development rules, this skill and its proof template. Discover the current open rolling PR. Do not assume an already-running chat automatically received a file update, or that an old prompt/PR still defines delivery. Use the current repository delegation and resource rules for scoped cross-chat coordination.
 
 ## Choose how to run Aglit
 
@@ -48,7 +48,7 @@ Default to one self-contained proof comment per coherent change or screen. Each 
 
 Before posting proof and after each push, discover the current OPEN PR for that exact head/base; never reuse a stored PR number without checking its state. If the prior PR merged/closed and pending changes exist, open the next rolling PR automatically within the authorized dev workflow. No per-feature review branches/PRs or cherry-pick queues. Keep UI and supporting backend changes together. If updating the description, read its latest body and preserve other sections; use the shared short mutation window when available.
 
-Split large work into independent bounded chats only when the user authorizes creating chats. Initial prompts carry scope, nonoverlapping file ownership, device/resource allocation and this convention. All use the same dev-swarm branch and PR. No cross-chat status/request/acknowledgement loops: subsequent parent/child/peer/coordinator messaging needs fresh specific user approval. Use existing PR/resource records and the mutex; do not wait for another chat to authorize routine progress. Preserve reservations and serialize physical-device input. Dispatch alone is not integrated acceptance.
+Delegate independent work or device QA within the user's authorized task when it improves completion time or avoids overloading a host. Reuse matching tasks/chats before creating a bounded execution. Handoffs carry scope, source revision, acceptance checks, nonoverlapping file/input ownership, device/resource allocation and this convention. All authors use the same canonical checkout, dev-swarm branch and PR. Cross-employee follow-ups, blocker resolution and evidence return are allowed within that scope; keep them actionable and avoid status polling or acknowledgement loops. Check device reservations and physical-host CPU, memory, disk, browser tabs and live streams before assigning work. Reuse tabs and close only task-owned temporary tabs/captures no longer needed. Preserve authentication, approvals, standing assignments and serialized physical-device input. The original owner reviews returned evidence and finishes the task; dispatch alone is not integrated acceptance.
 
 ## Actual visual proof, directly in the PR
 
