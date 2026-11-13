@@ -68,7 +68,7 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
   }));
   router.post('/catalog',action('getModelEndpointCatalog',async(service,_req,res)=>res.json(await service.catalog())));
   router.post('/credentials',action('getModelEndpointCredential',async(service,req,res)=>
-    res.json(await service.credential(req.body.model,req.body.request_id))));
+    res.json(await service.credential(req.body.model,req.body.request_id,req.body.connection_id))));
   // Original req/res are retained for abort and backpressure; the existing sole
   // response writer seals all JSON and SSE records after this handler writes them.
   router.post('/responses',action('proxyModelResponses',async(service,req,res)=> {

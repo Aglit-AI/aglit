@@ -5176,7 +5176,7 @@ invocationEnv.OPENAI_MODEL = requestedModel;
       // settings and Aglit's per-chat tools continue to have separate owners.
       hostEnv.CODEX_SQLITE_HOME = historyIndexHome ?? codexHomeOverride.codexDir;
       shareCodexHistoryIndex = Boolean(historyIndexHome) && !params.nativeHistoryScope.nativeExecution;
-      if ((shareCodexHistoryIndex || params.nativeHistoryScope.nativeModelProvider === 'openai') && !usesCustomerDevelopmentCodexAccount()) {
+      if ((shareCodexHistoryIndex || params.nativeHistoryScope.nativeModelProvider === 'openai') && !usesCustomerDevelopmentCodexAccount() && baseEnv.AGLIT_NATIVE_CODEX_OAUTH !== '1') {
         const brokerUrl = new URL(baseEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || '');
         if (brokerUrl.protocol !== 'http:' || brokerUrl.hostname !== '127.0.0.1' || !baseEnv.AGLIT_PROXY_DUMMY_TOKEN)
           throw new Error('Original local model broker required for native history');
@@ -5215,6 +5215,8 @@ invocationEnv.OPENAI_MODEL = requestedModel;
       'AGLIT_PROXY_DUMMY_TOKEN',
       'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
       'AGLIT_MODEL_CONNECTION_ID',
+      'AGLIT_NATIVE_CODEX_OAUTH',
+      'AGLIT_NATIVE_CODEX_MODEL',
       'AGLIT_PREFER_LOCAL_MODEL_PROXY',
       'AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER',
     ]) {

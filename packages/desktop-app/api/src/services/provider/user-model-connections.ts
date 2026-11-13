@@ -11,6 +11,9 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { accountModelEndpoints, privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { requestRemoteModel } from './remote-model-connection-client';
+import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
+import { getVenvPythonPath } from '../../utils/python-env';
+import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 
 import {currentApplicationAuthorization} from '../user/account-server-service';
 
@@ -44,6 +47,16 @@ export async function userModelConnections(storage: FileStorageManager, expected
   await assertOwner();
   return new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     state: (action,payload) => storage.modelConnections(action,payload),
+    dispatchCredential: async (body, signal, readBinding) => {
+      const binding = await readBinding();
+      const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: binding.accountId,
+        provider: binding.provider, python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime,
+        signal, assertOwner, readBinding });
+      try {
+        const result = await transport.dispatch(Buffer.from(JSON.stringify(body)), signal);
+        return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };
+      } catch (error) { transport.close(); throw error; }
+    },
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },

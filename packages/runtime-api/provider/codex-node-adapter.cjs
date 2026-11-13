@@ -600,7 +600,7 @@ function createCodexSystemAdapter(bindings) {
             // adapter normalizes it here instead of relying on every caller to forward
             // the same env map.
             const env = { ...(params.env || {}) };
-            const directDevelopmentAccount = usesCustomerDevelopmentCodexAccount();
+            const directDevelopmentAccount = usesCustomerDevelopmentCodexAccount() || env.AGLIT_NATIVE_CODEX_OAUTH === '1';
             // Codex's default catalogue selects the OpenAI provider identity.
             // The connection URL below still belongs to the selected Aglit broker.
             const modelProviderId = params.nativeHistoryModelProvider ?? (params.shareCodexHistoryIndex ? 'openai' : 'model_connection');
@@ -903,7 +903,7 @@ ${modelConnectionConfig}${nativeHistoryMcpConfig}`;
                 env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(connection.baseUrl);
                 env.OPENAI_API_KEY = connection.token;
             }
-            if (usesCustomerDevelopmentCodexAccount())
+            if (usesCustomerDevelopmentCodexAccount() || env.AGLIT_NATIVE_CODEX_OAUTH === '1')
                 removeDevelopmentCodexProxyEnvironment(env);
             // Always pass the resolved user data path so MCP stdio uses the correct root.
             env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();

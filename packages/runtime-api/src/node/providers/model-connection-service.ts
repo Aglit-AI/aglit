@@ -1,5 +1,5 @@
 import type { VoiceUpstream, VoiceUpstreamHandlers } from './voice-bridge/providers/types';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { LiteLLMAccountBinding } from './litellm-account-transport';
 import type { RuntimeApi } from '@aglit-ai/types';
 type ModelConnection = RuntimeApi.ModelConnection;
@@ -36,6 +36,7 @@ export type ModelConnectionDependencies = {
   assertOwner(): Promise<unknown>;
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
   local(connectionIds?: readonly string[]): Promise<LocalModelConnection[]>;
+  dispatchCredential?(body: ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>): Promise<ModelDispatch>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
@@ -165,7 +166,7 @@ export class ModelConnectionService {
     return {id:connection.id,name:this.accountLabel(connection)??connection.name,kind:'local',
       available:connection.available && (connection.expiresAt??Infinity)>Date.now(),
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
-      models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:'private-endpoint' as const}))};
+      models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:connection.readCredential?'provider-credential' as const:'private-endpoint' as const}))};
   }
   async snapshot(model?: string, routing?: { connectionId?: string; provider?: string }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
@@ -232,7 +233,7 @@ export class ModelConnectionService {
       // Only allowlisted model metadata can leave the verified private catalog.
       return {object:'list',...(data.name?{name:data.name}:{}),data:data.data.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:model.transport})),
         ...(data.accounts?{accounts:data.accounts.map(account=>({id:account.id,name:account.name,kind:'local' as const,available:account.available,
-          models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!,transport:'private-endpoint' as const}))}))}:{})};
+          models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!}))}))}:{})};
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   }
   async register(input: { device_id: string; name: string; identity_fingerprint: string; expected_revision: number; challenge_id?: string; code?: string }) {
@@ -298,7 +299,7 @@ export class ModelConnectionService {
     const state = await this.assertPublished();
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
     for (const connection of local) if (connection.available) for (const model of connection.models)
-      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,{ ...model, transport: 'private-endpoint' });
+      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,{ ...model, transport: connection.readCredential ? 'provider-credential' : 'private-endpoint' });
     return { object:'list', ...(this.accountLabel()?{name:this.accountLabel()}:{}), accounts:local.filter(connection=>this.publications([connection]).length>0).map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
   async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
@@ -329,22 +330,50 @@ export class ModelConnectionService {
       if (!(await this.endpoints(current)).some(value => value.id === endpoint.id &&
           value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint)) throw unavailable();
     };
-    const selectedModel = candidates.find(value => value.id === selection.connection_id)?.models.find(value => value.id === request.model);
-    if (selectedModel?.transport === 'private-endpoint') {
+    if (!this.deps.dispatchCredential) throw unavailable();
+    const requestId = randomUUID();
+    return this.deps.dispatchCredential(request as ModelResponseRequest, signal, async () => {
       await assertRegistered();
-      const response = await this.deps.remote(endpoint, 'responses', {...request,...(selectedConnection?.source_connection_id?{connection_id:selectedConnection.source_connection_id}:{})}, signal);
-      try { await assertRegistered(); } catch (error) { await response.body?.cancel(); throw error; }
-      return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
-    }
-    // Older hosts must support the Responses route; never export their tokens.
-    throw unavailable();
+      return this.accessCredential(request.model, selection.connection_id!, requestId);
+    });
   }
 
-  async credential(model: string, requestId?: string): Promise<ModelAccessCredential> {
-    const state = await this.assertPublished(model);
-    const local = await this.local();
+  /** Native access-token handoff. Inference stays on the requesting device. */
+  async accessCredential(model: string, connectionId: string, requestId: string): Promise<ModelAccessCredential> {
+    await this.deps.assertOwner();
+    if (connectionId.startsWith('local:')) return this.credential(model, requestId, connectionId);
+    const snapshot = await this.snapshot(model, { connectionId });
+    const selected = snapshot.connections.find(value => value.id === connectionId && value.available &&
+      value.models.some(value => value.id === model));
+    const state = await this.state();
+    const endpoint = (await this.endpoints(state)).find(value => value.device_id === selected?.device_id &&
+      value.identity_fingerprint === selected?.identity_fingerprint);
+    if (!endpoint) throw unavailable();
+    const response = await this.deps.remote(endpoint, 'credentials', { model, request_id: requestId,
+      ...(selected?.source_connection_id ? { connection_id: selected.source_connection_id } : {}) }, AbortSignal.timeout(15000));
+    const reader = response.body?.getReader();
+    if (!response.ok || !reader) { await response.body?.cancel(); throw unavailable(); }
+    const chunks: Uint8Array[] = []; let size = 0;
+    try {
+      for (;;) { const next = await reader.read(); if (next.done) break;
+        size += next.value.length; if (size > 131072) { next.value.fill(0); throw unavailable(); } chunks.push(next.value); }
+      const bytes = Buffer.concat(chunks);
+      let credential: ModelAccessCredential;
+      try { credential = JSON.parse(bytes.toString('utf8')); } finally { bytes.fill(0); }
+      await this.deps.assertOwner();
+      if (!(await this.endpoints(await this.state())).some(value => value.id === endpoint.id &&
+          value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint) ||
+          !credential || credential.ownerId !== this.deps.ownerId || typeof credential.accountId !== 'string' || !credential.accountId ||
+          credential.expiresAt !== undefined && (!Number.isFinite(credential.expiresAt) || credential.expiresAt <= Date.now())) throw unavailable();
+      return credential;
+    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); for (const bytes of chunks) bytes.fill(0); }
+  }
+
+  async credential(model: string, requestId?: string, connectionId?: string): Promise<ModelAccessCredential> {
+    const state = await this.assertPublished(model, connectionId);
+    const local = await this.local(connectionId);
     const selection = selectModelConnection(local.filter(value => (value.expiresAt ?? Infinity) > Date.now()),
-      state.preferred_connection_id?.startsWith('local:') ? state.preferred_connection_id : null, model);
+      connectionId ?? (state.preferred_connection_id?.startsWith('local:') ? state.preferred_connection_id : null), model);
     if (selection.status !== 'selected') throw unavailable();
     const connection = local.find(value => value.id === selection.connection_id);
     if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();

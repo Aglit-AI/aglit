@@ -7,6 +7,7 @@ import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-his
 import { SUPPORTED_REALTIME_VOICES } from '@aglit-ai/types';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
+import { createNativeCodexAccount, type NativeCodexTokens } from './codex-model-account';
 import { CodexAdapter, codexTextInput, resolveCodexUserInput, submitCodexFollowUp } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { CODEX_LIFECYCLE_HOOK_FILENAME, drainCodexLifecycleHooks, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
@@ -326,6 +327,7 @@ export class CodexNativeConversation {
   private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
   private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
   private voiceLease = false;
+  private accountAuthorityTimer: ReturnType<typeof setInterval> | undefined;
   private voiceCallId: string | undefined;
   private voiceTranscript: ReturnType<typeof createCodexVoiceTranscript> | undefined;
   private voiceTurn = false;
@@ -347,6 +349,7 @@ export class CodexNativeConversation {
       codexHome?: string;
       historyHome?: string;
       modelConnectionApiKey?: string;
+      nativeAccount?: { tokens(): Promise<NativeCodexTokens> };
       cwd?: string;
       guard?: CodexNativeGuard;
       nativeControlEnabled?: boolean;
@@ -408,15 +411,26 @@ export class CodexNativeConversation {
         this.options.input = {...this.options.input, ambientContext: undefined,
           developerInstructions: this.options.input.coldDeveloperInstructions ?? this.options.input.developerInstructions};
       }
-      if (usesCustomerDevelopmentCodexAccount()) {
+      if (this.options.nativeAccount || usesCustomerDevelopmentCodexAccount()) {
         try {
-          const tokens = await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId);
+          const tokens = this.options.nativeAccount ? await this.options.nativeAccount.tokens()
+            : await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId);
           const login = await this.request('account/login/start', {
             type: 'chatgptAuthTokens',
             ...tokens,
           });
           if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
           this.developmentAccountId = tokens.chatgptAccountId;
+          if (this.options.nativeAccount) {
+            let checking = false;
+            this.accountAuthorityTimer = setInterval(() => {
+              if (checking || this.stopped) return;
+              checking = true;
+              void this.options.nativeAccount!.tokens().catch(() => this.fail(new Error('Original model account is no longer authorized')))
+                .finally(() => { checking = false; });
+            }, 1000);
+            this.accountAuthorityTimer.unref();
+          }
         } catch {
           // Authentication payloads and server errors must never reach session diagnostics.
           throw new Error('Original development Codex account login failed');
@@ -441,8 +455,9 @@ export class CodexNativeConversation {
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.harness.openThread({
         threadId: this.options.input.resumeSessionId,
-        start: { experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
+        start: { ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}), experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
         resume: {
+          ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}),
           ...(this.options.input.resumeRolloutPath ? { path: this.options.input.resumeRolloutPath } : {}),
           ...(this.options.input.developerInstructions !== undefined
             ? { developerInstructions: this.options.input.developerInstructions }
@@ -581,6 +596,11 @@ export class CodexNativeConversation {
   private async startInputTurn(resumed: boolean): Promise<void> {
     await import('./codex-idle-memory').then(({ cancelIdleCodexMemory }) => cancelIdleCodexMemory(this.options.historyHome));
       await this.options.beforeTurnSubmission?.();
+      if (this.options.nativeAccount) {
+        const tokens = await this.options.nativeAccount.tokens();
+        const login = await this.request('account/login/start', { type: 'chatgptAuthTokens', ...tokens });
+        if (login?.type !== 'chatgptAuthTokens') throw Error('Original native Codex account login failed');
+      }
       if (this.stopped || this.options.resident && !this.nativeChildIsLive?.()) throw new Error('Original native owner closed before turn admission');
       if (
         resumed &&
@@ -908,11 +928,11 @@ export class CodexNativeConversation {
 
   private async refreshDevelopmentAccountTokens(message: RpcMessage): Promise<void> {
     try {
-      if (!this.developmentAccountId || !usesCustomerDevelopmentCodexAccount() ||
+      if (!this.developmentAccountId || (!this.options.nativeAccount && !usesCustomerDevelopmentCodexAccount()) ||
           !message.params || Object.keys(message.params).sort().join(',') !== 'previousAccountId,reason' ||
           message.params.reason !== 'unauthorized' || message.params.previousAccountId !== this.developmentAccountId)
         throw new Error('Original development account required');
-      const tokens = await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId, {
+      const tokens = this.options.nativeAccount ? await this.options.nativeAccount.tokens() : await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId, {
         expectedAccountId: this.developmentAccountId,
       });
       if (tokens.chatgptAccountId !== this.developmentAccountId)
@@ -1389,6 +1409,7 @@ export class CodexNativeConversation {
       this.emit({ type: 'native.hook_evidence_failed' });
     }
     this.stopped = true;
+    clearInterval(this.accountAuthorityTimer); this.accountAuthorityTimer = undefined;
     if (this.options.startupDiagnostics?.().childClosed === false)
       holdClosingCodexHistoryHome(this.options.codexHome);
     if (activeNativeConversations.get(this.options.sessionId) === this)
@@ -1582,6 +1603,15 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     command: `${options.guard.command} ${guardPolicy}` } };
   const boundManifest = codexNativeGuardManifest(options.guard);
   fs.writeFileSync(options.guard.manifestPath, boundManifest);
+  let accountReader: ReturnType<typeof createNativeCodexAccount> | undefined;
+  const nativeAccount = options.env.AGLIT_NATIVE_CODEX_OAUTH === '1'
+    ? { tokens: async () => (await (accountReader ??= createNativeCodexAccount(options.sessionId,
+        options.env.AGLIT_MODEL_CONNECTION_ID!, options.env.AGLIT_NATIVE_CODEX_MODEL!))).tokens() } : undefined;
+  if (nativeAccount) {
+    // Native ChatGPT authentication owns inference. No proxy key or endpoint is inherited.
+    for (const key of ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+      'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL', 'AGLIT_PUBLIC_API_ACCESS_TOKEN', 'AGLIT_PROXY_DUMMY_TOKEN']) delete nativeCommand.env[key];
+  }
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(
@@ -1637,7 +1667,8 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     nativeMemoryTools: memoryHarness,
     input: options.input,
-    modelConnectionApiKey: options.input.nativeModelProvider === 'openai' && !usesCustomerDevelopmentCodexAccount()
+    nativeAccount,
+    modelConnectionApiKey: !nativeAccount && options.input.nativeModelProvider === 'openai' && !usesCustomerDevelopmentCodexAccount()
       ? nativeCommand.env.AGLIT_PROXY_DUMMY_TOKEN : undefined,
     mailbox: options.mailbox,
     tools: options.tools,
