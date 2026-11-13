@@ -3,6 +3,14 @@
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
 For device control interfaces, toolbar actions or simulator input setup, use [device control](skills/aglit-device-control/SKILL.md).
 
+## Aglit team environment setup
+
+Allen confirmed on November 12, 2026: Aglit's internal team uses **Staging as the primary environment across all apps**: CLI/Computer Use, Host, web/Console and mobile. Use each device's existing Staging installation, account, enrollment and private state. Production in the Host app is reserved for the few explicitly selected external demo teams; do not use production as the internal team's default or move demo teams into Staging. This policy does not authorize shutting down production services, changing existing teams or copying credentials between environments.
+
+The shared Dev public API remains on original Agle. The Staging web/API runs on original **Milly**, under its existing launchd supervision and normal installed-server deployment path; see docs/development/staging-environment.md. Verify live provenance and device inventory before claiming adoption. Web/API deployment, native channel publication, installed app updates and actual device readiness are separate outcomes.
+
+For native Staging startup/recovery, use the installed profile-aware Staging CLI (aglit-staging, or the installed CLI's supported Staging selector/launcher). Preserve the original profile and selected runtime generation. A Source Development shortcut is not the Staging CLI. Do not launch a historical raw runtime executable or rewrite installation identity receipts to bypass a startup mismatch. Recover through the supported installed launcher/updater and verify the original device, signed-in account, Anywhere Access and Pipeline execution afterward.
+
 ## Device assignments
 
 These are standing assignments. Check the device registry for current identity and original host binding, and check the owning chat before using shared input or stopping a running workload. Device descriptions in Agent Settings record intended use and do not grant access.
@@ -94,7 +102,7 @@ Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner 
 
 The shared **Dev public API runs on original Agle**, from `/Users/allen/Projects/monorepo`, under LaunchAgent `ai.aglit.development.private-api`: `https://dev.aglit.ai`, local port `58887`. Wrangler watches `packages/public-api/src/worker/public-api-worker.ts` and its loaded source graph. Original keys/accounts/storage stay under `~/.aglit-ai/development/private-dev-api`; do not start a replacement API on an employee computer.
 
-**Staging's public API also runs on Agle**, independently under `ai.aglit.staging.api`: `https://staging.aglit.ai`, local port `58988`. It runs the installed npm server package, with separate configuration, credentials and state under `~/.aglit-ai/staging`. Staging changes use its normal npm build/publication/update path; never patch an installed package or substitute a source/Vite server. Neither service is the production public API.
+**Staging's public API runs on original Milly**, independently under `ai.aglit.staging.api`: `https://staging.aglit.ai`, local port `58988`. It runs the installed npm server package, with separate configuration, credentials and state under `~/.aglit-ai/staging`. Staging changes use its normal npm build/publication/update path; never patch an installed package or substitute a source/Vite server. Neither service is the production public API.
 
 Agents doing Dev/API work must check service health at start/resumption, before and after API changes, when login/media/server errors appear, and at least every ten minutes during long work. On Agle run `node scripts/dev/refresh-private-dev-api.cjs`; also request both public origins' `/health` endpoints and require HTTP 200, `status: healthy`, and the correct environment (`development` or `staging`). Inspect bounded tails of the original LaunchAgent logs and repair actionable errors. A listening port or the expected unauthenticated 401 from `/api/health` proves reachability, not successful login. Verify the actual affected authenticated flow separately.
 
