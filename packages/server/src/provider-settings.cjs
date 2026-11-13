@@ -21,12 +21,6 @@ function providerSettings(source){
   }
  }
  if(providers.length)vars.AGLIT_AUTH_BUILTIN_PROVIDERS=providers.join(',');
- if(source.realtime!==undefined){
-  const r=source.realtime;
-  if(!exact(r,['provider','appId','apiTokenEnv'])||r.provider!=='cloudflare'||typeof r.appId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(r.appId)||!secretName(r.apiTokenEnv))throw Error('invalid_server_config');
-  vars.CLOUDFLARE_REALTIME_APP_ID=r.appId;
-  aliases.CLOUDFLARE_REALTIME_API_TOKEN=r.apiTokenEnv;
- }
  if(source.push!==undefined){
   const p=source.push;
   if(!p||typeof p!=='object'||Array.isArray(p)||!Object.keys(p).length||Object.keys(p).some(k=>!['apns','fcm'].includes(k)))throw Error('invalid_server_config');
