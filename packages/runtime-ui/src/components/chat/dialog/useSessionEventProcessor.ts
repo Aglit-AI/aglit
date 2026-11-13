@@ -296,6 +296,9 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       setPendingToolApproval(previous =>
         previous?.sessionId === targetSessionId ? null : previous
       );
+      // Manual input is authoritative. Falling through can resurrect a historical
+      // tool approval and alternate it with null on every reconciliation render.
+      return;
     }
 
     const pendingExecutionCandidates = (() => {
