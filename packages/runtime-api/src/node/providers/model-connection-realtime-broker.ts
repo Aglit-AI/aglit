@@ -130,16 +130,24 @@ export function createModelConnectionRealtimeBroker(deps: {
             details += Buffer.from(value.value).toString('utf8'); if (details.length > 8192) { details = ''; break; }
           } } finally { await reader?.cancel().catch(() => {}); reader?.releaseLock(); }
           let reason = '';
+          let upstreamType: string | null = null, upstreamCode: string | null = null;
+          let limitFlags: string[] = [];
           try {
             const error = JSON.parse(details)?.error;
             const codes = ['invalid_request_error', 'missing_required_parameter', 'unsupported_parameter',
-              'invalid_value', 'invalid_model', 'model_not_found', 'invalid_api_key', 'insufficient_quota'];
+              'invalid_value', 'invalid_model', 'model_not_found', 'invalid_api_key', 'insufficient_quota',
+              'rate_limit_exceeded', 'rate_limit_error', 'too_many_requests', 'usage_limit_reached',
+              'realtime_session_limit', 'concurrent_session_limit'];
+            upstreamType = codes.includes(error?.type) ? error.type : null;
+            upstreamCode = codes.includes(error?.code) ? error.code : null;
             const fields = ['model', 'sdp', 'session', 'session.type', 'session.model', 'session.voice',
               'session.audio', 'session.output_modalities', 'session.instructions'];
             reason = [error?.type, error?.code].filter(value => codes.includes(value)).join(',');
             if (fields.includes(error?.param)) reason += ':' + error.param;
             const message = error?.message;
             if (typeof message === 'string') {
+              limitFlags = ['quota', 'concurrent', 'daily', 'weekly', 'usage', 'voice', 'rate limit', 'too many']
+                .filter(value => message.toLowerCase().includes(value));
               const parameters = [...message.matchAll(/['"]((?:session|audio|model|sdp|voice)(?:\.[a-z_]+)*)['"]/g)]
                 .map(value => value[1]).slice(0, 8);
               const issue = ['unknown', 'unsupported', 'missing', 'required', 'invalid']
@@ -147,7 +155,13 @@ export function createModelConnectionRealtimeBroker(deps: {
               if (parameters.length) reason += '; ' + issue.join(',') + ':' + parameters.join(',');
             }
           } catch { /* Raw upstream payloads never cross the native boundary. */ }
-          res.writeHead(response.status, { 'content-type': 'application/json' });
+          const retry = response.headers.get('retry-after');
+          const retryAfterSeconds = retry && /^\d{1,6}$/.test(retry) ? Number(retry) : null;
+          console.error('[NativeVoiceUpstream]', { status: response.status, type: upstreamType,
+            code: upstreamCode, limitFlags, retryAfterSeconds,
+            challenge: response.headers.get('cf-mitigated') === 'challenge' });
+          res.writeHead(response.status, { 'content-type': 'application/json',
+            ...(retryAfterSeconds !== null ? { 'retry-after': String(retryAfterSeconds) } : {}) });
           res.end(JSON.stringify({ error: 'Selected native voice account rejected the connection (HTTP ' +
             response.status + (reason ? '; ' + reason : '') + ')' })); return true;
         }
