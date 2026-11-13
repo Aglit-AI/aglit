@@ -215,10 +215,9 @@ function ensureSwiftBinary() {
 }
 
 function writeHelperAppBundle(appPath, appBinaryPath) {
-  const environment = process.env.AGLIT_DESKTOP_ENVIRONMENT;
-  const displayName = environment
-    ? require('../shared/desktop-environment.cjs').descriptor(environment).productName
-    : 'Aglit Screen Capture Helper';
+  // The launchd service owns its own grant. Give it the same distinct name
+  // shown by local permission setup instead of impersonating the Desktop app.
+  const displayName = 'Aglit Screen Capture Helper';
   const infoPath = path.join(appPath, 'Contents', 'Info.plist');
   const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
