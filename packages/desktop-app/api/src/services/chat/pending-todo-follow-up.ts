@@ -17,7 +17,6 @@ export const TODO_AUTOMATION_AUTHOR = {
   displayName: 'Task Automation',
   role: 'automation',
 };
-const MAX_FOLLOW_UPS_PER_INPUT = 3;
 
 export function canQueuePendingTodoFollowUp(state: {
   userStopped: boolean;
@@ -35,6 +34,7 @@ export function canQueuePendingTodoFollowUp(state: {
 export function readPendingTodoFollowUpState(sessionPath: string): {
   unresolvedIds: string[];
   latestInputSequence: number;
+  continuationSequence: number;
 } | null {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   if (!fs.existsSync(todoPath)) return null;
@@ -66,20 +66,11 @@ export function readPendingTodoFollowUpState(sessionPath: string): {
     entry =>
       entry.sequence > latestInput.sequence && entry.metadata?.source === TODO_AUTOMATION_SOURCE
   );
-  if (previous.length >= MAX_FOLLOW_UPS_PER_INPUT) return null;
-  const lastIds = (previous.at(-1)?.metadata as Record<string, unknown> | undefined)
-    ?.unresolvedTodoIds;
-  // Acknowledgements, status toggles, and replacing todos are not progress. Require a
-  // resolved original todo before another reminder, with a hard ceiling per new input.
-  if (
-    previous.length &&
-    (!Array.isArray(lastIds) ||
-      unresolvedIds.length >= lastIds.length ||
-      !unresolvedIds.every(id => lastIds.includes(id)))
-  ) {
-    return null;
-  }
-  return { unresolvedIds, latestInputSequence: latestInput.sequence };
+  // A successful turn may make useful progress without finishing an entire todo.
+  // Continue while work remains; user input/approval/stop holds are checked by
+  // the native turn owner before this function is called.
+  return { unresolvedIds, latestInputSequence: latestInput.sequence,
+    continuationSequence: previous.at(-1)?.sequence ?? latestInput.sequence };
 }
 
 /** Called only by the current native turn owner after a successful ordinary turn. */
@@ -95,11 +86,11 @@ export function queuePendingTodoFollowUp(options: {
   if (mailbox.hasPending(sessionId)) return false;
   const state = readPendingTodoFollowUpState(sessionPath);
   if (!state) return false;
-  const { unresolvedIds, latestInputSequence } = state;
+  const { unresolvedIds, latestInputSequence, continuationSequence } = state;
   const messageId =
     'pending-todo:' +
     createHash('sha256')
-      .update(JSON.stringify([employeeId, sessionId, latestInputSequence, unresolvedIds]))
+      .update(JSON.stringify([employeeId, sessionId, latestInputSequence, continuationSequence, unresolvedIds]))
       .digest('hex');
   const metadata = {
     source: TODO_AUTOMATION_SOURCE,

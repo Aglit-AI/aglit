@@ -360,7 +360,6 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
     lastProviderErrorSignatureRef,
     streamingBufferRef,
     syntheticFillerTextRef,
-    info,
   } = params;
 
   const handleProviderErrorEvent = useCallback<HandleProviderErrorEvent>(
@@ -467,10 +466,6 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             quotaTextLower.includes('status 429') ||
             quotaTextLower.includes(' 429') ||
             quotaTextLower.includes('resource exhausted')));
-      const shouldKeepSessionOpenOnProviderError = isQuotaExceeded && shouldTreatQuotaAsCapacity;
-      const isTransportOnlyProviderError = isTransientProviderTransportError(
-        [messageTextRaw, detailText].filter(Boolean).join(' ')
-      );
       const modelLabel =
         resolveModelLabel(event.model) ??
         resolveModelLabel(currentSession?.sessionContext?.providerSettings?.chatModel) ??
@@ -487,32 +482,12 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       ].join('|');
       const lastErrorSignature = lastProviderErrorSignatureRef.current[trackedSessionId];
       if (lastErrorSignature === errorSignature) {
-        if (isTransportOnlyProviderError) {
-          markSessionActive(trackedSessionId, {
-            lastActivity: Date.now(),
-            isStreaming: true,
-            hasPendingApproval: false,
-          });
-          sessionEndedRef.current = false;
-          return true;
-        }
         clearProviderErrorStreamingState();
         setLoading(false);
-        sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
+        sessionEndedRef.current = true;
         return true;
       }
       lastProviderErrorSignatureRef.current[trackedSessionId] = errorSignature;
-
-      if (isQuotaExceeded && shouldTreatQuotaAsCapacity) {
-        info(
-          `${providerLabel} is running into capacity issues right now. ` +
-            'Please try again in a bit or switch providers.'
-        );
-        clearProviderErrorStreamingState();
-        setLoading(false);
-        sessionEndedRef.current = false;
-        return true;
-      }
 
       const quotaMessage = `You've used up your limits for ${providerLabel}${
         modelLabel ? ` for model ${modelLabel}` : ''
@@ -527,9 +502,11 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
           ? `${messageTextRaw}\n\n${detailText}`
           : messageTextRaw;
       const shouldOverrideMessage = Boolean(
-        isQuotaExceeded && messageTextRaw && messageTextRaw !== quotaMessage
+        isQuotaExceeded && !shouldTreatQuotaAsCapacity && messageTextRaw && messageTextRaw !== quotaMessage
       );
-      const fallbackMessage = isAuthRequired
+      const fallbackMessage = isQuotaExceeded && shouldTreatQuotaAsCapacity
+        ? `${providerLabel} is temporarily at capacity. ${messageTextRaw ?? detailText ?? 'Try again later or switch accounts.'}`
+        : isAuthRequired
         ? authMessage
         : rawMessageWithDetail && !isQuotaExceeded
           ? rawMessageWithDetail
@@ -538,9 +515,6 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             : detailText
               ? `${providerLabel} encountered an error: ${detailText}`
               : `${providerLabel} encountered an error and stopped responding.`;
-      const isTransportOnlyProviderErrorForDisplay =
-        !isAuthRequired && !isQuotaExceeded && isTransportOnlyProviderError;
-
       if (isAuthRequired && onProviderAuthRequired) {
         onProviderAuthRequired({
           provider: normalizedProvider,
@@ -554,13 +528,8 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const providerMetadata: MessageMetadata = {
         providerEventType: isQuotaExceeded ? 'provider_quota_exceeded' : 'provider_error',
         provider: providerLabel,
-        ...(isTransportOnlyProviderErrorForDisplay
-          ? {
-              hiddenFromMainChat: true,
-              transportOnlyProviderError: true,
-              debugMessage: fallbackMessage,
-            }
-          : null),
+        hiddenFromMainChat: false,
+        transportOnlyProviderError: false,
       };
       const activeMessages =
         currentSession?.id === trackedSessionId && Array.isArray(currentSession.messages)
@@ -587,82 +556,69 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         metadata: providerMetadata,
       };
 
-      if (!isTransportOnlyProviderErrorForDisplay) {
-        setCurrentSession(prev => {
-          if (!prev || prev.id !== trackedSessionId) {
-            return prev;
-          }
-          const nextMessages = [...prev.messages];
-          const targetIndex = findAssistantReplacementIndex(
-            nextMessages,
-            fallbackMessage,
-            messageTextRaw,
-            shouldOverrideMessage
-          );
-          if (targetIndex >= 0) {
-            const target = nextMessages[targetIndex];
-            const targetMetadata = (target.metadata ?? {}) as MessageMetadata;
-            nextMessages[targetIndex] = {
-              ...target,
-              timestamp: providerEventMessage.timestamp,
-              content:
-                shouldOverrideMessage && target.content === messageTextRaw
-                  ? quotaMessage
-                  : target.content,
-              messageType: 'message',
-              metadata: {
-                ...targetMetadata,
-                ...providerMetadata,
-              },
-            };
-          } else {
-            nextMessages.push(providerEventMessage);
-          }
-          return {
-            ...prev,
-            messages: nextMessages,
-            lastActivity: new Date(),
-          };
-        });
-
-        if (replacementIndex >= 0) {
-          useSessionConversationStore
-            .getState()
-            .updateLastAssistantMessage(trackedSessionId, replacementContent);
-        } else {
-          useSessionConversationStore
-            .getState()
-            .appendMessage(trackedSessionId, providerEventMessage);
+      setCurrentSession(prev => {
+        if (!prev || prev.id !== trackedSessionId) {
+          return prev;
         }
+        const nextMessages = [...prev.messages];
+        const targetIndex = findAssistantReplacementIndex(
+          nextMessages,
+          fallbackMessage,
+          messageTextRaw,
+          shouldOverrideMessage
+        );
+        if (targetIndex >= 0) {
+          const target = nextMessages[targetIndex];
+          const targetMetadata = (target.metadata ?? {}) as MessageMetadata;
+          nextMessages[targetIndex] = {
+            ...target,
+            timestamp: providerEventMessage.timestamp,
+            content:
+              shouldOverrideMessage && target.content === messageTextRaw
+                ? quotaMessage
+                : target.content,
+            messageType: 'message',
+            metadata: {
+              ...targetMetadata,
+              ...providerMetadata,
+            },
+          };
+        } else {
+          nextMessages.push(providerEventMessage);
+        }
+        return {
+          ...prev,
+          messages: nextMessages,
+          lastActivity: new Date(),
+        };
+      });
 
+      if (replacementIndex >= 0) {
         useSessionConversationStore
           .getState()
-          .setLastDialogContent(trackedSessionId, fallbackMessage, {
-            kind: 'assistant',
-            updatedAt: Date.now(),
-          });
-        useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
+          .updateLastAssistantMessage(trackedSessionId, replacementContent);
+      } else {
+        useSessionConversationStore
+          .getState()
+          .appendMessage(trackedSessionId, providerEventMessage);
       }
 
-      if (isTransportOnlyProviderErrorForDisplay) {
-        markSessionActive(trackedSessionId, {
-          lastActivity: Date.now(),
-          isStreaming: true,
-          hasPendingApproval: false,
+      useSessionConversationStore
+        .getState()
+        .setLastDialogContent(trackedSessionId, fallbackMessage, {
+          kind: 'assistant',
+          updatedAt: Date.now(),
         });
-        sessionEndedRef.current = false;
-        return true;
-      }
+      useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
 
       clearProviderErrorStreamingState();
       setLoading(false);
-      sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
+      sessionEndedRef.current = true;
       return true;
     },
     [
       currentSession,
-      info,
-      lastProviderErrorSignatureRef,
+        lastProviderErrorSignatureRef,
       markSessionActive,
       onProviderAuthRequired,
       resolvedAgent,

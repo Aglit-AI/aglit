@@ -508,9 +508,9 @@ function createCodexSystemAdapter(bindings) {
             if (!hasReasoningEffortOverride || options?.reasoningEffort) {
                 sanitizedProviderArgs.push('-c', `model_reasoning_effort="${defaultSettings.reasoningEffort}"`);
             }
-            // Apply the workspace fast preference after inherited CLI/profile overrides.
+            // Normal speed overrides inherited fast CLI/profile preferences.
             sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
-            sanitizedProviderArgs.push('-c', 'features.fast_mode=true');
+            sanitizedProviderArgs.push('-c', 'features.fast_mode=false');
             if (bypassApprovals) {
                 sanitizedProviderArgs.push(bypassFlag);
             }
@@ -741,7 +741,7 @@ developer_instructions = ${JSON.stringify(developerInstructions)}
 code_mode = false
 code_mode_host = true
 code_mode_only = false
-fast_mode = true
+fast_mode = false
 apply_patch_freeform = ${nativeIoEnabled ? 'true' : 'false'}
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = true

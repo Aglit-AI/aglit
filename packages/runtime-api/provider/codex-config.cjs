@@ -6,7 +6,7 @@ function normalizeCodexReasoningEffort(raw) {
 function resolveCodexDefaultSettings(env) {
   return {
     reasoningEffort: normalizeCodexReasoningEffort(env?.AGLIT_CODEX_REASONING_EFFORT),
-    serviceTier: 'fast',
+    serviceTier: 'default',
   };
 }
 
