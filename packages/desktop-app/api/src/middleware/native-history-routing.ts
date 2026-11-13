@@ -49,7 +49,8 @@ export async function normalizeNativeHistorySelectors(req: Request, storage: Fil
     for (const key of ['sessionId', 'session_id', 'targetSessionId', 'chatSessionId', 'conversationSessionId']) {
       const id = source[key];
       if (typeof id !== 'string') continue;
-      const native = await resolveNativeSessionHistory(storage, id, authorizedEmployeeId);
+      const native = await resolveNativeSessionHistory(storage, id, authorizedEmployeeId,
+        { readOnly: operationId === 'getChat' });
       if (!native) continue;
       await assertNativeHistoryRequestAccess(req, storage, native.scope);
       await native.scope.assertCurrent();
