@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeFolderSyncTransfers, pauseFolderSyncForUpdate } from '../api/src/services/devices/folder-sync-service';
+import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
 
 // Electron's require.main can name its internal `electron` bootstrap. Resolve
 // the entry from the loaded CommonJS ancestry instead of a mutable selector.
@@ -24,8 +24,6 @@ export function createComputerUseUpdateControl(deps: {
   pid: number;
   status: () => Promise<Record<string, unknown>>;
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
-  prepareIdle?: () => Promise<void>;
-  quit: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
   const readiness = async () => {
@@ -48,14 +46,10 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
-      await deps.prepareIdle?.();
-      if (process.env.NODE_ENV === 'development' && deps.installation.sourceRoot)
-        pauseFolderSyncForUpdate(deps.profile);
       const ready = await readiness();
-      // Deliver the native acknowledgement before normal shutdown. New work
-      // cannot indefinitely postpone an already admitted update.
-      setTimeout(() => deps.quit(), 500);
-      return { ...ready, quitting: true };
+      // Compatibility for older installers: acknowledge staging without owning
+      // this host's lifetime, provider pipes or screen-capture connections.
+      return { ...ready, quitting: false, activation: 'next-launch' };
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
     const current = await deps.status();
