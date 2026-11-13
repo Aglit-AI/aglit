@@ -660,7 +660,10 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         } catch { /* Durable recovery record retains original receipt and CLI. */ }
       }
       writeJson(path.join(installation.root, 'update-recovery.json'), {...before, rolledBack: restored});
-      throw Error(restored ? 'Updated Desktop failed; previous runtime restored with the original profile' : 'Update stopped; previous runtime and recovery receipt preserved');
+      const outcome = restored ? 'Updated Desktop failed; previous runtime restored with the original profile' : 'Update stopped; previous runtime and recovery receipt preserved';
+      // Preserve the native failure so recovery can distinguish a retirement
+      // denial from a transport timeout or a candidate continuity failure.
+      throw new Error(outcome + (typeof error?.message === 'string' ? ': ' + error.message : ''), {cause: error});
     }
 }
 async function localBuildBundle(buildReceipt) {
