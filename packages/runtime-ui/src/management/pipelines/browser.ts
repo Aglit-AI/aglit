@@ -660,5 +660,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     // re-read its original asset through authorization instead of showing a stale URL.
     if ((event as PageTransitionEvent).persisted) render();
   }); navigate(); void refresh();
-  return () => { active = false; stopReads(); clearProofUrls(); for (const remove of listeners) remove(); };
+  const refreshTimer = window.setInterval(() => {
+    if (document.visibilityState !== 'hidden') void refresh();
+  }, 15000);
+  listen('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') void refresh();
+  });
+  return () => { active = false; window.clearInterval(refreshTimer); stopReads(); clearProofUrls(); for (const remove of listeners) remove(); };
 }
