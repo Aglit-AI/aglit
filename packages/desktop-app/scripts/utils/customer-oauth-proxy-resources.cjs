@@ -1,6 +1,9 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../../../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
+// Desktop re-signs this pinned vendor payload with its own publisher. Host keeps
+// the shared contract's separate publisher requirement.
+const desktopMacPublisherRequirement='=anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[subject.CN] = "Developer ID Application: Allen Wang (JXF6MR68Q8)"';
 const windows=process.platform==='win32';
 const executableMaximum=windows?134217728:268435456;
 const windowsCustody=windows?require('../../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
@@ -33,7 +36,7 @@ function admitOAuthProxyResources(source){
    copiedLicense=held(path.join(root,'LICENSE'),65536);
    const admission=checkOAuthProxyExecutable(copied.bytes,platformArch);
    if(!copiedLicense.bytes.equals(license.bytes))fail();
-   if(!windows&&(signed||admission==='publisher-required'))execFileSync('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',oauthProxyLibraryRelease.macPublisherRequirement,path.join(root,executableName)],{timeout:15000,stdio:'pipe'});
+   if(!windows&&(signed||admission==='publisher-required'))execFileSync('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',desktopMacPublisherRequirement,path.join(root,executableName)],{timeout:15000,stdio:'pipe'});
    copied.assertCurrent();copiedLicense.assertCurrent();verifyInputs();
   }finally{copied.close();copiedLicense?.close();}
  };
