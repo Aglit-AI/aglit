@@ -38,6 +38,11 @@ test('an account replica discovers and edits another replica while the original 
   }
   const run=id=>engines.get(id).run(scopes.get(id),'folder');
   const file=id=>path.join(engines.get(id).locations(id,'folder').source,'shared.txt');
+  offline=true;await run('miki');
+  const unseeded=JSON.parse(await fs.readFile(engines.get('miki').locations('miki','folder').receipt,'utf8'));
+  assert.equal(unseeded.initializing,true,'empty newcomers cannot certify an initial snapshot');
+  await assert.rejects(fs.access(file('miki')),{code:'ENOENT'});
+  offline=false;
   await run('agle');assert.equal(await fs.readFile(file('agle'),'utf8'),'original snapshot');
   offline=true;
   await run('miki');
@@ -48,4 +53,7 @@ test('an account replica discovers and edits another replica while the original 
   assert.equal(await fs.readFile(file('miki'),'utf8'),'edited on agle');
   await fs.unlink(file('miki'));await run('miki');await run('agle');
   await assert.rejects(fs.access(file('agle')),{code:'ENOENT'});
+  await run('agle');await run('miki');await run('agle');
+  const settled=JSON.parse(await fs.readFile(engines.get('agle').locations('agle','folder').receipt,'utf8'));
+  assert.ok(settled.retry_at>Date.now(),'an offline original cannot create a tight retry loop');
 });
