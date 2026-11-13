@@ -13,7 +13,8 @@ export const appStyle = `
 export const stageActivityStyle = `
 .release-workflow{align-items:center;width:100%;min-width:0}
 .release-stage{width:320px;max-width:100%;flex:none;grid-template-columns:minmax(0,1fr) auto;box-sizing:border-box}
-.release-stage>small,.release-stage>.step-employee{grid-column:1/-1}
+.release-stage>small,.release-stage>.step-employee,.release-stage>p,.release-stage>button{grid-column:1/-1}
+.release-stage>h3{min-width:0;overflow-wrap:anywhere}.release-stage>.status{justify-self:end;align-self:start;width:max-content;max-width:100%}.release-stage>button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .platform-flow{display:flex;flex-direction:column;align-items:center;width:100%;max-width:none}
 .platform-flow>.release-stage{width:320px;max-width:100%}
 .platform-branches{display:flex;justify-content:center;align-items:flex-start;flex-wrap:wrap;gap:32px;width:100%;padding-top:0}

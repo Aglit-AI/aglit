@@ -37,3 +37,18 @@ test('device change refreshes status without a Refresh toolbar action', async ()
   expect(api).toHaveBeenCalledTimes(2);
   expect(document.querySelector('[aria-label="Build: Success"]')).not.toBeNull();
 });
+
+
+test('visible detail refreshes periodically and stops after disposal', async () => {
+  jest.useFakeTimers();
+  try {
+    const api = await open('succeeded');
+    jest.advanceTimersByTime(15000);
+    await flush();
+    expect(api).toHaveBeenCalledTimes(2);
+    dispose?.(); dispose = undefined;
+    jest.advanceTimersByTime(30000);
+    await flush();
+    expect(api).toHaveBeenCalledTimes(2);
+  } finally { jest.useRealTimers(); }
+});
