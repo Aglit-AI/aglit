@@ -11,8 +11,7 @@ export function installAideServiceHmr(): void {
       !require('../shared/computer-use-development.cjs').readComputerUseDevelopment()) return;
   const key = Symbol.for('aglit.source-aide-service-hmr.v1');
   const previous = (process as any)[key];
-  if (previous?.version === 3) return;
-  previous?.close();
+  if (previous?.version === 5) return;
   const statusKey = Symbol.for('aglit.native-source-router-handoff.v1');
   const native = (process as any)[statusKey];
   if (native?.version !== 1 || !Object.isFrozen(native)) return;
@@ -21,6 +20,10 @@ export function installAideServiceHmr(): void {
     ['./src/services/task/chat-aide-admission-service', 'ChatAideAdmissionService'],
     ['./src/services/task/task-scheduler-service', 'TaskSchedulerService'],
     ['./src/services/tool/first-party-providers/system/tools/chat-tool', 'ChatTool'],
+    ['./src/services/tool/first-party-providers/system/tools/task-tool', 'TaskTool'],
+    ['./src/services/tool/first-party-providers/system/tools/todo-tool', 'TodoTool'],
+    ['./src/services/tool/first-party-providers/system/tools/employee-tool', 'EmployeeTool'],
+    ['./src/services/tool/first-party-providers/system/tools/pipeline-tool', 'PipelineTool'],
   ];
   const boundaries = specifications.map(([name, exported]) => {
     const file = require.resolve(name), loaded = require.cache[file];
@@ -33,34 +36,36 @@ export function installAideServiceHmr(): void {
   const followUpFile = require.resolve('./src/services/chat/follow-up-dispatch-runtime');
   const files = [...boundaries.map(item => item.file), followUpFile];
   const applied = new Map<string, string>();
-  let lastError: string | undefined;
+  const errors = new Map<string, string>();
   const fingerprint = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const refresh = () => {
-    const hashes = new Map(files.map(file => [file, fingerprint(file)]));
-    if (files.every(file => applied.get(file) === hashes.get(file))) return;
-    try {
-      const publications: Array<() => void> = [];
-      for (const item of boundaries) {
-        // Evaluate separately so candidate methods retain the original DI tokens
-        // of their collaborators, rather than registering duplicate services.
-        const transaction = beginHotModuleReplacement([item.file]);
-        try { publications.push(item.boundary.prepare(require(item.file)[item.exported])); }
-        finally { transaction.rollback(); }
-      }
-      const followUpTransaction = beginHotModuleReplacement([followUpFile]);
+    // Each explicit file is an independent publication boundary. A broken edit
+    // must not prevent a different service from accepting its own correction.
+    for (const file of files) {
       try {
-        require(followUpFile);
-        if (files.some(file => hashes.get(file) !== fingerprint(file)))
-          throw Error('AIDE source changed during method preparation');
-        for (const publish of publications) publish();
-        followUpTransaction.commit();
-      } catch (error) { followUpTransaction.rollback(); throw error; }
-      for (const [file, hash] of hashes) applied.set(file, hash);
-      lastError = undefined;
-      console.info('[source-api] Activated AIDE service methods; original scheduler, stores, chats and approvals retained');
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-      console.warn('[source-api] AIDE method candidate rejected; original services retained: ' + lastError);
+        const hash = fingerprint(file);
+        if (applied.get(file) === hash) { errors.delete(file); continue; }
+        const item = boundaries.find(boundary => boundary.file === file);
+        const transaction = beginHotModuleReplacement([file]);
+        try {
+          const candidate = require(file);
+          const publish = item?.boundary.prepare(candidate[item.exported]);
+          if (fingerprint(file) !== hash) throw Error('Source changed during method preparation');
+          if (item) {
+            // Retain original DI tokens, collaborator imports and service state.
+            // Candidate methods keep their evaluated closure after cache rollback.
+            transaction.rollback();
+            publish!();
+          } else transaction.commit();
+        } catch (error) { transaction.rollback(); throw error; }
+        applied.set(file, hash);
+        errors.delete(file);
+        console.info('[source-api] Activated service boundary; original instances retained: ' + file);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        errors.set(file, message);
+        console.warn('[source-api] Service candidate rejected; prior methods retained: ' + file + ': ' + message);
+      }
     }
   };
   const watchers: fs.FSWatcher[] = [];
@@ -73,14 +78,16 @@ export function installAideServiceHmr(): void {
     watched.on('error', error => console.warn('[source-api] AIDE method watcher error: ' + error.message));
     watchers.push(watched);
   }
-  const owner = Object.freeze({ version: 3, refresh, close() { clearTimeout(timer); for (const watcher of watchers) watcher.close(); } });
+  const owner = Object.freeze({ version: 5, refresh, close() { clearTimeout(timer); for (const watcher of watchers) watcher.close(); } });
+  previous?.close();
   (process as any)[key] = owner;
   // Extend the existing native source receipt; the outer watcher still checks
   // exact serving PID and hashes through its authenticated native control.
   (process as any)[statusKey] = Object.freeze({ version: 1, read() {
     const state = native.read();
     return { ...state, applied: { ...state.applied, ...Object.fromEntries(applied) },
-      aideServices: { watching: true, lastError, files: [...applied.keys()] } };
+      aideServices: { watching: true, lastError: [...errors.values()].join('; ') || undefined,
+        errors: Object.fromEntries(errors), files: [...applied.keys()] } };
   } });
   refresh();
 }
