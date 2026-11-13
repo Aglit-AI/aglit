@@ -8,21 +8,30 @@ test('builtin voice starts and stops on the original native thread without a sec
   const rpc = { generation: 1, provider: 'codex', subscribe: listener => { receive = listener; return () => {}; },
     request: async (method, params) => {
       requests.push({ method, params });
+      if (method === 'thread/turns/list') return { data: [
+        { items: [{ type: 'agentMessage', text: 'Remembered copper lantern.' }] },
+        { items: [{ type: 'userMessage', content: [{ type: 'text', text: 'Remember copper lantern.' }] }] },
+      ] };
       if (method === 'thread/realtime/start') queueMicrotask(() => receive({ method: 'thread/realtime/sdp', params: { threadId: 'original', sdp: 'v=0\r\nanswer' } }));
       return {};
     } };
   const voice = createCodexVoiceGateway(rpc, () => true, ['juniper'], { getThreadId: async () => 'original' });
   assert.deepEqual(await voice.gateway.answerOffer(offer), { sdp: 'v=0\r\nanswer' });
-  const start = requests[0];
+  assert.deepEqual(requests[0], { method: 'thread/turns/list', params: { threadId: 'original', limit: 20, sortDirection: 'desc', itemsView: 'full' } });
+  const start = requests[1];
   assert.equal(start.method, 'thread/realtime/start');
   assert.equal(start.params.threadId, 'original');
   for (const legacy of ['model', 'prompt', 'includeStartupContext']) assert.equal(start.params[legacy], undefined);
   assert.equal(start.params.clientManagedHandoffs, false);
   assert.equal(start.params.initialItems[0].role, 'developer');
   assert.match(start.params.initialItems[0].text, /same Codex chat/);
+  assert.deepEqual(start.params.initialItems.slice(1), [
+    { role: 'user', text: 'Remember copper lantern.' },
+    { role: 'assistant', text: 'Remembered copper lantern.' },
+  ]);
   await voice.gateway.stop(offer.callId);
-  assert.deepEqual(requests.map(request => request.method), ['thread/realtime/start', 'thread/realtime/stop']);
-  assert.equal(requests[1].params.threadId, 'original');
+  assert.deepEqual(requests.map(request => request.method), ['thread/turns/list', 'thread/realtime/start', 'thread/realtime/stop']);
+  assert.equal(requests[2].params.threadId, 'original');
 });
 
 test('voice startup diagnostics identify native failure stage without logging credentials, SDP or account details', async context => {
@@ -30,6 +39,7 @@ test('voice startup diagnostics identify native failure stage without logging cr
   context.mock.method(console, 'warn', (...values) => diagnostics.push(values));
   const voice = createCodexVoiceGateway({ generation: 1, provider: 'codex', subscribe: () => () => {},
     request: async method => {
+      if (method === 'thread/turns/list') return { data: [] };
       if (method === 'thread/realtime/start') throw Object.assign(Error('HTTP 404 at https://example.invalid?token=fixture-secret account@example.invalid'), { code: -32603 });
       return {};
     } }, () => true, ['juniper'], { getThreadId: async () => 'original' });
