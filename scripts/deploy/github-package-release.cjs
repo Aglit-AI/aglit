@@ -267,6 +267,34 @@ function optionalSourceBlob(source,relative,maximum) {
 }
 function latestSourceAdmission(packageName,platform,source,admission){
   admission?.assertUnchanged();
+  // An admitted native Pipeline already has repository access. Reuse that
+  // transport instead of requiring a second GitHub CLI account on every runner.
+  if(require('./pipeline-publication-source-admission.cjs').isAdmittedPipelinePublication(admission,packageName,platform,source)){
+    const options={env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'},timeout:30000,maxBuffer:65536};
+    const git=args=>command('git',['--no-replace-objects',...args],options).trim();
+    const origins=git(['remote','get-url','--all','origin']).split('\n');
+    need(origins.length===1&&require('../../packages/pipeline-app/src/device-pipeline-repository.cjs').repositoryIdentity(origins[0])==='github.com/aglit-ai/monorepo','release-head-unavailable');
+    const head=()=>{
+      const value=git(['ls-remote','--exit-code','origin','refs/heads/master']);
+      const match=/^([a-f0-9]{40})\trefs\/heads\/master$/.exec(value);
+      need(match,'release-head-unavailable');return match[1];
+    };
+    for(let attempt=0;attempt<3;attempt++){
+      admission.assertUnchanged();const current=head();
+      if(current!==source){
+        // Fetch immutable objects only; preserve the runner's frozen branch,
+        // index, working tree and FETCH_HEAD. Rewritten/unrelated master fails.
+        git(['fetch','--no-tags','--no-write-fetch-head','origin','refs/heads/master']);
+        let base;
+        try{base=git(['merge-base',source,current]);}
+        catch(error){if(error.status===1)throw Error('release-source-superseded');throw error;}
+        need(base===source,'release-source-superseded');
+      }
+      admission.assertUnchanged();
+      if(head()===current){admission.assertUnchanged();return;}
+    }
+    throw Error('release-head-changed');
+  }
   const head=()=>{
     const value=api(`repos/${SOURCE_REPO}/git/ref/heads/master`,true);
     need(value?.ref==='refs/heads/master'&&value.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(value.object.sha),'release-head-unavailable');return value.object.sha;
