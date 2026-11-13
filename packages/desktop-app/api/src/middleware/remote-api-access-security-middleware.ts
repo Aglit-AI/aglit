@@ -1,3 +1,4 @@
+import { nativeChatViewedScope } from './native-chat-viewed-scope';
 import { readInstalledDesktopOwner } from '../services/provider/installed-desktop-owner';
 import { isNativeHistoryIpcRequest } from './native-history-routing';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
@@ -102,6 +103,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     employeeId: string;
     sessionId: string;
     participantEmail: string;
+    readNativeUpdate?: () => Promise<{ id: string; occurredAt: string } | null>;
   };
 
   /** Set only after consolidated remote authorization completes; never read routing input as proof. */
@@ -1708,8 +1710,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               .json({ error: 'Explicit view or close interaction and revision required' });
             return;
           }
+          const nativeViewed = mode === 'remote' && getAuthenticatedRemoteChannel(req)?.kind === 'viewer'
+            ? await nativeChatViewedScope(attentionStorage, { deviceId: requestedDeviceId,
+                employeeId, sessionId, participantEmail, localOwnerEmail })
+            : null;
           if (
-            !canReceiveSessionAttention(attentionStorage, {
+            !nativeViewed && !canReceiveSessionAttention(attentionStorage, {
               employeeId,
               sessionId,
               viewerEmail: participantEmail,
@@ -1723,8 +1729,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           req.authorizedViewedUpdate = Object.freeze({
             deviceId: requestedDeviceId,
             employeeId,
-            sessionId,
+            sessionId: nativeViewed?.sessionId ?? sessionId,
             participantEmail,
+            ...(nativeViewed ? { readNativeUpdate: nativeViewed.readUpdate } : {}),
           });
         }
         await registeredDeviceScopeMiddleware(req, res, async scopeError => {
