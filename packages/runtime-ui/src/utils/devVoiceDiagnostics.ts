@@ -9,6 +9,10 @@ export function reportDevVoice(stage: string, fields: Record<string, string | nu
     .replace(/[A-Za-z0-9_+\/=-]{24,}/g, '[redacted]').slice(0, 1600) : value]));
   const message = JSON.stringify({ stage, ...safe }).slice(0, 2000);
   console.info('[Voice diagnostics]', message);
+  // Retain this page's bounded, sanitized stages when the gateway log window expires.
+  // The existing 80-event cap above also bounds these performance entries.
+  try { window.performance.mark('aglit-dev-voice', { detail: JSON.parse(message) }); }
+  catch { /* Diagnostics must not affect voice startup. */ }
   void fetch('/__aglit_dev_startup_error', { method: 'POST', credentials: 'omit',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ kind: 'probe', file: `voice/web/${launch}`, message }),
