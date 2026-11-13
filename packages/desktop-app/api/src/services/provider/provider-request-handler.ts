@@ -3764,7 +3764,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         selectedProviderForSession = selectedAccountProvider;
         selectedModelForSession = catalogSelection.model;
         selectedProviderTransport = 'local';
-        modelConnectionEnv = await buildNativeModelConnectionEnvironment();
+        modelConnectionEnv = selectedAccountProvider === 'codex' && directCodexConnectionId
+          ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: directCodexConnectionId,
+              AGLIT_NATIVE_CODEX_MODEL: catalogSelection.model }
+          : await buildNativeModelConnectionEnvironment();
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)

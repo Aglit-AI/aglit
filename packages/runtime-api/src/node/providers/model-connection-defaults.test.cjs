@@ -52,7 +52,7 @@ test('all current accounts are proxyable without setup, including newly detected
  assert.equal(view.proxying_enabled,true);assert.equal(view.serving_enabled,true);
  assert.equal(view.published_models.length,2);
  assert.equal((await f.service.catalog()).data.length,2);
- assert.equal(view.connections[0].models[0].transport,'private-endpoint');
+ assert.equal(view.connections[0].models[0].transport,'provider-credential');
  assert.ok(!JSON.stringify(view).includes('/private/'));
  const extra={...f.accounts[0],id:'local:c',models:[{id:'new-model',name:'new',provider:'codex'}]};
  f.accounts.push(extra);assert.ok((await f.service.catalog()).data.some(m=>m.id==='new-model'));
@@ -99,16 +99,16 @@ test('existing compatible accounts are defaulted deterministically and explicit 
 });
 
 
-test('each remote OAuth or API-key account remains individually selectable through the traffic proxy',async()=>{
+test('each remote OAuth or API-key account remains individually selectable through credential transfer',async()=>{
  const endpoint={id:'remote:peer',device_id:'peer',identity_fingerprint:'a'.repeat(64),name:'Hardware'};
  const model={id:'model',name:'Model',provider:'codex',transport:'private-endpoint'};
  const rows=[{id:'local:oauth',kind:'local',name:"Agle's (oauth@example.com)",available:true,models:[model]},
   {id:'local:custom:key',kind:'local',name:"Agle's (owner@example.com) · OpenAI API key",available:true,models:[model]}];
  const sent=[],state={revision:0,preferred_connection_id:null,endpoints:[],pools:[],published_models:[]};
  const service=new ModelConnectionService({ownerId:'owner',scopeId:'session',assertOwner:async()=>{},state:async()=>state,
-  local:async()=>[],endpoints:async()=>[endpoint],remote:async(peer,route,body)=>{
+  local:async()=>[],endpoints:async()=>[endpoint],dispatchCredential:async(body,signal,read)=>{await read();return {response:Response.json({ok:true}),release:async()=>{}}},remote:async(peer,route,body)=>{
    if(route==='catalog')return Response.json({object:'list',data:[model],accounts:rows});
-   assert.equal(route,'responses');sent.push(body);return Response.json({ok:true});}});
+   assert.equal(route,'credentials');sent.push(body);return Response.json({ownerId:'owner',accountId:'key',models:[]});}});
  const snapshot=await service.snapshot();
  assert.equal(snapshot.connections.length,2);
  const key=snapshot.connections.find(value=>value.source_connection_id==='local:custom:key');
@@ -117,13 +117,13 @@ test('each remote OAuth or API-key account remains individually selectable throu
  await response.release();assert.equal(sent[0].connection_id,'local:custom:key');
 });
 
-test('remote proxy calls the registered device Responses route without exporting a credential',async()=>{
+test('remote accounts supply credentials while the requesting device owns inference',async()=>{
  const state={revision:1,preferred_connection_id:'remote:device',endpoints:[{id:'remote:device',device_id:'device',name:'Device',identity_fingerprint:'a'.repeat(64)}],pools:[],published_models:[]};
  const calls=[];
  const service=new ModelConnectionService({ownerId:'owner',scopeId:'session',assertOwner:async()=>{},
-  state:async()=>state,local:async()=>[],dispatchCredential:async()=>{throw Error('Credential export forbidden')},
+  state:async()=>state,local:async()=>[],dispatchCredential:async(body,signal,read)=>{await read();return {response:Response.json({ok:true}),release:async()=>{}}},
   remote:async(endpoint,route,body)=>{calls.push(route);return Response.json(route==='catalog'
-   ?{object:'list',data:[{id:'model',name:'Model',provider:'codex',transport:'private-endpoint'}]}:{ok:true})}});
+   ?{object:'list',data:[{id:'model',name:'Model',provider:'codex',transport:'private-endpoint'}]}:{ownerId:'owner',accountId:'fixture',models:[]})}});
  const result=await service.dispatch({model:'model'},new AbortController().signal);
- assert.equal(result.response.status,200);assert.ok(calls.includes('responses'));assert.ok(!calls.includes('credentials'));
+ assert.equal(result.response.status,200);assert.ok(!calls.includes('responses'));assert.ok(calls.includes('credentials'));
 });
