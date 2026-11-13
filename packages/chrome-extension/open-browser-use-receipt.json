@@ -9,9 +9,9 @@
     {
       "upstreamPath": "apps/chrome-extension/background.js",
       "path": "open-browser-use-background.js",
-      "bytes": 54975,
+      "bytes": 57496,
       "upstreamSha256": "cee121532e6ec6a3f52eb3ffd8ab2e36a1ce6ce5e750c2549d63f34de1633420",
-      "sha256": "b1ea89ee6acade125d67d7e85674f1e9afbd3dd45cface9c0c897e595de4d42b"
+      "sha256": "0074e1cb2755c165df8f5553b85f09065f93c6134014de757faa286a1966fb75"
     },
     {
       "upstreamPath": "apps/chrome-extension/content-cursor.js",
@@ -53,6 +53,8 @@
     "Aglit-owned native host name",
     "Exact-tab focus, nondestructive handoff and session-release adapters",
     "Owned input release during session cleanup",
-    "Aglit cursor asset path"
+    "Aglit cursor asset path",
+    "Session-owned debugger-independent tab navigation, reload and close",
+    "Protected foreign-extension frame diagnostics and debugger ownership denial"
   ]
 }
