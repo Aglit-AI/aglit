@@ -6,7 +6,7 @@ import type {
   PendingUserMessageEntry,
   NativeUserSubmissionBoundary,
 } from './pending-user-message-service';
-import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
+import { isToolResultOnlyQueuedMessageSource } from './hidden-user-message-projection';
 import { isNativeUserFileIdentity } from './native-user-file-identity';
 
 export const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
@@ -322,7 +322,7 @@ export class DurablePendingUserMessageStore {
       ? `key-${this.idempotencyHash(entry.idempotencyKey)}.json`
       : `${String(entry.queuedAt ?? Date.now()).padStart(13, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
     const trackedNative =
-      !isInternalQueuedMessageSource(entry.source) &&
+      !isToolResultOnlyQueuedMessageSource(entry.source) &&
       safeReadJson<{ enabled: boolean; deliveryProtocol?: number }>(
         path.join(this.sessionDir(sessionId), 'native-user-input.json')
       )?.deliveryProtocol === 2;
@@ -409,10 +409,10 @@ export class DurablePendingUserMessageStore {
     };
   }
 
-  /** The native provider owns human input; tools may inspect availability but never consume it. */
+  /** The native provider owns conversation input; tools may inspect availability but never consume it. */
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
     return this.readQueuedEntries(sessionId)
-      .filter(candidate => !isInternalQueuedMessageSource(candidate.entry.source))
+      .filter(candidate => !isToolResultOnlyQueuedMessageSource(candidate.entry.source))
       .map(candidate => {
         const entry = { ...this.nativeEntry(candidate), nativeDelivery: undefined };
         if (entry.idempotencyKey) {
@@ -509,7 +509,7 @@ export class DurablePendingUserMessageStore {
     for (const candidate of this.readQueuedEntries(sessionId)) {
       if (
         this.usesNativeUserInput(sessionId) &&
-        !isInternalQueuedMessageSource(candidate.entry.source)
+        !isToolResultOnlyQueuedMessageSource(candidate.entry.source)
       )
         continue;
       const acquiredAtMs = Date.now();
