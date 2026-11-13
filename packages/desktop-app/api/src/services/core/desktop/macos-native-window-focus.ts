@@ -73,6 +73,14 @@ function focusExactWindow() {
   phase = 'activate';
   if (!current()) return false;
   app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+  if (!current()) return false;
+  // Background activation can leave the application's previous window selected.
+  // Direct AX focus stays bound to the verified process and exact window handle.
+  $.AXUIElementSetAttributeValue(ax, $('AXFrontmost'), $.kCFBooleanTrue);
+  $.AXUIElementSetAttributeValue(selected, $('AXMain'), $.kCFBooleanTrue);
+  $.AXUIElementSetAttributeValue(ax, $('AXFocusedWindow'), selected);
+  if (!current()) return false;
+  $.AXUIElementPerformAction(selected, $('AXRaise'));
   phase = 'verify_focused_window';
   // AX lookup/raise has its own bound; activation needs a fresh observation budget.
   const verificationDeadline = Date.now() + 2000;
