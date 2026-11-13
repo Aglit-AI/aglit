@@ -62,7 +62,7 @@ enum CaptureService {
 
     private static func requirement(_ identifier: String) -> SecRequirement? {
         let rule = """
-        identifier "\(identifier)" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"
+        identifier "\(identifier)" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"
         """
         var result: SecRequirement?
         guard SecRequirementCreateWithString(rule as CFString, [], &result) == errSecSuccess else { return nil }

@@ -1,8 +1,8 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
-const CERTIFICATE = '037d572d42c4c78722434cc7d3932889aae140b0';
-const IDENTITY = 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
+const CERTIFICATE = '736f7c4a5fd0613affbea1085d3efcd9cd62d005';
+const IDENTITY = 'Developer ID Application: Allen Wang (JXF6MR68Q8)';
 let owned;
 function need(value) { if (!value) throw Error('Unattended private Desktop signing context required; existing keychains were preserved.'); }
 function runSecurityTool(args, {allowFail = false} = {}) {
@@ -45,7 +45,7 @@ function prepareManagedMacSigningKeychain() {
  need(process.platform==='darwin');
  if(process.env.AGLIT_GITHUB_RELEASE_PACKAGE&&process.env.AGLIT_GITHUB_RELEASE_PACKAGE!=='desktop-app'||process.env.CSC_NAME&&![IDENTITY,IDENTITY.replace('Developer ID Application: ',''),CERTIFICATE,CERTIFICATE.toUpperCase()].includes(process.env.CSC_NAME))throw Error('Separate file-backed Host/Store signing identity required; Desktop signing context was not used.');
  if(process.env.AGLIT_MAC_SIGNING_CONTEXT){const env=signingEnvironment();Object.assign(process.env,env);return env.CSC_KEYCHAIN;}
- const saved=require('../dev/deployer-secrets.cjs').readSecretJson('aglit-desktop-developer-id-signing-8DVJD3J343');
+ const saved=require('../dev/deployer-secrets.cjs').readSecretJson('aglit-desktop-developer-id-signing-JXF6MR68Q8');
  need(saved && Object.keys(saved).sort().join(',')==='certificateSha1,pkcs12Base64,pkcs12Password' && saved.certificateSha1===CERTIFICATE && typeof saved.pkcs12Password==='string' && saved.pkcs12Password && typeof saved.pkcs12Base64==='string' && saved.pkcs12Base64.length<=1048576 && /^[A-Za-z0-9+/]+={0,2}$/.test(saved.pkcs12Base64));
  const keychains=path.join(os.homedir(),'Library','Keychains');const base=fs.lstatSync(keychains);need(base.isDirectory()&&!base.isSymbolicLink()&&base.uid===process.getuid()&&!(base.mode&0o022)&&fs.realpathSync(keychains)===keychains);
  const directory=fs.realpathSync(fs.mkdtempSync(path.join(keychains,'aglit-desktop-signing-')));fs.chmodSync(directory,0o700);

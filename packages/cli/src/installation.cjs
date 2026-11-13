@@ -72,10 +72,19 @@ function readInstallation(allowPartialCleanup = false) {
   if (!allowPartialCleanup) { canonical(value.executable); canonical(value.profile); }
   return value;
 }
-function verifyPublisher(executable, release = {}) {
+function verifyPublisher(executable, release = {}, {allowLegacyInstalled = false} = {}) {
   if (process.platform === 'darwin') {
+    // Only the original installed receipt may retain the previous publisher.
+    // New archives always pass the new publisher check before activation.
+    let publisher = 'certificate leaf[subject.OU] = "JXF6MR68Q8"';
+    if (allowLegacyInstalled) {
+      const installed = readInstallation();
+      if (installed.executable !== executable || installed.version !== release.version || installed.sourceCommit !== release.sourceCommit || installed.sha256 !== release.sha256)
+        throw Error('Legacy publisher requires the original installed runtime');
+      publisher = '(' + publisher + ' or certificate leaf[subject.OU] = "8DVJD3J343")';
+    }
     const bundle = path.resolve(executable, '../../..');
-    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "' + environment.appId + '" and certificate leaf[subject.OU] = "8DVJD3J343"', bundle]);
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "' + environment.appId + '" and ' + publisher, bundle]);
     // Company signature verification is local; Desktop releases do not require notarization.
   } else {
     const unsigned = release.windowsSigningPolicy === 'unsigned-user-accepted';
@@ -215,13 +224,13 @@ function runtimeTreeHash(directory) {
   }
   walk(''); return digest.digest('hex');
 }
-function verifyRuntime(executable, release) {
+function verifyRuntime(executable, release, options) {
   canonical(executable);
   if (release.windowsSigningPolicy !== undefined) {
     if (process.platform !== 'win32' || !['signed', 'unsigned-user-accepted'].includes(release.windowsSigningPolicy)) throw Error('Invalid Windows runtime signing policy');
     if (release.windowsSigningPolicy === 'unsigned-user-accepted' && (!/^[a-f0-9]{64}$/.test(release.treeSha256 || '') || runtimeTreeHash(path.dirname(executable)) !== release.treeSha256)) throw Error('Accepted Windows runtime contents differ');
   }
-  verifyPublisher(executable, release);
+  verifyPublisher(executable, release, options);
   const resources = process.platform === 'darwin' ? path.resolve(path.dirname(executable), '../Resources') : path.join(path.dirname(executable), 'resources');
   environments.assertDescriptor(environments.packageMetadata(resources).aglitDesktopEnvironment);
   const buildInfoPath = path.join(resources, 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'); canonical(buildInfoPath);
@@ -429,7 +438,7 @@ function start() {
   if (process.platform === 'win32') run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}']);
   const installed = readInstallation();
-  verifyRuntime(installed.executable, installed);
+  verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true});
   runtimePorts();
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.

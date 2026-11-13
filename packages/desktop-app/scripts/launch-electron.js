@@ -182,7 +182,7 @@ if (!env.AGLIT_RUNTIME_ASSET_VERSION && !env.AGLIT_APP_VERSION) {
 }
 
 if (process.platform === 'darwin' && !isDevMode) {
-  const aglitTeamId = '8DVJD3J343';
+  const aglitTeamId = 'JXF6MR68Q8';
   const allowNonAglitTeamId = env.AGLIT_SDK_ALLOW_NON_AGLIT_TEAM_ID === '1';
   const configuredTeamId = (env.AGLIT_SDK_ALLOWED_TEAM_ID || '').trim();
   if (!allowNonAglitTeamId) {

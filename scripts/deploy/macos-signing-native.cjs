@@ -27,7 +27,7 @@ function parseSigningArguments(args,env){
  }
  out.force=force;
  need(out.target&&out.identity&&out.keychain&&out.context&&out.timestamp);
- need(out.identity===env.CSC_NAME||out.identity.toLowerCase()==='037d572d42c4c78722434cc7d3932889aae140b0');
+ need(out.identity===env.CSC_NAME||out.identity.toLowerCase()==='736f7c4a5fd0613affbea1085d3efcd9cd62d005');
  need(out.keychain===env.CSC_KEYCHAIN);
  return out;
 }
