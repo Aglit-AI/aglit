@@ -1044,6 +1044,12 @@ export class EmployeeManagementService {
   }
 
 
+  public async publishSessionReplyAttention(input: {
+    employeeId: string; sessionId: string; eventId: string; createdAt: string; text: string;
+  }): Promise<void> {
+    return this.notifications.publishSessionReplyAttention(input);
+  }
+
   /**
    * Send a push notification when a session completes
    *

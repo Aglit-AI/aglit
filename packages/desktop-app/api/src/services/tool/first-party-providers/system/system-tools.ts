@@ -1904,6 +1904,17 @@ export class SystemToolsProvider {
     try {
       hidden ||= JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')).hiddenUntilUserMessage === true;
     } catch { /* Missing config does not grant notification recipients; existing relay/agent gates apply. */ }
+    const isInternalEmployee = employeeId === 'hidden' || employeeId.startsWith('agent-learning-');
+    if (!hidden && targetAgent.hidden !== true && !isInternalEmployee) {
+      try {
+        await this.agentService.publishSessionReplyAttention({
+          employeeId, sessionId, eventId: context.id,
+          createdAt: finalItem.timestamp, text,
+        });
+      } catch (error) {
+        console.warn('[SystemTools] Failed to publish native reply attention:', error);
+      }
+    }
     const eligibility = await this.sessionTodoService.checkCanFinalize(employeeId, sessionId);
     await this.completeResponseEffects({
       context, targetEmployeeId: employeeId, targetAgent, resolvedFinalMessage: text,

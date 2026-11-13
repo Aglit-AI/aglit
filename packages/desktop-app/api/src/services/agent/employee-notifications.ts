@@ -227,6 +227,31 @@ export class EmployeeNotifications {
   }
 
 
+  /** A persisted reply is activity even when the chat's task is still unfinished. */
+  public async publishSessionReplyAttention(input: {
+    employeeId: string; sessionId: string; eventId: string; createdAt: string; text: string;
+  }): Promise<void> {
+    if (!this.pushNotificationService || wasSessionUserCancelled(input.sessionId)) return;
+    const scope = this.resolveNotificationSessionScope(input.employeeId, input.sessionId);
+    const recipients = scope.allowedNotificationRecipientEmails ??
+      await this.resolveNotificationRecipientEmails(input.employeeId, input.sessionId);
+    if (!scope.deviceId || recipients.length === 0) return;
+    const [agentName, task] = await Promise.all([
+      this.resolveNotificationAgentName(input.employeeId),
+      this.resolveNotificationTaskContext(input.sessionId),
+    ]);
+    await this.pushNotificationService.publishInAppAttention({
+      type: 'task_updated',
+      title: task.taskName || `${agentName} replied`,
+      body: input.text,
+      data: {
+        employeeId: input.employeeId, sessionId: input.sessionId, deviceId: scope.deviceId,
+        eventId: input.eventId, createdAt: input.createdAt, attentionKind: 'reply',
+        agentName, taskId: task.taskId, taskName: task.taskName, ticketId: task.taskTicketId,
+      },
+    }, recipients);
+  }
+
   /**
    * Send a push notification when a session completes
    *
