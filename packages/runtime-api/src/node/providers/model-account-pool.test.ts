@@ -55,6 +55,33 @@ test('cooldowns, credential revisions and stateful continuations cannot cross ac
   now += 121000; pool.close(); await assert.rejects(pool.models());
 });
 
+test('quota invalidation rotates immediately and cooldown or credential refresh cannot readmit it', async () => {
+  let now = 1000, restored = true, revision = '1'; const seen: string[] = [];
+  const lifetime = new AbortController();
+  const pool = createModelAccountPool({ ownerId: 'owner', poolId: 'quota-pool', signal: lifetime.signal, now: () => now,
+    assertOwner: async () => {}, readAccounts: async () => ['a','b'].map(id => ({ ownerId: 'owner', id, revision,
+      available: id !== 'a' || restored, models: ['model'] })),
+    transport: account => ({ close() {}, async dispatch() {
+      seen.push(account.id);
+      const exhausted = account.id === 'a' && revision === '1';
+      if (exhausted) restored = false;
+      return { response: new Response('result', { status: exhausted ? 429 : 200 }), release: async () => {} };
+    } }),
+  });
+  const request = Buffer.from('{"model":"model","input":"hello"}');
+  const first = await pool.dispatch(request, lifetime.signal); await first.release(); assert.deepEqual(seen, ['a','b']);
+  now += 121000; revision = '2';
+  const next = await pool.dispatch(request, lifetime.signal); await next.release();
+  const stillExhausted = await pool.dispatch(request, lifetime.signal); await stillExhausted.release();
+  assert.deepEqual(seen, ['a','b','b','b']);
+  restored = true;
+  const other = await pool.dispatch(request, lifetime.signal); await other.release();
+  const recovered = await pool.dispatch(request, lifetime.signal); await recovered.release();
+  assert.equal(seen[seen.length - 1], 'a');
+  pool.close();
+});
+
+
 test('Responses IDs pin their original account across service recreation', async () => {
   const { createModelAccountPoolPolicyState } = await import('./model-account-pool');
   const policyState = createModelAccountPoolPolicyState(), seen: string[] = [];

@@ -89,7 +89,7 @@ export function createModelAccountPool(deps: {
         catch (error) { transport.close(); throw error; } // Unknown failures/owner revocation never authorize a retry.
         try {
           const current = (await read()).find(value => value.id === account.id);
-          if (!current?.available || current.revision !== account.revision || !current.models.includes(request.model) ||
+          if (!current || current.revision !== account.revision || !current.models.includes(request.model) ||
               (current.expiresAt ?? Infinity) <= now() || signal.aborted) throw unavailable();
           const status = result.response.status;
           if ([401, 403, 429, 500, 502, 503, 504].includes(status) && !request.previous_response_id) {
@@ -97,6 +97,7 @@ export function createModelAccountPool(deps: {
               retryAt: status === 401 || status === 403 ? Infinity : accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, status === 429) });
             await result.release(); transport.close(); continue;
           }
+          if (!current.available) throw unavailable();
           if (result.response.ok && affinity) {
             if (sticky.size >= 4096 && !sticky.has(affinity)) sticky.delete(sticky.keys().next().value!);
             sticky.set(affinity, account.id);

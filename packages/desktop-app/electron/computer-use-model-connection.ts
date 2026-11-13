@@ -1,3 +1,4 @@
+import { codexAccountQuotaAvailable, invalidateCodexAccountQuota } from './codex-account-quota';
 import { createOriginalGrokCredentialReader } from '@aglit-ai/runtime-api/node/providers/original-grok-credential';
 import { discoveredGrokConnection } from '@aglit-ai/runtime-api/node/providers/discovered-grok-connection';
 import { nativeInferenceBinding } from './native-inference-binding';
@@ -10,7 +11,6 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
-import { createModelAccountPool } from '@aglit-ai/runtime-api/node/providers/model-account-pool';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
 import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
@@ -94,13 +94,8 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
         if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) expiresAt = claims.exp * 1000;
       } catch { /* Claims only determine skipping, never admission. */ }
       return { ownerId, id: accountId, revision: createHash('sha256').update(binding.apiKey).digest('hex'),
-        available: models.length > 0, expiresAt, models: models.map(value => value.id) };
+        available: models.length > 0 && await codexAccountQuotaAvailable(binding, assertOwner), expiresAt, models: models.map(value => value.id) };
   };
-  const pool = createModelAccountPool({ ownerId, poolId: imported?.id ?? 'local:codex', signal: lifetime.signal, assertOwner,
-    readAccounts: async () => [await readAccount()],
-    transport: () => createLiteLLMAccountTransport({ ownerId, accountId, provider: 'codex',
-      python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner, readBinding }),
-  });
   const account = await readAccount();
   const voiceCredential = await freshCredential();
   let nativeVoice = false;
@@ -128,13 +123,21 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     models: models.map(value => ({ ...value, provider: 'codex' })),
     async readCredential(model) {
       await assertOwner(); const binding = await readBinding(); const account = await readAccount();
-      if (!binding.models.some(value => value.id === model) || (account.expiresAt ?? Infinity) <= Date.now()) throw Error('Current Codex credential unavailable');
+      if (!account.available || !binding.models.some(value => value.id === model) || (account.expiresAt ?? Infinity) <= Date.now()) throw Error('Current Codex credential unavailable');
       return { ...binding, expiresAt: account.expiresAt };
     },
     async dispatch(request, signal) {
       await assertOwner();
       if (!models.some(value => value.id === request.model) || signal.aborted) throw Error('Model unavailable for this account');
-      return pool.dispatch(Buffer.from(JSON.stringify(request)), signal);
+      if (!(await readAccount()).available) throw Error('Model account quota unavailable');
+      const transport = createLiteLLMAccountTransport({ ownerId, accountId, provider: 'codex',
+        python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner, readBinding });
+      try {
+        const result = await transport.dispatch(Buffer.from(JSON.stringify(request)), signal);
+        if (result.response.status === 429) invalidateCodexAccountQuota(ownerId, accountId);
+        // Return failures to the owning pool so it can rotate before exposing a stream.
+        return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };
+      } catch (error) { transport.close(); throw error; }
     } };
 }
 
