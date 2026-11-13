@@ -41,9 +41,17 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
       nativeConversation: Boolean(scope),
       capture: async constraints => {
         reportDevVoice('microphone-request');
-        const stream = await captureVoiceMicrophone(constraints);
-        reportDevVoice('microphone-ready');
-        return stream;
+        try {
+          const stream = await captureVoiceMicrophone(constraints);
+          reportDevVoice('microphone-ready');
+          return stream;
+        } catch (error) {
+          reportDevVoice('microphone-failed', {
+            name: error instanceof Error ? error.name : 'unknown',
+            code: error && typeof error === 'object' && 'code' in error ? String(error.code) : 'unknown',
+          });
+          throw error;
+        }
       },
       createPeer: () => new RTCPeerConnection() as unknown as RealtimeVoicePeer,
       createOutput: () => {
