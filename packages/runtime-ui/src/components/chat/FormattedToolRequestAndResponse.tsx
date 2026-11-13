@@ -991,9 +991,9 @@ function FormattedToolRequestAndResponseComponent({
       <div className="min-w-0 space-y-2">
         {browserCode ? <FileTextContent content={browserCode} language="javascript" /> : null}
         <StandardVisualActionPreview
-        fallback={browserCode && !showResponse ? null : showApprovalFallback && !showResponse ? (
+        fallback={showApprovalFallback && !showResponse ? (
           <ApprovalRequestFallback args={argsRecord} reason={fallbackReason} previewUnavailable />
-        ) : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
+        ) : browserCode && !showResponse ? null : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
           ? renderBrowserExecuteJavascript('Browser')
           : showResponse ? fallbackResponse : fallbackRequest}
         toolId={typedToolId}
