@@ -72,6 +72,11 @@ type SessionValidationCacheEntry = {
 const SESSION_VALIDATION_CACHE_TTL_MS = 30_000;
 const SIGNED_SESSION_PREFIX = 's1.';
 const SESSION_REVOKE_PREFIX = 'session-revoke:';
+const NATIVE_SESSION_ID_PREFIX = 'native_';
+const NATIVE_SESSION_REGISTRATION_PREFIX = 'native-session:';
+// Older Desktop clients require an ISO expiry in their session envelope.
+// Native session validity is governed by its server-side registration.
+const NATIVE_SESSION_COMPATIBILITY_EXPIRY = '9999-12-31T23:59:59.999Z';
 const SESSION_REVOKE_CACHE_TTL_SECONDS = 60;
 const SHARED_REVOKE_CACHE_TTL_SECONDS = Math.ceil(SESSION_VALIDATION_CACHE_TTL_MS / 1000);
 const SESSION_VALIDATION_CACHE_MAX_ENTRIES = 256;
@@ -1510,11 +1515,14 @@ export class AuthorizationService {
   /**
    * Create a new session for a user
    */
-  async createSession(user: User): Promise<AuthSession> {
-    const sessionId = this.generateSessionId();
+  async createSession(user: User, options: { persistentNative?: boolean } = {}): Promise<AuthSession> {
+    const persistentNative = options.persistentNative === true;
+    const sessionId = (persistentNative ? NATIVE_SESSION_ID_PREFIX : '') + this.generateSessionId();
     const csrfToken = this.generateCsrfToken();
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + this.SESSION_DURATION);
+    const expiresAt = persistentNative
+      ? new Date(NATIVE_SESSION_COMPATIBILITY_EXPIRY)
+      : new Date(now.getTime() + this.SESSION_DURATION);
 
     const session: AuthSession = {
       sessionId,
@@ -1528,6 +1536,10 @@ export class AuthorizationService {
 
     if (!this.sessionSigningKey) {
       throw new Error('Session signing key is not configured');
+    }
+
+    if (persistentNative) {
+      await this.sessions.put(NATIVE_SESSION_REGISTRATION_PREFIX + sessionId, '1');
     }
 
     cacheSessionValidation(this.sessions, session);
@@ -1547,6 +1559,12 @@ export class AuthorizationService {
     return this.signSession(session);
   }
 
+  toBrowserTransferSessionCookieValue(session: AuthSession): string {
+    if (!session.sessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) return this.signSession(session);
+    const expiresAt = new Date(Math.min(Date.parse(session.expiresAt), Date.now() + this.SESSION_DURATION));
+    return this.signSession({ ...session, expiresAt: expiresAt.toISOString() });
+  }
+
   /**
    * Validate a session cookie and get session info
    */
@@ -1562,7 +1580,7 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
-    if (await this.isSessionRevoked(signedSession.sessionId, options)) {
+    if (await this.sessionIsRevoked(signedSession.sessionId, options)) {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
     }
@@ -1582,7 +1600,12 @@ export class AuthorizationService {
   }
 
   async sessionIsRevoked(sessionId: string, options: { throwOnUnavailable?: boolean } = {}): Promise<boolean> {
-    return this.isSessionRevoked(sessionId, options);
+    const canonicalSessionId = this.canonicalSessionId(sessionId);
+    if (canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) {
+      return !(await this.sessions.get(NATIVE_SESSION_REGISTRATION_PREFIX + canonicalSessionId, 'text'))
+        || await this.isSessionRevoked(canonicalSessionId, { throwOnUnavailable: true });
+    }
+    return this.isSessionRevoked(canonicalSessionId, options);
   }
 
   /**
@@ -1601,12 +1624,19 @@ export class AuthorizationService {
         originCheckedAt: Date.now(),
       });
       await writeSharedRevokeState(canonicalSessionId, true);
-      await Promise.all([
-        this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`),
-        this.sessions.put(`${SESSION_REVOKE_PREFIX}${canonicalSessionId}`, '1', {
-          expirationTtl: Math.floor(this.SESSION_DURATION / 1000),
-        }),
-      ]);
+      const persistentNative = canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX);
+      if (persistentNative) {
+        await this.sessions.put(SESSION_REVOKE_PREFIX + canonicalSessionId, '1');
+        await this.sessions.delete(NATIVE_SESSION_REGISTRATION_PREFIX + canonicalSessionId);
+        await this.sessions.delete(this.SESSION_TOKEN_PREFIX + canonicalSessionId);
+      } else {
+        await Promise.all([
+          this.sessions.delete(this.SESSION_TOKEN_PREFIX + canonicalSessionId),
+          this.sessions.put(SESSION_REVOKE_PREFIX + canonicalSessionId, '1', {
+            expirationTtl: Math.floor(this.SESSION_DURATION / 1000),
+          }),
+        ]);
+      }
       console.log(
         '✅ [AuthService] Session invalidated:',
         canonicalSessionId.substring(0, 8) + '...'
@@ -1912,7 +1942,7 @@ export class AuthorizationService {
     try {
       const record = JSON.parse(data) as SpoofTokenRecord;
       if (typeof record.actorSessionId === 'string' && record.actorSessionId.trim().length > 0) {
-        if (await this.isSessionRevoked(record.actorSessionId.trim())) {
+        if (await this.sessionIsRevoked(record.actorSessionId.trim())) {
           await this.invalidateSpoofToken(normalized);
           return null;
         }

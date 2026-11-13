@@ -96,9 +96,19 @@ export function accountServerController(storage:FileStorageManager){
  let controller=controllers.get(storage.userDataPath);if(controller)return controller;
  controller=createAccountServerController({
   openAuthorization:async url=>{const command=process.platform==='darwin'?'open':process.platform==='win32'?'rundll32':'xdg-open';const args=process.platform==='win32'?['url.dll,FileProtocolHandler',url]:[url];await new Promise<void>((resolve,reject)=>{const child=spawn(command,args,{stdio:'ignore',windowsHide:true});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Unable to open company sign-in')));});},
+  persistentNativeSession:true,
   defaultOrigin:new URL(getDefaultPublicApiBaseUrl()).origin,allowLoopback:process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',
   read:async()=>readAccountServerSelection(),
-  hasAccount:async()=>Boolean(await currentApplicationAuthorization(storage)),
+  hasAccount:async()=>{
+   const authorization=await currentApplicationAuthorization(storage);
+   if(!authorization)return false;
+   const {createBearerAuthHeaders,createDesktopPublicApiClient}=await import('../../utils/public-api-client');
+   const response=await createDesktopPublicApiClient().request('/users/me',{},{
+    headers:createBearerAuthHeaders(authorization.token),signal:AbortSignal.timeout(7000),
+   });
+   await response.body?.cancel();
+   return response.status!==401;
+  },
   user:async()=>{
    const authorization=await currentApplicationAuthorization(storage);
    return authorization ? {email:authorization.session.user.email} : null;

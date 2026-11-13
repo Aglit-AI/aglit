@@ -17,7 +17,7 @@ export function createAccountServerController(adapter:{
  openAuthorization?(url:string):Promise<void>;
  read():Promise<AccountServerSelection>;save(value:AccountServerSelection):Promise<void>;hasAccount():Promise<boolean>;
  user():Promise<{email:string}|null>;saveSession(origin:string,session:NativeAccountSession):Promise<void>;
- random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
+ random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;persistentNativeSession?:boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
 }){
  let pending=false,error:string|null=null,active=0;const billing=new Map<string,boolean>();
  async function discover(value:string){
@@ -64,7 +64,9 @@ export function createAccountServerController(adapter:{
   const discovery=await discover(selected.origin);if(discovery.workerIdentityPublicKey!==selected.workerIdentityPublicKey)throw Error('Server signing key changed. Sign out and select the server again.');if(!discovery.providers.some(p=>p.id===providerId))throw Error('The sign-in provider is no longer available.');
   const verifier=adapter.random(),challenge=await adapter.challenge(verifier);
   const client=clientFor(selected.origin);
-  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge},{signal}));
+  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge},{
+   signal,...(adapter.persistentNativeSession?{headers:{'X-Aglit-Native-Session':'persistent-v1'}}:{})
+  }));
   const destination=new URL(started.authorizationUrl);if(typeof started.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(started.requestId)||!Number.isFinite(Date.parse(started.expiresAt))||Date.parse(started.expiresAt)<=Date.now()||Date.parse(started.expiresAt)>Date.now()+360000||destination.origin!==selected.origin||destination.pathname!=='/auth/providers/'+providerId+'/start'||destination.searchParams.get('native_request')!==started.requestId)throw Error('Invalid sign-in destination.');
   if(adapter.openAuthorization&&options.openBrowser!==false)await adapter.openAuthorization(destination.href);
   pending=true;error=null;const generation=++active;
