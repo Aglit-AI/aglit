@@ -19,6 +19,7 @@ import { ApprovalRequestFallback } from './ApprovalRequestFallback';
 import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
+import { FileTextContent } from './shared/FileTextPreview';
 import {
   ToolPreviewPresentationProvider,
   useToolPreviewPresentation,
@@ -982,9 +983,15 @@ function FormattedToolRequestAndResponseComponent({
       standardVisualAction === 'click' && previewFrame
         ? computeClickOverlay(argsRecord, previewFrame)
         : null;
+    const browserCode = typedToolId === 'p1_browser_use' && standardVisualAction === 'execute' &&
+      typeof argsRecord.code === 'string' && argsRecord.code.trim()
+        ? argsRecord.code
+        : null;
     return (
-      <StandardVisualActionPreview
-        fallback={showApprovalFallback && !showResponse ? (
+      <div className="min-w-0 space-y-2">
+        {browserCode ? <FileTextContent content={browserCode} language="javascript" /> : null}
+        <StandardVisualActionPreview
+        fallback={browserCode && !showResponse ? null : showApprovalFallback && !showResponse ? (
           <ApprovalRequestFallback args={argsRecord} reason={fallbackReason} previewUnavailable />
         ) : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
           ? renderBrowserExecuteJavascript('Browser')
@@ -1003,7 +1010,8 @@ function FormattedToolRequestAndResponseComponent({
         streamIcon={previewStreamIcon}
         resolveStreamById={effectiveResolveStreamById}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? ''}
-      />
+        />
+      </div>
     );
   }
   if (isTaskMessage(execution)) {
