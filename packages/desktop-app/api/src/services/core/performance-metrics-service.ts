@@ -89,6 +89,8 @@ export class PerformanceMetricsService extends EventEmitter {
   private heapSamplingSession: Session | null = null;
   private heapSamplingReady: Promise<void> | null = null;
   private heapProfileCaptured = false;
+  private heapProfileCaptureInFlight = false;
+  private lastHeapProfileHeapMb = 0;
   private memoryMonitoringTimer: NodeJS.Timeout | null = null;
   private disposed = false;
 
@@ -170,7 +172,7 @@ export class PerformanceMetricsService extends EventEmitter {
     const rssThresholdReached = AUTO_HEAP_PROFILE_RSS_MB > 0 && rssMb >= AUTO_HEAP_PROFILE_RSS_MB;
     const heapThresholdReached =
       AUTO_HEAP_PROFILE_HEAP_MB > 0 && heapUsedMb >= AUTO_HEAP_PROFILE_HEAP_MB;
-    if (rssThresholdReached || heapThresholdReached) void this.captureHeapSamplingProfile();
+    if (rssThresholdReached || heapThresholdReached) void this.captureHeapSamplingProfile(heapUsedMb);
   }
 
   private enqueueAbnormalRuntimeLog(diagnostic: Record<string, unknown>): void {
@@ -218,15 +220,17 @@ export class PerformanceMetricsService extends EventEmitter {
     }
   }
 
-  private async captureHeapSamplingProfile(): Promise<void> {
-    if (this.disposed || this.heapProfileCaptured) return;
-    this.heapProfileCaptured = true;
-    await this.heapSamplingReady;
-    const inspector = this.heapSamplingSession;
-    if (!inspector) return;
+  private async captureHeapSamplingProfile(heapUsedMb: number): Promise<void> {
+    if (this.disposed || this.heapProfileCaptureInFlight ||
+        (this.heapProfileCaptured && heapUsedMb < this.lastHeapProfileHeapMb + 256)) return;
+    this.heapProfileCaptureInFlight = true;
+    const firstCapture = !this.heapProfileCaptured;
     try {
+      await this.heapSamplingReady;
+      const inspector = this.heapSamplingSession;
+      if (this.disposed || !inspector) return;
       const result = await new Promise<{ profile: unknown }>((resolve, reject) => {
-        inspector.post('HeapProfiler.stopSampling', (error, value) =>
+        inspector.post('HeapProfiler.getSamplingProfile', (error, value) =>
           error ? reject(error) : resolve(value as { profile: unknown })
         );
       });
@@ -239,15 +243,20 @@ export class PerformanceMetricsService extends EventEmitter {
       await fs.mkdir(logsDirectory, { recursive: true });
       const profilePath = path.join(
         logsDirectory,
-        `heap-sampling-${process.pid}-${Date.now()}.heapprofile`
+        firstCapture
+          ? `heap-sampling-${process.pid}-${Date.now()}.heapprofile`
+          : `heap-sampling-${process.pid}-latest.heapprofile`
       );
-      await fs.writeFile(profilePath, serialized);
+      // Keep the first sample and one replaceable high-water sample. A transient
+      // RSS threshold must not stop profiling before later JavaScript heap growth.
+      await fs.writeFile(profilePath, serialized, { mode: 0o600 });
+      this.heapProfileCaptured = true;
+      this.lastHeapProfileHeapMb = heapUsedMb;
       console.warn(`[RuntimePerformance] Sampled heap profile written to ${profilePath}`);
     } catch (error) {
       console.warn('[RuntimePerformance] Sampled heap profile capture failed:', error);
     } finally {
-      inspector.disconnect();
-      this.heapSamplingSession = null;
+      this.heapProfileCaptureInFlight = false;
     }
   }
 
