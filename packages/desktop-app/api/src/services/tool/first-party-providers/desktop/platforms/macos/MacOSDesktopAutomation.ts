@@ -2879,10 +2879,21 @@ function inspect() {
     throw Error('Original Apple system prompt required');
   const app = $.AXUIElementCreateApplication(target.pid);
   $.AXUIElementSetMessagingTimeout(app, 0.1);
-  const matches = children(attribute(app, 'AXWindows'), 8).filter(window => {
+  function isOriginalWindow(window) {
+    if (!window) return false;
     const number = Ref();
     return $._AXUIElementGetWindow(window, number) === 0 && Number(number[0]) === target.windowId;
-  });
+  }
+  const matches = children(attribute(app, 'AXWindows'), 8).filter(isOriginalWindow);
+  // SecurityAgent can expose its dialog only through these application attributes,
+  // with an empty AXWindows list. Neither attribute establishes identity by itself:
+  // require the original OS window number before reading any dialog content.
+  if (matches.length === 0) {
+    for (const name of ['AXFocusedWindow', 'AXMainWindow']) {
+      const window = attribute(app, name);
+      if (isOriginalWindow(window)) { matches.push(window); break; }
+    }
+  }
   if (matches.length !== 1) throw Error('Original system prompt window unavailable');
   let lockedField = null;
   if (target.appId === 'com.apple.Passwords') {
