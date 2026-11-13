@@ -2905,6 +2905,14 @@ export class UserOAuthRouter {
 
       if (userSession && this.unifiedStorage) {
         if(userSession.user.provider==='oidc'){
+          const application = await currentApplicationAuthorization(this.storageManager);
+          if (application?.session.sessionId === userSession.sessionId) {
+            const response = await createDesktopPublicApiClient().request('/users/me/logout', {}, {
+              headers: { ...createBearerAuthHeaders(application.token), Origin: application.origin },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!response.ok && response.status !== 401) throw Error('Account session revocation unavailable');
+          }
           const {container}=await import('tsyringe');
           const {RemoteAccessService}=await import('../services/remote/remote-access-service');
           await container.resolve(RemoteAccessService).prepareAccountServerChange();

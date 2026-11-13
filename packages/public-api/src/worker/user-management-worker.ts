@@ -4614,7 +4614,9 @@ app.post('/create-with-oauth', async c => {
       }
     }
 
-    const session = await authService.createSession(user);
+    const session = await authService.createSession(user, {
+      persistentNative: c.env.__aglitNativeBuiltin?.persistentSession === true,
+    });
 
     const persistSessionTokens = authService
       .storeSessionTokens(session.sessionId, {
@@ -5423,7 +5425,7 @@ app.get('/me/session-transfer', requireAuth, async c => {
     const tokens = await authService.getSessionTokens(session.sessionId);
 
     return c.json({
-      sessionId: authService.toSessionCookieValue(session),
+      sessionId: authService.toBrowserTransferSessionCookieValue(session),
       csrfToken: session.csrfToken,
       accessToken: tokens?.accessToken ?? null,
       refreshToken: tokens?.refreshToken ?? null,
@@ -5452,7 +5454,9 @@ app.post('/me/logout', requireAuth, async c => {
       if (tokens?.refreshToken?.startsWith('aglit_email_refresh_')) {
         await authService.invalidateEmailSessionRefreshToken(tokens.refreshToken);
       }
-      await authService.invalidateSession(sessionId);
+      if (!await authService.invalidateSession(sessionId)) {
+        return c.json({ error: 'Session revocation unavailable' }, 503);
+      }
     }
 
     // Secure flag depends on request protocol (same code path for dev/prod)

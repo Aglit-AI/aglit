@@ -116,13 +116,13 @@ export function createAccountAuthRoutes() {
       pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(payload.nativeRequest),'json');
       if(!pending||pending.providerId!==provider.id||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
     }
-    const {auth,session,cookieValue,maxAge} = await completeFederatedLogin(c.env,identity);
+    const {auth,session,cookieValue,maxAge} = await completeFederatedLogin(c.env,identity,pending?.persistentSession === true);
     if(pending&&typeof payload.nativeRequest==='string'){
       pending.approved={sessionId:cookieValue,csrfToken:session.csrfToken,user:{id:session.userId,email:session.email,firstName:identity.firstName??'',lastName:identity.lastName??'',provider:'oidc'},expiresAt:session.expiresAt};
       await c.env.USER_SESSIONS.put(nativeKey(payload.nativeRequest),JSON.stringify(pending),{expirationTtl:600});
     }
     const options = {secure:origin.protocol==='https:',sameSite:'Lax' as const,maxAgeSeconds:maxAge};
-    c.header('Set-Cookie',`${auth.getSessionCookieName()}=${cookieValue}; ${auth.getSecureCookieOptions(options)}`,{append:true});
+    c.header('Set-Cookie',`${auth.getSessionCookieName()}=${auth.toBrowserTransferSessionCookieValue(session)}; ${auth.getSecureCookieOptions(options)}`,{append:true});
     c.header('Set-Cookie',`${auth.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${auth.getCsrfCookieOptions(options)}`,{append:true});
     if(c.env.__aglitReportLogin)c.executionCtx.waitUntil(c.env.__aglitReportLogin(identity.userEmail).catch(()=>{}));
     if(pending)return c.html('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>');
@@ -131,7 +131,7 @@ export function createAccountAuthRoutes() {
   return app;
 }
 
-type NativeLogin={providerId:string;challenge:string;expiresAt:number;failed?:'additional_verification_required';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
+type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;failed?:'additional_verification_required';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
@@ -143,7 +143,7 @@ export function createNativeAccountAuthRoutes(){
   const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!=='codeChallenge,providerId'||typeof body.codeChallenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.codeChallenge)||typeof body.providerId!=='string')return c.json({error:'invalid_request'},400);
   const provider=accountAuthProviders(c.env).get(body.providerId);if(provider.protocol!=='oidc'&&!(provider.protocol==='native'&&['google','apple'].includes(provider.id)))return c.json({error:'unsupported_provider'},400);
   const requestId=random(),expiresAt=Date.now()+300000;
-  await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,challenge:body.codeChallenge,expiresAt}),{expirationTtl:600});
+  await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,challenge:body.codeChallenge,expiresAt,persistentSession:c.req.header('X-Aglit-Native-Session')==='persistent-v1'}),{expirationTtl:600});
   const url=new URL('/auth/providers/'+provider.id+'/start',installation(c.env));url.searchParams.set('native_request',requestId);
   return c.json({requestId,authorizationUrl:url.href,expiresAt:new Date(expiresAt).toISOString()});
  });
@@ -239,7 +239,7 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
     }
     let googleFailure: import('./native-builtin-context').NativeGoogleFailure | undefined;
     let captured: {sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}|null=null;
-    const context:NativeBuiltinContext={provider,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier,reportGoogleFailure:(failure: import('./native-builtin-context').NativeGoogleFailure)=>{googleFailure=failure;}}:{}),capture:async session=>{
+    const context:NativeBuiltinContext={provider,persistentSession:pending.persistentSession===true,nonce:payload.nonce,...(provider==='google'?{codeVerifier:payload.verifier,reportGoogleFailure:(failure: import('./native-builtin-context').NativeGoogleFailure)=>{googleFailure=failure;}}:{}),capture:async session=>{
       if(!session.sessionId||!session.csrfToken||typeof session.user.email!=='string'||!Number.isFinite(Date.parse(session.expiresAt))||Date.parse(session.expiresAt)<=Date.now())throw new AuthProviderError('invalid_native_login');
       captured=session;
 

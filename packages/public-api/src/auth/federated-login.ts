@@ -16,7 +16,9 @@ export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & {
 };
 /** The issuer/subject pair owns the account. Email never links an OIDC identity
  * to a preexisting account or grants device/team membership. */
-export async function completeFederatedLogin(env: FederatedLoginEnv, identity: AccountAuthIdentity) {
+export async function completeFederatedLogin(
+  env: FederatedLoginEnv, identity: AccountAuthIdentity, persistentNative = false
+) {
   const policy = deploymentPolicy(env);
   if (!policy.selfHosted || identity.provider !== 'oidc' || !identity.authority) throw new AuthProviderError('invalid_federated_identity');
   const subjectId = createHash('sha256').update(JSON.stringify([identity.authority.issuer, identity.authority.subject])).digest('hex');
@@ -44,9 +46,9 @@ export async function completeFederatedLogin(env: FederatedLoginEnv, identity: A
   // callback does not bypass enrolled Aglit passkeys or issue a partial session.
   if (!(await accountPasskeyPolicy(env, email)).allowed) throw new AuthProviderError('additional_verification_required', 403);
   const auth = createAuthorizationService(env);
-  const session = await auth.createSession(user);
   const expires = Math.min(Date.now() + 3600000, (identity.tokenExpiresAt ?? 0) * 1000);
   if (expires <= Date.now()) throw new AuthProviderError('identity_expired');
-  session.expiresAt = new Date(expires).toISOString();
+  const session = await auth.createSession(user, { persistentNative });
+  if (!persistentNative) session.expiresAt = new Date(expires).toISOString();
   return { auth, session, cookieValue: auth.toSessionCookieValue(session), maxAge: Math.max(1, Math.floor((expires-Date.now())/1000)) };
 }
