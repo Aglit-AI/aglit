@@ -3313,9 +3313,17 @@ struct ScreenCaptureHelperMain {
             signal(SIGPIPE, SIG_IGN)
             let arguments = Array(CommandLine.arguments.dropFirst())
             if arguments.count == 2, arguments[0] == "--capture-connect" {
-                let role: CaptureService.Role = arguments[1] == "input" ? .input : .capture
+                let roles: [String: CaptureService.Role] = [
+                    "input": .input, "capture": .capture,
+                    "permission-status": .permissionStatus,
+                    "request-screen-recording": .requestScreenRecording
+                ]
+                guard let role = roles[arguments[1]] else { exit(1) }
                 do {
                     if try CaptureService.bridge(role) { return }
+                    // Permission setup must report the persistent service's own grant;
+                    // an app-owned fallback cannot answer on that service's behalf.
+                    if role == .permissionStatus || role == .requestScreenRecording { exit(1) }
                 } catch {
                     sckLog(error.localizedDescription, force: true)
                     exit(1)

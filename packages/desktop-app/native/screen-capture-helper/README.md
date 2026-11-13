@@ -54,9 +54,12 @@ releases held input when that client disconnects.
 
 macOS evaluates Screen Recording and Accessibility for the service separately.
 If the service lacks a grant, Desktop uses its existing app-owned helper for
-that operation. To enable the persistent path on such a Mac, use System Settings
-to grant the installed helper the relevant permission, then reconnect Desktop.
-The app never transfers or changes a grant. Chromium display capture continues
+that operation. Explicit local permission setup requests Screen Recording from
+the persistent service and checks that service's grant, rather than treating
+the Desktop app's grant as sufficient. The guide names Aglit Screen Capture
+Helper for this step. Status checks and background captures never request a
+grant; macOS still requires the user's approval. Reconnect Desktop after approval
+to leave an existing app-owned fallback. The app never transfers a grant. Chromium display capture continues
 to use Electron's permissions and capture path.
 
 For signed staging verification, call the existing authenticated loopback

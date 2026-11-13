@@ -7,7 +7,7 @@ export type ComputerUsePermission = 'screen-recording' | 'accessibility';
 /** A local, sandboxed guide; links can only reopen the current macOS pane. */
 export function createComputerUsePermissionGuide(openSettings: (permission: ComputerUsePermission) => Promise<unknown>,
   icon: NativeImage = nativeImage.createFromPath(path.join(process.resourcesPath, 'icon.icns')),
-  permissionAppName = 'Aglit Computer Use') {
+  permissionAppName: string | ((permission: ComputerUsePermission) => string) = 'Aglit Computer Use') {
   const window = new BrowserWindow({
     width: 540, height: 660, resizable: false, show: false,
     icon, title: 'Set up Aglit Computer Use', backgroundColor: '#ffffff', autoHideMenuBar: true,
@@ -29,7 +29,8 @@ export function createComputerUsePermissionGuide(openSettings: (permission: Comp
     if (window.isDestroyed()) return;
     current = permission;
     const screen = permission === 'screen-recording';
-    const permissionLabel = permissionAppName.replace(/[&<>"']/g, value => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[value]!);
+    const permissionLabel = (typeof permissionAppName === 'function' ? permissionAppName(permission) : permissionAppName)
+      .replace(/[&<>"']/g, value => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[value]!);
     const title = complete ? 'Permissions approved' : screen ? 'Share your screen' : 'Allow clicks and typing';
     const pane = screen ? 'Screen &amp; System Audio Recording' : 'Accessibility';
     const detail = complete ? 'You can return to the terminal to finish setup.' : screen

@@ -2,14 +2,20 @@ import { desktopCapturer, shell, systemPreferences } from 'electron';
 import type { NativeImage } from 'electron';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 import { createComputerUsePermissionGuide } from './computer-use-permission-guide';
+import { persistentCapturePermission, usesPersistentCaptureService, PERSISTENT_CAPTURE_PERMISSION_NAME } from './persistent-capture-permissions';
 
 let activeGuide: ReturnType<typeof createComputerUsePermissionGuide> | undefined;
 
 export async function getComputerUsePermissionStatus() {
   const supported = process.platform === 'darwin';
+  const desktopScreenRecording = supported ? PermissionManager.getScreenRecordingStatus(systemPreferences) : 'unknown';
+  const persistentScreenRecording = usesPersistentCaptureService() ? await persistentCapturePermission() : undefined;
   return {
     supported,
-    screenRecording: supported ? PermissionManager.getScreenRecordingStatus(systemPreferences) : 'unknown',
+    desktopScreenRecording,
+    persistentScreenRecording,
+    screenRecording: desktopScreenRecording !== 'granted' ? desktopScreenRecording
+      : persistentScreenRecording ?? desktopScreenRecording,
     accessibility: supported ? await PermissionManager.checkAccessibilityStatus() : 'unknown',
   };
 }
@@ -26,24 +32,33 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     ? PermissionManager.openScreenRecordingSettings(shell)
     : PermissionManager.openAccessibilitySettings(shell);
   let guide: ReturnType<typeof createComputerUsePermissionGuide> | undefined;
+  let permissionName = options?.permissionAppName ?? 'Aglit Computer Use';
 
-  for (const permission of ['screen-recording', 'accessibility'] as const) {
-    const key = permission === 'screen-recording' ? 'screenRecording' : 'accessibility';
+  for (const step of ['persistent-screen-recording', 'screen-recording', 'accessibility'] as const) {
+    const serviceStep = step === 'persistent-screen-recording';
+    if (serviceStep && !usesPersistentCaptureService()) continue;
+    const permission = serviceStep ? 'screen-recording' : step;
+    const key = serviceStep ? 'persistentScreenRecording' : permission === 'screen-recording' ? 'desktopScreenRecording' : 'accessibility';
     let permissions = await status();
     if (permissions[key] === 'granted') continue;
-    guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, options?.permissionAppName);
+    permissionName = serviceStep ? PERSISTENT_CAPTURE_PERMISSION_NAME : options?.permissionAppName ?? 'Aglit Computer Use';
+    guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, () => permissionName);
     activeGuide = guide;
     await guide.show(permission);
     let error: string | undefined;
     if (permission === 'screen-recording') {
-      const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences, desktopCapturer);
-      error = result.error;
+      if (serviceStep) {
+        if (await persistentCapturePermission(true) === 'unknown') error = 'The persistent screen capture service could not be reached.';
+      } else {
+        const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences, desktopCapturer);
+        error = result.error;
+      }
     } else {
       systemPreferences.isTrustedAccessibilityClient(true);
     }
     permissions = await status();
     const openedSettings = permissions[key] !== 'granted' && await openSettings(permission);
-    const request = { permission, granted: permissions[key] === 'granted', openedSettings, ...(error ? { error } : {}) };
+    const request = { permission: step, granted: permissions[key] === 'granted', openedSettings, ...(error ? { error } : {}) };
     requests.push(request);
     const deadline = Date.now() + 110000;
     while (permissions[key] !== 'granted' && Date.now() < deadline && !guide.cancelled) {

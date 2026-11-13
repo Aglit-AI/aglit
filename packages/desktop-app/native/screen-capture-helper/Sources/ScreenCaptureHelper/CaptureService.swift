@@ -8,6 +8,8 @@ enum CaptureService {
     enum Role: UInt8 {
         case capture = 1
         case input = 2
+        case permissionStatus = 3
+        case requestScreenRecording = 4
     }
 
     private struct Failure: LocalizedError {
@@ -352,6 +354,27 @@ enum CaptureService {
                 guard poll(&readiness, 1, 500) > 0, read(client, &byte, 1) == 1,
                       let role = Role(rawValue: byte) else {
                     close(client)
+                    continue
+                }
+                // Only the explicit local setup action requests consent. Status and
+                // ordinary capture connections must never present a permission prompt.
+                if role == .permissionStatus || role == .requestScreenRecording {
+                    var admitted: UInt8 = 1
+                    guard write(client, &admitted, 1) == 1 else { close(client); continue }
+                    DispatchQueue.main.async {
+                        if role == .requestScreenRecording && !CGPreflightScreenCaptureAccess() {
+                            _ = CGRequestScreenCaptureAccess()
+                        }
+                        let response: [String: Any] = [
+                            "screenRecording": CGPreflightScreenCaptureAccess() ? "granted" : "denied",
+                            "servicePid": getpid()
+                        ]
+                        if let data = try? JSONSerialization.data(withJSONObject: response) {
+                            let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
+                            try? handle.write(contentsOf: data + Data([10]))
+                            try? handle.close()
+                        } else { close(client) }
+                    }
                     continue
                 }
                 let permitted = role == .capture ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted()
