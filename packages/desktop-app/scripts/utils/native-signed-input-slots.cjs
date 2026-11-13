@@ -15,7 +15,7 @@ function perFileContract(options,file){
  if(!value||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).some(k=>!['entitlements','hardenedRuntime','timestamp','requirements','additionalArguments','signatureFlags'].includes(k))||value.hardenedRuntime!==true||value.timestamp!==undefined||value.requirements!==undefined||value.signatureFlags!==undefined||!Array.isArray(value.additionalArguments)||value.additionalArguments.length||typeof value.entitlements!=='string')return null;
  const entitlements=path.resolve(value.entitlements),s=fs.lstatSync(entitlements);
  if(!s.isFile()||s.isSymbolicLink()||s.size>65536||fs.realpathSync(entitlements)!==entitlements)return null;
- return {version:1,identity:options.identity,team:'8DVJD3J343',entitlements,entitlementsSha512:sha(fs.readFileSync(entitlements)),hardenedRuntime:true,timestamp:'default',requirements:null,additionalArguments:[],keychain:options.keychain||null};
+ return {version:1,identity:options.identity,team:'JXF6MR68Q8',entitlements,entitlementsSha512:sha(fs.readFileSync(entitlements)),hardenedRuntime:true,timestamp:'default',requirements:null,additionalArguments:[],keychain:options.keychain||null};
 }
 function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
 function prepareSignedInputSlots(options,signerSource){

@@ -38,7 +38,7 @@ function software(p,lane,environment){
   directory(runtime);need(fs.readdirSync(runtime).every(n=>[bundleName,'.DS_Store'].includes(n)),'Original runtime bundle required');
   const bundle=path.join(runtime,bundleName);directory(bundle);
   need(fs.existsSync(path.join(bundle,'Contents/MacOS',environment.productName)),'Original runtime executable required');
-  const requirement='=anchor apple generic and identifier "'+environment.appId+'" and certificate leaf[subject.OU] = "8DVJD3J343"';
+  const requirement='=anchor apple generic and identifier "'+environment.appId+'" and (certificate leaf[subject.OU] = "JXF6MR68Q8" or certificate leaf[subject.OU] = "8DVJD3J343")';
   const verified=spawnSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement',requirement,bundle],{encoding:'utf8',timeout:45000,maxBuffer:1048576});
   need(!verified.error&&!verified.signal&&verified.status===0,'Original signed runtime bundle required');
  }else{

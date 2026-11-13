@@ -481,7 +481,7 @@ private func isProcessAllowed(pid: Int32, allowedTeam: String, allowedIds: Set<S
 
 private func isParentChainAllowed(startPid: Int32) -> Bool {
   let env = ProcessInfo.processInfo.environment
-  let allowedTeam = env["AGLIT_SDK_ALLOWED_TEAM_ID"] ?? "8DVJD3J343"
+  let allowedTeam = env["AGLIT_SDK_ALLOWED_TEAM_ID"] ?? "JXF6MR68Q8"
   let allowedIdsRaw = env["AGLIT_SDK_ALLOWED_PARENT_IDS"] ?? "ai.aglit.desktop"
   let allowedIds = Set(allowedIdsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
   let allowedPathsRaw = env["AGLIT_SDK_ALLOWED_PARENT_PATHS"] ?? ""
@@ -523,7 +523,7 @@ private func isCallerAllowed(startPid: Int32) -> Bool {
     return true
   }
 
-  let allowedTeam = env["AGLIT_SDK_ALLOWED_TEAM_ID"] ?? "8DVJD3J343"
+  let allowedTeam = env["AGLIT_SDK_ALLOWED_TEAM_ID"] ?? "JXF6MR68Q8"
   if isParentChainAllowed(startPid: startPid) {
     return true
   }

@@ -4,7 +4,19 @@ The App Store iOS and macOS apps use bundle ID `ai.aglit.mobile`, Apple team
 `JXF6MR68Q8`, and App Store Connect record `6754395814`. Keep the source packages
 separate: `packages/mobile-app` produces the iOS app; `packages/host-app` produces
 the sandboxed Mac `.pkg`. Their versions and build numbers are independent.
-The direct-download Mac app retains `ai.aglit.desktop`.
+The direct-download Mac app retains `ai.aglit.desktop` (with `.dev` and
+`.staging` environment identifiers). Its Desktop app and native helpers now use
+Allen Wang’s Developer ID Application identity under team `JXF6MR68Q8`.
+The private Desktop signing context pins leaf certificate SHA-1
+`736f7c4a5fd0613affbea1085d3efcd9cd62d005`; its wrapped signing material stays in
+the existing private deployer store, outside source. Rebuild the complete signed
+Desktop and CLI together so helper admission and installer publisher checks agree.
+The separate Host installer retains its existing signing policy and artifacts.
+
+A signing-team change can require fresh macOS authorization; it does not transfer
+Screen Recording or Accessibility grants. It also does not suppress macOS’s
+periodic private-window-picker consent. Persistent Content Capture requires
+Apple’s approval and a matching profile before its entitlement may be enabled.
 
 Apple documents this distribution model in [Add platforms](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-platforms/).
 Existing App Store records cannot be merged. Add macOS to the mobile record;

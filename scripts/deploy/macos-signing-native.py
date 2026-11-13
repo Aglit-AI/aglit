@@ -18,7 +18,7 @@ if not (set(value) == {'kind', 'ownerPid', 'keychain', 'identity', 'certificateS
     raise ValueError('Invalid private Desktop signing operation')
 if not (chain_path == context.parent / 'signing.keychain-db' and chain_path.resolve() == chain_path and (chain_path.stat().st_uid == os.getuid()) and (chain_path.stat().st_mode & 63 == 0)):
     raise ValueError('Invalid private Desktop signing operation')
-if not (value['certificateSha1'] == '037d572d42c4c78722434cc7d3932889aae140b0' and value['identity'] == 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)'):
+if not (value['certificateSha1'] == '736f7c4a5fd0613affbea1085d3efcd9cd62d005' and value['identity'] == 'Developer ID Application: Allen Wang (JXF6MR68Q8)'):
     raise ValueError('Invalid private Desktop signing operation')
 if type(value['ownerPid']) is not int or value['ownerPid'] <= 1:
     raise ValueError('Invalid signing context owner')

@@ -28,7 +28,7 @@ function rendererEnvironment(environment) {
 }
 function macPublisherRequirement(environment) {
  const appId=environment?descriptor(environment).appId:'ai.aglit.desktop';
- return '=identifier "'+appId+'" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
+ return '=identifier "'+appId+'" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"';
 }
 // Package metadata is the scope authority; an environment variable alone is not.
 function packagedDescriptor() {
