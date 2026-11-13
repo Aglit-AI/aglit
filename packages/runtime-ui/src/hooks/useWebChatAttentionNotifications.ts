@@ -114,7 +114,6 @@ export function useWebChatAttentionNotifications(options: {
         });
         return;
       }
-      const matchesCurrentScope = deviceId === options.deviceId;
 
       const receivedAt = Date.now();
       const parsedOccurredAt = Date.parse(
@@ -155,7 +154,7 @@ export function useWebChatAttentionNotifications(options: {
           deviceId: deviceId || null,
           hasExplicitTitle: false,
           returnView: taskId ? 'tasks' : 'new-chat',
-          minimized: !matchesCurrentScope,
+          minimized: true,
         },
         {
           eventKey: buildEventKey(notification, data, occurredAt),
