@@ -89,7 +89,7 @@ class SharedKeychainModule: NSObject {
     }
 
     private static func isVerifiedActionCategory(_ category: String, payload: [String: Any]) -> Bool {
-        if category.isEmpty { return true }
+        if category.isEmpty || category == "notification_open" { return true }
         func has(_ key: String) -> Bool {
             guard let value = payload[key] as? String else { return false }
             return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -100,8 +100,10 @@ class SharedKeychainModule: NSObject {
         case ("session_reply", "task_clarification_required"), ("session_reply", "session_completed"),
              ("session_reply", "task_updated"):
             return has("sessionId")
-        case ("task_actions", "task_created"):
-            return has("sessionId") && has("taskId")
+        case ("task_actions", "task_created"), ("task_actions", "task_updated"),
+             ("task_actions", "task_clarification_required"), ("task_actions", "session_completed"),
+             ("task_actions", "session_error"), ("task_actions", "agent_message"):
+            return has("sessionId")
         case ("todo_actions", "todo_completed"), ("todo_actions", "todo_cancelled"):
             return has("sessionId") && has("todoId")
         default: return false

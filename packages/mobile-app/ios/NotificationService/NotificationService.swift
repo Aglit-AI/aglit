@@ -147,17 +147,16 @@ class NotificationService: UNNotificationServiceExtension {
         recordStage("verified")
         if let title = decryptedData["title"] as? String { bestAttemptContent.title = title }
         if let body = notificationBody(from: decryptedData) { bestAttemptContent.body = body }
-        // Actions open the app and use the verified remote channel.
+        // Every verified notification can be opened, including notices without
+        // a chat target. Scoped notifications expose their relevant actions.
+        bestAttemptContent.categoryIdentifier = "notification_open"
         if nonEmptyString(decryptedData["employeeId"]) != nil {
             switch decryptedData["type"] as? String {
             case "tool_approval_required" where nonEmptyString(decryptedData["id"]) != nil:
                 bestAttemptContent.categoryIdentifier = "tool_approval"
-            case "task_clarification_required", "session_completed", "task_updated":
+            case "task_created", "task_updated", "task_clarification_required",
+                 "session_completed", "session_error", "agent_message":
                 if nonEmptyString(decryptedData["sessionId"]) != nil {
-                    bestAttemptContent.categoryIdentifier = "session_reply"
-                }
-            case "task_created":
-                if nonEmptyString(decryptedData["sessionId"]) != nil && nonEmptyString(decryptedData["taskId"]) != nil {
                     bestAttemptContent.categoryIdentifier = "task_actions"
                 }
             case "todo_completed", "todo_cancelled":

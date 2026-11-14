@@ -2311,7 +2311,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (responseKey) {
         handledNotificationResponsesRef.current.set(responseKey, Date.now());
       }
-      const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER;
+      const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
+        actionIdentifier === 'view_notification';
       if (notificationData.type === 'sign_in_requested') {
         if (isDefaultTap) setMobileSignInChallenge(readMobileSignInChallenge(
           notificationData, nativeSessionScopeRef.current.accountId
@@ -2459,7 +2460,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         const type = notificationData.type;
         const isTodoNotification = type === 'todo_completed' || type === 'todo_cancelled';
         const isTaskNotification = isTodoNotification || type === 'task_created' || type === 'task_updated' ||
-          type === 'session_completed' || type === 'task_clarification_required';
+          type === 'session_completed' || type === 'task_clarification_required' ||
+          type === 'session_error' || type === 'agent_message';
         if (!content || !notificationEmployeeId || !notificationSessionId || !notificationDeviceId ||
             !isTaskNotification || (actionIdentifier === 'reopen_todo' && (!isTodoNotification || !todoId))) {
           return false;
