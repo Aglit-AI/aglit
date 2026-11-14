@@ -63,7 +63,7 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
   const agent=await agents.getAgent(employeeId,{skipProviderHydration:true});
   if(!agent)throw Error('Agent unavailable');
   let value:Record<string,unknown>;
-  if(section==='overview')value={agent:{id:agent.id,name:agent.name,systemPrompt:agent.systemPrompt??'',memoryEnabled:agent.memoryEnabled,providerSettings:agent.providerSettings,enableAutopilotByDefault:agent.enableAutopilotByDefault,riskInstructions:agent.riskInstructions}};
+  if(section==='overview')value={agent:{id:agent.id,name:agent.name,toolIds:agent.toolIds,systemPrompt:agent.systemPrompt??'',memoryEnabled:agent.memoryEnabled,providerSettings:agent.providerSettings,enableAutopilotByDefault:agent.enableAutopilotByDefault,riskInstructions:agent.riskInstructions}};
   else if(section==='name')value={name:agent.name,voiceGender:agent.providerSettings?.voiceGender};
   else if(section==='prompt')value={systemPrompt:agent.systemPrompt??''};
   else if(section==='approvals')value={settings:{enableAutopilotByDefault:agent.enableAutopilotByDefault===true,riskInstructions:agent.riskInstructions??''}};

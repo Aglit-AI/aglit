@@ -845,6 +845,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   };
 
   const renderPasswordsTab = () => {
+    const passwordAccessKnown = Array.isArray(agentConfig?.toolIds) || Array.isArray(agentConfig?.tools);
     const hasPasswordAccess = toolIds.includes('p1_passwords');
     return (
       <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
@@ -862,13 +863,15 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
                     : 'bg-neutral-100 text-neutral-500'
                 }`}
               >
-                {hasPasswordAccess ? 'Available' : 'No access'}
+                {hasPasswordAccess ? 'Available' : passwordAccessKnown ? 'No access' : 'Unavailable'}
               </span>
             </div>
             <p className="mt-1 text-[11px] leading-5 text-neutral-500">
               {hasPasswordAccess
                 ? 'This agent can use all managed website credentials and device passcodes available on its assigned device.'
-                : 'The Passwords capability is not enabled for this agent.'}
+                : passwordAccessKnown
+                  ? 'The Passwords capability is not enabled for this agent.'
+                  : 'Password access could not be verified for this agent.'}
             </p>
           </div>
         </div>
