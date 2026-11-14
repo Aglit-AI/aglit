@@ -18,6 +18,19 @@ inputs:
   - ../mobile-app/package.json
   - ../model-proxy-service/package.json
   - ../web-app
+  - ../store-screenshots/images/apple/mac/01-multiple-chats.webp
+  - ../store-screenshots/images/apple/mac/02-desktop-controls.webp
+  - ../store-screenshots/images/apple/mac/03-recent-chats.webp
+  - ../store-screenshots/images/apple/mac/04-computers.webp
+  - ../store-screenshots/images/apple/mac/05-files.webp
+  - ../store-screenshots/images/apple/mac/06-terminal.webp
+  - ../store-screenshots/images/apple/mac/07-task-board.webp
+  - ../store-screenshots/images/apple/mac/08-notifications.webp
+  - ../store-screenshots/images/apple/mac/09-wide-chat.webp
+  - ../store-screenshots/images/apple/iphone/07-tasks.webp
+  - ../store-screenshots/images/apple/iphone/08-notifications.webp
+  - ../store-screenshots/images/apple/iphone/01-markets.webp
+  - ../store-screenshots/images/apple/iphone/04-computers.webp
 stages:
   - id: build
     name: Build
