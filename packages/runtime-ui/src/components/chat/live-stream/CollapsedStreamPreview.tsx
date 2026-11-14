@@ -163,6 +163,38 @@ const resolveCollapsedPreviewToolId = (
 
 // Inner dimensions - sized to the viewport at the given scale
 
+// SecureImage starts its authenticated fetch on mount, before the browser sees the image.
+function DeferredStreamFrame({
+  children,
+  placeholder,
+}: {
+  children: ReactNode;
+  placeholder: ReactNode;
+}) {
+  const [nearViewport, setNearViewport] = useState(
+    () => typeof IntersectionObserver === 'undefined'
+  );
+  const frameRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setNearViewport(entry.isIntersecting),
+      { rootMargin: '120px' }
+    );
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={frameRef} className="h-full w-full">
+      {nearViewport ? children : placeholder}
+    </div>
+  );
+}
+
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,
   streamId,
@@ -602,16 +634,20 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
               onExpand={onExpand}
             />
           ) : displayFrameSrc ? (
-            <SecureImage
-              src={displayFrameSrc}
-              loading="eager"
-              assetId={displayFrameAssetId ?? undefined}
-              alt=""
-              onError={() => setFailedPreviewFrameSrc(displayFrameSrc)}
-              draggable={false}
-              className={`h-full w-full ${!isNativeDesktopPreview && (previewImageSrc || isDesktopPreviewStream) ? 'object-cover' : 'object-contain'}`}
-              fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
-            />
+            <DeferredStreamFrame
+              placeholder={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
+            >
+              <SecureImage
+                src={displayFrameSrc}
+                loading="eager"
+                assetId={displayFrameAssetId ?? undefined}
+                alt=""
+                onError={() => setFailedPreviewFrameSrc(displayFrameSrc)}
+                draggable={false}
+                className={`h-full w-full ${!isNativeDesktopPreview && (previewImageSrc || isDesktopPreviewStream) ? 'object-cover' : 'object-contain'}`}
+                fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
+              />
+            </DeferredStreamFrame>
           ) : (
             <CollapsedFramePlaceholder
               desktop={isDesktopPreviewStream && !isClosedPreview}
