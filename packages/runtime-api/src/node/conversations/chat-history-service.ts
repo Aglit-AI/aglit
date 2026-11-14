@@ -3322,7 +3322,8 @@ export class ChatHistoryService {
       ? this.stripFullToolDataForProjection(pagedToolExecutions.items, options.includeFullToolData)
       : [];
     const loadedToolExecutionCount = options.includeToolExecutions ? toolExecutions.length : 0;
-    const hasOlderToolExecutions = loadedToolExecutionCount < totalToolExecutions;
+    // Raw log totals include repeated tool states; the unique-tool window owns exhaustion.
+    const hasOlderToolExecutions = options.includeToolExecutions && pagedToolExecutions.hasOlder;
     const nextToolExecutionOffset = options.includeToolExecutions
       ? hasOlderToolExecutions
         ? toolExecutionOffset + loadedToolExecutionCount
@@ -3666,7 +3667,7 @@ ${toolsList}
       : pagedMessages.nextOffset;
     const loadedToolExecutionCount = options.includeToolExecutions ? pagedTools.items.length : 0;
     const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
-    const hasOlderToolExecutions = loadedToolExecutionCount < totalToolExecutions;
+    const hasOlderToolExecutions = options.includeToolExecutions && pagedTools.hasOlder;
     const nextToolExecutionOffset = options.includeToolExecutions
       ? hasOlderToolExecutions
         ? toolExecutionOffset + loadedToolExecutionCount
