@@ -95,6 +95,7 @@ export interface DevicePipelineService {
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
   recoverInterruptedBuild(input:{pipelineId:string;runId:string;commandId:string;attemptId:string}):Promise<DevicePipelineRun>;
   requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string;requestId?:string;expectedRunId?:string|null}):Promise<DevicePipeline>;
+  promoteRun(id:string,input:{runId:string;sourceCommit:string;environment:string;expectedRevision:number;requestId:string;requestedBy:string}):Promise<DevicePipelineRun>;
   cancelRun(id:string,runId:string):Promise<DevicePipelineRun>;
   cancelCommand(id:string,runId:string,commandId:string,expectedAttemptId:string|null):Promise<DevicePipelineRun>;
   setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;

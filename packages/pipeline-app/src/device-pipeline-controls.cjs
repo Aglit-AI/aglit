@@ -1,6 +1,7 @@
 'use strict';
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
+const {promotionNodes,isRunPromoted,assertPromotionReady}=require('./pipeline-promotion.cjs');
 
 function isClosedStagingReadiness(run, node, command) {
   const platform = node.key === 'staging-mac/ready' ? 'mac' : node.key === 'staging-windows/ready' ? 'win' : null;
@@ -19,6 +20,7 @@ function isClosedStagingReadiness(run, node, command) {
 // Approved production, active repairs, retries and uncertain owners stay held.
 function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
   if (run.imported || run.historicalOnly) return false;
+  if (run.nodes.some(node=>isRunPromoted(run,node.key))) return false;
   const pending = run.commands.filter(command => command.status === 'pending');
   if (!pending.length) return false;
   const commands = new Map(run.commands.map(command => [command.id,command]));
@@ -58,6 +60,7 @@ function isIdleUnavailableRun(run, gates = {}, currentNodes = []) {
 // A newer source may replace a fully staged candidate that was never approved.
 // Never retire an admitted production attempt or any unresolved native owner.
 function isIdleApprovalRun(run, gates = {}) {
+  if (run.nodes.some(node=>isRunPromoted(run,node.key))) return false;
   if(run.imported||run.historicalOnly||run.commands.some(command=>
     !['pending','succeeded'].includes(command.status)||command.retryAt||command.capacityRetryAt||
     command.resourceRepair||require('./pipeline-automatic-repair.cjs').isRepairActive(command.repair)||
@@ -81,6 +84,7 @@ function isIdleApprovalRun(run, gates = {}) {
 
 function shouldReplaceFailedRun(run, gates = {}, currentNodes = []) {
   if (run.imported || run.historicalOnly || run.cancelRequestedAt) return false;
+  if (run.nodes.some(node=>isRunPromoted(run,node.key))) return false;
   if (!run.commands.some(command => ['failed', 'interrupted'].includes(command.status) &&
       command.attempts.at(-1)?.closureConfirmed === true)) return false;
   const commands = new Map(run.commands.map(command => [command.id, command]));
@@ -91,6 +95,7 @@ function shouldReplaceFailedRun(run, gates = {}, currentNodes = []) {
 // unknown receipt or a QA task. Retain both and give the new candidate a separate
 // compiler source namespace. No uncertain publication is eligible for this path.
 function canReplaceWindowsRunner(run, gates, currentNodes) {
+  if(run.nodes.some(node=>isRunPromoted(run,node.key)))return false;
   if(run.imported||run.historicalOnly||run.packagePath!=='packages/desktop-app'||
     !currentNodes.some(node=>
       node.key==='windows/build'&&node.command==='windows:build'&&node.platform==='darwin'||
@@ -121,6 +126,7 @@ function canReplaceWindowsRunner(run, gates, currentNodes) {
 // start. Only acceptance and build-only work qualify. Uploads and publication
 // always require their original closure receipts.
 function canReplaceStagingAdmission(run, gates, currentNodes) {
+  if(run.nodes.some(node=>isRunPromoted(run,node.key)))return false;
   if(run.imported||run.historicalOnly)return false;
   const nodeId=run.packagePath==='packages/public-api'?'staging-acceptance':
     run.packagePath==='packages/mobile-app'?'staging-ios/build':null;
@@ -178,6 +184,33 @@ function retireIdleRun(run, now, reason) {
 // A retry keeps the frozen run and never replays an attempt without closure.
 function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now}) {
   return {
+    async promoteRun(id,input) {
+      if (!input || Object.keys(input).sort().join(',')!=='environment,expectedRevision,requestId,requestedBy,runId,sourceCommit' ||
+          !requestId(input.requestId) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision<0 ||
+          typeof input.requestedBy!=='string' || !input.requestedBy || !/^[a-f0-9]{40}$/.test(input.sourceCommit))
+        throw Error('Invalid pipeline promotion request');
+      const value=pipeline(id),run=getRunRecord(id,input.runId);
+      const binding={runId:input.runId,sourceCommit:input.sourceCommit,environment:input.environment,expectedRevision:input.expectedRevision};
+      const retained=run.promotionReceipts?.find(item=>item.requestId===input.requestId);
+      if(retained){
+        if(JSON.stringify(retained.binding)!==JSON.stringify(binding))throw conflict('Promotion request identifier already has a different binding');
+        return publicRun(run);
+      }
+      if(value.activeRunId!==run.id || run.sourceCommit!==input.sourceCommit || run.imported || run.historicalOnly || run.completedAt || run.cancelRequestedAt)
+        throw conflict('Pipeline candidate changed; refresh before promoting');
+      const revision=value.gateRevision??0;
+      if(revision!==input.expectedRevision || revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline progression changed; refresh before promoting');
+      await reconcile(run);
+      const nodes=promotionNodes(run,input.environment);
+      assertPromotionReady(run,nodes);
+      if(nodes.some(node=>isRunPromoted(run,node.key)))throw conflict('This candidate already has a one-time promotion');
+      const approvedAt=now();
+      run.promotions??={};
+      for(const node of nodes)run.promotions[node.key]={runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,requestId:input.requestId,requestedBy:input.requestedBy,approvedAt};
+      run.promotionReceipts=[...(run.promotionReceipts||[]),{requestId:input.requestId,binding,commandIds:nodes.map(node=>node.key),approvedAt}];
+      value.gateRevision=revision+1;
+      saveRun(run);save();return publicRun(run);
+    },
     async requestRun(id,input={}) {
       if (!input || Object.keys(input).some(key=>!['requestedBy','sourceCommit','requestId','expectedRunId'].includes(key))) throw Error('Invalid pipeline run request');
       const value=pipeline(id);
@@ -268,6 +301,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       const node=(value.activeRunId?getRunRecord(id,value.activeRunId).nodes:value.nodes).find(item=>item.key===stageId);
       if(enabled&&(node?.manualApproval===true||value.nodes.find(item=>item.key===stageId)?.manualApproval===true)&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
+      if(!enabled&&value.activeRunId){const run=getRunRecord(id,value.activeRunId);if(run.promotions?.[stageId]){delete run.promotions[stageId];saveRun(run);}}
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
     async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {

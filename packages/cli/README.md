@@ -41,6 +41,7 @@ that computer, sign in, and approve Anywhere Access there.
 - Use `aglit projects init` to register the current folder and sync it across your devices.
 - Use `aglit teams list` to see your teams. Invite a teammate with `aglit teams invite EMAIL --team TEAM_ID`.
 - Use `aglit pipelines list` to see pipelines and `aglit pipelines devices` to see their available computers.
+- Use `aglit pipelines promote PIPELINE_ID --to production` to approve the active candidate once. `--to` selects an exact stage ID, configured stage name, or `branch/stage` path; `prod` is shorthand for `production`. For example, `--to staging-mac/production` selects only the Mac branch. Prerequisites must have succeeded, native admission still applies, and saved progression gates stay unchanged. `--run RUN_ID --source FULL_COMMIT` pins the inspected candidate. Retain the printed `--request-id UUID` to inspect/retry the same approval after an uncertain response; it never grants a later run permission. `--environment` continues selecting the local account profile, for example `aglit --environment staging pipelines promote PIPELINE_ID --to production`.
 
 ## Manage this installation
 

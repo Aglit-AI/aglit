@@ -21,6 +21,7 @@ const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-r
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
 const {createPipelineControls,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {isRunPromoted}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -779,7 +780,7 @@ function createDevicePipelineService(options = {}) {
     const newest=value.pendingSourceCommit;
     if(newest && newest!==run.sourceCommit && !run.imported && !run.historicalOnly &&
       ![...run.nodes,...value.nodes].some(node=>node.manualApproval===true &&
-        ((value.gates[node.key]??node.enabledByDefault)!==false ||
+        (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
          run.commands.find(command=>command.id===node.key)?.attempts.length ||
          run.commands.find(command=>command.id===node.key)?.status==='succeeded'))){
       for(const command of run.commands){
@@ -818,7 +819,7 @@ function createDevicePipelineService(options = {}) {
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
-      if((value.gates[node.key]??node.enabledByDefault)===false){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
+      if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!uncertain(item)&&!item.retryAt&&!isRepairActive(item.repair))){
@@ -1094,6 +1095,7 @@ function createDevicePipelineService(options = {}) {
       saveRun(run);save();return publicRun(result);
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
+    promoteRun:(id,input)=>exclusive(()=>controls.promoteRun(id,input)),
     cancelRun:(id,runId)=>exclusive(()=>controls.cancelRun(id,runId)),
     cancelCommand:(id,runId,commandId,expectedAttemptId)=>exclusive(()=>controls.cancelCommand(id,runId,commandId,expectedAttemptId)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),

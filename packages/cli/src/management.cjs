@@ -1,6 +1,7 @@
 'use strict';
 
 const options = {
+  'pipelines-promote':['to','run','source','request-id','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
@@ -26,6 +27,13 @@ function textFile(file, maximum) {
   } finally { fs.closeSync(descriptor); }
 }
 function validate(command, argument, values) {
+  if(command==='pipelines-promote'){
+    id(argument,'pipeline');
+    if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
+    if(values.run!==undefined)id(values.run,'run');
+    if(values.source!==undefined&&!/^[a-f0-9]{40}$/.test(values.source))throw Error('Provide --source with the full source commit.');
+    if(values['request-id']!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(values['request-id']))throw Error('Provide a UUID v4 --request-id.');
+  }
   if (values.employee !== undefined) id(values.employee,'employee');
   if (values['source-session'] !== undefined && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
@@ -72,6 +80,20 @@ async function managementCommand(configPath, control, command, argument, values)
       ...(sessionId ? {_meta:{sessionId,conversationSessionId:sessionId}} : {})}}),requestId);
   };
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
+  if(command==='pipelines-promote'){
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const pipeline=selected.pipeline||selected,run=pipeline.currentRun;
+    if(!run||pipeline.activeRunId!==run.id)throw Error('No active Pipeline candidate to promote.');
+    if(values.run!==undefined&&values.run!==run.id||values.source!==undefined&&values.source!==run.sourceCommit)
+      throw Error('Pipeline candidate changed; refresh before promoting.');
+    const requestId=values['request-id']||require('node:crypto').randomUUID();
+    const retained=run.promotionReceipts?.find(item=>item.requestId===requestId);
+    const expectedRevision=retained?.binding?.expectedRevision??pipeline.gateRevision??0;
+    process.stderr.write('One-time promotion '+requestId+' for run '+run.id+' to '+values.to+'\n');
+    const result=await call('p1_pipeline',{action:'promote',pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,
+      environment:values.to,expected_revision:expectedRevision,request_id:requestId},85);
+    return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
+  }
   if (command.startsWith('soul-')) {
     const args = {employee_id:values.employee || employee,section:'prompt'};
     if (command === 'soul-get') return call('p1_system',{action:'get_agent_settings',...args});

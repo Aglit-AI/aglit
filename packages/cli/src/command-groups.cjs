@@ -29,8 +29,9 @@ function commandGroups(positionals) {
     throw Error('Use aglit projects list, projects init [DIRECTORY], projects rename DIRECTORY --name NAME, or projects remove DIRECTORY.');
   }
   if (group === 'pipelines') {
+    if(action==='promote'&&argument&&positionals.length===3)return ['pipelines-promote',argument];
     if (positionals.length === 2 && ['list','init','devices'].includes(action)) return [action === 'devices' ? 'pipelines' : 'pipelines-'+action];
-    throw Error('Use aglit pipelines list, pipelines init, or pipelines devices.');
+    throw Error('Use aglit pipelines list, pipelines init, pipelines devices, or pipelines promote PIPELINE_ID --to STAGE.');
   }
   if (group === 'models' && action === 'accounts' && positionals.length === 2) return ['models-accounts'];
   return positionals;
