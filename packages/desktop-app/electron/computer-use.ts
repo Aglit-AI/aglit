@@ -36,7 +36,7 @@ import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
-import { createComputerUseUpdateChatRecovery } from './computer-use-update-chats';
+import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
@@ -53,7 +53,16 @@ type NativeSetup = {
   windowVisible: () => boolean;
 };
 
-export function initializeComputerUse(setup: NativeSetup): void {
+export function captureInterruptedComputerUseChats() {
+  if (!isComputerUse() || require('../shared/computer-use-development.cjs').readComputerUseDevelopment()) return [];
+  try { return readInterruptedComputerUseInvocations(); }
+  catch (error) {
+    console.warn('[Update chat recovery] Could not read the previous provider registry', error);
+    return [];
+  }
+}
+
+export function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): void {
   if (!isComputerUse()) return;
   if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
     throw new Error('Computer Use cannot adopt an existing guest identity');
@@ -207,7 +216,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   const updateChatRecovery = development ? null : createComputerUseUpdateChatRecovery(storage);
   if (updateChatRecovery) {
-    updateChatRecovery.start();
+    updateChatRecovery.start(interruptedChats);
     app.once('before-quit', updateChatRecovery.stop);
   }
   const updateControl = createComputerUseUpdateControl({
