@@ -45,6 +45,29 @@ that computer, sign in, and approve Anywhere Access there.
 
 ## Manage this installation
 
+### Access, employees, prompts, and tasks
+
+These commands use the selected installation and its running authenticated Desktop runtime. Use `aglit-staging` for Staging, `aglit-dev` for source Dev, or the supported `--environment` selector. Check installed `--help`; older published CLI/runtime versions may need their normal update.
+
+```sh
+aglit access status --json
+aglit access enable
+aglit access disable
+aglit employees list --json
+aglit tasks list --limit 20 --json
+aglit tasks list --employee EMPLOYEE_ID --status active --json
+aglit tasks get TASK_ID --employee EMPLOYEE_ID --json
+aglit prompt get > prompt.txt
+aglit prompt set --file prompt.txt
+aglit messages send --employee EMPLOYEE_ID --task TASK_ID --message 'Please review the saved result.' --json
+```
+
+`enable` and `disable` remain aliases for local Anywhere Access. Enabling retains sign-in and OS-permission requirements. Employee discovery includes the current employee, teammates, and explicit unavailable-device results; `--capacity` requests fresh capacity snapshots. Tasks default to this computer; use the exact employee ID for another owner. Follow returned pagination cursors with the same filters, and retain partial/offline results.
+
+`prompt get` writes the saved agent prompt as exact text; `--json` includes its employee ID. `prompt set` replaces only that prompt from a regular UTF-8 file, verifies persisted readback, and accepts at most 16,000 characters. An empty file clears it. `--employee` selects a locally configured agent; changing another computer’s prompt requires running its matching CLI there through an existing authorized connection. This edits the saved agent prompt, not repository instructions or a running provider’s complete composed prompt.
+
+Messages follow up in an existing exact task on the selected employee. Use `--file` instead of `--message` for multiline text (at most 20,000 characters). The canonical task channel preserves sender identity, existing pauses, approvals, and device trust. `queued: true` means accepted for delivery, not a completed reply. Agents should pass their real caller-owned `--source-session`; when omitted, the runtime creates a background audit chat and returns its ID. No message is retried automatically after an uncertain connection outcome.
+
 - `aglit status` shows the local installation and connection status.
 - `aglit update` installs an available update without closing active chats or screen capture. A running Desktop keeps its current version until its next normal launch; the CLI updates immediately.
 - `aglit uninstall` removes the runtime and its local Aglit profile, including its history. Run `npm uninstall -g @aglit-ai/cli` afterward to remove the CLI.

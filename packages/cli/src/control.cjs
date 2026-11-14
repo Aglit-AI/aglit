@@ -2,10 +2,13 @@
 
 // One authenticated request per connection, with no automatic mutation replay.
 // This is the existing native SDK handshake, not a new localhost HTTP API.
-function control(configPath, action, fields = {}) {
+function control(configPath, action, fields = {}, sdkRequest) {
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
+  if (sdkRequest && !(sdkRequest.method === 'GET' && sdkRequest.path === '/agents' ||
+      sdkRequest.method === 'POST' && (sdkRequest.path === '/chats/init' || /^\/agents\/[A-Za-z0-9._-]+\/tools\/execute$/.test(sdkRequest.path))))
+    throw Error('Unsupported CLI SDK request');
   const stat = fs.lstatSync(configPath);
   if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(configPath) !== configPath || stat.nlink !== 1 || stat.size > 65536 ||
       process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private native control configuration required');
@@ -35,7 +38,7 @@ function control(configPath, action, fields = {}) {
     socket.on('data', chunk => {
       buffer += chunk;
       const responseLimit = action === 'pipelines-list' ? 8 * 1024 * 1024 :
-        action === 'capture-display' ? 2 * 1024 * 1024 : 256 * 1024;
+        action === 'capture-display' ? 2 * 1024 * 1024 : sdkRequest ? 2 * 1024 * 1024 : 256 * 1024;
       if (Buffer.byteLength(buffer) > responseLimit) return finish(Error('Native response too large'));
       let newline;
       while ((newline = buffer.indexOf('\n')) >= 0) {
@@ -47,8 +50,8 @@ function control(configPath, action, fields = {}) {
           authenticated = true;
           // Local permission setup is user-paced and can be cancelled in its guide.
           // Keep the handshake bounded without timing out an authenticated grant.
-          if (action === 'permissions') clearTimeout(timeout);
-          socket.write(JSON.stringify({ id, request: { method: 'POST', path: '/computer-use/control', body: { action, ...fields } } }) + '\n');
+          if (action === 'permissions' || sdkRequest?.path.endsWith('/tools/execute')) clearTimeout(timeout);
+          socket.write(JSON.stringify({ id, request: sdkRequest ?? { method: 'POST', path: '/computer-use/control', body: { action, ...fields } } }) + '\n');
         } else {
           if (response.id !== id) return finish(Error('Native response identity differs'));
           return response.ok === true ? finish(null, response.result) : finish(Error(response.error || 'Native command rejected'));

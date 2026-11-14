@@ -1,6 +1,12 @@
 'use strict';
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
+  const management = {access:['status','enable','disable'], employees:['list'], prompt:['get','set'], messages:['send'], tasks:['list','get']};
+  if (Object.hasOwn(management, group)) {
+    if (management[group].includes(action) && positionals.length === (group === 'tasks' && action === 'get' ? 3 : 2))
+      return [group+'-'+action, ...(argument ? [argument] : [])];
+    throw Error('Use aglit '+group+' '+management[group].join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
+  }
   if (group === 'devices') {
     if (['list','discover','attached','interfaces'].includes(action) && positionals.length === 2) return ['devices-'+action];
     if (['attach','register','detach'].includes(action) && argument && positionals.length === 3) return [action === 'register' ? 'devices-attach' : 'devices-'+action, argument];
