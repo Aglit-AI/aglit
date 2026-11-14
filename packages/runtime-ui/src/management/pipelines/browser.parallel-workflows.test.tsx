@@ -8,8 +8,8 @@ test.each([true,false])('sibling workflows have no sequential arrows and retain 
  document.body.innerHTML='<div id="pipeline-list"></div><div id="pipeline-detail"></div><h1 id="pipeline-title"></h1><a id="pipeline-back"></a><span id="pipeline-breadcrumb-separator"></span><p id="pipeline-description"></p><span id="cd-badge"></span><p id="message"></p><span id="sync-state"></span><button id="refresh"></button><button id="new-pipeline"></button>';
  const route={name:'API',description:'',pipelineId:'api',path:'',aliases:[]};
  const stage={id:'stage',name:'Staging',script:'deploy'};
- const health={id:'health',name:'Health',script:'verify:health'};
- const browser={id:'browser',name:'Browser',agent:'Inspect the staged browser'};
+ const health={id:'health',name:'Health',script:'verify:health',needs:['stage']};
+ const browser={id:'browser',name:'Browser',agent:'Inspect the staged browser',needs:['stage']};
  const production={id:'production',name:'Production',script:'publish'};
  const definition={id:'api',name:'API',steps:[stage,health,browser,production],
   ...(layout?{layout:[{id:'stage',name:'Staging',workflows:[{id:'health',name:'Health'},{id:'browser',name:'Browser'}]},{id:'production',name:'Production'}]}:{stages:[{name:'Staging',command:stage,workflows:[health,browser]},{name:'Production',command:production,workflows:[]}]})};
