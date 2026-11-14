@@ -17,6 +17,11 @@ export const COMMON_PROMPT_HINTS: string;
 export function formatAttributedUserInput(message: string, context: { sender: { kind: string; name?: string; email?: string; role?: string }; originalRequester?: { kind: string; email: string } }, delegatedManagerDecision?: boolean): string;
 /** Presentation only. Never use the parsed wrapper to grant sender identity or authority. */
 export function visibleUserMessage(text: string): string;
+/** Display-only native-history attribution; never an authenticated identity or authority. */
+export function projectNativeUserMessage(text: string): {
+  content: string;
+  sender?: { kind: 'user' | 'agent'; displayName: string };
+};
 
 export const ROOT_ASSISTANT_SYSTEM_PROMPT: string;
 export const ROOT_IC_ROLE_PROMPT: string;

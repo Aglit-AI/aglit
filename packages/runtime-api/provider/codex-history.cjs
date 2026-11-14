@@ -1,6 +1,6 @@
 'use strict';
 const { CodexAdapter } = require('./codex-adapter.cjs');
-const { visibleUserMessage } = require('./prompt.cjs');
+const { visibleUserMessage, projectNativeUserMessage } = require('./prompt.cjs');
 const { createCodexVoiceTranscript, codexVoiceMessage } = require('./codex-voice.cjs');
 
 /** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
@@ -171,13 +171,15 @@ class CodexHistory {
       const content = item.type === 'agentMessage' ? item.text :
         (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (typeof content !== 'string') throw new Error('Invalid native message');
+      const projected = item.type === 'userMessage' ? projectNativeUserMessage(content) : { content };
       messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant',
-        content: item.type === 'userMessage' ? visibleUserMessage(content) : content,
+        content: projected.content,
         timestamp: typeof (entry.startedAtMs ?? item.startedAtMs) === 'number'
           ? new Date(entry.startedAtMs ?? item.startedAtMs).toISOString() : date(thread.createdAt),
         finalized: true, messageType: 'message',
         ...(item.clientId ? { clientMessageId: item.clientId } : {}),
-        metadata: { nativeThreadId: threadId, nativeTurnId: entry.turnId, nativeItemId: id },
+        metadata: { nativeThreadId: threadId, nativeTurnId: entry.turnId, nativeItemId: id,
+          ...(projected.sender ? { nativeSender: projected.sender } : {}) },
       });
     }
     return { conversation: { ...this.summary(thread), messages },
