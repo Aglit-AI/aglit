@@ -6,7 +6,7 @@
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const fs = require('node:fs/promises');
-const { existsSync, lstatSync } = require('node:fs');
+const { existsSync, lstatSync, realpathSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const runFile = promisify(execFile);
@@ -15,6 +15,16 @@ const runtimePattern = /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$/;
 const run = (file, args, options = {}) => runFile(file, args, {
   timeout: 10000, maxBuffer: 2 * 1024 * 1024, ...options,
 });
+
+function privateSocket(endpoint) {
+  if (typeof endpoint !== 'string' || !path.isAbsolute(endpoint) || endpoint.length > 103) return false;
+  try {
+    const directory = path.dirname(endpoint);
+    const parent = lstatSync(directory), socket = lstatSync(endpoint);
+    return parent.isDirectory() && parent.uid === process.getuid() && (parent.mode & 0o077) === 0 &&
+      realpathSync(directory) === directory && socket.isSocket() && socket.uid === process.getuid();
+  } catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
+}
 
 function companion(udid, configuration) {
   if (configuration) {
@@ -31,9 +41,9 @@ function companion(udid, configuration) {
   if (!configured || typeof configured !== 'object' || Array.isArray(configured))
     throw Error('Invalid original-host simulator companion configuration');
   const endpoint = configured[udid];
-  if (!file || !path.isAbsolute(file) || !existsSync(file) || typeof endpoint !== 'string' ||
-      !/^127\.0\.0\.1:[0-9]{1,5}$/.test(endpoint) ||
-      Number(endpoint.split(':')[1]) < 1 || Number(endpoint.split(':')[1]) > 65535) return null;
+  const loopback = typeof endpoint === 'string' && /^127\.0\.0\.1:[0-9]{1,5}$/.test(endpoint) &&
+    Number(endpoint.split(':')[1]) >= 1 && Number(endpoint.split(':')[1]) <= 65535;
+  if (!file || !path.isAbsolute(file) || !existsSync(file) || (!loopback && !privateSocket(endpoint))) return null;
   return { file, endpoint };
 }
 
