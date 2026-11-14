@@ -8,14 +8,35 @@ const receipt={kind:'aglit-staging-ios-build-v1',sourceCommit:source,bundleId:'a
 test('normal staging producer receipt is accepted',()=>{assert.equal(validateReceipt(receipt,source),receipt)});
 test('production and foreign-source artifacts cannot be uploaded as staging',()=>{for(const change of [{bundleId:'ai.aglit.mobile'},{sourceCommit:'b'.repeat(40)},{kind:'production'}])assert.throws(()=>validateReceipt({...receipt,...change},source));});
 test('previously uploaded or non-internal artifacts are rejected',()=>{for(const change of [{uploaded:true},{internalOnly:false},{ipa:'relative'},{sha256:'invalid'}])assert.throws(()=>validateReceipt({...receipt,...change},source));});
-test('actual Mobile config compiles with independent automatic staging build and staging TestFlight',()=>{
- const root=path.resolve(__dirname,'../../..');const YAML=require(path.join(root,'node_modules/yaml'));const {compilePipelineConfig}=require(path.join(root,'packages/pipeline-app/src/pipeline-config.cjs'));
- const config=YAML.parse(fs.readFileSync(path.join(root,'packages/mobile-app/.aglit/pipelines.yaml'),'utf8'));const plan=compilePipelineConfig(config),build=plan.nodes.find(x=>x.key==='staging-ios/build'),upload=plan.nodes.find(x=>x.key==='staging-ios/testflight');
- assert.equal(build.command,'build:staging:ios');assert.equal(build.retry,'automatic');assert.equal(build.platform,'darwin');assert.equal(upload.command,'deploy:staging:testflight');assert.deepEqual(upload.needs,['staging-ios/build']);assert.equal(plan.nodes.find(x=>x.key==='ios/build').command,'build:ios');
- assert.notEqual(build.enabledByDefault,false);assert.notEqual(upload.enabledByDefault,false);
- assert.equal(plan.nodes.find(x=>x.key==='ios/build').enabledByDefault,false);
- for(const branch of ['ios','android'])assert.equal(plan.nodes.find(x=>x.key===branch+'/production').enabledByDefault,false);
- const scripts=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/package.json'))).scripts;assert.equal(scripts[build.command],'node scripts/mobile-staging-pipeline.cjs build');assert.equal(scripts[upload.command],'node scripts/mobile-staging-pipeline.cjs testflight');
+test('each Mobile platform builds both app identities and gates its public store release',()=>{
+ const root=path.resolve(__dirname,'../../..');
+ const YAML=require(path.join(root,'node_modules/yaml'));
+ const {compilePipelineConfig}=require(path.join(root,'packages/pipeline-app/src/pipeline-config.cjs'));
+ const {nodes}=compilePipelineConfig(YAML.parse(fs.readFileSync(path.join(root,'packages/mobile-app/.aglit/pipelines.yaml'),'utf8')));
+ const scripts=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/package.json'))).scripts;
+ const byKey=new Map(nodes.map(node=>[node.key,node]));
+ assert.deepEqual([...new Set(nodes.map(node=>node.branch))],['ios','android']);
+ for(const [branch,buildKey,stagingCommand,storeTestKey,releaseCommand] of [
+  ['ios','build-apps','deploy:staging:testflight','testflight','deploy:ios:review'],
+  ['android','build','deploy:staging:android','internal','deploy:android:review'],
+ ]){
+  const build=byKey.get(branch+'/'+buildKey),staging=byKey.get(branch+'/staging');
+  const candidate=byKey.get(branch+'/'+storeTestKey),production=byKey.get(branch+'/production');
+  assert.equal(scripts[build.command],'node scripts/mobile-pipeline-build.cjs '+branch);
+  assert.equal(build.retry,'automatic');
+  assert.equal(build.platform,'darwin');
+  assert.notEqual(build.enabledByDefault,false);
+  assert.equal(staging.command,stagingCommand);
+  assert.deepEqual(staging.needs,[build.key]);
+  assert.equal(candidate.employeeId,build.employeeId);
+  assert.equal(staging.employeeId,build.employeeId);
+  assert.equal(production.employeeId,build.employeeId);
+  assert.equal(production.command,releaseCommand);
+  assert.equal(production.manualApproval,true);
+  assert.equal(production.enabledByDefault,false);
+  assert(production.needs.length&&production.needs.every(key=>byKey.get(key).needs.includes(candidate.key)));
+  assert.equal(byKey.get(branch+'/verify-production').employeeId,build.employeeId);
+ }
 });
 
 // Exercise the ACTUAL factory without importing deployment side effects or

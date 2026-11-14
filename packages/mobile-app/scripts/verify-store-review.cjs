@@ -33,7 +33,8 @@ async function savedCandidate(platform){
  };
  source();
  const output=path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts',platform);
- need(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.relative(output,built.directory)),'Original mobile output directory required');
+ const relative=path.relative(output,built.directory);
+ need(relative==='current'||/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(relative),'Original mobile output directory required');
  files.directory(output);files.directory(built.directory);
  const checkpointFile=path.join(built.directory,platform==='ios'?'.aglit-ios-package-upload.json':'.aglit-android-package-production.json'),checkpoint=custody.read(checkpointFile);
  need(checkpoint,'Exact uploaded or submitted mobile checkpoint required');

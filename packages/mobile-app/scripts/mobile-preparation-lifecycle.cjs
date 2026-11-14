@@ -118,6 +118,9 @@ function createLifecycle(options={}) {
   if(!r.snapshot||JSON.stringify(first.entries)!==JSON.stringify(r.snapshot.entries)||first.payloadIdentity!==r.snapshot.payloadIdentity||sourceIdentity(r.output,original.originals)!==r.snapshot.sourceSha256)throw Error('Non-generated preparation source changed');
   original.receipt.assertCurrent();return {first,registration:original.receipt};
  }
+ function stagingIosBuild(key,script){
+  return key==='staging-ios/build'&&script==='build:staging:ios'||key==='ios/build-apps'&&script==='build:apps:ios';
+ }
  function failedExternalPipelineEvidence(r,run,attempt){
   const device=path.join(os.homedir(),'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines');
   const external=path.join(device,'external'),receipts=path.join(external,'receipts');
@@ -131,11 +134,11 @@ function createLifecycle(options={}) {
    const launchFile=path.join(directory,'launch.json');
    if(!fs.existsSync(launchFile))continue;
    const externalReceipt=privateEvidence(path.join(receipts,name)),row=externalReceipt.value;
-   if(row.id!==receiptId||row.runId!==run||row.nodeKey!=='staging-ios/build'||row.command!=='build:staging:ios'||row.attemptDirectory!==directory||row.status!=='failed'||row.executionStarted!==true||row.closureConfirmed!==true||row.exitCode===0)continue;
+   if(row.id!==receiptId||row.runId!==run||!stagingIosBuild(row.nodeKey,row.command)||row.attemptDirectory!==directory||row.status!=='failed'||row.executionStarted!==true||row.closureConfirmed!==true||row.exitCode===0)continue;
    const launch=privateEvidence(launchFile),v=launch.value,receiptFile=path.join(directory,'receipt.json');
    if(v.runId!==run||v.sourceCommit!==row.sourceCommit||!/^[a-f0-9]{40}$/.test(v.sourceCommit)||v.script!==row.command||v.stateDirectory!==device||v.receiptPath!==receiptFile||v.logPath!==path.join(directory,'log.json')||typeof v.buildDirectory!=='string'||v.cwd!==path.join(v.buildDirectory,'packages/mobile-app')||typeof v.token!=='string'||!v.token||v.token!==row.token)continue;
    const source=path.relative(path.join(pipeline,'mobile-app'),v.buildDirectory);
-   if(!/^external-[a-f0-9]{32}\/branches\/staging-ios\/builds\/[^/]+\/reusable-v1\/source$/.test(source))continue;
+   if(!/^external-[a-f0-9]{32}\/branches\/(?:staging-ios|ios)\/builds\/[^/]+\/reusable-v1\/source$/.test(source))continue;
    const receipt=privateEvidence(receiptFile),q=receipt.value;
    if(q.token!==v.token||q.status!=='failed'||q.closureConfirmed!==true||q.exitCode===0||(q.exitCode??null)!==(row.exitCode??null)||q.supervisorIdentity?.pid!==q.supervisorPid||!closedPid(q.supervisorPid))continue;
    if(found)throw Error('Ambiguous external preparation consumer');
@@ -160,9 +163,10 @@ function createLifecycle(options={}) {
    if(!/^pipeline-[a-f0-9]{32}$/.test(name))continue;
    const directory=path.join(commands,name,run,attempt),file=path.join(directory,'launch.json');if(!fs.existsSync(file))continue;
    const launch=privateEvidence(file),v=launch.value,receiptFile=path.join(directory,'receipt.json');
-   if(v.script!=='build:staging:ios'||v.runId!==run||v.stateDirectory!==device||v.receiptPath!==receiptFile||v.logPath!==path.join(directory,'log.json')||v.cwd!==path.join(v.buildDirectory,'packages/mobile-app')||typeof v.token!=='string'||!v.token||v.token.length>512)throw Error('Original staging consumer launch required');
-   const relative=path.relative(path.join(pipeline,'mobile-app',name,'branches/staging-ios/builds'),v.buildDirectory).split(path.sep);if(relative.length!==3||relative[1]!=='reusable-v1'||relative[2]!=='source'||relative[0]==='..')throw Error('Original reusable staging source required');
-   const receipt=privateEvidence(receiptFile),q=receipt.value,runRecord=privateEvidence(path.join(device,'runs',name,run+'.json')),command=runRecord.value.commands?.find(x=>x.key==='staging-ios/build'),issued=command?.attempts?.find(x=>x.id===attempt);
+   if(!['build:staging:ios','build:apps:ios'].includes(v.script)||v.runId!==run||v.stateDirectory!==device||v.receiptPath!==receiptFile||v.logPath!==path.join(directory,'log.json')||v.cwd!==path.join(v.buildDirectory,'packages/mobile-app')||typeof v.token!=='string'||!v.token||v.token.length>512)throw Error('Original staging consumer launch required');
+   const branch=v.script==='build:staging:ios'?'staging-ios':'ios';
+   const relative=path.relative(path.join(pipeline,'mobile-app',name,'branches',branch,'builds'),v.buildDirectory).split(path.sep);if(relative.length!==3||relative[1]!=='reusable-v1'||relative[2]!=='source'||relative[0]==='..')throw Error('Original reusable staging source required');
+   const receipt=privateEvidence(receiptFile),q=receipt.value,runRecord=privateEvidence(path.join(device,'runs',name,run+'.json')),command=runRecord.value.commands?.find(x=>stagingIosBuild(x.key,v.script)),issued=command?.attempts?.find(x=>x.id===attempt);
    if(q.token!==v.token||q.status!=='failed'||q.closureConfirmed!==true||q.exitCode!==1||!q.supervisorIdentity||q.supervisorIdentity.pid!==q.supervisorPid||!closedPid(q.supervisorPid)||!issued||issued.token!==v.token||issued.status!=='failed'||issued.closureConfirmed!==true||issued.exitCode!==1||issued.supervisorPid!==q.supervisorPid||runRecord.value.sourceCommit!==v.sourceCommit)throw Error('Original failed closed staging consumer required');
    if(found)throw Error('Ambiguous preparation consumer');
    const assertCurrent=()=>{launch.assertCurrent();receipt.assertCurrent();runRecord.assertCurrent();if(!closedPid(r.ownerPid)||!closedPid(q.supervisorPid))throw Error('Consumer producer changed');};
@@ -250,7 +254,7 @@ function createLifecycle(options={}) {
   if(r.status==='consumer-trimmed')return false;
   // A closed failed build may still need its files for diagnosis. Count its
   // bytes against the disk budget, rather than reserving a build slot.
-  if(r.status==='consumer-failed'&&closedPid(r.ownerPid))return false;
+  if(['consumer-failed','preparation-failed'].includes(r.status)&&closedPid(r.ownerPid))return false;
   // A legacy export may have written its signed build receipt before recording
   // completion in the preparation catalog. Preserve the archive and upload journal.
   if(sealedStagingPreparation(r))return false;

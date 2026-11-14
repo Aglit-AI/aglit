@@ -7,6 +7,20 @@ accounts, keychains and app groups remain separate. Native OAuth callbacks deriv
 from the actual installed bundle/package ID so browser handoffs return to the
 selected app.
 
+## Mobile Pipeline
+
+Each platform has one Build stage. It produces both native app identities from
+the same committed master revision using the platform runner's dependency and
+compiler caches. Retries can reuse verified artifacts for the same source.
+
+- **Staging (iOS)** distributes the staging IPA through Aglit (Staging) internal
+  TestFlight. **Staging (Android)** verifies and records the signed ARM64 APK on
+  the original runner for authorized sideloading.
+- **Production TestFlight** and **Production Internal Testing** distribute the
+  production candidate to the existing store test channels. Public store
+  submission uses that same production binary after candidate QA and explicit
+  approval for the run. Both public production stages start disabled.
+
 ## Provider registrations
 
 Complete real registrations before preparation; the helper rejects absent or
