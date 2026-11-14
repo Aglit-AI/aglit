@@ -53,7 +53,6 @@ async function runStaging(verifyOnly) {
   const env = {...process.env, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
   delete env.AGLIT_CLI_ENVIRONMENT;
   const commands = verifyOnly ? [['verify-staging']] : [['deploy', '--channel', 'staging']];
-  if (!verifyOnly && platform === 'mac') commands.unshift(['build']);
   for (const command of commands) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});

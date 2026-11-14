@@ -373,7 +373,13 @@ enum CaptureService {
                         }
                         let accessibility = AXIsProcessTrusted()
                         let capture = CGPreflightScreenCaptureAccess()
+                        if role == .requestScreenRecording && !capture {
+                            ScreenControlPermissionPanel.show(bundleURL: target.bundle, accessibility: false)
+                        } else if role == .requestAccessibility && !accessibility {
+                            ScreenControlPermissionPanel.show(bundleURL: target.bundle, accessibility: true)
+                        }
                         let response: [String: Any] = [
+                            "nativePermissionPanelVisible": ScreenControlPermissionPanel.isVisible,
                             "protocolVersion": 1, "environment": lane,
                             "bundleIdentifier": helperID, "bundlePath": target.bundle.path,
                             "accessibilityTrusted": accessibility, "screenCaptureGranted": capture,

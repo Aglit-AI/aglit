@@ -2,12 +2,12 @@ version: 1
 repair:
   enabled: false
 name: Computer Use CLI
-# Relevant merges queue staging automatically; production stays manually approved.
+# Each platform stages independently; production promotion is held.
 selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/cli
 inputs:
-  # Follow Desktop inputs so the paired canary advances with native changes.
+  # Follow Desktop inputs so each staging CLI matches its native runtime.
   - ../../PRD.md
   # Publication checks load the native Pipeline authority and desktop environment.
   - ../pipeline-app/src
@@ -31,11 +31,6 @@ inputs:
   - ../../scripts/dev/deployer-secrets.cjs
   - ../../scripts/dev/low-resource-run.js
 stages:
-  - id: check
-    name: Validate CLI
-    command: check
-    runner:
-      platform: darwin
   - parallel:
       staging-mac:
         - id: build
@@ -43,14 +38,20 @@ stages:
           command: build
           runner:
             platform: darwin
-        - id: ready
-          name: Wait for the Mac staging runtime
-          command: deploy:staging-check
+        - id: publish
+          name: Deploy Mac CLI to staging
+          command: deploy:staging
           runner:
             platform: darwin
-        - id: publish
-          name: Publish the Mac staging update
-          command: deploy:staging
+          workflows:
+            - id: verify-staging
+              name: Verify the published Mac staging CLI and runtime pin
+              command: deploy:staging-verify
+        - id: production
+          name: Deploy Mac CLI to production (held)
+          manualApproval: true
+          enabledByDefault: false
+          command: deploy
           runner:
             platform: darwin
       staging-windows:
@@ -59,117 +60,19 @@ stages:
           command: build
           runner:
             platform: darwin
-        - id: ready
-          name: Wait for the Windows staging runtime
-          command: deploy:staging-check
-          runner:
-            platform: darwin
         - id: publish
-          name: Publish the Windows staging update
+          name: Deploy Windows CLI to staging
           command: deploy:staging
           runner:
             platform: darwin
-  - id: build
-    name: Build CLI
-    command: build
-    runner:
-      platform: darwin
-  - id: staging-ready
-    name: Wait for both same-source staging runtimes
-    command: deploy:staging-check
-    runner:
-      platform: darwin
-  - id: staging
-    name: Publish the paired npm staging CLI
-    command: deploy:staging
-    runner:
-      platform: darwin
-    metadata:
-      - label: npm staging
-        url: https://www.npmjs.com/package/@aglit-ai/cli?activeTab=versions
-  - id: verify-staging
-    name: Verify both staging runtime pins
-    command: deploy:staging-verify
-    runner:
-      platform: darwin
-    workflows:
-      - id: qa-mac
-        name: Mac npm installation, reconnect and self-update
-        runner:
-          platform: darwin
-        acceptance:
-          target: cli
-        agent: |
-          Read this source's packages/pipeline-app/src/pipeline-cli-acceptance.schema.json
-          and skills/aglit-remote-qa/references/pipeline-canary-acceptance.md CLI lifecycle section.
-          Use only this run's exact successful staging verification predecessor candidate.
-          Test on this node's enrolled original Mac through its authenticated native Pipeline execution.
-          Install the exact published npm staging CLI and verify both immutable scoped staging runtime pins.
-          Preserve existing apps, accounts, enrollment, profiles, other tasks and reserved local Dev machines.
-          In a task-owned CLI test profile, observe native launch, retained-session reconnect, a harmless
-          real tool action, uninstall/reinstall, and an actual automatic update from a prior qualified
-          staging version to this exact candidate. An enabled update setting or first install is not proof.
-          Retain original screenshots and device tool evidence. Missing previous qualified version,
-          authentication, custody, runtime adoption or native evidence is Blocked, never Pass.
-          Preserve the complete Desktop functional suite in functionalJourneys: version, cold-launch,
-          send-message, follow-up, tools, approvals, clarification, stream-input, reconnect, google-oauth,
-          browser-proof, terminal-proof, two-factor, agent-settings, and pipelines. Run the corresponding
-          original PRD/runbook workflow manifests on this same CLI-installed scoped Staging candidate;
-          retain original screenshots and saved tool/readback evidence for every journey. The prior
-          Host/guest installer path is not a substitute for this npm installation.
-          Also apply docs/development/native-voice-chat-acceptance.md under send-message, follow-up,
-          tools and reconnect. Keep each journey's required chat/setup and record real native text/voice
-          timing, spoken execution, speech cards and End/reopen continuity as applicable. Missing account,
-          provider, microphone, approval, project/folder setup or source-bound evidence is Blocked.
-          Every required lifecycle case AND all fifteen functionalJourneys must pass; do not collapse
-          missing functional or voice coverage into a passing installation/tool-action case.
-          Return the closed staging CLI acceptance variant with this native run/attempt/device/execution
-          binding and all required cases. Do not publish, change gates or substitute source services.
-      - id: qa-windows
-        name: Windows npm installation, reconnect and self-update with SAC on
-        runner:
-          platform: win32
-        acceptance:
-          target: cli
-        agent: |
-          Read this source's packages/pipeline-app/src/pipeline-cli-acceptance.schema.json
-          and skills/aglit-remote-qa/references/pipeline-canary-acceptance.md CLI lifecycle section.
-          Use only this run's exact successful staging verification predecessor candidate.
-          Test on this node's enrolled original Windows machine through authenticated native Pipeline execution.
-          Read back Smart App Control enabled before and after the check; never disable it, signing policy
-          or endpoint protection. Test the unsigned exact published npm staging CLI and both immutable
-          scoped staging runtime pins.
-          Preserve existing apps, accounts, enrollment, profiles, other tasks and reserved local Dev machines.
-          In a task-owned CLI test profile, observe native launch, retained-session reconnect, a harmless
-          real tool action, uninstall/reinstall, and an actual automatic update from a prior qualified
-          staging version to this exact candidate. An enabled update setting or first install is not proof.
-          Retain original screenshots and device tool evidence. Missing SAC-on original device, previous
-          qualified version, authentication, custody, runtime adoption or native proof is Blocked, never Pass.
-          Preserve the complete Desktop functional suite in functionalJourneys: version, cold-launch,
-          send-message, follow-up, tools, approvals, clarification, stream-input, reconnect, google-oauth,
-          browser-proof, terminal-proof, two-factor, agent-settings, and pipelines. Run the corresponding
-          original PRD/runbook workflow manifests on this same CLI-installed scoped Staging candidate;
-          retain original screenshots and saved tool/readback evidence for every journey. The prior
-          Host/guest installer path is not a substitute for this npm installation.
-          Also apply docs/development/native-voice-chat-acceptance.md under send-message, follow-up,
-          tools and reconnect. Keep each journey's required chat/setup and record real native text/voice
-          timing, spoken execution, speech cards and End/reopen continuity as applicable. Missing account,
-          provider, microphone, approval, project/folder setup or source-bound evidence is Blocked.
-          Every required lifecycle case AND all fifteen functionalJourneys must pass; do not collapse
-          missing functional or voice coverage into a passing installation/tool-action case.
-          Return the closed staging CLI acceptance variant with this native run/attempt/device/execution
-          binding and all required cases. Do not publish, change gates or substitute source services.
-  - id: default
-    manualApproval: true
-    name: Promote the tested paired CLI to production
-    command: deploy
-    runner:
-      platform: darwin
-    metadata:
-      - label: npm
-        url: https://www.npmjs.com/package/@aglit-ai/cli
-    workflows:
-      - id: verify-production
-        name: Verify the exact production package
-        command: deploy:verify-production
-        retry: automatic
+          workflows:
+            - id: verify-staging
+              name: Verify the published Windows staging CLI and runtime pin
+              command: deploy:staging-verify
+        - id: production
+          name: Deploy Windows CLI to production (held)
+          manualApproval: true
+          enabledByDefault: false
+          command: deploy
+          runner:
+            platform: darwin

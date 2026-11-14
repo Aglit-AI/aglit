@@ -16,6 +16,7 @@ export async function getComputerUsePermissionStatus() {
     persistentScreenRecording: screenRecording,
     screenRecording,
     accessibility,
+    nativePermissionPanelVisible: owner?.nativePermissionPanelVisible === true,
     permissionOwner: owner ? { ...SCREEN_CONTROL_IDENTITY, bundlePath: owner.bundlePath, servicePid: owner.servicePid } : undefined,
   };
 }
@@ -46,27 +47,36 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     let permissions = await status();
     assertOwner(permissions);
     if (permissions[key] === 'granted') continue;
-    guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, permissionName, permissions.permissionOwner?.bundlePath);
-    activeGuide = guide;
-    await guide.show(permission);
-    if (!await screenControlPermissionStatus(permission)) {
-      guide.close();
+    const requested = await screenControlPermissionStatus(permission);
+    if (!requested) {
+      guide?.close();
       throw new Error(`${permissionName} could not request ${permission}. Setup has not advanced.`);
+    }
+    const nativePanel = requested.nativePermissionPanelVisible === true;
+    if (!nativePanel && requested[key === 'screenRecording' ? 'screenCaptureGranted' : 'accessibilityTrusted'] !== true) {
+      guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, permissionName, permissions.permissionOwner?.bundlePath);
+      activeGuide = guide;
+      await guide.show(permission);
     }
     permissions = await status();
     assertOwner(permissions);
     const openedSettings = permissions[key] !== 'granted' && await openSettings(permission);
     const request = { permission, granted: permissions[key] === 'granted', openedSettings };
     requests.push(request);
-    // A permission prompt is a user-paced step, not a timed deployment gate.
-    // Only a detected grant or explicit guide cancellation ends this wait.
-    while (permissions[key] !== 'granted' && !guide.cancelled) {
+    // A disconnected terminal can leave the native guide open. Release the
+    // setup command after a bounded wait so a later init can resume.
+    const deadline = Date.now() + 120_000;
+    while (permissions[key] !== 'granted' && !guide?.cancelled && (!nativePanel || permissions.nativePermissionPanelVisible) && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       permissions = await status();
       assertOwner(permissions);
     }
     // No automatic retry, no later prompt, and no remote enable after an unapproved grant.
-    if (guide.cancelled) break;
+    if (guide?.cancelled) break;
+    if (permissions[key] !== 'granted') {
+      guide?.close();
+      throw new Error(`Enable ${permissionName} in System Settings, then rerun aglit init to continue.`);
+    }
     request.granted = true;
   }
   const permissions = await status();

@@ -56,6 +56,8 @@ async function createUi(interactive, prompts) {
     async modelConnection(connections, preferred) {
       const accounts = connections;
       const providers = [...new Set(accounts.flatMap(value => value.models.map(model => model.provider)))];
+      const isOpenAI = provider => provider === 'codex' || provider === 'openai';
+      providers.sort((a, b) => Number(isOpenAI(b)) - Number(isOpenAI(a)));
       const labels = { codex: 'OpenAI (ChatGPT / Codex)', openai: 'OpenAI', claude: 'Anthropic (Claude)', gemini: 'Google (Gemini)', grok: 'xAI (Grok)', copilot: 'GitHub Copilot' };
       const provider = await answer(p.select({ message: 'Choose your AI provider', options: [
         ...providers.map(value => ({ value, label: labels[value] || clean(value) })),
