@@ -3,6 +3,36 @@ name: device-control
 description: Register and control phones, simulators and devices such as printers or drones through the shared viewer; connect a vendor app or localhost UI and declare its supported inputs and buttons.
 ---
 
+
+## CLI device registration
+
+Run on the original computer hosting the phone, simulator/emulator or control app. Select the matching installed profile: `aglit-dev` for source Dev, `aglit-staging` for Staging, or `aglit` for production. Check `--help` first; both the CLI and its running Computer Use runtime must support these commands. An older runtime must be updated through its normal owner-controlled updater, not replaced with another identity.
+
+```sh
+aglit-staging devices discover --json
+aglit-staging devices register '<deviceId from discovery>' --json
+aglit-staging devices attached --json
+```
+
+`discover` returns local candidate devices, current attachments and connection/setup guidance. Copy the candidate's registered `deviceId` exactly; do not pass an employee ID, raw iOS UDID or ADB serial. `register DEVICE_ID` and `attach DEVICE_ID` are aliases for canonical `p1_employee attach_device`. They support discovered physical iPhones/iPads, Android phones, iOS simulators and Android emulators. `attached` reads persisted assignments for the original employee. `devices list` continues to list enrolled computers for SSH; it is not peripheral discovery.
+
+For iOS, preserve existing USB pairing/Trust and developer/input-driver setup. Simulators require installed Xcode/runtime and the exact input companion configuration described below. Android requires an already-authorized ADB connection and the exact discovered emulator/AVD identity. Registration does not create/boot a simulator, install drivers, reserve input, enable remote access or bypass OS authorization. Refresh discovery and reattach the same ID after input setup, then verify the actual Console viewer and declared inputs.
+
+To forget an explicitly attached peripheral, run `aglit-staging devices detach '<deviceId>' --json`, then read `devices attached` again. This does not delete native simulator definitions, erase a phone or remove the primary computer. Never replay a timed-out mutation before inspecting its outcome.
+
+For a printer or other app-backed peripheral:
+
+```sh
+aglit-staging devices interfaces --json
+aglit-staging devices register --file /absolute/path/registration.json --json
+aglit-staging devices attached --json
+```
+
+The JSON file contains exactly `device_key`, `display_name`, `kind` (`printer` or `peripheral`), `app_id`, `window_id` and `control_interface`, using the registration example in this skill. Use fresh exact app/window IDs returned by `interfaces`, a stable logical key and only verified supported events. The file must be a regular JSON file of at most 32 KiB; it contains no credentials, employee routing or raw device endpoints. These commands use the same generated `p1_employee` validation and original-host registration service as Equipment settings. For cross-computer work, first use the supported authenticated SSH connection to the exact registered computer, then run that computer's matching CLI. There is no cross-host registration flag.
+
+
+## Device discovery and control
+
 Read the installed schema, then use `p1_employee` with `action: list_devices` to list the authenticated employee roster and each employee's registered devices. An employee ID, native serial, simulator UDID or localhost port only selects a target; none grants access. Keep the original employee, host and registration together. Use the existing private tunnel, trusted-device verification and revocation. Do not enroll a replacement identity or invent credentials to work around an error.
 
 In the employee's Agent Settings → Equipment, use Phone or existing simulator for native devices, or expand Register another device to register a live control interface for another peripheral as described below. Both UI flows use the same p1_employee service on the original control host. Registration does not boot a simulator or reserve input. In a chat, use the Assigned device menu to switch the existing viewer between the computer and a registered device. Offline devices must be started on their original host before viewing. A screenshot-capable simulator can remain view-only until input is configured.
