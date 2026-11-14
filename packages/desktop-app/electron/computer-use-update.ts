@@ -27,17 +27,16 @@ export function createComputerUseUpdateControl(deps: {
   checkpointChats?: () => void;
   quit: () => void;
 }) {
-  let restartScheduled = false;
   let accepted: Record<string, unknown> | null = null;
   const readiness = async () => {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
       ? activeFolderSyncTransfers(deps.profile) : 0;
-    // Available updates take precedence over executing turns. Keep the counts
-    // for diagnostics, but never wait for an idle window to adopt a release.
+    // Counts are diagnostic only. They do not prove queue or session
+    // quiescence, or authorize retiring this native owner.
     const busy = false;
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
-    return { supported: true, restartOnUpdate: deps.checkpointChats !== undefined, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
+    return { supported: true, restartOnUpdate: false, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
@@ -49,18 +48,10 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
-      if (!deps.checkpointChats) return { ...await readiness(), quitting: false, activation: 'next-launch' };
-      if (!restartScheduled) {
-        deps.checkpointChats();
-        restartScheduled = true;
-        // Let the authenticated acknowledgement reach the updater before exiting.
-        setTimeout(() => {
-          try { deps.checkpointChats?.(); }
-          catch (error) { console.warn('[ComputerUseUpdate] Kept the initial chat checkpoint', error); }
-          deps.quit();
-        }, 500);
-      }
-      return { quitting: true, pid: deps.pid };
+      // A chat checkpoint does not transfer live provider stdio, routing or
+      // native session ownership. Preserve this occurrence until a validated
+      // retained-generation handoff can make adoption safe.
+      return { ...await readiness(), quitting: false, activation: 'next-launch' };
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
     const current = await deps.status();
