@@ -1,16 +1,30 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
 const {execFileSync} = require('node:child_process');
+// This source-only launcher owns the explicit Dev environment boundary.
+const screenControlIdentity = require('../../packages/desktop-app/shared/screen-control-identity.cjs').descriptor('dev');
 
 // Select only an explicitly configured helper or this source generation's own
 // signed output. Never search other applications, users or disposable cohorts.
 function inspectScreenCaptureHelper(helper) {
-  const suffix = path.join('screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper');
-  if (!path.isAbsolute(helper) || !helper.endsWith(path.sep + suffix) || fs.realpathSync(helper) !== helper || !fs.statSync(helper).isFile())
+  // The stable named bundle and the normal producer's fixed output both carry
+  // the same sealed Dev identity. Folder spelling alone never admits a helper.
+  const suffixes = [screenControlIdentity.productName + '.app', 'screen-capture-helper.app']
+    .map(name => path.join(name, 'Contents', 'MacOS', 'screen-capture-helper'));
+  if (!path.isAbsolute(helper) || !suffixes.some(suffix => helper.endsWith(path.sep + suffix)) || fs.realpathSync(helper) !== helper || !fs.statSync(helper).isFile())
     throw Error('A canonical signed screen-capture helper is required');
-  execFileSync('/usr/bin/codesign', ['--verify', '--strict', '-R',
-    '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', path.resolve(helper, '../../..')],
+  const bundle = path.resolve(helper, '../../..');
+  execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R',
+    '=identifier "' + screenControlIdentity.appId + '" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"', bundle],
     {stdio: 'pipe', timeout: 15000});
+  const info = path.join(bundle, 'Contents', 'Info.plist');
+  const value = key => execFileSync('/usr/bin/plutil', ['-extract',key,'raw','-o','-',info], {encoding:'utf8',timeout:5000}).trim();
+  if (value('CFBundleIdentifier') !== screenControlIdentity.appId ||
+      value('CFBundleName') !== screenControlIdentity.productName ||
+      value('CFBundleDisplayName') !== screenControlIdentity.productName ||
+      value('AglitScreenControlEnvironment') !== screenControlIdentity.environment ||
+      value('CFBundleExecutable') !== 'screen-capture-helper')
+    throw Error('The configured helper does not match the signed Dev Screen Control identity');
   if (!fs.readFileSync(helper).includes(Buffer.from('--authenticate-owner')))
     throw Error('The screen-capture helper does not support OS owner authentication');
   return helper;

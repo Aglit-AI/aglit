@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { PathManager } from '../../../utils/path-manager';
 import { verifyScreenControlExecutable } from '../screen-control-native';
+import { validateProtectedPromptTarget, validateProtectedPromptResponse, type ProtectedPromptTarget } from './macos-protected-prompt-protocol';
 
 type MacWebRtcInputCommand = {
   type:
@@ -57,7 +58,8 @@ type MacWebRtcInputCommand = {
 };
 
 type HelperResponse =
-  | { type: 'ready'; heldAppKeysVersion?: number; credentialInputVersion?: number }
+  | { type: 'ready'; heldAppKeysVersion?: number; credentialInputVersion?: number; protectedPromptObservationVersion?: number }
+  | { type: 'system_prompt'; requestId: string; [key: string]: unknown }
   | { type: 'ack'; requestId: string }
   | {
       type: 'cursor';
@@ -104,6 +106,7 @@ let workerPath: string | null = null;
 let workerStartPromise: Promise<void> | null = null;
 let heldAppKeysVersion = 0;
 let credentialInputVersion = 0;
+let protectedPromptObservationVersion = 0;
 const appInputOwner = new AsyncLocalStorage<{ owner: string; windowNumber: number }>();
 export const withMacWebRtcAppInputOwner = <T>(owner: string, windowNumber: number, operation: () => Promise<T>): Promise<T> =>
   appInputOwner.run({ owner, windowNumber }, operation);
@@ -154,6 +157,7 @@ const resetWorker = (error?: Error): void => {
   workerStartPromise = null;
   heldAppKeysVersion = 0;
   credentialInputVersion = 0;
+  protectedPromptObservationVersion = 0;
   cursorSnapshotCache = null;
   cursorSnapshotPromise = null;
 };
@@ -174,6 +178,7 @@ const handleWorkerLine = (line: string): void => {
   if (response.type === 'ready') {
     heldAppKeysVersion = response.heldAppKeysVersion === 1 ? 1 : 0;
     credentialInputVersion = response.credentialInputVersion === 1 ? 1 : 0;
+    protectedPromptObservationVersion = response.protectedPromptObservationVersion === 1 ? 1 : 0;
     const ready = pendingRequests.get(READY_ID);
     if (!ready) {
       return;
@@ -196,7 +201,7 @@ const handleWorkerLine = (line: string): void => {
     return;
   }
 
-  if (response.type === 'cursor') {
+  if (response.type === 'cursor' || response.type === 'system_prompt') {
     pending.resolve(response);
     return;
   }
@@ -406,6 +411,30 @@ export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnaps
     cursorSnapshotPromise = null;
   });
   return cursorSnapshotPromise;
+};
+
+/** Fixed native protocol; no scripts, credentials or model-supplied operations cross this boundary. */
+export const inspectMacProtectedSystemPrompt = async (target: ProtectedPromptTarget, action: 'observe'|'focus' = 'observe') => {
+  validateProtectedPromptTarget(target);
+  if (!['observe','focus'].includes(action)) throw Error('Invalid protected prompt action');
+  await startWorker();
+  if (protectedPromptObservationVersion !== 1 || !worker || worker.killed || !worker.stdin.writable)
+    throw Error('Same-owner protected prompt observation is unavailable; update Screen Control');
+  const active = worker;
+  const requestId = `system-prompt-${Date.now()}-${++nextRequestId}`;
+  const response = await new Promise<HelperResponse>((resolve,reject) => {
+    const timer = setTimeout(() => {
+      pendingRequests.delete(requestId);
+      reject(Error('Protected prompt observation timed out'));
+    }, MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS);
+    timer.unref?.();
+    pendingRequests.set(requestId,{resolve,reject,timer});
+    active.stdin.write(JSON.stringify({type:'system_prompt',requestId,action,...target})+'\n', error => {
+      if (!error) return;
+      clearTimeout(timer); pendingRequests.delete(requestId); reject(error);
+    });
+  });
+  return validateProtectedPromptResponse(response,target,requestId);
 };
 
 export const ensureMacGuardedSystemPromptInput = async (): Promise<void> => {

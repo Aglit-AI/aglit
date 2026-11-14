@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const esbuild = require('esbuild');
 
-test('native updater requests one restart during active work and validates candidate continuity', async () => {
+test('native updater never retires a provider owner and validates candidate continuity', async () => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-native-update-'));
   try {
     const module={exports:{}}; const timers=[];
@@ -26,9 +26,10 @@ test('native updater requests one restart during active work and validates candi
     assert.equal((await control('update-status')).busy,false);
     assert.equal((await control('update-status')).activeProviderInvocations,1);
     const prepared=await control('update-prepare');
-    assert.equal(prepared.quitting,true);
+    assert.equal(prepared.quitting,false);
+    assert.equal(prepared.activation,"next-launch");
     assert.equal(prepared.pid,42);
-    assert.equal(timers.length,1); assert.equal(quit,0);
+    assert.equal(timers.length,0); assert.equal(quit,0);
     current.deviceId='another-device'; await assert.rejects(control('update-accept'),/continuity/); assert.ok(fs.existsSync(file));
     current.deviceId=hold.deviceId; hold.sourceCommit='c'.repeat(40);save();
     await assert.rejects(control('update-accept'),/continuity/);assert.ok(fs.existsSync(file));
@@ -39,11 +40,11 @@ test('native updater requests one restart during active work and validates candi
     for (const active of [0,1,12]) {
       busy=active;
       const acknowledgement=await control('update-prepare');
-      assert.equal(acknowledgement.quitting,true);
-      assert.equal(timers.length,1); assert.equal(quit,0);
+      assert.equal(acknowledgement.quitting,false);
+      assert.equal(timers.length,0); assert.equal(quit,0);
     }
-    timers[0]();
-    assert.equal(quit,1);
+    for (const timer of timers) timer();
+    assert.equal(quit,0);
     const dispatcher=esbuild.transformSync(fs.readFileSync(path.join(__dirname,'../api/src/services/sdk/computer-use-control.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;
     const dispatchModule={exports:{}};const nativeProcess={argv:['node','fixture','--computer-use'],env:{}};
     vm.runInNewContext(dispatcher,{module:dispatchModule,exports:dispatchModule.exports,require,process:nativeProcess});
