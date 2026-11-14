@@ -86,6 +86,8 @@ function method(file, name) {
     document: {createElement: () => ({width:0, height:0,
       getContext: () => ({fillRect(){},drawImage(){}}), captureStream: () => stream})},
     window: {electronAPI: {invoke: async (channel, target) => {
+      if (channel === 'remote-desktop:webrtc-capture-capabilities')
+        return {success:true,screenControlCaptureBridgeVersion:1};
       sent.push({channel,target});
       return sent.length === 1 ? {success:true, dataBase64:'frame'} : {success:false,error:'session revoked'};
     }}, setTimeout: () => {throw Error('revoked capture must stop immediately');}},

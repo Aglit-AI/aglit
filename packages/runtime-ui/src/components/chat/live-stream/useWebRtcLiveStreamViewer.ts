@@ -2750,6 +2750,8 @@ export const useWebRtcLiveStreamViewer = ({
                   viewerMicrophoneStreamRef.current = null;
                   onViewerMicrophoneCaptureFailed?.();
                   onAudioWarning?.('microphone', message);
+                } else {
+                  onAudioWarning?.('speaker', message);
                 }
                 // Audio capability failures do not invalidate desktop video/input.
                 continue;
