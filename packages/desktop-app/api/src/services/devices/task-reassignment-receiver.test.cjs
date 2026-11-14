@@ -74,7 +74,7 @@ function fixture(t, status = 'active') {
   }).outputText, filename);
   const requestId = randomUUID(), taskId = randomUUID();
   const task = { id: taskId, name: 'Continue the original task', status, description: 'Original outcome',
-    ticketId: 'AGLE-1', trigger: [], sequence: { tool: { config: { toolId: 'p1_chat', employeeId: 'source',
+    ticketId: 'AGLE-1', trigger: [], requiredResources: [{ kind: 'physical_iphone', id: 'original-phone' }], sequence: { tool: { config: { toolId: 'p1_chat', employeeId: 'source',
       arguments: { session_id: 'original-chat', employee_id: 'source' } } } } };
   const snapshot = { version: 1, requestId, task, sourceEmployeeId: 'source', sourceSessionId: 'original-chat',
     reason: 'Physical phone is attached to destination', history: null,
@@ -94,6 +94,7 @@ test('stage persists the original identity and open todos without starting a pro
   assert.equal((await f.invoke(f.stage)).status, 'staged');
   assert.equal(f.launches.size, 0); assert.equal(f.rows.get(f.input.task_id).status, 'paused');
   assert.equal(f.rows.get(f.input.task_id).ticketId, 'AGLE-1');
+  assert.deepEqual(f.rows.get(f.input.task_id).requiredResources, [{ kind: 'physical_iphone', id: 'original-phone' }]);
   assert.equal(f.rows.get(f.input.task_id).sequence.tool.config.employeeId, 'destination');
   const todos = JSON.parse(fs.readFileSync(path.join(f.root, 'agents', 'destination', 'sessions', f.input.request_id, 'todo-list.json')));
   assert.equal(todos.items[0].id, 'original-todo');

@@ -3155,6 +3155,8 @@ export class TaskService {
         ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
         : {}),
       ...(trustedIdentity?.reassignmentOrigin ? { reassignmentOrigin: trustedIdentity.reassignmentOrigin } : {}),
+      ...(trustedIdentity?.reassignmentOrigin && payload.requiredResources
+        ? { requiredResources: payload.requiredResources } : {}),
       name: payload.name || 'Untitled Task',
       kind,
       ...(icon ? { icon } : {}),
