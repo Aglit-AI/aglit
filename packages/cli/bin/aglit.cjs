@@ -35,7 +35,7 @@ const help = `Aglit Computer Use
                                 Select a separate installation and account profile
   aglit                         Interactive setup
   aglit init                    Set up this computer
-    [--name "Computer name"] [--provider codex|claude|auto]
+    [--name "Employee name"] [--provider codex|claude|auto]
     [--account EMAIL] [--anywhere-access] [--channel latest|embedded|staging]
   aglit install                 Install the verified Desktop runtime
     --accept-unsigned-windows   Accept company-published unsigned Windows releases
