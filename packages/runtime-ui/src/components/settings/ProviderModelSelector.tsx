@@ -38,7 +38,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const deviceId = settingsDeviceId ?? routeDeviceId;
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
   const scope = JSON.stringify([employeeId, deviceId, epoch, attempt, useModelProxy, connectionId, settingsOpen, user?.id ?? user?.email ?? null]);
-  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean; localProxyId?: string; proxyName: string } | null>(null);
+  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean; selectionUsesModelProxy: boolean; localProxyId?: string; proxyName: string } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
     const controller = new AbortController();
@@ -52,6 +52,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
       if (!controller.signal.aborted) setResult({ scope, catalog: value.catalog,
         accounts: value.accounts,
         localProxyId: value.settings?.connectionId ?? undefined,
+        selectionUsesModelProxy: value.settings?.useModelProxy === true,
         proxyName: agent?.agent?.name || 'this computer',
         proxyingEnabled: value.proxyingEnabled === true,
         supportsProxySelection: typeof value.proxyingEnabled === 'boolean' });
@@ -78,7 +79,8 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   useEffect(() => {
     if (!loaded || disabled || failure === scope) return;
     if (account && account.id !== connectionId) onConnectionChange?.(account.id);
-    if (account && !useModelProxy) onModelProxyChange?.(true);
+    if (account && result && useModelProxy !== result.selectionUsesModelProxy)
+      onModelProxyChange?.(result.selectionUsesModelProxy);
     const sourceModels = (account?.models ?? (!accounts ? catalog?.models : []) ?? []).filter(value =>
       useModelProxy || !customerOAuthUnsupportedProviders.some(provider => provider === value.provider));
     if (sourceModels.some(value => value.provider === provider && value.id === model)) return;

@@ -17,7 +17,6 @@ export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void
   };
   return <div className="home-hero-actions">
     <div className="home-hero-action-row">
-      <span>Let AI control this computer</span>
       <div className="home-hero-command">
         <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
           <code><span className="home-hero-command-prompt" aria-hidden="true">$ </span>{INSTALL_COMMAND}</code>
@@ -29,7 +28,7 @@ export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void
       </div>
     </div>
     <div className="home-hero-action-row">
-      <span>Give your AI its own computer</span>
+      <span>Give your AI its own mini computer</span>
       <div className="home-hero-download">
         <CustomerDownloadButton state={download} className="home-hero-action-button home-hero-download-button" />
         <nav className="home-hero-store-links" aria-label="Download for your platform">
@@ -41,7 +40,7 @@ export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void
       </div>
     </div>
     <div className="home-hero-action-row">
-      <span>View &amp; control your computers</span>
+      <span>View &amp; control your devices</span>
       <button type="button" className="home-hero-action-button" onClick={onConsoleClick} data-analytics-skip="true">Console</button>
     </div>
   </div>;

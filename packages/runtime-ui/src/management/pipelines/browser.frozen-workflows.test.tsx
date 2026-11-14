@@ -68,3 +68,4 @@ test.each([true, false])('projections without any dependency arrays do not imply
   expect(rows.querySelectorAll('.step-connector')).toHaveLength(0);
   expect(rows.parentElement?.classList.contains('parallel-workflows-group')).toBe(false);
 });
+

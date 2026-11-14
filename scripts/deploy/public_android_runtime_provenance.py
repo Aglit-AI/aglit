@@ -10,7 +10,7 @@ import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK_SHA256 = "ff25fa71875520af9cffe346efd4a8f56cbf7104a2b6788a55d6f10133e72f88"
+LOCK_SHA256 = "198ce3bf7f0ed0f57877f785ece93c6791a68e00ff1f3743aee25491b9c67211"
 MEMBERS = {
     "assets/NativeComputer/usr/etc/tls/cert.pem": ("ca-certificates", "etc/tls/cert.pem", "certificate-bundle"),
     "assets/NativeComputer/usr/lib/node_modules/npm/docs/output/using-npm/config.html": ("npm", "lib/node_modules/npm/docs/output/using-npm/config.html", "npm-xxxx-example"),

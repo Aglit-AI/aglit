@@ -32,9 +32,9 @@ function digest(bundle) {
   }
   visit(root); return hash.digest('hex');
 }
-function inspect(bundle) {
+function inspect(bundle, { signatureTimeoutMs = 30000 } = {}) {
   if (process.platform !== 'darwin') throw Error('Native macOS helper inspection required');
-  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, bundle], {stdio:'pipe', timeout:30000});
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, bundle], {stdio:'pipe', timeout:signatureTimeoutMs});
   const version = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(bundle, 'Contents/Info.plist')], {encoding:'utf8', timeout:5000}).trim();
   const sha256 = digest(bundle);
   if (version !== pin.version || sha256 !== pin.bundleSha256) throw Error('Codex helper differs from pinned release');

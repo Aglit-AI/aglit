@@ -56,3 +56,13 @@ oauth-tokens.json
 *.tvm.part
 *.tvm.chunk
 .DS_Store
+
+# Local aliases point to directories that are already in the project.
+/.agents/skills/
+/skills/aglit-avatar-emotions
+/skills/aglit-connect-devices
+/skills/aglit-storybook-avatar
+
+# Machine-local runtime cache and Python environment link.
+/packages/desktop-app/.cache/
+/packages/desktop-app/resources/python-venvs

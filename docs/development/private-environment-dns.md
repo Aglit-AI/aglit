@@ -10,7 +10,8 @@ These are identity checks, not permission to remap another device.
 | --- | --- |
 | Nameserver | `TAILNET_IP`, UDP and TCP 53 |
 | Restricted Tailscale DNS routes | `dev.aglit.ai`, `staging.aglit.ai` |
-| Zone apex and wildcard A answer | Agle `TAILNET_IP` |
+| `dev.aglit.ai` apex and wildcard A answer | Agle `TAILNET_IP` |
+| `staging.aglit.ai` apex and wildcard A answer | Milly `TAILNET_IP` |
 | Resolver | Official CoreDNS 1.15.0 Windows amd64 |
 | Supervisor | `Aglit Private Environment DNS`, limited current user, hidden, at logon |
 | Private runtime root | `C:/Users/shiki/.aglit-ai/development/private-dns` |
@@ -29,7 +30,9 @@ account and Tailscale identity before each start. Keep runtime installation
 outside the repository; no provider secrets or signing keys belong here.
 
 The Corefile contains three listeners sharing only the exact Tailscale IP. The
-two environment blocks use static zone files with 60-second TTLs. The catch-all
+two environment blocks read `dev.zone` and `staging.zone` with 60-second TTLs.
+Increase the affected zone's SOA serial when editing its address and verify the
+new answer after CoreDNS reloads the zone. The catch-all
 block returns `REFUSED`. There is no forwarder, cache or query-log plugin, and no
 HTTP/admin listener. Do not replace the bind address with an all-interface
 listener. Existing Windows DNS-related service sockets are unrelated and remain

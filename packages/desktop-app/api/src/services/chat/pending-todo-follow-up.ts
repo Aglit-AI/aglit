@@ -9,7 +9,7 @@ import { withMessageSenderContext } from './message-sender-context';
 import type { PendingUserMessageService } from './pending-user-message-service';
 
 export const PENDING_TODO_FOLLOW_UP =
-  'Continue the original task: inspect the pending todos, choose one currently executable todo, perform its next concrete operation, verify the outcome, and mark it done with matching inspected proof. A status reply or queued message is not completion. If all remaining todos are blocked, report the exact blocker and leave them open. Cancel only abandoned work. Preserve user pauses, approvals and release holds.';
+  'Finish your todos';
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 export const TODO_AUTOMATION_AUTHOR = {
   kind: 'agent' as const,
@@ -66,11 +66,22 @@ export function readPendingTodoFollowUpState(sessionPath: string): {
     entry =>
       entry.sequence > latestInput.sequence && entry.metadata?.source === TODO_AUTOMATION_SOURCE
   );
-  // A successful turn may make useful progress without finishing an entire todo.
-  // Continue while work remains; user input/approval/stop holds are checked by
-  // the native turn owner before this function is called.
-  return { unresolvedIds, latestInputSequence: latestInput.sequence,
-    continuationSequence: previous.at(-1)?.sequence ?? latestInput.sequence };
+  if (previous.length >= 3) return null;
+  const lastReminder = previous.at(-1);
+  if (lastReminder) {
+    const lastIds = lastReminder.metadata?.unresolvedTodoIds;
+    if (
+      !Array.isArray(lastIds) ||
+      unresolvedIds.length >= lastIds.length ||
+      !unresolvedIds.every(id => lastIds.includes(id))
+    ) return null;
+  }
+
+  return {
+    unresolvedIds,
+    latestInputSequence: latestInput.sequence,
+    continuationSequence: lastReminder?.sequence ?? latestInput.sequence,
+  };
 }
 
 /** Called only by the current native turn owner after a successful ordinary turn. */

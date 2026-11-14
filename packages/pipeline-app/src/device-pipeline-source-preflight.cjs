@@ -1,6 +1,7 @@
 'use strict';
 
 const sourceCustodyChanged = 'Original external target source custody changed';
+
 const reusableSourceHasEdits = 'Reusable Pipeline source has authored edits; preserved';
 
 function isClosedSourcePreflight(row) {

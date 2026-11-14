@@ -975,6 +975,14 @@ function FormattedToolRequestAndResponseComponent({
       showResponse={showResponse} />;
   }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
+    const structuredBrowserAction = typedToolId === 'p1_browser_use' &&
+      ['click', 'move', 'drag', 'scroll', 'type'].includes(standardVisualAction);
+    const browserActionProof = previewMeta?.browserActionPreview as {
+      assetUri?: unknown; marker?: Record<string, unknown>;
+    } | undefined;
+    const browserActionSrc = structuredBrowserAction && showResponse && !hideStreamPreview &&
+      typeof browserActionProof?.assetUri === 'string'
+      ? resolveSessionAssetSrc([browserActionProof.assetUri]) : undefined;
     const standardFrameSrc =
       previewFrame && typeof previewFrame.path === 'string'
         ? resolveSessionAssetSrc([previewFrame.path])
@@ -1004,10 +1012,11 @@ function FormattedToolRequestAndResponseComponent({
         args={argsRecord}
         presentation={previewMeta}
         reason={fallbackReason ?? undefined}
-        frameSrc={standardFrameSrc}
-        fallbackFrame={previewFrame}
+        frameSrc={structuredBrowserAction ? undefined : standardFrameSrc}
+        browserActionEvidence={browserActionSrc ? { src: browserActionSrc, marker: browserActionProof?.marker } : undefined}
+        fallbackFrame={structuredBrowserAction ? null : previewFrame}
         overlay={standardOverlay}
-        streamId={previewStreamId}
+        streamId={structuredBrowserAction ? null : previewStreamId}
         streamSessionId={previewStreamSessionId}
         streamLabel={previewStreamLabel}
         streamIcon={previewStreamIcon}

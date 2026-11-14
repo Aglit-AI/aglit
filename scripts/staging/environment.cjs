@@ -11,7 +11,9 @@ function packageCommand(name,command,env=process.env){
  run(manager.executable,[...manager.args,'--dir',path.join(root,'packages',name),'run',command],root,env);
 }
 async function main(){
- const action=process.argv[2];if(process.argv.length!==3||!['build','deploy','verify'].includes(action))throw Error('Use staging environment build, deploy or verify');
+ const action=process.argv[2];
+ if(action==='recover-transfer'){if(process.argv.length!==5)throw Error('Use recover-transfer OWNER BINDING_SHA256');return run(process.execPath,[path.join(__dirname,'deploy.cjs'),'--recover-transfer',...process.argv.slice(3)]);}
+ if(process.argv.length!==3||!['build','deploy','verify'].includes(action))throw Error('Use staging environment build, deploy, verify or recover-transfer');
  if(action==='build'){
   packageCommand('public-api','build:raw');
  }else if(action==='deploy'){

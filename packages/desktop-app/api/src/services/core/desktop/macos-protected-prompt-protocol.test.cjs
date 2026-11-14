@@ -105,3 +105,13 @@ test('native transport binds response request and target and rejects a changed w
  await assert.rejects(changed.worker.inspectMacProtectedSystemPrompt(target),/Invalid protected prompt observation/);
  await changed.worker.shutdownMacWebRtcInputWorker();
 });
+
+
+
+
+
+
+
+
+
+

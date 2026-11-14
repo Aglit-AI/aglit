@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const {spawn} = require('node:child_process');
+const {spawn, execFileSync} = require('node:child_process');
 const {parse} = require('smol-toml');
 
 async function start() {
@@ -38,12 +38,27 @@ async function start() {
     find_additional_modules: false,
     compatibility_date: original.compatibility_date,
     compatibility_flags: original.compatibility_flags,
-    alias: {'@aglit-ai/types/generated/public-api-types': path.join(root, 'packages/types/src/generated/public-api-types.ts'),
-      '@aglit-ai/types/task-email-template': path.join(root, 'packages/types/src/task-email-template.ts')},
+    // Follow authored shared types instead of the dist tree rewritten by native
+    // preparation. Keep subpath aliases explicit because esbuild aliases prefixes.
+    alias: Object.fromEntries([
+      ['@aglit-ai/types', 'index.ts'],
+      ['@aglit-ai/types/generated', 'generated'],
+      ['@aglit-ai/types/schema', '../schema'],
+      ...['tool-types', 'employee-task-delegation', 'device-registration',
+        'device-metadata-refresh', 'task-email-template', 'pipeline-native-execution',
+        'device-control'].map(name => ['@aglit-ai/types/' + name, name + '.ts']),
+    ].map(([specifier, relative]) => [specifier, path.join(root, 'packages/types/src', relative)])),
     assets: {...original.assets, directory: path.join(packageRoot, 'remote-access-dev-dist')},
     kv_namespaces: original.kv_namespaces.map(({binding}) => ({binding, id: crypto.createHash('md5').update('aglit-private-development:' + binding).digest('hex'), remote: false})),
     r2_buckets: (original.r2_buckets || []).map(({binding}) => ({binding, bucket_name: 'aglit-private-dev-' + binding.toLowerCase().replaceAll('_', '-'), remote: false})),
     durable_objects: original.durable_objects,
+    d1_databases: [{
+      binding: 'SESSION_AUTHORITY',
+      database_name: 'aglit-private-dev-sessions',
+      database_id: 'b9cd39db-b58f-4e3f-bd36-b79d179a0d93',
+      migrations_dir: path.join(packageRoot, 'migrations/session-authority'),
+      remote: false,
+    }],
     migrations: original.migrations,
     vars: {
       ENVIRONMENT: 'development', LOG_LEVEL: 'debug', DOMAIN_NAME: origins.domainRoot,
@@ -92,6 +107,9 @@ async function start() {
   }
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2), {mode: 0o600});
   const cli = path.join(path.dirname(require.resolve('wrangler/package.json', {paths: [packageRoot]})), 'bin/wrangler.js');
+  execFileSync(process.execPath, [cli, 'd1', 'migrations', 'apply', 'SESSION_AUTHORITY',
+    '--local', '--config', configFile, '--persist-to', path.join(state, 'storage')],
+  {stdio: ['ignore', 'inherit', 'inherit']});
   const originalEnv = fs.readFileSync(envFile, 'utf8');
   const settings = require('dotenv').parse(originalEnv);
   const hasSender = settings.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL &&
@@ -138,7 +156,6 @@ async function start() {
     runtimeEnvFiles.add(workerEnvFile);
   } catch (error) {
     await email?.stop();
-    await apns?.stop();
     for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
     throw error;
   }
@@ -206,6 +223,7 @@ async function start() {
     shuttingDown = true;
     clearInterval(healthTimer); clearTimeout(initialHealthTimer);
     await email?.stop();
+    await apns?.stop();
     for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
   };
   email?.onExit(() => {

@@ -392,6 +392,14 @@ function main() {
     const built = ensureSwiftBinary();
     if (built) {
       copyBinaryToDist();
+      // Opt in through the native producer until the signed installer and real
+      // CoreAudio/WebRTC acceptance qualify this new system-wide component.
+      if (process.env.AGLIT_BUNDLE_AUDIO_DRIVER === '1') {
+        require('./build-aglit-audio.cjs').buildAglitAudio({
+          outputDirectory: isDevBuild ? devElectronOutputDir : outputDir,
+          development: isDevBuild || screenControlIdentity.environment === 'dev',
+        });
+      }
       log('Screen capture helper ready.');
     }
   } catch (error) {

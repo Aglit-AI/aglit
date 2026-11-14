@@ -301,6 +301,17 @@ function RemoteScopedApp() {
         targetDeviceName={remote.remoteHeaderDevices.find(device => device.deviceId === remote.remoteHeaderSelectedDeviceId)?.deviceName}
       />
     </React.Suspense>
+  ) : !remote.showLoginDialog && !remote.shouldShowMobileAppHint && remote.remoteHeaderSelectedDeviceId ? (
+    <RemoteEmployeeUnavailable
+      devices={remote.remoteHeaderDevices}
+      selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
+      onSelect={remote.onSelectRemoteHeaderDevice}
+      onRefresh={remote.onRefreshRemoteHeaderDevices}
+      onRetry={remote.onRetry}
+      retryLabel={remote.retryLabel}
+      error={remote.error}
+      connecting={remote.status === 'booting'}
+    />
   ) : (
     <>
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">

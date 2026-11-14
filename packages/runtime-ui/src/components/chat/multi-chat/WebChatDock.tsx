@@ -687,7 +687,7 @@ const MiniChat = memo(function MiniChat({
         if (cancelled) return;
         setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'latest-tail', reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
-        const denied = [401, 403, 404, 410].includes((error as { status?: number }).status ?? 0);
+        const denied = shouldRevokeChatRead(error);
         if (denied) {
           deniedAttemptRef.current = hydrationAttempt;
           setDeniedHydrationScopeKey(hydrationScopeKey);

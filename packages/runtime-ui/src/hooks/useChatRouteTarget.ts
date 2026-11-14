@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+ import { useEffect, useRef, useState } from 'react';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
 
@@ -12,6 +12,7 @@ export function useChatRouteTarget(
 ): 'loading' | 'ready' | 'unavailable' {
   const wasVisible = useRef(readDocumentVisibility());
   const [resumeRevision, setResumeRevision] = useState(0);
+  const [authenticationMissRevision, setAuthenticationMissRevision] = useState<number | null>(null);
   const completedRevision = useRef<number | null>(null);
   const generation = useRef({ key, ready, awaitingAuthentication, resumeRevision, revision: 0 });
   if (
@@ -38,6 +39,13 @@ export function useChatRouteTarget(
     revision: number;
     available: boolean;
   } | null>(null);
+  useEffect(() => {
+    // Retry only an already-finished bootstrap miss. An in-flight protected read
+    // can use the published credentials without being cancelled and restarted.
+    if (!awaitingAuthentication && authenticationMissRevision === revision) {
+      setResumeRevision(value => value + 1);
+    }
+  }, [awaitingAuthentication, authenticationMissRevision, revision]);
   useEffect(() => {
     // Track delivered transitions directly: React may batch queued native background
     // and foreground events into one render after WKWebView resumes execution.
@@ -70,7 +78,10 @@ export function useChatRouteTarget(
         if (cancelled || generation.current.revision !== revision) return;
         // An optimistic owner read may precede native credentials. Let bootstrap
         // revalidate it instead of briefly declaring a healthy cold chat unavailable.
-        if (!target && awaitingAuthentication) return;
+        if (!target && generation.current.awaitingAuthentication) {
+          setAuthenticationMissRevision(revision);
+          return;
+        }
         clearTimeout(deadline);
         if (target) {
           completedRevision.current = revision;
@@ -79,7 +90,11 @@ export function useChatRouteTarget(
         setResult({ revision, available: Boolean(target) });
       })
       .catch(() => {
-        if (!cancelled && generation.current.revision === revision && !awaitingAuthentication) {
+        if (!cancelled && generation.current.revision === revision) {
+          if (generation.current.awaitingAuthentication) {
+            setAuthenticationMissRevision(revision);
+            return;
+          }
           clearTimeout(deadline);
           setResult({ revision, available: false });
         }
@@ -88,6 +103,6 @@ export function useChatRouteTarget(
       cancelled = true;
       clearTimeout(deadline);
     };
-  }, [revision, ready, awaitingAuthentication]);
+  }, [revision, ready]);
   return result?.revision !== revision ? 'loading' : result.available ? 'ready' : 'unavailable';
 }

@@ -64,6 +64,8 @@ const trackedNativeArtifactFiles = [
   path.join('native', 'WindowsInputHelper.exe'),
   path.join('bin', 'screen-capture-helper'),
   path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
+  path.join('bin', 'audio', 'AglitAudio.driver', 'Contents', 'MacOS', 'AglitAudio'),
+  path.join('bin', 'audio', 'AglitAudio.driver', 'Contents', 'Info.plist'),
 ];
 
 const { REQUIRED_HTML_ENTRIES: trackedUiRootFiles } = require('./validate-dist-assets.js');

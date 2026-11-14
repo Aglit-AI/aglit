@@ -93,6 +93,50 @@ async function sourceFile(root,name,excludes) {
   if(ignored(local,excludes))throw Error('Source link targets excluded content');
   return safeFile(root,local);
 }
+async function streamRegular(file, onBlock) {
+  const { O_RDONLY, O_NOFOLLOW } = require('node:fs').constants;
+  const handle = await fs.open(file, O_RDONLY | (O_NOFOLLOW || 0));
+  try {
+    const before = await handle.stat();
+    if (!before.isFile()) throw Error('Only regular files can synchronize');
+    const digest = crypto.createHash('sha256');
+    const buffer = Buffer.allocUnsafe(BLOCK);
+    for (let offset = 0; offset < before.size;) {
+      const length = Math.min(BLOCK, before.size - offset);
+      let filled = 0;
+      while (filled < length) {
+        const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled);
+        if (!bytesRead) throw Error('Source changed during read; retrying later');
+        filled += bytesRead;
+      }
+      const block = buffer.subarray(0, length);
+      digest.update(block);
+      if (onBlock) await onBlock(block, offset / BLOCK);
+      offset += length;
+    }
+    const after = await handle.stat();
+    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
+      throw Error('Source changed during read; retrying later');
+    return { hash: digest.digest('hex'), size: before.size };
+  } finally { await handle.close(); }
+}
+
+async function atomicStream(file, write, beforeReplace) {
+  await directory(path.dirname(file));
+  const temporary = path.join(path.dirname(file), '.sync-' + crypto.randomUUID());
+  const handle = await fs.open(temporary, 'wx', 0o600);
+  try {
+    try { await write(handle); } finally { await handle.close(); }
+    if (!beforeReplace || await beforeReplace()) {
+      await fs.rename(temporary, file);
+      return true;
+    }
+    return false;
+  } finally {
+    await fs.unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
 async function json(file, fallback) {
   try { const {bytes} = await readRegular(file); return JSON.parse(bytes.toString('utf8')); }
   catch (error) { if(error.code === 'ENOENT') return fallback; throw error; }
@@ -276,7 +320,7 @@ class FolderSyncCore {
     const excludes=await syncExcludes(root,folder.excludes);
     if(syncEngineTimingEnabled){try{process[Symbol.for('aglit.native-source-loader-performance.v1')]?.profileScan?.();}catch{}}
     const inventoryStarted=syncEngineTimingEnabled?performance.now():0;
-    let pathAdmissionMs=0,contentReadMs=0,contentHashMs=0;
+    let pathAdmissionMs=0,contentReadMs=0;
     // Git ignores describe version control, not the contents of a synced folder.
     const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
         const name=prefix+entry.name; if(ignored(name+(entry.isDirectory()?'/':''),excludes))continue;
@@ -321,12 +365,10 @@ class FolderSyncCore {
           if(!stat.isFile()||stat.isSymbolicLink())throw Error('Only regular source files can synchronize');
           const signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
           const readStarted=syncEngineTimingEnabled?performance.now():0;
-          const {bytes}=await readRegular(file); const blocks=[];
+          const blocks = [];
+          const content = await streamRegular(file, block => { blocks.push(hash(block)); });
           if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
-          const hashStarted=syncEngineTimingEnabled?performance.now():0;
-          for(let offset=0;offset<bytes.length;offset+=BLOCK)blocks.push(hash(bytes.subarray(offset,offset+BLOCK)));
-          item={signature,file:{path:name,size:bytes.length,hash:hash(bytes),blocks,executable:(stat.mode&0o111)!==0}};
-          if(syncEngineTimingEnabled)contentHashMs+=performance.now()-hashStarted;
+          item={signature,file:{path:name,...content,blocks,executable:(stat.mode&0o111)!==0}};
           this.cache.set(key,item);
         }
         files.push(item.file);
@@ -337,7 +379,6 @@ class FolderSyncCore {
       const counts={scannedFiles:files.length,scannedBytes:files.reduce((total,item)=>total+item.size,0)};
       reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs,counts);
       reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
-      reportSyncEnginePhase('scan-content-hash',performance.now()-contentHashMs,counts);
     }
     return {files,revision:hash(JSON.stringify(files)),excludes};
   }
@@ -412,8 +453,12 @@ class FolderSyncCore {
         }
         if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       }
-      const {bytes}=await readRegular(await sourceFile(root,item.path,context.excludes??record.folder.excludes));if(hash(bytes)!==item.hash)throw Error('Local file changed while capturing: '+item.path);
-      for(let offset=0;offset<bytes.length;offset+=BLOCK)await this.storeBlock(context,bytes.subarray(offset,offset+BLOCK));
+      const file = await sourceFile(root,item.path,context.excludes??record.folder.excludes);
+      const content = await streamRegular(file, async (block, index) => {
+        if (hash(block) !== item.blocks[index]) throw Error('Local file changed while capturing: '+item.path);
+        await this.storeBlock(context,block);
+      });
+      if (content.hash !== item.hash || content.size !== item.size) throw Error('Local file changed while capturing: '+item.path);
       // A copied existing folder joins as a writer; its first local files are
       // genuine CRDT changes, rather than disposable initial replica contents.
       if(!receipt.initializing||receipt.import_local_files)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
@@ -436,7 +481,7 @@ class FolderSyncCore {
     await directory(context.location.blocks);
     const cache=file;
     if(!this.availableBlocks.has(cache)){
-      try{const old=(await readRegular(file)).bytes;if(hash(old)!==digest)throw Error('Stored block integrity check failed');}
+      try{const old=await streamRegular(file);if(hash(old)!==digest)throw Error('Stored block integrity check failed');}
       catch(error){if(error.code!=='ENOENT')throw error;await atomic(file,bytes);}
       this.availableBlocks.add(cache);
     }
@@ -464,22 +509,19 @@ class FolderSyncCore {
       try{
         const record=context.record;
         if(ignored(entry.path,context.excludes??record.folder.excludes))continue;
-        const file=await sourceFile(context.root,entry.path,context.excludes??record.folder.excludes),bytes=(await readRegular(file)).bytes;
-        if(bytes.length!==entry.size||hash(bytes)!==entry.hash)continue;
-        const block=bytes.subarray(index*BLOCK,Math.min(bytes.length,(index+1)*BLOCK));
-        if(hash(block)!==digest)continue;
-        // A cold block cache must not reread this entire file for every 64KB
-        // block. Prove the complete manifest, then rehydrate it in one pass.
-        if(entry.blocks.length!==Math.ceil(bytes.length/BLOCK))continue;
-        let valid=true;
-        for(let part=0;part<entry.blocks.length;part++){
-          if(hash(bytes.subarray(part*BLOCK,Math.min(bytes.length,(part+1)*BLOCK)))!==entry.blocks[part]){valid=false;break;}
-          if(part%64===63)await new Promise(resolve=>setTimeout(resolve,0));
-        }
-        if(!valid)continue;
-        for(let part=0;part<entry.blocks.length;part++)
-          await this.storeBlock(context,bytes.subarray(part*BLOCK,Math.min(bytes.length,(part+1)*BLOCK)));
-        return block;
+        const file = await sourceFile(context.root,entry.path,context.excludes??record.folder.excludes);
+        let valid = true;
+        const content = await streamRegular(file, (block, part) => {
+          if (hash(block) !== entry.blocks[part]) valid = false;
+        });
+        if (!valid || content.size !== entry.size || content.hash !== entry.hash) continue;
+        let requested;
+        const restored = await streamRegular(file, async (block, part) => {
+          if (hash(block) !== entry.blocks[part]) throw Error('Source changed during block recovery');
+          await this.storeBlock(context,block);
+          if (part === index) requested = Buffer.from(block);
+        });
+        if (restored.size === entry.size && restored.hash === entry.hash && requested) return requested;
       }catch(error){if(error.code!=='ENOENT')throw error;}
     }
     return null;
@@ -588,14 +630,30 @@ class FolderSyncCore {
     if(bytes.length>BLOCK||hash(bytes)!==expected)throw Error('Synchronized block integrity check failed');
     await this.storeBlock(context,bytes);
   }
-  async recover(context,name,bytes) {
-    if(bytes===null)return;
-    const target=path.join(context.location.recovery,hash(name+'\0'+hash(bytes)),...name.split('/'));
+  async writeVersion(context, entry, handle) {
+    const digest = crypto.createHash('sha256');
+    let size = 0;
+    for (const id of entry.blocks) {
+      const block = await this.readBlock(context,id);
+      if (!block || block.length !== Math.min(BLOCK,entry.size-size)) throw Error('Synchronized block unavailable');
+      digest.update(block);
+      await handle.writeFile(block);
+      size += block.length;
+    }
+    if (size !== entry.size || digest.digest('hex') !== entry.hash) throw Error('Synchronized file integrity check failed');
+  }
+  async recover(context,name,entry,localFile) {
+    if (!entry || entry.deleted) return;
+    const target=path.join(context.location.recovery,hash(name+'\0'+entry.hash),...name.split('/'));
     try{await fs.access(target);return;}catch(error){if(error.code!=='ENOENT')throw error;}
     const capacity=await fs.statfs(context.location.recovery);
-    if(capacity.bavail*capacity.bsize<bytes.length+256*1024*1024)throw Error('Insufficient disk headroom for recovery');
-    context.receipt.recovery_bytes=(context.receipt.recovery_bytes||0)+bytes.length;
-    await atomic(target,bytes);
+    if(capacity.bavail*capacity.bsize<entry.size+256*1024*1024)throw Error('Insufficient disk headroom for recovery');
+    await atomicStream(target,async handle => {
+      if (!localFile) return this.writeVersion(context,entry,handle);
+      const content = await streamRegular(localFile,block => handle.writeFile(block));
+      if (content.hash !== entry.hash || content.size !== entry.size) throw Error('Source changed during recovery; retrying later');
+    });
+    context.receipt.recovery_bytes=(context.receipt.recovery_bytes||0)+entry.size;
   }
   async apply(record,context,initial=false) {
     context.receipt.executables??={};
@@ -616,7 +674,7 @@ class FolderSyncCore {
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
     }
     for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,context.excludes??record.folder.excludes))continue;
-      if(versions.length){for(const version of versions)await this.recover(context,name,await this.fileBytes(context,version));conflicts.push(name);continue;}
+      if(versions.length){for(const version of versions)await this.recover(context,name,version);conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];delete receipt.executables[name];continue;}
       // A source checkout keeps its internal links. Replicas materialize their
@@ -625,9 +683,9 @@ class FolderSyncCore {
         let linked;
         try{linked=await sourceFile(root,name,context.excludes??record.folder.excludes);}catch(error){if(error.code!=='ENOENT')throw error;}
         if(linked&&linked!==path.join(root,...name.split('/'))){
-          const actual=hash((await readRegular(linked)).bytes);
+          const actual=(await streamRegular(linked)).hash;
           if(!entry.deleted&&actual===entry.hash)receipt.files[name]=entry.hash;
-          else{await this.recover(context,name,await this.fileBytes(context,entry));conflicts.push(name);}
+          else{await this.recover(context,name,entry);conflicts.push(name);}
           continue;
         }
       }
@@ -642,8 +700,8 @@ class FolderSyncCore {
         }
       }
       const file=await safeFile(root,name,true);let old=null;
-      try{old=(await readRegular(file)).bytes;}catch(error){if(error.code!=='ENOENT')throw error;}
-      const actual=old===null?null:hash(old);let expected=receipt.files[name]??null,renameFrom;
+      try{old=await streamRegular(file);}catch(error){if(error.code!=='ENOENT')throw error;}
+      const actual=old?.hash??null;let expected=receipt.files[name]??null,renameFrom;
       const prior=priorNames.get(name.normalize('NFC').toLowerCase());
       if(!entry.deleted&&old!==null&&prior&&prior.name!==name){
         try{const previous=await safeFile(root,prior.name),a=await fs.lstat(previous),b=await fs.lstat(file);
@@ -651,14 +709,23 @@ class FolderSyncCore {
         catch(error){if(error.code!=='ENOENT')throw error;}
       }
       if(actual!==expected){conflicts.push(name);continue;} // Preserve a writer racing the scan.
-      if(entry.deleted){if(old!==null){if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old);
-        if(hash((await readRegular(await safeFile(root,name))).bytes)!==actual){conflicts.push(name);continue;}
+      if(entry.deleted){if(old!==null){if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old,file);
+        if((await streamRegular(await safeFile(root,name))).hash!==actual){conflicts.push(name);continue;}
         await fs.unlink(file);}delete receipt.files[name];delete receipt.executables[name];continue;}
-      if(actual!==entry.hash){const bytes=await this.fileBytes(context,entry);const capacity=await fs.statfs(root);if(capacity.bavail*capacity.bsize<bytes.length*2+256*1024*1024)throw Error('Insufficient disk headroom');
-        if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old);
-        let current=null;try{current=hash((await readRegular(await safeFile(root,name))).bytes);}catch(error){if(error.code!=='ENOENT')throw error;}
-        if(current!==actual){conflicts.push(name);continue;}
-        await atomic(file,bytes);
+      if (actual !== entry.hash) {
+        const capacity = await fs.statfs(root);
+        if (capacity.bavail * capacity.bsize < entry.size + (old?.size ?? 0) + 256*1024*1024)
+          throw Error('Insufficient disk headroom');
+        if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');
+        await this.recover(context,name,old,file);
+        const replaced = await atomicStream(file,handle => this.writeVersion(context,entry,handle),async () => {
+          if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');
+          let current = null;
+          try { current = (await streamRegular(await safeFile(root,name))).hash; }
+          catch (error) { if (error.code !== 'ENOENT') throw error; }
+          return current === actual;
+        });
+        if (!replaced) { conflicts.push(name); continue; }
       }
       if(renameFrom){await fs.rename(renameFrom,file);delete receipt.files[prior.name];delete receipt.executables[prior.name];}
       if(process.platform!=='win32'){const mode=(await fs.stat(file)).mode;
