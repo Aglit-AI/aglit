@@ -49,6 +49,7 @@ const readLocalTargetBounds = (host: HTMLElement, target: HTMLElement) => {
     top: (targetRect.top - rootRect.top) / scaleY + coordinateRoot.scrollTop,
     width: targetRect.width / scaleX,
     height: targetRect.height / scaleY,
+    targetRect,
   };
 };
 
@@ -105,12 +106,13 @@ export function PersistentLiveStreamSurface({
         return;
       }
 
-      const previousRect = hasPositionRef.current ? host.getBoundingClientRect() : null;
+      const previousRect =
+        animate && shouldAnimate && hasPositionRef.current ? host.getBoundingClientRect() : null;
+      const { targetRect } = bounds;
       host.style.left = `${bounds.left}px`;
       host.style.top = `${bounds.top}px`;
       host.style.width = `${bounds.width}px`;
       host.style.height = `${bounds.height}px`;
-      const targetRect = target.getBoundingClientRect();
       setSurfaceVisible(
         targetRect.bottom > 0 &&
           targetRect.right > 0 &&
@@ -159,20 +161,30 @@ export function PersistentLiveStreamSurface({
 
     syncBounds(hasPositionRef.current);
 
+    let pendingFrame: number | null = null;
+    // A window resize can notify both observed elements and the viewport in one frame.
+    // Keep the observer callback free of layout writes and measure the latest slot once.
+    const scheduleBoundsSync = () => {
+      if (pendingFrame !== null) return;
+      pendingFrame = window.requestAnimationFrame(() => {
+        pendingFrame = null;
+        syncBounds(false);
+      });
+    };
     const observer =
-      typeof ResizeObserver === 'function' ? new ResizeObserver(() => syncBounds(false)) : null;
+      typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleBoundsSync) : null;
     observer?.observe(target);
     if (host.parentElement) {
       observer?.observe(host.parentElement);
     }
-    const handleViewportChange = () => syncBounds(false);
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('resize', scheduleBoundsSync);
+    window.addEventListener('scroll', scheduleBoundsSync, true);
 
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
+      if (pendingFrame !== null) window.cancelAnimationFrame(pendingFrame);
+      window.removeEventListener('resize', scheduleBoundsSync);
+      window.removeEventListener('scroll', scheduleBoundsSync, true);
     };
   }, [animate, passThroughPointerEvents, target]);
 
