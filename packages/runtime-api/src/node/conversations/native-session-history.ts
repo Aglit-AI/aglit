@@ -576,6 +576,23 @@ async function importLegacyGrok(storage: FileStorageManager, scope: NativeSessio
   });
 }
 
+/** Read the provider from the original admitted thread, never saved labels or request claims.
+ * Reuse the live read-only history lease; one read returns both binding and provider. */
+async function prepareNativeResume(scope: NativeSessionHistoryScope, threadId: string,
+  binding?: CodexHistoryBinding): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding }> {
+  if (scope.nativeExecution && scope.nativeModelProvider && binding) return { scope, binding };
+  return withNativeSessionHistory(scope, async (_history, owner) => {
+    const result = await owner.request('thread/read', { threadId, includeTurns: false });
+    if (result?.thread?.id !== threadId || typeof result.thread.modelProvider !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(result.thread.modelProvider))
+      throw scopeDenied('Original native model provider required');
+    if (binding?.rolloutPath && result.thread.path !== binding.rolloutPath)
+      throw scopeDenied('Original native rollout changed');
+    return { scope: Object.freeze({ ...scope, nativeModelProvider: result.thread.modelProvider }),
+      binding: binding ?? nativeThreadBinding(scope, threadId, typeof result.thread.path === 'string' ? result.thread.path : undefined) };
+  });
+}
+
 /** The existing dispatch path calls this before choosing resume/start. */
 async function prepareNativeSessionHistory(storage: FileStorageManager, employeeId: string, sessionId: string, selectedThreadId?: string | null): Promise<{ scope: NativeSessionHistoryScope; binding: CodexHistoryBinding | null }> {
   const scope = await admitNativeSessionHistory(storage, employeeId, sessionId);
@@ -587,24 +604,28 @@ async function prepareNativeSessionHistory(storage: FileStorageManager, employee
       if (pointer.scope.sourceSessionId !== sessionId) throw Error('Native resume thread has not been admitted');
       if (!isNativeHistoryDeliveryTarget(scope, pointer.binding))
         throw scopeDenied('This native fork is read-only because another thread owns its delivery alias');
-      return { scope, binding: pointer.binding };
+      return prepareNativeResume(scope, pointer.binding.threadId, pointer.binding);
     }
-    const binding = await readNativeThreadBinding(scope, selectedThreadId);
-    await persistNativeSessionHistory(storage, scope, binding);
-    return { scope, binding };
+    const prepared = await prepareNativeResume(scope, selectedThreadId);
+    await persistNativeSessionHistory(storage, prepared.scope, prepared.binding);
+    return prepared;
   }
-  if (config.nativeCodexHistory) return { scope, binding: validateCodexHistoryBinding(config.nativeCodexHistory, scope) };
+  if (config.nativeCodexHistory) {
+    const binding = validateCodexHistoryBinding(config.nativeCodexHistory, scope);
+    return prepareNativeResume(scope, binding.threadId, binding);
+  }
   if (fs.existsSync(path.join(scope.originalCodexHome, 'sessions')) || fs.existsSync(path.join(scope.originalCodexHome, 'state_5.sqlite'))) {
     const result = await withNativeSessionHistory(scope, history => history.list({ limit: 50 }));
     if (result.summaries.length > 1 || result.hasMore) throw Error('Select the original native thread in Recent Chats before continuing');
     const threadId = result.summaries[0]?.id;
     if (typeof threadId === 'string') {
-      const binding = await readNativeThreadBinding(scope, threadId);
-      await persistNativeSessionHistory(storage, scope, binding);
-      return { scope, binding };
+      const prepared = await prepareNativeResume(scope, threadId);
+      await persistNativeSessionHistory(storage, prepared.scope, prepared.binding);
+      return prepared;
     }
   }
-  return { scope, binding: await importLegacyGrok(storage, scope) };
+  const imported = await importLegacyGrok(storage, scope);
+  return imported ? prepareNativeResume(scope, imported.threadId, imported) : { scope, binding: null };
 }
 
 /** Native Codex is the catalogue. Session metadata only admits the original

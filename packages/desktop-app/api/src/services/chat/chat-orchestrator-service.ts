@@ -3,7 +3,7 @@ import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { prepareNativeHistoryExecutionHome, prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
-import { resolveNativeModelConnection } from '@aglit-ai/runtime-api/provider/model-connections';
+import { resolveNativeModelConnection, prepareNativeCodexResumeEnvironment } from '@aglit-ai/runtime-api/provider/model-connections';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -4765,7 +4765,12 @@ export class ChatOrchestratorService {
     }
 
     const endBuildBaseEnv = timeStart('buildBaseEnv');
-    const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
+    let baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
+    if (request.provider === 'codex') {
+      baseEnv = prepareNativeCodexResumeEnvironment(baseEnv, nativeHistory.scope.nativeModelProvider);
+      if (nativeHistory.scope.nativeModelProvider === 'model_connection' && usesCustomerDevelopmentCodexAccount())
+        throw new Error('Original native model broker required');
+    }
     if (request.provider === 'codex' && usesCustomerDevelopmentCodexAccount()) {
       removeDevelopmentCodexProxyEnvironment(baseEnv);
     } else if (request.provider === 'codex') {
@@ -5344,7 +5349,7 @@ configEnv.OPENAI_MODEL = requestedModel;
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
       commandSpec.codexNativeInput.clientUserMessageId = request.clientUserMessageId;
       commandSpec.codexNativeInput.resumeRolloutPath = params.nativeHistoryRolloutPath;
-      commandSpec.codexNativeInput.nativeModelProvider = shareCodexHistoryIndex ? 'openai' : params.nativeHistoryScope.nativeModelProvider;
+      commandSpec.codexNativeInput.nativeModelProvider = params.nativeHistoryScope.nativeModelProvider ?? (shareCodexHistoryIndex ? 'openai' : undefined);
       commandSpec.codexNativeInput.deviceNativeExecution = params.nativeHistoryScope.nativeExecution === true;
       appendProviderStartupStage(sessionPath, 'native_resume_prepared', {
         hasOriginalRollout: Boolean(nativeInput.resumeRolloutPath),

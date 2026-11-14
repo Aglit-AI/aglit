@@ -25,6 +25,20 @@ function resolveNativeModelConnection(env) {
     throw new Error('Native model connection required');
   return { local: true, token, baseUrl };
 }
+/** Preserve a resumed thread's provider transport without changing its selected account.
+ * Unknown historical aliases require their original implementation, never an OAuth fallback. */
+function prepareNativeCodexResumeEnvironment(env, originalProvider) {
+  if (originalProvider === undefined || originalProvider === 'openai') return { ...env };
+  if (originalProvider !== 'model_connection') throw new Error('Unsupported original native model provider');
+  if (typeof env.AGLIT_MODEL_CONNECTION_ID !== 'string' ||
+      !/^[A-Za-z0-9._:-]{1,200}$/.test(env.AGLIT_MODEL_CONNECTION_ID))
+    throw new Error('Selected model connection required for native resume');
+  resolveNativeModelConnection(env);
+  const preserved = { ...env };
+  delete preserved.AGLIT_NATIVE_CODEX_OAUTH;
+  delete preserved.AGLIT_NATIVE_CODEX_MODEL;
+  return preserved;
+}
 /** Collapse copies of the same account, retaining only fresh authorized routes.
  * Legacy/unknown identities remain separate. A group never joins on a label. */
 function flattenModelConnections(connections, model) {
@@ -51,4 +65,4 @@ function flattenModelConnections(connections, model) {
     return {...route, id, routing_connection_id: route.id, connection_ids: members.map(value => value.id), models, available: ready.length > 0};
   });
 }
-module.exports = { selectModelConnection, resolveNativeModelConnection, flattenModelConnections };
+module.exports = { selectModelConnection, resolveNativeModelConnection, prepareNativeCodexResumeEnvironment, flattenModelConnections };
