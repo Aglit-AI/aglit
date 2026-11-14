@@ -24,14 +24,14 @@ export async function prepareSelectedUserModelConnection(storage: FileStorageMan
   }
 }
 export async function resolveUserModelConnectionId(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string) {
-  const connectionId = endpointId && !/^(?:local|remote):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
+  const connectionId = endpointId && !/^(?:local|remote|account):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
   const snapshot = await (await userModelConnections(storage)).snapshot(undefined, { connectionId, provider });
   // The legacy toggle remains in persisted contracts; all admitted accounts now
   // use this broker. An explicit account selection never falls back to another.
   void useModelProxy;
   const candidates = snapshot.connections.filter(value => value.available && value.models.some(model => model.provider === provider));
   if (endpointId) {
-    const selected = candidates.find(value => value.id === endpointId || value.id === 'local:custom:'+endpointId);
+    const selected = candidates.find(value => value.id === endpointId || value.id === 'local:custom:'+endpointId || value.connection_ids?.includes(endpointId));
     if (!selected) throw Error('Selected model account is unavailable');
     return selected.id;
   }

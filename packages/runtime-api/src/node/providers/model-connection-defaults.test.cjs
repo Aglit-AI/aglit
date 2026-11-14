@@ -127,3 +127,46 @@ test('remote accounts supply credentials while the requesting device owns infere
  const result=await service.dispatch({model:'model'},new AbortController().signal);
  assert.equal(result.response.status,200);assert.ok(!calls.includes('responses'));assert.ok(calls.includes('credentials'));
 });
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+test('logical account selection follows authorized copies before dispatch without copying credentials',async()=>{
+ const key='d'.repeat(64),endpoint={id:'remote:peer',device_id:'peer',name:'Peer',identity_fingerprint:'a'.repeat(64)};
+ const model={id:'model',name:'Model',provider:'codex',transport:'provider-credential'};
+ let online=true,localReady=true;const calls=[];
+ const state={revision:0,preferred_connection_id:'account:'+key,endpoints:[],pools:[],published_models:[]};
+ const service=new ModelConnectionService({ownerId:'owner',scopeId:'session',assertOwner:async()=>{},state:async()=>state,
+  local:async()=>[{id:'local:original',name:'Account',kind:'local',account_key:key,available:localReady,models:[model],
+   dispatch:async()=>{calls.push('local');return{response:Response.json({ok:true}),release:async()=>{}}}}],
+  endpoints:async()=>online?[endpoint]:[],dispatchCredential:async(body,signal,read)=>{await read();calls.push('inference');return{response:Response.json({ok:true}),release:async()=>{}}},
+  remote:async(peer,route,body)=>{if(route==='catalog')return Response.json({object:'list',data:[model],accounts:[
+   {id:'local:copy',name:'Account',kind:'local',account_key:key,available:true,models:[model]}]});
+   calls.push(body.connection_id);return Response.json({ownerId:'owner',accountId:'same-provider-account',models:[]})}});
+ let view=await service.snapshot();assert.equal(view.connections.length,1);assert.equal(view.selection.connection_id,state.preferred_connection_id);
+ await service.dispatch({model:'model'},new AbortController().signal);
+ localReady=false;view=await service.snapshot();assert.equal(view.connections[0].id,state.preferred_connection_id);
+ await service.dispatch({model:'model',connection_id:state.preferred_connection_id},new AbortController().signal);
+ assert.deepEqual(calls,['local','local:copy','inference']);
+ online=false;
+ await assert.rejects(service.dispatch({model:'model',connection_id:state.preferred_connection_id},new AbortController().signal),/unavailable/);
+ assert.equal(calls.length,3);
+});

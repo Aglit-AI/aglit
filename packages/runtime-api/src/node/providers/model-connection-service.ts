@@ -7,7 +7,7 @@ type ModelConnectionSnapshot = RuntimeApi.ModelConnectionSnapshot;
 type ModelEndpointCatalog = RuntimeApi.ModelEndpointCatalog;
 type ModelResponseRequest = RuntimeApi.ModelResponseRequest;
 import type { ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
-import { selectModelConnection } from '../../../provider/model-connections.cjs';
+import { selectModelConnection, flattenModelConnections } from '../../../provider/model-connections.cjs';
 import { localModelPools, nativeVoiceAccountAvailable } from './local-model-pools';
 export type ModelDispatch = { response: Response; release(): Promise<void> };
 export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
@@ -54,6 +54,12 @@ export class ModelConnectionService {
     const assertVoicePreference = async () => { if ((await this.deps.nativeVoiceConnection?.() ?? null) !== voicePreference) throw unavailable(); };
     const state = await this.state();
     const local = await this.local();
+    const requested = connectionId ?? state.preferred_connection_id;
+    if (requested?.startsWith('account:')) {
+      const account = flattenModelConnections(local.map(value => this.accountView(value))).find(value => value.id === requested);
+      if (!account?.available || !account.routing_connection_id) throw unavailable();
+      connectionId = account.routing_connection_id;
+    }
     const nativeOnly = connectionId && local.find(value => value.id === connectionId && value.readNativeVoice && nativeVoiceAccountAvailable(value));
     const selected = nativeOnly ? { status: 'selected', connection_id: nativeOnly.id } : selectModelConnection(local, connectionId ?? state.preferred_connection_id);
     if (selected.status !== 'selected') throw unavailable();
@@ -156,6 +162,7 @@ export class ModelConnectionService {
     return [...new Map([...enrolled,...state.endpoints].map(value => [value.id,value])).values()];
   }
   private accountLabel(connection?: LocalModelConnection) {
+    if (connection?.account_key) return connection.credentialInfo?.email ?? connection.name;
     if (!this.deps.employee) return connection?.name;
     if (connection?.readNativeVoice && !connection.models.length) return this.deps.employee.name + "'s " + connection.name;
     const email = connection?.credentialInfo?.email ?? this.deps.employee.email;
@@ -164,6 +171,7 @@ export class ModelConnectionService {
   }
   private accountView(connection: LocalModelConnection): ModelConnection {
     return {id:connection.id,name:this.accountLabel(connection)??connection.name,kind:'local',
+      ...(connection.account_key ? {account_key:connection.account_key} : {}),
       available:connection.available && (connection.expiresAt??Infinity)>Date.now(),
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:connection.readCredential?'provider-credential' as const:'private-endpoint' as const}))};
@@ -188,15 +196,20 @@ export class ModelConnectionService {
       const views=accounts.map(account=>({...endpoint,
         id:endpoint.id+':'+createHash('sha256').update(account.id).digest('hex').slice(0,16),
         name:account.name,kind:'remote' as const,available:account.available,models:account.models,
-        source_connection_id:account.id}));
+        source_connection_id:account.id,...(account.account_key?{account_key:account.account_key}:{}),
+        ...(account.native_voice!==undefined?{native_voice:false}:{} )}));
       // A prior host-default preference remains valid; new selectors show each account.
       return state.preferred_connection_id===host.id?[host,...views]:views;
     }));
     await this.deps.assertOwner();
-    const connections = [...localViews, ...remote.flat()];
+    const raw = [...localViews, ...remote.flat()];
+    const connections = routing?.connectionId && /^(local|remote):/.test(routing.connectionId)
+      ? raw : flattenModelConnections(raw, model);
+    const preferred = connections.find(value => value.id === state.preferred_connection_id ||
+      value.connection_ids?.includes(state.preferred_connection_id ?? ''))?.id ?? state.preferred_connection_id;
     return { revision: state.revision, proxying_enabled: true, serving_enabled: this.publications(local).length > 0,
       preferred_connection_id: state.preferred_connection_id, published_models: this.publications(local), pools: state.pools ?? [], connections,
-      selection: selectModelConnection(connections, state.preferred_connection_id, model) };
+      selection: selectModelConnection(connections, preferred, model) };
   }
   private publications(local: LocalModelConnection[]) {
     return local.filter(value => value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
@@ -227,12 +240,14 @@ export class ModelConnectionService {
         if(!Array.isArray(data.accounts)||data.accounts.length>128||new Set(data.accounts.map(value=>value.id)).size!==data.accounts.length)throw unavailable();
         for(const account of data.accounts)if(!account||typeof account.id!=='string'||!/^local:[A-Za-z0-9._:-]{1,180}$/.test(account.id)||
           account.kind!=='local'||typeof account.name!=='string'||account.name.length>400||typeof account.available!=='boolean'||
+          account.account_key!==undefined&&!/^[a-f0-9]{64}$/.test(account.account_key)||
           !Array.isArray(account.models)||account.models.length>512||new Set(account.models.map(value=>value.id)).size!==account.models.length||
           account.models.some(model=>!model||!data.data.some(value=>value.id===model.id&&value.provider===model.provider)))throw unavailable();
       }
       // Only allowlisted model metadata can leave the verified private catalog.
       return {object:'list',...(data.name?{name:data.name}:{}),data:data.data.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:model.transport})),
         ...(data.accounts?{accounts:data.accounts.map(account=>({id:account.id,name:account.name,kind:'local' as const,available:account.available,
+          ...(account.account_key?{account_key:account.account_key}:{}),
           models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!}))}))}:{})};
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   }
@@ -303,14 +318,21 @@ export class ModelConnectionService {
     return { object:'list', ...(this.accountLabel()?{name:this.accountLabel()}:{}), accounts:local.filter(connection=>this.publications([connection]).length>0).map(connection=>this.accountView(connection)), data:[...data.values()] };
   }
   async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
+    if (body.connection_id?.startsWith('account:')) {
+      // Resolve before dispatch, never replay a request after inference starts.
+      const account = (await this.snapshot(body.model)).connections.find(value => value.id === body.connection_id);
+      if (!account?.available || !account.routing_connection_id || serving) throw unavailable();
+      return this.dispatch({...body,connection_id:account.routing_connection_id},signal);
+    }
     const state = await this.state();
     const chosen = body.connection_id ?? (serving && !state.preferred_connection_id?.startsWith('local:') ? null : state.preferred_connection_id);
+    if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = await this.local(chosen?.startsWith('local:') ? chosen : undefined);
     if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
     const candidates = serving || chosen?.startsWith('local:') || localSelection.status === 'selected'
-      ? localCandidates : (await this.snapshot(body.model)).connections;
+      ? localCandidates : (await this.snapshot(body.model,{connectionId:chosen ?? undefined})).connections;
     const selection = selectModelConnection(candidates, chosen, body.model);
     if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
     const { connection_id: _, ...request } = body;
@@ -341,9 +363,14 @@ export class ModelConnectionService {
   /** Native access-token handoff. Inference stays on the requesting device. */
   async accessCredential(model: string, connectionId: string, requestId: string): Promise<ModelAccessCredential> {
     await this.deps.assertOwner();
+    if (connectionId.startsWith('account:')) {
+      const account = (await this.snapshot(model)).connections.find(value => value.id === connectionId);
+      if (!account?.available || !account.routing_connection_id) throw unavailable();
+      return this.accessCredential(model,account.routing_connection_id,requestId);
+    }
     if (connectionId.startsWith('local:')) return this.credential(model, requestId, connectionId);
     const snapshot = await this.snapshot(model, { connectionId });
-    const selected = snapshot.connections.find(value => value.id === connectionId && value.available &&
+    const selected = snapshot.connections.find(value => (value.id === connectionId || value.connection_ids?.includes(connectionId)) && value.available &&
       value.models.some(value => value.id === model));
     const state = await this.state();
     const endpoint = (await this.endpoints(state)).find(value => value.device_id === selected?.device_id &&

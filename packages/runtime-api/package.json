@@ -4,6 +4,10 @@
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
   "exports": {
+    "./provider/model-account-identity": {
+      "types": "./provider/model-account-identity.d.cts",
+      "default": "./provider/model-account-identity.cjs"
+    },
     "./provider/codex-scoped-history": {
       "types": "./provider/codex-scoped-history.d.cts",
       "default": "./provider/codex-scoped-history.cjs"

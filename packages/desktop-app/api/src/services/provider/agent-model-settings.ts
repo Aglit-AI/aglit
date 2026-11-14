@@ -30,7 +30,7 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
     const eligible = accounts.filter(account => account.available && account.models.length);
     const preferred = eligible.filter(account => !settings?.chatProvider || account.models.some(model => model.provider === settings.chatProvider));
     const requested = selectedConnectionId || preferred.find(account => account.id === snapshot.selection.connection_id)?.id || preferred[0]?.id || snapshot.selection.connection_id;
-    const selected = eligible.find(account => account.id === requested || account.id === 'local:custom:' + requested);
+    const selected = eligible.find(account => account.id === requested || account.id === 'local:custom:' + requested || account.connection_ids?.includes(requested ?? ''));
     selectedConnectionId = selected?.id ?? requested;
     useModelProxy = Boolean(selected && !isNativeCodexConnection(selected, settings?.chatModel));
     const models = [...new Map((selected ? [selected] : eligible).flatMap(account => account.models)

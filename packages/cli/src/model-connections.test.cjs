@@ -54,7 +54,7 @@ test('invalid login providers, attempts and credential overrides fail before nat
 test('interactive setup preselects the saved provider and lets the user change it',async()=>{
  const connections=[{id:'local:codex',name:'Codex',kind:'local',available:true,models:[{id:'model',provider:'codex'}]},{id:'local:other',name:'Other account',kind:'local',available:true,models:[{id:'other',provider:'codex'}]}];const calls=[];
  const result=await chooseModelConnection(async(action,input)=>{calls.push([action,input]);return{connections,preferred_connection_id:'local:codex',selection:{status:'selected',connection_id:input?.connection_id||'local:codex'}};},{selectChoice:async(values,preferred)=>{assert.equal(preferred,'local:codex');assert.equal(values.length,2);return 'local:other'}});
- assert.equal(result.connectionId,'local:other');assert.deepEqual(calls,[['models-list',undefined],['models-prefer',{connection_id:'local:other'}]]);
+ assert.equal(result.connectionId,'local:other');assert.deepEqual(calls,[['models-list',undefined]]);
 });
 
 test('Codex import and proxying use explicit native actions without credential inputs',async()=>{

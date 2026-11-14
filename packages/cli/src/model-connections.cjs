@@ -20,10 +20,6 @@ async function chooseModelConnection(control, { provider, question, selectChoice
     // A saved host-default alias is not an additional credential.
     choices = choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
       !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
-    if (choices.some(value => value.kind === 'remote')) {
-      const inventory = await control('devices-list').catch(() => ({ devices: [] }));
-      choices = choices.map(value => ({ ...value, device_name: inventory.devices?.find(device => device.device_id === value.device_id)?.employee_name || value.device_id }));
-    }
     const choice = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0]?.id);
     if (choice?.addLocal) {
       if (!question) throw Error('Connect a provider in Settings > AI Models, then rerun aglit models setup.');

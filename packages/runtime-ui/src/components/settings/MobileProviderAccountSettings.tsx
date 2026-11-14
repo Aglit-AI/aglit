@@ -72,8 +72,8 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
     return () => { alive.current = false; void adapter?.resetProviderSelection?.().catch(() => {}); };
   }, [adapter, employeeId]);
   if (!adapter) return <p role="status" className="text-sm text-neutral-500">Open this mini computer in the mobile app to manage its provider accounts.</p>;
-  const accounts = (catalog?.accounts ?? []).filter(account => account.kind === 'remote');
-  const connection = accounts.find(account => account.id === connectionId);
+  const accounts = catalog?.accounts ?? [];
+  const connection = accounts.find(account => account.id === connectionId || account.connection_ids?.includes(connectionId ?? ''));
   const localProvider = state?.account.provider ?? saved?.provider;
   const models = useModelProxy ? connection?.models ?? [] : state?.account.models ?? [];
   const connected = !useModelProxy && state?.account.status === 'connected';
@@ -105,14 +105,14 @@ export function MobileProviderAccountSettings({ employeeId }: { employeeId: stri
       disabled={busy || (useModelProxy ? !catalog : !state)} showModels={useModelProxy || connected || models.length > 0}
       icon={id => <ProviderIcon provider={id} />} onModelChange={value => { setModel(value); setMessage(''); }}
       onProviderChange={provider => { if (!useModelProxy) void run(async () => { setModel(''); setCatalog(undefined); await loadLocal(provider as MobileOAuthProvider); }); }}>
-    {useModelProxy ? <label className="block space-y-2 text-sm font-medium">Connection
-      <select aria-label="Shared model connection" value={connectionId ?? ''}
+    {useModelProxy ? <label className="block space-y-2 text-sm font-medium">Account
+      <select aria-label="Shared model account" value={connection?.id ?? ''}
         disabled={busy || !catalog} className="block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-neutral-950"
         onChange={event => { const id = event.target.value; void run(async () => {
           setConnectionId(id); setModel(''); setCatalog(undefined);
           const value = await readCatalog(true, id); if (alive.current) setCatalog(value);
         }); }}>
-        <option value="" disabled>Choose a connection</option>
+        <option value="" disabled>Choose an account</option>
         {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
       </select>
     </label> : <>

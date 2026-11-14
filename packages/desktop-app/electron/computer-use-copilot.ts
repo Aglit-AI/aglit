@@ -1,5 +1,5 @@
 import { app, safeStorage } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { currentModelOwner } from '../api/src/services/provider/user-model-connections';
 import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
@@ -42,7 +42,7 @@ async function context(storage:FileStorageManager){
     try{const snapshot=await connection.read();await assertAccount();
       held.accounts??=new Map();const previous=held.accounts.get(identity.githubUserId);previous?.unmount();previous?.connection.close();
       const unmount=mountLocalModelConnection(held.ownerId,snapshot.id,async()=>{
-        try{return {...await connection.read(),credentialInfo:{email:null,location:'native-model-credentials:'+storageKey+':'+identity.githubUserId}}}
+        try{return {...await connection.read(),account_key:createHash('sha256').update(JSON.stringify([held.ownerId,'copilot','https://github.com',identity.githubUserId])).digest('hex'),credentialInfo:{email:null,location:'native-model-credentials:'+storageKey+':'+identity.githubUserId}}}
         catch{await assertAccount();return {id:snapshot.id,name:snapshot.name,kind:'local' as const,available:false,models:[],dispatch:async()=>{throw unavailable()}}}
       },held.lifetime.signal);
       held.accounts.set(identity.githubUserId,{connection,unmount});
