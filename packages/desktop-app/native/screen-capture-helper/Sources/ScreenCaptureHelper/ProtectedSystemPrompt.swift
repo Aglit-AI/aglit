@@ -139,6 +139,25 @@ final class ProtectedSystemPrompt {
               [point.x, point.y, size.width, size.height].allSatisfy({ $0.isFinite }) else { return nil }
         return ProtectedPromptFrame(x: Double(point.x), y: Double(point.y), width: Double(size.width), height: Double(size.height))
     }
+    /// Admit only the three standard buttons of this locked window's chrome.
+    /// No toolbar labels, editable values or arbitrary descendants are inspected.
+    private func knownWindowChrome(_ toolbar: AXUIElement) throws -> Bool {
+        let controls = try elements(toolbar, "AXChildren", maximum: 3)
+        guard controls.count == 3 else { return false }
+        let expected: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton"]
+        var seen = Set<String>()
+        for control in controls {
+            let role = try string(control, "AXRole"), subrole = try string(control, "AXSubrole")
+            guard role == "AXButton", expected.contains(subrole), seen.insert(subrole).inserted,
+                  try elements(control, "AXChildren", maximum: 0).isEmpty else { return false }
+            var rawActions: CFArray?
+            let allowed: Set<String> = subrole == "AXFullScreenButton" ? ["AXPress", "AXZoomWindow"] : ["AXPress"]
+            guard AXUIElementCopyActionNames(control, &rawActions) == .success,
+                  let actions = rawActions as? [String], actions.contains("AXPress"),
+                  Set(actions).isSubset(of: allowed) else { return false }
+        }
+        return seen == expected
+    }
     /// Prove the locked layout before traversing labels; an unlocked vault fails closed.
     private func lockLayout(_ root: AXUIElement) throws -> Bool {
         var count = 0, secure = 0, unsupported = false
@@ -153,6 +172,10 @@ final class ProtectedSystemPrompt {
                 unsupported = true; return
             }
             if ["AXButton", "AXImage"].contains(role) { return }
+            if role == "AXToolbar" {
+                guard depth == 1, try knownWindowChrome(current) else { unsupported = true; return }
+                return
+            }
             guard ["AXWindow", "AXGroup"].contains(role), depth < 7 else { unsupported = true; return }
             for child in try elements(current, "AXChildren", maximum: 40) { try visit(child, depth + 1) }
         }
