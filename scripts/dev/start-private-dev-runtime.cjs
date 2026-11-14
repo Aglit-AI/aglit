@@ -44,7 +44,8 @@ environment.PATH=[invokedNodeDirectory,path.dirname(fs.realpathSync(process.exec
 Object.assign(process.env,environment);
 if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
  const {execFileSync,spawn}=require('node:child_process');
- const receipt=JSON.parse(fs.readFileSync(path.join(profileRoot,'installation.json'),'utf8'));
+ const nativeSelection=require('./computer-use-native-selection.cjs');
+ const receipt=nativeSelection.withNativeSelection(profileRoot,()=>nativeSelection.readSelection(profileRoot).receipt);
  const entry=JSON.parse(fs.readFileSync(path.join(profileRoot,'source-app/package.json'),'utf8')).main;
  const relative=typeof entry==='string'?path.relative(path.join(profileRoot,'watched-generations'),entry).split(path.sep):[];
  if(receipt.sourceRoot!==root || relative.length!==4 || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(relative[0]) || relative.slice(1).join('/')!=='desktop-app/electron/main.js' || fs.realpathSync(entry)!==entry) throw Error('Original prepared source required');
@@ -62,7 +63,7 @@ if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
  if(execFileSync('/bin/ps',['-ww','-axo','args='],{encoding:'utf8'}).split('\n').some(row=>row.trim()===expected))throw Error('Existing native process preserved');
  const output=fs.openSync(path.join(profileRoot,'source-native.log'),'a',0o600);
  try {
-  const child=spawn(process.execPath,[path.join(__dirname,'run-computer-use.cjs'),'--root',profileRoot,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])],{cwd:root,env:{...process.env,AGLIT_DEV_AUTO_WATCH:'0'},stdio:['ignore',output,output],detached:true});
+  const child=nativeSelection.withNativeSelection(profileRoot,()=>{nativeSelection.assertReceipt(profileRoot,receipt);return spawn(process.execPath,[path.join(__dirname,'run-computer-use.cjs'),'--root',profileRoot,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])],{cwd:root,env:{...process.env,AGLIT_DEV_AUTO_WATCH:'0'},stdio:['ignore',output,output],detached:true});});
   child.once('error',error=>{console.error(error.message);process.exitCode=1;});child.unref();
  } finally {fs.closeSync(output);}
  console.log('[dev] Prepared original profile launch requested');

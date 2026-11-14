@@ -21,10 +21,10 @@ function validateContext(file) {
  const chain=fs.lstatSync(value.keychain);need(chain.isFile() && !chain.isSymbolicLink() && chain.uid===process.getuid() && !(chain.mode & 0o077));
  return value;
 }
-function signingEnvironment(file=process.env.AGLIT_MAC_SIGNING_CONTEXT) {
+function signingEnvironment(file=process.env.AGLIT_MAC_SIGNING_CONTEXT,{protectedCodesign=false}={}) {
  const context=validateContext(file);
  const env={AGLIT_MAC_SIGNING_CONTEXT:file,CSC_KEYCHAIN:context.keychain,CSC_NAME:context.identity,CSC_IDENTITY_AUTO_DISCOVERY:'false'};
- if(process.env.AGLIT_GITHUB_RELEASE==='1'&&process.env.AGLIT_GITHUB_RELEASE_PACKAGE==='desktop-app'){
+ if(protectedCodesign||(process.env.AGLIT_GITHUB_RELEASE==='1'&&process.env.AGLIT_GITHUB_RELEASE_PACKAGE==='desktop-app')){
   const directory=path.join(path.dirname(file),'codesign-bin');
   try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}
   const stat=fs.lstatSync(directory);need(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===process.getuid()&&!(stat.mode&0o077));
