@@ -4,7 +4,7 @@ const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
-async function createUi(interactive) {
+async function createUi(interactive, prompts) {
   if (!interactive) return {
     interactive: false,
     step: (_label, action) => action(),
@@ -15,7 +15,7 @@ async function createUi(interactive) {
     browserExtension: value => process.stderr.write('In Chrome, open '+value.storeUrl+' and choose Add to Chrome. If installed but disabled, enable Aglit AI in chrome://extensions.\n'),
     finish() {},
   };
-  const p = await import('@clack/prompts');
+  const p = prompts ?? await import('@clack/prompts');
   let activeSpinner;
   p.intro('Aglit Computer Use');
   async function answer(promise) {
@@ -54,25 +54,16 @@ async function createUi(interactive) {
       } finally { activeSpinner?.start('Verify and install Desktop'); }
     },
     async modelConnection(connections, preferred) {
-      const devices = new Map();
-      for (const connection of connections.filter(value => value.kind === 'remote')) {
-        const id = connection.device_id;
-        if (!devices.has(id)) devices.set(id, { name: connection.device_name || id, accounts: [] });
-        devices.get(id).accounts.push(connection);
-      }
-      const local = connections.filter(value => value.kind === 'local');
-      const count = values => `${values.length} credential${values.length === 1 ? '' : 's'}`;
-      const sources = [...devices].map(([id, device]) => ({ value: id, label: clean(device.name), hint: count(device.accounts) + ' · proxy through this device' }));
-      if (local.length) sources.push({ value: 'local', label: 'Use credentials on this device', hint: count(local) });
-      sources.push({ value: 'add-local', label: 'Add credentials to this device', hint: 'OpenAI, Claude, Gemini and other providers' });
-      const source = await answer(p.select({ message: 'Where should AI requests run?', initialValue: sources[0].value, options: sources }));
-      if (source === 'add-local') return { addLocal: true };
-      const accounts = source === 'local' ? local : devices.get(source).accounts;
+      const accounts = connections;
       const providers = [...new Set(accounts.flatMap(value => value.models.map(model => model.provider)))];
       const labels = { codex: 'OpenAI (ChatGPT / Codex)', openai: 'OpenAI', claude: 'Anthropic (Claude)', gemini: 'Google (Gemini)', grok: 'xAI (Grok)', copilot: 'GitHub Copilot' };
-      const provider = await answer(p.select({ message: 'Choose your AI provider', options: providers.map(value => ({ value, label: labels[value] || clean(value) })) }));
+      const provider = await answer(p.select({ message: 'Choose your AI provider', options: [
+        ...providers.map(value => ({ value, label: labels[value] || clean(value) })),
+        {value:'__add_account__',label:'Add an account or API key…'},
+      ] }));
+      if (provider === '__add_account__') return {addLocal:true};
       const eligible = accounts.filter(value => value.models.some(model => model.provider === provider));
-      const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose a credential',
+      const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose your account',
         initialValue: eligible.some(value => value.id === preferred) ? preferred : eligible[0].id,
         options: eligible.map(value => ({ value: value.id, label: clean(value.name) })) }));
       const connection = eligible.find(value => value.id === connectionId);

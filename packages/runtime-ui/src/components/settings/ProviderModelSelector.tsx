@@ -62,7 +62,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const directModels = accounts ? accounts.filter(account => account.available).flatMap(account => account.models) : catalog?.models;
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length);
   const sourceAccounts = accountOptions;
-  const account = sourceAccounts.find(value => value.id === connectionId) ?? (!connectionId
+  const account = sourceAccounts.find(value => value.id === connectionId || value.connection_ids?.includes(connectionId ?? '')) ?? (!connectionId
     ? sourceAccounts.find(value => value.id === result?.localProxyId) ??
       sourceAccounts.find(value => value.models.some(candidate => candidate.provider === provider && candidate.id === model)) ??
       sourceAccounts.find(value => value.models.some(model => model.provider === provider)) ?? sourceAccounts[0]
@@ -77,7 +77,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
     : accounts ? [] : catalog ? catalog.models.filter(value => value.provider === provider) : [];
   useEffect(() => {
     if (!loaded || disabled || failure === scope) return;
-    if (account && !connectionId) onConnectionChange?.(account.id);
+    if (account && account.id !== connectionId) onConnectionChange?.(account.id);
     if (account && !useModelProxy) onModelProxyChange?.(true);
     const sourceModels = (account?.models ?? (!accounts ? catalog?.models : []) ?? []).filter(value =>
       useModelProxy || !customerOAuthUnsupportedProviders.some(provider => provider === value.provider));
@@ -110,7 +110,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         const next = (selected?.models ?? directModels ?? []).find(value => value.provider === id);
         onChange(id as Provider, selected?.models.some(value => value.provider === id && value.id === model) ? model : next?.id ?? '');
       }}>
-    <div className="space-y-2" role="group" aria-label="Account/API Key"><label className="block space-y-1.5"><span className={labelClassName}>Account/API Key</span>
+    <div className="space-y-2" role="group" aria-label="Account"><label className="block space-y-1.5"><span className={labelClassName}>Account</span>
       <select value={addingApiKey ? '__add_api_key__' : account?.id ?? ''} disabled={canAddApiKey ? apiKeyDisabled : disabled || !loaded || !onConnectionChange}
         aria-label="Provider account"
         className={'block w-full rounded-xl border px-3 py-2 text-sm ' + (appearance === 'light' ? 'border-neutral-200 bg-white text-neutral-950' : 'border-slate-600 bg-slate-900 text-slate-100')}
@@ -129,6 +129,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         {canAddApiKey && <option value="__add_api_key__">Add API key…</option>}
         <option value="" disabled>Select an account</option>
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
+          .filter(value => value.models.some(model => model.provider === provider))
           .map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
       </select>
     </label>

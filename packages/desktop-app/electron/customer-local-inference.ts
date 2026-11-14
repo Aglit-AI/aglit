@@ -106,8 +106,8 @@ export async function createCustomerLocalInference(deps: {
         }catch(error){await release().catch(()=>undefined);throw error}
       }};
     const connectionId='local:'+deps.provider+':'+deps.accountId;
-    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;let email:string|null=null;
-      try{email=modelCredentialEmail(JSON.parse(bytes.toString('utf8')));revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt;
+    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;let email:string|null=null;let accountKey:string|undefined;
+      try{const auth=JSON.parse(bytes.toString('utf8'));email=modelCredentialEmail(auth);accountKey=require('@aglit-ai/runtime-api/provider/model-account-identity').modelAccountKey(deps.ownerId,deps.provider,auth);revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt;
         if(deps.provider==='codex')try{const auth=JSON.parse(bytes.toString('utf8'));
           if(!auth.OPENAI_API_KEY&&auth.tokens?.access_token){
             const claims=JSON.parse(Buffer.from(auth.tokens.access_token.split('.')[1],'base64url').toString('utf8'));
@@ -118,7 +118,7 @@ export async function createCustomerLocalInference(deps: {
         }catch{/* Unknown token capabilities do not advertise voice. */}
         if(deps.provider==='grok'&&sdk)nativeVoice=await grokVoiceAccess(nativeInferenceBinding(deps,bytes,view.models),revision);
       }finally{bytes.fill(0)}
-      return {credentialInfo:{email,location:deps.credentialLocation??path.join(app.getPath('userData'),'protected-local-accounts','accounts',createHash('sha256').update(deps.ownerId).digest('hex'),deps.accountId+'.json')},id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
+      return {account_key:accountKey,credentialInfo:{email,location:deps.credentialLocation??path.join(app.getPath('userData'),'protected-local-accounts','accounts',createHash('sha256').update(deps.ownerId).digest('hex'),deps.accountId+'.json')},id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
         models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding();if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
           try{const result=await endpoint.dispatch(sessionId,'/v1/responses',Buffer.from(JSON.stringify(request)),signal);return {response:result.response,release:async()=>{try{await result.release()}finally{ownerSessions.delete(sessionId)}}}}
           catch(error){ownerSessions.delete(sessionId);throw error}}};

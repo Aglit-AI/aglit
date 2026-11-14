@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { modelAccountKey } from '../../../provider/model-account-identity.cjs';
 import type { LocalModelConnection, ModelAccessCredential } from './model-connection-service';
 import { createLiteLLMAccountTransport } from './litellm-account-transport';
 import { grokVoiceAccess } from './voice-bridge/voice-access';
@@ -50,7 +51,7 @@ export function discoveredGrokConnection(deps: {
     }
     const nativeVoice = await grokVoiceAccess(account, revision);
     await live();
-    return { id: deps.id, name: 'Grok account', kind: 'local', available: models.length > 0 && (account.expiresAt ?? Infinity) > Date.now(),
+    return { account_key:modelAccountKey(deps.ownerId,'grok',{key:account.apiKey}), id: deps.id, name: 'Grok account', kind: 'local', available: models.length > 0 && (account.expiresAt ?? Infinity) > Date.now(),
       credentialInfo: { email: null, location: deps.credentialLocation }, accountRevision: revision,
       expiresAt: account.expiresAt, models, native_voice: nativeVoice,
       async readCredential(model) { if (!models.some(value => value.id === model)) throw Error('Grok model unavailable'); return binding(); },

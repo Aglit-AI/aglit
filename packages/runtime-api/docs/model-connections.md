@@ -28,10 +28,19 @@ metadata is null. Tokens, refresh tokens, private keys and credential bindings
 are excluded. Discovery does not automatically visit other devices.
 
 Use `model_action: "list"` for the catalog and all enrolled private devices. Devices on the signed-in account are discovered automatically; manual model-specific registration is optional.
-`model_action: "register"` takes `device_id`, `name`, `identity_fingerprint` and
-`expected_revision`. `model_action: "configure"` with `connection_id` and
-`expected_revision` selects the device, as do the CLI's existing `aglit models
-register`, `list` and `prefer` commands and the normal model selector.
+The UI and CLI select provider, account and model directly. Copies of a known
+provider account across authorized devices appear once under a stable `account:`
+ID. Provider identity and workspace determine grouping; email or display name
+alone never merges accounts. Unknown identities remain separate. A ready local
+connection is preferred, then a compatible authorized remote connection. Routing
+is resolved before inference starts; an in-flight request is never replayed on
+another connection.
+
+`model_action: "register"` still takes `device_id`, `name`, `identity_fingerprint`
+and `expected_revision` for explicit device management. `model_action: "configure"`
+with `connection_id` and `expected_revision` selects an account, as does
+`aglit models prefer ACCOUNT_ID`. Device routing remains behind the account
+catalog. This does not synchronize provider homes or refresh credentials.
 
 Registration still proves existing device access, the verified original-device
 identity and encrypted owner channel. Existing Anywhere Access and two-factor

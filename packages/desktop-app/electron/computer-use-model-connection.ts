@@ -116,9 +116,11 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   finally { voiceCredential.fill(0); }
   await assertOwner();
   const infoBytes = await readCredential();
-  let email: string | null = null;
-  try { email = modelCredentialEmail(JSON.parse(infoBytes.toString('utf8'))); } finally { infoBytes.fill(0); }
-  return { credentialInfo: { email, location: file }, id: imported?.id ?? 'local:codex', name: imported?.name ?? 'Local Codex account', kind: 'local', available: models.length > 0 && account.available && (account.expiresAt ?? Infinity) > Date.now(),
+  let email: string | null = null, accountKey: string | undefined;
+  try { const auth = JSON.parse(infoBytes.toString('utf8')); email = modelCredentialEmail(auth);
+    accountKey = require('@aglit-ai/runtime-api/provider/model-account-identity').modelAccountKey(ownerId,'codex',auth);
+  } finally { infoBytes.fill(0); }
+  return { credentialInfo: { email, location: file }, account_key:accountKey, id: imported?.id ?? 'local:codex', name: imported?.name ?? 'Local Codex account', kind: 'local', available: models.length > 0 && account.available && (account.expiresAt ?? Infinity) > Date.now(),
     accountRevision: account.revision, expiresAt: account.expiresAt, native_voice: nativeVoice,
     models: models.map(value => ({ ...value, provider: 'codex' })),
     async readCredential(model) {

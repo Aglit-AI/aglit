@@ -25,4 +25,30 @@ function resolveNativeModelConnection(env) {
     throw new Error('Native model connection required');
   return { local: true, token, baseUrl };
 }
-module.exports = { selectModelConnection, resolveNativeModelConnection };
+/** Collapse copies of the same account, retaining only fresh authorized routes.
+ * Legacy/unknown identities remain separate. A group never joins on a label. */
+function flattenModelConnections(connections, model) {
+  const groups = new Map();
+  const accountDevices = new Set(connections.filter(value => value.kind === 'remote' && value.source_connection_id).map(value => value.device_id));
+  for (const connection of connections) {
+    // A device-default alias is not another account.
+    if (connection.kind === 'remote' && !connection.source_connection_id &&
+        accountDevices.has(connection.device_id)) continue;
+    const key = /^[a-f0-9]{64}$/.test(connection.account_key || '')
+      ? 'account:' + connection.account_key : connection.id;
+    const group = groups.get(key) || [];
+    group.push(connection); groups.set(key, group);
+  }
+  return [...groups].map(([id, members]) => {
+    members.sort((a, b) => Number(!(a.available && (!model || a.models.some(value => value.id === model)))) -
+      Number(!(b.available && (!model || b.models.some(value => value.id === model)))) ||
+      Number(a.kind !== 'local') - Number(b.kind !== 'local') || a.id.localeCompare(b.id));
+    const route = members[0];
+    if (!id.startsWith('account:')) return route;
+    const ready = members.filter(value => value.available);
+    const models = [...new Map((ready.length ? ready : members).flatMap(value => value.models)
+      .map(value => [value.provider + ':' + value.id, value])).values()];
+    return {...route, id, routing_connection_id: route.id, connection_ids: members.map(value => value.id), models, available: ready.length > 0};
+  });
+}
+module.exports = { selectModelConnection, resolveNativeModelConnection, flattenModelConnections };
