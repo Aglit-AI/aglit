@@ -5,9 +5,11 @@ const TIMESTAMP = '2026-01-01T00:00:00.000Z';
 const clone = value => JSON.parse(JSON.stringify(value));
 const canonicalSkills = clone(ROOT_GENERAL_SKILLS);
 const canonicalById = new Map(canonicalSkills.map(skill => [PREFIX + skill.id, skill]));
+// Retired reserved exports must not survive as saved custom instructions.
+const retiredIds = new Set([PREFIX + 'root_manager_delivery']);
 
 function isCodeManagedRootSkillId(id) {
-  return typeof id === 'string' && canonicalById.has(id);
+  return typeof id === 'string' && (canonicalById.has(id) || retiredIds.has(id));
 }
 
 function definition(id, skill) {
