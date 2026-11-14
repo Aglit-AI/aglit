@@ -46,7 +46,7 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     let permissions = await status();
     assertOwner(permissions);
     if (permissions[key] === 'granted') continue;
-    guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, () => permissionName);
+    guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, permissionName, permissions.permissionOwner?.bundlePath);
     activeGuide = guide;
     await guide.show(permission);
     if (!await screenControlPermissionStatus(permission)) {

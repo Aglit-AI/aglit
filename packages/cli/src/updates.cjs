@@ -617,20 +617,6 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     try { original = rememberStatus(await control(config, 'status')); }
     catch { need(runtimeStopped(installed), 'Desktop is running but unavailable; stop it normally before updating'); original = offlineStatus(installed); }
     if (original.enabled) need(original.email, 'Restore the current Desktop sign-in before applying an update');
-    // Installing an update never owns the lifetime of an existing Desktop or
-    // its Codex stdio connections. Select the CLI now; launch the verified
-    // Desktop generation only after the original host exits normally.
-    if (!runtimeStopped(installed)) {
-      const newlyStaged = prepared.activation !== 'next-launch';
-      writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
-      const current = state();
-      if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
-        savePointer({...current, current: candidate, previous: current.current});
-        writeStartup();
-      }
-      return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
-        runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
-    }
     const transaction = path.join(installation.root, 'update-transaction.json');
     const activation = path.join(installation.root, 'update-activation.json');
     const before = {kind: 'aglit-cli-activation-recovery-v1', previous: installed, previousCli: {current: state().current, previous: state().previous}, candidate, runtime, original, policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}};
@@ -638,7 +624,33 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
     let launched = null, switched = false, oldRetired = false, accepted = false;
     try {
       cancelled();
-      need(runtimeStopped(installed), 'Desktop started during activation; update remains staged');
+      if (!runtimeStopped(installed)) {
+        need(Number.isSafeInteger(original.pid) && original.pid > 0 && original.version === installed.version,
+          'Authenticated installed runtime identity required before restart');
+        const readiness = await control(config, 'update-status');
+        if (readiness?.restartOnUpdate === true) {
+          need(readiness.pid === original.pid, 'Runtime restart owner changed');
+          cancelled();
+          writeJson(transaction, {...before, retirementRequested: true});
+          const retiring = await control(config, 'update-prepare');
+          need(retiring?.quitting === true && retiring.pid === original.pid,
+            'Runtime restart acknowledgement differs from the installed occurrence');
+          const deadline = Date.now() + 15000;
+          while (live(original.pid) && Date.now() < deadline) await delay(250);
+        } else {
+          fs.unlinkSync(transaction);
+          const newlyStaged = prepared.activation !== 'next-launch';
+          writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
+          const current = state();
+          if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
+            savePointer({...current, current: candidate, previous: current.current});
+            writeStartup();
+          }
+          return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
+            runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
+        }
+      }
+      need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
       oldRetired = true; cancelled();
       need(runtimeStopped(installed), 'A legacy Desktop started during activation; update remains staged');
       const authoritative = installation.readInstallation(); need(authoritative.sha256 === installed.sha256 && authoritative.executable === installed.executable, 'Installation changed during update');

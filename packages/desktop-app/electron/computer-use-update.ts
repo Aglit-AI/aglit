@@ -24,7 +24,9 @@ export function createComputerUseUpdateControl(deps: {
   pid: number;
   status: () => Promise<Record<string, unknown>>;
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
+  quit: () => void;
 }) {
+  let restartScheduled = false;
   let accepted: Record<string, unknown> | null = null;
   const readiness = async () => {
     const drain = await deps.drain();
@@ -34,7 +36,7 @@ export function createComputerUseUpdateControl(deps: {
     // for diagnostics, but never wait for an idle window to adopt a release.
     const busy = false;
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
-    return { supported: true, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
+    return { supported: true, restartOnUpdate: true, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
@@ -46,10 +48,12 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
-      const ready = await readiness();
-      // Compatibility for older installers: acknowledge staging without owning
-      // this host's lifetime, provider pipes or screen-capture connections.
-      return { ...ready, quitting: false, activation: 'next-launch' };
+      if (!restartScheduled) {
+        restartScheduled = true;
+        // Let the authenticated acknowledgement reach the updater before exiting.
+        setTimeout(deps.quit, 500);
+      }
+      return { quitting: true, pid: deps.pid };
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
     const current = await deps.status();
