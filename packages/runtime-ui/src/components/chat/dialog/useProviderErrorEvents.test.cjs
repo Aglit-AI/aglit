@@ -32,3 +32,22 @@ for (const event of [
  assert.equal(errors.length,1);assert.match(errors[0].content,/503|429/);assert.notEqual(errors[0].metadata.hiddenFromMainChat,true);
  assert.equal(streaming,false);assert.equal(loading,false);assert.equal(refs.sessionEndedRef.current,true);
 });
+
+for (const message of [undefined, '']) test('structured provider error remains actionable with '+JSON.stringify(message)+' message',async()=>{
+ const hook=await loadHook();let session={id:'chat',messages:[{id:'u',role:'user',content:'Continue',timestamp:new Date(0)}]};
+ function Harness(){const {handleProviderErrorEvent}=hook({currentSession:session,resolvedAgent:null,setCurrentSession:update=>session=update(session),setSlowTextFillerPending:()=>{},setSlowTextFillerText:()=>{},setStreamingOutput:()=>{},setLoading:()=>{},markSessionActive:()=>{},info:()=>{},sessionEndedRef:{current:false},lastProviderErrorSignatureRef:{current:{}},streamingBufferRef:{current:''},syntheticFillerTextRef:{current:null}});
+  handleProviderErrorEvent({type:'error',provider:'codex',message,error:{message:'Selected model connection is unavailable. Reconnect the selected provider.'},timestamp:new Date().toISOString()},'chat');return null;}
+ renderToStaticMarkup(React.createElement(Harness));
+ assert.equal(session.messages.filter(m=>m.role==='assistant').length,1);
+ assert.match(session.messages.at(-1).content,/Selected model connection is unavailable/);
+ assert.doesNotMatch(session.messages.at(-1).content,/stopped responding/);
+});
+
+test('structured authentication status reaches the existing account recovery handoff',async()=>{
+ const hook=await loadHook();let session={id:'chat',messages:[{id:'u',role:'user',content:'Continue',timestamp:new Date(0)}]},handoff;
+ function Harness(){const {handleProviderErrorEvent}=hook({currentSession:session,resolvedAgent:null,onProviderAuthRequired:value=>handoff=value,setCurrentSession:update=>session=update(session),setSlowTextFillerPending:()=>{},setSlowTextFillerText:()=>{},setStreamingOutput:()=>{},setLoading:()=>{},markSessionActive:()=>{},info:()=>{},sessionEndedRef:{current:false},lastProviderErrorSignatureRef:{current:{}},streamingBufferRef:{current:''},syntheticFillerTextRef:{current:null}});
+  handleProviderErrorEvent({type:'error',provider:'codex',error:{status:401,message:'The selected account session is not valid.'},timestamp:new Date().toISOString()},'chat');return null;}
+ renderToStaticMarkup(React.createElement(Harness));
+ assert.equal(handoff.sessionId,'chat');assert.equal(handoff.retryMessage,'Continue');
+ assert.match(session.messages.at(-1).content,/Account verification required/);
+});
