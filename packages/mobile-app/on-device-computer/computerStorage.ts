@@ -10,6 +10,9 @@ export function writeComputerRecord(ref: LocalComputerRef | undefined, key: stri
   const binding = computerStorageBinding(ref);
   const pending = (writes.get(binding.cacheKey) ?? Promise.resolve()).catch(() => {}).then(async () => {
     computerStorageBinding(ref);
+    // A retained native descriptor can outlive its Documents directory after reinstall.
+    await FileSystem.makeDirectoryAsync(binding.directory, { intermediates: true });
+    computerStorageBinding(ref);
     const file = binding.directory + 'storage-keys.json';
     const info = await FileSystem.getInfoAsync(file);
     const keys: string[] = info.exists ? JSON.parse(await FileSystem.readAsStringAsync(file)) : [];
