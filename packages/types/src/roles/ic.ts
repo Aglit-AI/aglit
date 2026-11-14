@@ -10,7 +10,7 @@ export const IC_TOOL_ACTIONS: Record<string, string[]> = {
   ...Object.fromEntries(GOOGLE_WORKSPACE_TOOL_IDS.map(toolId => [toolId, []])),
   p1_file: ['view', 'write', 'update', 'patch', 'search_paths', 'search_content'],
   p1_terminal: ['open', 'type', 'list', 'view', 'snapshot'],
-  p1_browser_use: ['execute', 'capture', 'start_stream', 'focus', 'stop_stream', 'close'],
+  p1_browser_use: ['click', 'move', 'drag', 'scroll', 'type', 'execute', 'capture', 'start_stream', 'focus', 'stop_stream', 'close'],
   p1_computer_use: ['execute', 'capture', 'start_stream', 'focus', 'stop_stream', 'close'],
   p1_system: [
     'speak',

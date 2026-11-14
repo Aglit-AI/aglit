@@ -1,16 +1,104 @@
 p1_browser_use:
   displayName: Browser
   x_aglit_ai_action_display_names:
+    click: "Click"
+    move: "Move pointer"
+    drag: "Drag"
+    scroll: "Scroll"
+    type: "Type text"
     execute: "Run browser automation"
     capture: "Capture screenshot"
     start_stream: "Start live stream"
     stop_stream: "Stop live stream"
     focus: "Focus saved tab"
     close: "Close automation session"
-  description: Control Chrome through Aglit’s open-source Open Browser Use extension and persistent JavaScript runtime. Native app access is denied in this browser runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab; read the returned documentation before further actions. Browser and terminal permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
+  description: Control Chrome through Aglit’s open-source Open Browser Use extension and persistent JavaScript runtime. Native app access is denied in this browser runtime. Prefer the structured click, move, drag, scroll, and type actions for visible input on a tab already bound to this session. Use viewport CSS pixel coordinates from a current screenshot, accounting for image scaling. For navigation, tab discovery, page inspection, and advanced automation, execute JavaScript using only the API documentation returned by the first call. On first JavaScript use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab; read the returned documentation before further actions. Browser and terminal permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
     oneOf:
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: click
+            x_aglit_ai_action_presentation:
+              click:
+                displayName: Browser
+                appId: com.google.Chrome
+                previewKind: live_stream
+          tab_id: &browserTab {type: string, pattern: '^[1-9][0-9]{0,15}$', description: Exact Chrome tab ID already bound to this browser session.}
+          x_aglit_ai_risk_score: &browserRisk {type: integer, minimum: 0, maximum: 100}
+          x: &browserX {type: number, minimum: 0, maximum: 100000, description: Horizontal viewport coordinate in CSS pixels.}
+          y: &browserY {type: number, minimum: 0, maximum: 100000, description: Vertical viewport coordinate in CSS pixels.}
+        required: [action, tab_id, x, y]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: move
+            x_aglit_ai_action_presentation:
+              move:
+                displayName: Browser
+                appId: com.google.Chrome
+                previewKind: live_stream
+          tab_id: *browserTab
+          x_aglit_ai_risk_score: *browserRisk
+          x: *browserX
+          y: *browserY
+        required: [action, tab_id, x, y]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: drag
+            x_aglit_ai_action_presentation:
+              drag:
+                displayName: Browser
+                appId: com.google.Chrome
+                previewKind: live_stream
+          tab_id: *browserTab
+          x_aglit_ai_risk_score: *browserRisk
+          x: *browserX
+          y: *browserY
+          end_x: *browserX
+          end_y: *browserY
+        required: [action, tab_id, x, y, end_x, end_y]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: scroll
+            x_aglit_ai_action_presentation:
+              scroll:
+                displayName: Browser
+                appId: com.google.Chrome
+                previewKind: live_stream
+          tab_id: *browserTab
+          x_aglit_ai_risk_score: *browserRisk
+          x: *browserX
+          y: *browserY
+          delta_x: {type: number, minimum: -10000, maximum: 10000, description: Horizontal wheel delta in CSS pixels.}
+          delta_y: {type: number, minimum: -10000, maximum: 10000, description: Vertical wheel delta in CSS pixels.}
+        required: [action, tab_id, x, y, delta_x, delta_y]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: type
+            x_aglit_ai_action_presentation:
+              type:
+                displayName: Browser
+                appId: com.google.Chrome
+                previewKind: live_stream
+          tab_id: *browserTab
+          x_aglit_ai_risk_score: *browserRisk
+          text: {type: string, minLength: 1, maxLength: 16000, description: Text to insert into the focused control.}
+        required: [action, tab_id, text]
       - type: object
         additionalProperties: false
         properties:

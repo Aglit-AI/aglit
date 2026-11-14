@@ -28,4 +28,9 @@ export function publicWebUrl(key: PublicWebKey, fallback = '', relative = false)
   return url.toString().replace(/\/$/, '');
 }
 
-export const CLI_INSTALL_COMMAND = publicWebSetting('VITE_CLI_INSTALL_COMMAND') || 'npm install -g @aglit-ai/cli';
+const cliInstallCommand = publicWebSetting('VITE_CLI_INSTALL_COMMAND') || 'npm install -g @aglit-ai/cli';
+const installsAglitCli = /^npm install -g @aglit-ai\/cli(?:@[a-zA-Z0-9._-]+)?$/.test(cliInstallCommand);
+
+export const CLI_INSTALL_COMMAND = installsAglitCli
+  ? `${cliInstallCommand} && aglit init`
+  : cliInstallCommand;

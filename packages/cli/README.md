@@ -9,8 +9,7 @@ equipment such as 3D printers and robots.
 On an Apple silicon Mac or Windows x64 PC with Node.js 22 or later, run:
 
 ```sh
-npm install -g @aglit-ai/cli
-aglit init
+npm install -g @aglit-ai/cli && aglit init
 ```
 
 If the CLI is already installed, run `aglit init` to start setup. Follow the

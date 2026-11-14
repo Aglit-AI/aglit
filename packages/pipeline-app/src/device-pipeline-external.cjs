@@ -273,6 +273,7 @@ function createExternalNodeService(deps,options){
       const cache=deps.cacheRoot({id:'external-'+sha(deps.repositoryIdentity(grant.repositoryUrl)+'\0'+grant.configPath).slice(0,32),config:definition.config});
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
+      row.packageName=definition.packageName;
       row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:copy(definition.config.repair??{enabled:true,notify:true}),cwd:path.resolve(buildDirectory,definition.packagePath),cacheDirectory,buildDirectory};saveRow(row);
       row.status='preparing';saveRow(row);save();
       await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
@@ -290,7 +291,6 @@ function createExternalNodeService(deps,options){
       if(input.kind==='agent'){row.executionStarted=true;saveRow(row);}
       if(input.kind==='agent'){
         let instruction=node.agent;
-      row.packageName=definition.packageName;
         if(node.acceptance&&node.acceptance.target!=='cli'){
           try{
             const descriptor=await readOriginForRow(row,grant,'feature');

@@ -4848,9 +4848,6 @@ export class ChatOrchestratorService {
       : this.withCustomToolsDisabled(agentConfig);
 
     const { provider, employeeId, sessionId, sessionPath, prompt } = request;
-    // The provider request handler grants retention after request admission.
-    const retainCodexProcess = provider === 'codex' &&
-      request.isSubInvocation !== true && request.retainCodexProcess === true;
     const rawRequestedModel =
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
@@ -5018,7 +5015,7 @@ export class ChatOrchestratorService {
     baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
     baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
     baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '0';
-    baseEnv.AGLIT_CODEX_HOOK_GENERATION = retainCodexProcess
+    baseEnv.AGLIT_CODEX_HOOK_GENERATION = provider === 'codex' && request.isSubInvocation !== true && request.retainCodexProcess === true
       ? idleResidentCodexHookGeneration(sessionId, employeeId, path.join(sessionPath, '.codex-home', '.codex')) ?? randomUUID()
       : randomUUID();
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
@@ -5355,7 +5352,9 @@ configEnv.OPENAI_MODEL = requestedModel;
         hasOriginalRollout: Boolean(nativeInput.resumeRolloutPath),
         deviceNativeExecution: params.nativeHistoryScope.nativeExecution === true,
       });
-      if (retainCodexProcess) {
+      // The request handler admits installed Desktop Voice preparation explicitly.
+      // Its trusted retention decision must survive the transport boundary.
+      if (request.isSubInvocation !== true && request.retainCodexProcess === true) {
         commandSpec.codexNativeInput.ambientContext = request.codexAmbientContext;
         commandSpec.codexNativeInput.coldDeveloperInstructions = request.codexColdDeveloperInstructions ?? request.developerInstructions ?? '';
       }
@@ -5381,7 +5380,7 @@ configEnv.OPENAI_MODEL = requestedModel;
         onHistoryBinding: params.onHistoryBinding,
               sessionId,
               employeeId,
-              resident: !params.nativeHistoryScope.nativeExecution && retainCodexProcess,
+              resident: !params.nativeHistoryScope.nativeExecution && request.isSubInvocation !== true && request.retainCodexProcess === true,
               canCloseResident: async () => {
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
                   value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
@@ -5431,7 +5430,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                 if (!canQueuePendingTodoFollowUp({
                   userStopped: wasSessionUserCancelled(sessionId) ||
                     isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
-                  released: !entry || isSessionProviderExplicitlyReleased(sessionId),
+                  released: entry?.status !== 'active' || isSessionProviderExplicitlyReleased(sessionId),
                   paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
                     (!run || run.sessionId !== sessionId || run.state !== 'running' ||
                       (run.providerPid !== null && run.providerPid !== handle.pid) ||
@@ -5666,7 +5665,8 @@ configEnv.OPENAI_MODEL = requestedModel;
     fs.mkdirSync(codexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
 
-    const preserveResidentState = idleResidentCodexHookGeneration(sessionId, employeeId, codexDir) !== null;
+    const preserveResidentState =
+      idleResidentCodexHookGeneration(sessionId, employeeId, codexDir) !== null;
     const sourceCodexDir = path.join(hostHomeDir, '.codex');
 
     const copyIfExists = (relativePath: string) => {

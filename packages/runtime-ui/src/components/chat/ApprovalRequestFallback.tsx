@@ -87,14 +87,32 @@ export function ApprovalRequestFallback({
   args,
   reason,
   previewUnavailable = false,
+  nativeComputer = false,
+  actionLabel,
 }: {
   args: Record<string, unknown>;
   reason?: string | null;
   previewUnavailable?: boolean;
+  nativeComputer?: boolean;
+  actionLabel?: string | null;
 }): React.ReactElement {
-  const argumentRows = buildSafeApprovalRequestRows(args).slice(0, 10);
+  // Native scripts and protected payloads can contain credential literals. Only
+  // present the saved routing fields; never parse code to guess an exact target.
+  const safeArgs = nativeComputer
+    ? Object.fromEntries(Object.entries(args).filter(([key]) =>
+        ['action', 'device_id', 'app_id', 'window_id', 'target_variable', 'stream_id', 'response'].includes(key)))
+    : args;
+  const argumentRows = buildSafeApprovalRequestRows(safeArgs).slice(0, 10).map(row =>
+    nativeComputer && row.label === 'Action' && actionLabel?.trim()
+      ? { ...row, value: actionLabel.trim() }
+      : row
+  );
   const rows =
-    argumentRows.length > 0
+    nativeComputer
+      ? [...argumentRows, ...(!['app_id', 'window_id', 'target_variable', 'stream_id'].some(key => safeArgs[key])
+          ? [{ label: 'Target', value: 'No exact app or window target was supplied in this request.' }]
+          : [])]
+      : argumentRows.length > 0
       ? argumentRows
       : reason?.trim()
         ? [{ label: 'Requested action', value: reason.trim() }]

@@ -96,7 +96,7 @@ Codex serialization governs chat history, not these build files. Do not leave mu
 
 ## Synced runner source location
 
-Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner source projections. Do not create hidden or task/provider-named parallel source folders such as `~/.aglit-ai/host-provider-dev-src`. Rebind existing services and projects to the reserved path before retiring their old source location; keep machine-local credentials and runtime state on their original device. Source authoring remains in Agle’s canonical checkout.
+Use `~/aglit-ai/folder-sync/<employee-id>/<folder-id>/source` for synced runner source projections. Do not create hidden or task/provider-named parallel source folders such as `~/.aglit-ai/host-provider-dev-src`. Rebind existing services and projects to the reserved path before retiring their old source location; keep machine-local credentials and runtime state on their original device. Source authoring may use any authorized registered project copy after verifying bidirectional sync under the shared development rules below.
 
 ## Shared Dev and staging public APIs
 
@@ -114,7 +114,7 @@ After changing API reload/startup behavior, verify a real request logs a tempora
 
 Builds and deploys should finish in under 10 minutes. At 10 minutes, identify the slow phase, check worker progress and cache reuse, and diagnose or safely retry the operation. Preserve existing release checks and receipts.
 
-Use [Agentic Dev Swarm Setup](skills/agentic-dev-swarm/SKILL.md) and its [proof template](skills/agentic-dev-swarm/assets/pull-request-template.md). Explain selected local/private-network devices, services, private URLs and HMR/native-build limits before startup, then verify actual edit-to-screen adoption. Author in canonical Agle `dev-swarm` and push regularly. In the current OPEN dev-swarm-to-master PR, default to one self-contained proof comment per coherent change: exact code/source/device, actual before/after screenshots, playable recordings where needed and observed E2E/regression results. Each owner updates their own concise comment (normally 100-200 words, excluding media), headed by the canonical task ID or native chat ID and its real available task/chat link. Use a small Before/After image table per comment, with single-line rows; put recordings, tested revision/device and short observed results outside cells. Never invent an ID/link or an uncaptured baseline. Keep the overview short, with optional bullet links to comments; no shared table or duplicated overview media is required. Proof in the overview is also allowed. Verify the published media actually renders/plays. No separate feature PRs/review branches or acceptance/status/proof documents. Missing media or unfinished tests remain unaccepted; plans, builds and asset previews are not runtime proof. After a rebase merge, use the skill's default isolated-index replay with exact tracked-tree identity, preserved shared index, archived old tip and exact remote lease; stop for conflicts, content differences or moved refs. Discover/open the successor rolling PR rather than reuse a merged PR number. Only explicitly approved rebase merges; preserve all shared work and required authentication/approvals.
+Use [Agentic Dev Swarm Setup](skills/agentic-dev-swarm/SKILL.md) and its [proof template](skills/agentic-dev-swarm/assets/pull-request-template.md). Explain selected local/private-network devices, services, private URLs and HMR/native-build limits before startup, then verify actual edit-to-screen adoption. Author in a verified synchronized project copy on an authorized device, use the shared `dev-swarm` branch and push regularly. In the current OPEN dev-swarm-to-master PR, default to one self-contained proof comment per coherent change: exact code/source/device, actual before/after screenshots, playable recordings where needed and observed E2E/regression results. Each owner updates their own concise comment (normally 100-200 words, excluding media), headed by the canonical task ID or native chat ID and its real available task/chat link. Use a small Before/After image table per comment, with single-line rows; put recordings, tested revision/device and short observed results outside cells. Never invent an ID/link or an uncaptured baseline. Keep the overview short, with optional bullet links to comments; no shared table or duplicated overview media is required. Proof in the overview is also allowed. Verify the published media actually renders/plays. No separate feature PRs/review branches or acceptance/status/proof documents. Missing media or unfinished tests remain unaccepted; plans, builds and asset previews are not runtime proof. After a rebase merge, use the skill's default isolated-index replay with exact tracked-tree identity, preserved shared index, archived old tip and exact remote lease; stop for conflicts, content differences or moved refs. Discover/open the successor rolling PR rather than reuse a merged PR number. Only explicitly approved rebase merges; preserve all shared work and required authentication/approvals.
 
 At task start/resumption and after an explicit instruction refresh, re-read the current canonical development rules, Agentic Dev Swarm skill and proof template; discover the current open rolling PR. Already-running chats do not automatically receive changed files. A coherent push is a checkpoint, not delivery. Upload the first useful actual capture during its validation phase, then update the owner's proof comment as evidence improves. Before claiming completion, open that published comment and verify required images/video are accessible and demonstrate the requested behavior on the named source/device. Local paths, written assertions, builds, older-source media and upload promises are not acceptance. Final delivery links to that exact proof comment. Keep missing acceptance unfinished and continue independent recovery; do not end as completed merely because code was pushed. Resource/dependency waits retain unfinished work in the supported waiting state, and concrete user-only blockers use native request-input. No silent observer backfilling: attribute any user-authorized rescue upload and report the owning agent's actual omissions.
 
@@ -130,20 +130,20 @@ Credential lookup instructions belong in this repository's AGENTS.md; secret val
 
 Before requesting a managed-device PIN/password, read Allen's owner-authorized private instructions on the Windows controller at `C:/Users/shiki/.aglit-ai/managed-device-access/AGENTS.md`. The older `/Users/allen/.aglit-ai/managed-device-access/AGENTS.md` path may not exist on Agle; its absence does not mean no credentials were documented. Use only the credential for the exact verified original device and service. Verify the authentication prompt, account and input destination; focus and clear the correct field, then enter the documented value once through the permitted protected authentication transport. If rejected, inspect device/service matching and input routing before another attempt; do not guess, cycle credentials or treat an input failure as proof that the saved credential is wrong. Preserve required authentication handoffs and approvals. Keep all credential values out of chat, source, reports, screenshots and command output. If the needed entry is absent, name the exact missing device/service instead of claiming no credentials were retained.
 
-## Canonical shared development checkout: Agle
+## Shared synchronized development across devices
 
-- All agents developing `Aglit-AI/monorepo`, regardless of the computer or chat they run on, must author changes in Agle's existing shared checkout at `/Users/allen/Projects/monorepo` through an existing authorized connection. Verify Agle's current device identity, original physical host, OS user and Git root before writing; see [development environment identity](docs/agent-guidance/development-environment.md). This rule takes precedence over generic instructions to reuse the caller's local checkout or to develop on another authorized runner. Do not create or synchronize parallel development checkouts as a workaround.
-- If Agle is unreachable or the existing connection lacks authority, report the concrete blocker and continue only independent read-only investigation. Do not silently edit another checkout, grant new access, bypass host verification or copy credentials. An alternative authoring location requires Allen's explicit instruction.
-- Coordinate file ownership in the shared checkout and preserve all dirty, staged and untracked work. Give overlapping files and schema generation one owner; use one integration owner for shared commits, pushes and master updates. Fetch and compare master at task start and before integration; never switch branches, stash, reset, clean or blindly pull underneath active agents. Reconcile overlapping upstream changes with the owners rather than discarding their work.
-- Existing work authored elsewhere remains preserved until its owner coordinates a reviewed transfer into Agle; do not overwrite either checkout or carry unrelated changes into a commit. Pipeline and release QA agents must follow the same authoring rule and pass it to their delegated tasks.
-- Platform-specific builds, signing, HMR/runtime validation and physical or virtual device QA still run on their authorized original devices using the existing development and Pipeline workflows. Runner source projections are build/validation inputs, not independent authoring checkouts. Transfer an explicit source revision or an owned, reviewed development change set when the existing live-development workflow requires it; return fixes to the canonical Agle checkout. Preserve assigned release roles, device ownership, accounts and resource limits; centralizing edits does not authorize heavy builds or extra services on Agle.
+- Allen removed the Agle-only authoring requirement on November 12, 2026. Agents may author on Agle, Eglit, Miki or another authorized device using the same registered synchronized project. Verify the original device, account, project ID, local source path and sync health before writing; see [development environment identity](docs/agent-guidance/development-environment.md). An arbitrary clone or a similarly named folder is not evidence of shared source.
+- Managed folder sync supports edits in both directions. Before claiming two devices share edits, verify that both paths belong to the same registered project and that an owned reversible edit reaches the other device and its reversal returns. Check catch-up and conflicts; do not assume instantaneous or atomic propagation. If access or sync is unavailable, report the exact gap and use an already verified authorized copy without granting new access or copying credentials.
+- Coordinate file ownership across synchronized copies and preserve all dirty, staged and untracked work. Give overlapping files and schema generation one owner. Use one integration owner and the same authoritative Git mutex for commits, pushes and master updates; independent local locks do not serialize devices. Git metadata synchronization is not a distributed transaction. Fetch and compare master before integration; never switch branches, stash, reset, clean or blindly pull underneath active writers.
+- Preserve existing work and resolve sync conflicts explicitly before integrating; never overwrite another copy or include unrelated changes in a commit. All authors use the shared `dev-swarm` branch and rolling PR. Pipeline and release QA agents follow the same verified-project rule.
+- Platform-specific builds, signing, HMR/runtime validation and device QA remain on compatible authorized devices through the existing development and Pipeline workflows. Read-only build projections consume an explicit revision or reviewed change set; editable registered project copies may author changes after sync verification. Keep credentials, runtime state, dependencies and generated outputs on their intended devices, preserve release roles and reservations, and measure host capacity before adding work.
 
 ## Reserved Windows and Mac local Host development testing
 
 - Allen requested a standing reservation on November 5, 2026: keep **one Windows machine and one Mac machine dedicated to local development Host app testing**. Keep this pair available across tasks; do not repurpose them for Pipeline builds, installer canaries or unrelated workloads without Allen's explicit instruction.
 - Select compatible available machines through existing authenticated connections. Before claiming either slot, verify its registered device identity, original physical host, OS user, current reservations and resource headroom. Record the exact Windows and Mac identities, host, test profile, current task owner and source/build in the existing device reservation records; an unassigned slot is pending, not a verified machine reservation. Preserve existing owners and active sessions when selecting the pair.
 - Use the supported isolated local Dev Host app profile for interactive setup, provider connection and swapping, model/account switching, settings persistence, restart/reconnect and local tool regression testing. Exercise the actual native Host UI and confirm the selected provider/model serves a real request and remains correct after switching and restart. Record observed UI evidence and distinguish source checks from runtime acceptance.
-- Keep source authoring in Agle's canonical shared checkout. Reserved machines consume explicit source revisions or owned, reviewed validation projections through the existing development workflow. Preserve production accounts, chats, credentials and signing keys; scope provider/account changes to the designated test profile and retain required human authentication handoffs.
+- Source authoring may use a verified synchronized project copy on a reserved machine. Build-only projections consume explicit source revisions or owned, reviewed validation inputs through the existing development workflow. Preserve production accounts, chats, credentials and signing keys; scope provider/account changes to the designated test profile and retain required human authentication handoffs.
 - Serialize interactive input with a per-task reservation. On completion, release task input ownership and stop only task-owned temporary runtimes, while retaining the standing Windows/Mac testing allocation and reusable development setup. Apply the existing physical-host resource budget to any VMs, simulators or emulators used by the pair.
 
 ## Simulator and emulator testing across all devices
@@ -151,7 +151,7 @@ Before requesting a managed-device PIN/password, read Allen's owner-authorized p
 - **Agle exception:** Keep simulators and emulators shut down on Agle unless Allen explicitly authorizes using Agle for the current task. General simulator permission below does not override this host restriction. Use another assigned host for simulator QA and keep Agle's Dev phone Metro running for physical devices.
 - For mobile bug reports, reproduce the issue in the Dev app on a simulator or emulator first and use its native and runtime logs to diagnose it. Verify the fix in that Dev app before moving to staging. Use a physical device for checks that require hardware or a physical-device acceptance gate.
 - On November 5, 2026, Allen explicitly authorized testing with **any simulator or emulator across all of our devices**, including employee devices and their original physical hosts. This applies to ordinary development, bug reproduction, regression testing and Pipeline QA; it is not limited to a particular chat, runner assignment or Pipeline workflow. Agents may choose an available compatible device and start, reuse, create, reset or recreate disposable simulators/emulators as needed within the resource budget below. This authorization supersedes older general simulator prohibitions in repository guidance; a busy physical phone is not a blocker to independent simulator testing.
-- Use existing authenticated connections and verify the original host, device identity, current reservations, available memory and disk before use. Prefer an existing compatible idle runtime. Preserve another task's active sessions, accounts, data and reserved installer canaries; use another available device when there is contention. Simulator authorization does not grant new credentials, move employee VMs or bypass OS/account authentication. Keep source authoring in the canonical Agle checkout; other devices consume explicit source revisions or reviewed validation projections.
+- Use existing authenticated connections and verify the original host, device identity, current reservations, available memory and disk before use. Prefer an existing compatible idle runtime. Preserve another task's active sessions, accounts, data and reserved installer canaries; use another available device when there is contention. Simulator authorization does not grant new credentials, move employee VMs or bypass OS/account authentication. Author in a verified synchronized project copy; build-only projections consume explicit source revisions or reviewed validation inputs.
 - Record the simulator/emulator identity, host, OS/runtime, candidate source/build and observed UI evidence. Release the reservation and stop only runtimes started by this task. Report simulator results distinctly; they do not substitute for physical-device authentication, hardware, background/lock or store/release acceptance where those checks require real hardware.
 
 ## Cloudflare resources require explicit human approval
@@ -818,6 +818,18 @@ For Iris Windows SSH recovery, use the existing `allen@aglit.ai` account and its
 
 - 2026-11-09T13:22:38.428409+00:00: Android channel child, chat `01a1b952-36db-7001-abb0-39659ff3a9c1`, RELEASED its exact original Pixel XL `PIXEL-SERIAL` and original Miki already-booted AVD `aglit-employee-verify-20261104` / `emulator-5592` input leases after signed Dev70+Staging70 installs and normal launch verification. No pending Android input, model, approval, installer or stream; all production packages/accounts/data and the existing AVD/ADB servers remain. Existing managed Metro/ADB reverse is retained for Dev review; no phone/AVD shutdown or auth reset.
 
+- 2026-11-12T05:19:00Z: Android acceptance task AGLE-47 (`2be1f57a-999b-40ec-80de-274473990158`) ACQUIRED original Agle USB Pixel XL `PIXEL-SERIAL` / freshly discovered `device-android-d8aa248f124b98156bce55c5` input until 2026-11-12T05:34:00Z. Scope: retained staging voice QA chat, inspect/end/reconnect and bounded native evidence. Preserve apps, accounts, model, chat IDs, approvals and USB trust; no install/reset/ADB restart or production changes. Existing original takeover authorization retained.
+
+
+- 2026-11-12T05:24:00Z: Android acceptance AGLE-47 RELEASED original Pixel XL `PIXEL-SERIAL` input. Installed Staging `ai.aglit.mobile.staging` 1.4.16331/build71 retained in original Voice QA chat; native WebRTC starts then closes in about1.5s with capture stopped, while UI active indicator remains. Explicit End cleared Stop control; no speech/browser/recording acceptance or submission claimed. No app/model/account/install/reset/ADB changes and no collector retained. Original logs/screenshots remain in task session31843d75.
+
+- 2026-11-12T06:03:00Z: AGLE-47 ACQUIRED original Pixel XL `PIXEL-SERIAL` / `device-android-d8aa248f124b98156bce55c5` input until 2026-11-12T06:18:00Z after fresh registry and reservation audit. Scope: one existing Staging voice start, failure diagnostics and explicit end. Preserve original chat, accounts, applications, approvals and USB trust; no install/reset or model/account changes.
+
+- 2026-11-12T06:16:00Z: AGLE-47 RELEASED original Pixel XL input. Native WebRTC capture closed during the failed offer; the blue Voice control was tapped once for cleanup, but the last inspected UI still displayed its active styling, so UI cleanup is unverified. The red chat Stop was not pressed. Preserve the original QA chat, apps, accounts and pending approvals; no collector or device mutation remains running from this task.
+
+
+
+
 - 2026-11-09T14:38:09.412265+00:00: Parent chat 01a1b952-36db-7001-abb0-39659ff3a9c1 ACQUIRED original QA iPhone 00000000-0000000000000000 for15minutes; sole native_dev_build INPUT, ROOT NO INPUT. Post-seed normal native Files middle-ellipsis and project-selector visual acceptance only. No model/query/auth/reset/coldrestart/forcedsync; preserve all histories/source/keys/apps/approvals. Release promptly.
 
 - 2026-11-09T14:44:59.077800+00:00: Parent chat 01a1b952-36db-7001-abb0-39659ff3a9c1 RELEASED original QA iPhone 00000000-0000000000000000 input after post-seed2627 UI acceptance. NativeLucas main/Monorepo remembered; selector Team+Recent and nativeFiles actualsource rendered, one boundedscroll no filewrites/model/forcedsync. Long-name visualellipsis nottriggered; ASTfixturePASS. Dev foreground retained; no pending ownGUI/query/model. Fresh lease required.
@@ -987,3 +999,225 @@ For Iris Windows SSH recovery, use the existing `allen@aglit.ai` account and its
 - 2026-11-10T07:16:21Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb RENEWED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 15 minutes to retry the repaired Dev Codex history tool after iOS WebKit crashes. Preserve other simulators and profiles.
 
 - 2026-11-10T07:29:45Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69. Dev pairing and 136-chat summary completed; reopened final reply and a tool preview verified on the simulator. The run used catalogue metadata, and the simulator WebKit process also terminated during testing. Simulator shut down and task-owned Metro, SSH forwarding, and input companion stopped.
+
+- 2026-11-10T22:24:00Z: Voice acceptance resumed on Mike iPad Pro iOS 26.2 simulator E14964FC-58CE-421B-A0CC-A5406B5BAF69, last released by employee-summary QA. Bounded 15-minute inspection of existing signed-in Dev client. Preserve all accounts and other simulator sessions.
+
+- 2026-11-10T22:32:13Z: Voice acceptance RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69. Existing Enterprise QA 1.4.16331 (408) restored its Dev session through the running Metro, then WebKit terminated twice opening the empty test chat. Installed Staging 1.4.16331 (429) stayed at welcome on the connection action. Simulator shut down and task-owned forwarding and input stopped. Voice acceptance remains open.
+
+- 2026-11-10T22:35:56.036034+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 ACQUIRED original QA iPhone 00000000-0000000000000000 for 15 minutes for bounded energy profiling and existing app launches. Preserve accounts, settings, other approvals and bridge.
+
+- 2026-11-10T22:37:02Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes to verify transcript summaries and previews in running Dev. Preserve other devices, accounts and sessions.
+
+- 2026-11-10T22:49:00.131697+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RENEWED original QA iPhone 00000000-0000000000000000 for 10 minutes to finish the idle comparison and inspect Auto-Lock. Preserve existing device/account data, bridge and other approvals.
+
+- 2026-11-10T22:55:54.937628+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RELEASED original QA iPhone 00000000-0000000000000000 input pending a finite Auto-Lock test setting. Phone left on Display & Brightness with original Never setting. Dev 42 native wake request release verified; matched display score 192 both runs with Never. All task-owned collectors and alternate Metro closed. Draft PR 3525 retains unverified energy acceptance.
+
+- 2026-11-10T22:56:21Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69. Existing Enterprise QA 408 restored Dev enrollment; repeated WebKit termination prevented on-device final reply and Employee preview verification. iPad shut down; other simulators preserved.
+
+- 2026-11-10T23:00:09.192600+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 ACQUIRED QA iPhone 00000000-0000000000000000 for 10 minutes to compare idle workloads. Preserve Auto-Lock, accounts, and bridge.
+
+- 2026-11-10T23:09:50.163199+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RELEASED QA iPhone 00000000-0000000000000000 after repeated production-app idle sampling. Restored original remote Lucas selection. Auto-Lock unchanged. The local UI showed the fallback shell and no fresh Linux boot diagnostic. All sampling exited.
+
+- 2026-11-10T23:12:11.730397+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 ACQUIRED QA iPhone 00000000-0000000000000000 for 10 minutes to profile the Agle remote desktop viewer. Preserve Auto-Lock and accounts.
+
+- 2026-11-10T23:16:39Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes for Dev saved-reply and Employee preview verification. Preserve other simulators, accounts and sessions.
+
+- 2026-11-10T23:17:44.880141+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 PENDING the next bounded input window on original QA iPhone 00000000-0000000000000000 after Battery QA release. Scope existing Staging 429 Agle first send, screen timing and matching request logs. Preserve accounts, Auto-Lock and the active battery capture.
+
+- 2026-11-10T23:18:13.756648+00:00: Thumbnail QA chat 01a1c37a-c465-7c71-ac55-e7977cebfd59 ACQUIRED Mike iPhone 17 iOS 26.2 simulator 104DE122-2D40-409F-B681-F0A62C79D38F for 15 minutes for readback and existing signed-in thumbnail verification after the prior lease expired. Preserve other devices, apps and accounts.
+
+- 2026-11-10T23:18:28Z: Mobile Voice acceptance PENDING a bounded input window on original QA iPhone 00000000-0000000000000000 after Battery QA and the already-pending first-send QA. Scope existing Staging 429 Agle Voice exchange and teardown. Preserve accounts, Auto-Lock, bridge and approvals.
+
+- 2026-11-10T23:19:19Z: Mobile Tasks acceptance PENDING a bounded input window on original QA iPhone 00000000-0000000000000000 after Battery QA and earlier pending phone QA. Scope signed-in Staging Tasks loading for Mike, Eglit and Brian, plus isolated test-task controls with readback. Preserve accounts, Auto-Lock, bridge, and existing tasks. No phone input acquired.
+
+- 2026-11-10T23:19:56.569616+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RELEASED QA iPhone 00000000-0000000000000000 after physical Staging 429 Agle viewer/remote input profiling. Signed-in Staging session preserved. Auto-Lock unchanged. All collectors exited. Voice, first-send and Tasks QA can coordinate use.
+
+- 2026-11-10T23:23:44.578327+00:00: Thumbnail QA chat 01a1c37a-c465-7c71-ac55-e7977cebfd59 RELEASED Mike iPhone 17 simulator 104DE122-2D40-409F-B681-F0A62C79D38F. Dev 42 retry reached account sign-in and Staging 429 stayed at welcome after Connect to an existing computer. Existing simulator and other accounts preserved; owned input forwarding closed.
+
+- 2026-11-10T23:24:30Z: Mobile Voice acceptance ACQUIRED original QA iPhone 00000000-0000000000000000 for 7 minutes after Battery QA release and a four-minute unclaimed window. First-send and Tasks requests remain queued. Scope existing Staging 429 Agle Voice and audio teardown only. Preserve accounts, Auto-Lock, other drafts, and approvals.
+
+- 2026-11-10T23:29:56.547213+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 PENDING a bounded profiling window on original QA iPhone 00000000-0000000000000000 after Voice, first-send and Tasks QA. Scope active Agle Staging viewer power, receive bandwidth and media decode. Preserve Auto-Lock, accounts, bridge and drafts.
+
+- 2026-11-10T23:31:04Z: Mobile Voice acceptance RELEASED original QA iPhone 00000000-0000000000000000. Physical Staging 429 Agle Voice created a chat after a roughly 22s wait, briefly replaced Voice with Send on an existing-chat attempt, and a retry stored voiceMode=true without microphone capture or speech reply. End persisted voiceMode=false; background and reopen completed. Signed-in Staging retained, no settings changed. Collectors stopped; first-send and Tasks QA may proceed.
+
+- 2026-11-10T23:34:22Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb RENEWED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 15 minutes. Existing native app is at its email verification screen after the recovery tap signed out the simulator; waiting for the protected sign-in code. Preserve other devices and sessions.
+
+- 2026-11-10T23:34:26.072983+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 ACQUIRED QA iPhone 00000000-0000000000000000 for 10 minutes after Voice QA release. Scope existing Staging 429 Agle first send and timing capture. Preserve accounts, Auto-Lock, bridge and other sessions.
+
+- 2026-11-10T23:35:02Z: Mobile Voice acceptance PENDING a physical QA iPhone 00000000-0000000000000000 retest after the current first-send, Tasks, and Battery QA slots. Scope existing Dev client with the Voice startup fix, followed by the matching Staging renderer when available. Capture spoken exchange, End, and background/reopen microphone teardown. Preserve Auto-Lock, accounts, drafts, and bridge. No phone input acquired.
+
+- 2026-11-10T23:35:20.756680+00:00: Thumbnail QA chat 01a1c37a-c465-7c71-ac55-e7977cebfd59 PENDING a bounded authenticated mobile render slot after the existing physical QA iPhone 00000000-0000000000000000 requests, or the authenticated Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 after Employee summary QA. PENDING shared Agle Dev runtime reload handoff with Employee summary QA before restarting PID 90608. Scope two saved Recent chats previews and one generic row. Preserve in-flight work, accounts, and all existing reservations. No device input or runtime restart acquired.
+
+- 2026-11-10T23:38:55.593190+00:00: Thumbnail QA observed existing guarded Agle Dev watcher select generation 286edb9a-ee8b-4b0f-acb1-08d4e881e57d / PID 9753 after drain. Both thumbnail backend input hashes match the checkout. No manual restart was performed. Authenticated Dev returned 200 for the generic row and 404 for the two exact Staging-only saved rows. Mobile input remains queued; exact positive render requires the updated Staging service.
+
+- 2026-11-10T23:41:51.640046+00:00: Thumbnail QA ACQUIRED a 5-minute Agle Dev desktop window input slot for isolated chat 4891a111-93a2-42b5-aaf7-be5dbe219f7b and safe Calculator window capture only. No mobile input acquired. Preserve other windows, sessions, and approvals.
+
+- 2026-11-10T23:42:03.148276+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 RELEASED QA iPhone 00000000-0000000000000000. Staging 429 showed encryption readiness error after 15.2s, then retry created QA session 19435c3e-b44c-4be2-bca5-1f03d7a1a6a0 with no reply at 126s. Stopped the test turn through its own composer and confirmed Stop cleared. Screen collectors exited, staging sign-in and Auto-Lock preserved. Tasks QA may proceed.
+
+- 2026-11-10T23:42:28.611925+00:00: Thumbnail QA extends its 5-minute Agle Dev desktop input slot to one task-owned Console tab for Recent chats render evidence. No live desktop viewer or mobile input. Preserve all other tabs, windows, accounts, and approvals.
+
+- 2026-11-10T23:42:50Z: Mobile Tasks acceptance ACQUIRED original QA iPhone 00000000-0000000000000000 for 10 minutes after first-send QA released. Scope existing signed-in Staging 429 Tasks load and isolated task controls. Preserve accounts, Auto-Lock, bridge, and other tasks.
+
+- 2026-11-10T23:46:20.008851+00:00: Thumbnail QA RELEASED Agle Dev desktop input. Calculator capture persisted in isolated chat 4891a111-93a2-42b5-aaf7-be5dbe219f7b and authenticated Recent chats plus PNG readback passed. Console opened its own tab but the browser extension was disconnected and the exact Electron AX window later returned cgWindowNotFound. No mobile input acquired.
+
+- 2026-11-10T23:47:20Z: Mobile Tasks acceptance RELEASED original QA iPhone 00000000-0000000000000000. Staging 429 reproduced Mike Tasks error and empty In Progress. Brian and Eglit were absent from the observed employee picker. Agle isolated draft saved/read by ID but absent from list and mobile board; participant filter toggled and restored. Backend-only rename and revert read back, then isolated draft removed. Card action acceptance pending updated Staging desktop runtime. Existing Staging sign-in and Agle selection retained. Battery QA may proceed.
+
+- 2026-11-10T23:47:22.385764+00:00: Thumbnail QA ACQUIRED 4-minute input for the exact Agle Dev Electron window to verify the isolated Recent chats fixture. Preserve Chrome, signed-in Staging, physical phone and other owners.
+
+- 2026-11-10T23:47:37.515660+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 PENDING a bounded QA iPhone 00000000-0000000000000000 slot after Battery QA to compare existing Dev 42 first-send with the guarded mobile encryption change and retain timing evidence. Preserve Staging 429 sign-in, drafts, Auto-Lock, bridge and other approvals. No device input acquired.
+
+- 2026-11-10T23:48:10Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb RENEWED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 15 minutes. Sign-in restored through the authorized Gmail browser, and saved-reply recovery remains in progress. Preserve the signed-in profile and other device leases.
+
+- 2026-11-10T23:48:17.908347+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 ACQUIRED original QA iPhone 00000000-0000000000000000 for 8 minutes after Tasks QA released. Scope Staging 429 controlled Agle live-view, system power and receive counters. Preserve Auto-Lock, bridge, accounts and other drafts.
+
+- 2026-11-10T23:51:36.810210+00:00: Thumbnail QA RELEASED Agle Dev Electron input. Hid only the task-opened Dev window and verified windowVisible=false on live PID 34969 to stop same-display recursion. PR 3528 rebase-merged exact authorized head. Staging bootstrap 5c77b059-884d-4496-848f-3e352ad32752 succeeded for 560ddb46d; Desktop dc827f78-214e-4016-b588-3d991efdc6fe Mac staging still building. Mobile input remains queued after existing owners.
+
+- 2026-11-10T23:54:36Z: Employee summary QA chat 01a1c3b2-acb3-7761-9e06-d0d3a9c312fb ACQUIRED task-owned Brian original host 207A81C9-B5C7-37BE-A162-E71B44C26AE4 iPhone Duo CBAD151A-C461-4317-90E7-875DDA1BE258 iOS 27.1 for 20 minutes to verify Dev after repeat iPad WebKit crashes. Headroom checked; preserve other profiles, builds and devices.
+
+- 2026-11-10T23:56:12.462262+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RELEASED original QA iPhone 00000000-0000000000000000. Physical Staging 429 Agle hardware system-load/traffic comparison completed. Idle Tasks 977 mW, steady full viewer 925 mW, remote automated gestures 2112 mW, matched local Tasks gestures 1968 mW. Collectors exited; Staging sign-in and Auto-Lock preserved. First-send, Voice and thumbnail QA may coordinate next.
+
+- 2026-11-10T23:56:56.297285+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 ACQUIRED original QA iPhone 00000000-0000000000000000 for 10 minutes after Battery QA release. Scope existing Dev 42 signed first send, renderer adoption and timing capture. Preserve Staging sign-in, Auto-Lock and other approvals.
+
+- 2026-11-10T23:57:43Z: Mobile Tasks acceptance PENDING bounded QA iPhone 00000000-0000000000000000 retest after earlier phone reservations and confirmed Agle Staging adoption of 560ddb46d. Scope isolated draft list, reversible task-card edit and backend readback, and signed-in Mike Tasks routing check. Preserve accounts, bridge, Auto-Lock, drafts, and other device leases. No phone input acquired.
+
+- 2026-11-11T00:03:07.159480+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 ACQUIRED bounded 3-minute Agle Chrome input for a task-owned Gmail tab and the fresh authorized Dev phone sign-in only. Preserve other Chrome windows, accounts, sessions, clipboard and approvals.
+
+- 2026-11-11T00:03:36Z: Employee summary QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 with Dev sign-in restored. The WebView still terminated when reopening the repaired saved chat. Shut down only the task-started iPad and continued on Brian.
+
+- 2026-11-11T00:04:04Z: Employee summary QA ACQUIRED 5-minute original Agle Dev Aglit window inspection for the exact Brian iPhone Duo simulator enrollment prompt only. Preserve physical-phone approvals, Chrome/Gmail and other apps.
+
+- 2026-11-11T00:05:08.508228+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 RELEASED Agle Chrome input after private transfer of the exact Dev sign-in code. Other tabs, accounts and prompts preserved.
+
+- 2026-11-11T00:05:10.479978+00:00: Thumbnail QA ACQUIRED released Mike iPad Pro simulator E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 12 minutes. Scope existing signed-in Enterprise QA Dev app Recent chats, isolated Calculator fixture and generic row; preserve accounts, other apps, and physical-phone reservations.
+
+- 2026-11-11T00:05:32.618509+00:00: Mobile first-send QA chat 01a1c442-66dc-7a80-9566-978e46383153 RENEWED original QA iPhone 00000000-0000000000000000 for 5 minutes and ACQUIRED Agle Chrome input for 2 minutes to complete fresh Dev code after concurrent code invalidation. Preserve Staging and other owners.
+
+- 2026-11-11T00:06:39.157433+00:00: Mobile first-send QA RELEASED Agle Chrome input after fresh Dev verification transfer.
+
+- 2026-11-11T00:07:28.673625+00:00: Thumbnail QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69. Enterprise QA 1.4.16331 (408), iOS 26.2, signed-in Agle Dev Recent chats visibly rendered two API-matched saved-image rows plus generic fallback. Search attempt returned a blank WebView. Shut down the exact task-booted simulator and closed owned input forwarding. Physical phone not touched.
+
+- 2026-11-11T00:09:23Z: Employee summary QA RENEWED 5-minute Agle Dev approval-window inspection. Brian iPhone Duo simulator owns pending request 72ada182-754b-478d-a3e6-83a15532dcc5 (created 00:05:38.847Z). Separate request 535a47b6-0b05-4cca-b18c-cf08850683e4 (created 00:07:22.714Z) is reserved for first-send physical Dev QA. Do not operate the other request. Approval windows share a generic iPhone label; verify distinct identity or expiry before input.
+
+- 2026-11-11T00:10:14.460749+00:00: Mobile first-send QA RELEASED original QA iPhone 00000000-0000000000000000 and stopped its own XCTest launcher. Dev 42 passed corporate email and reached device verification; its exact pending request 535a47b6-0b05-4cca-b18c-cf08850683e4 is separate from Brian's. Staging 429 restored foreground and Agle (Staging) rendered. Tasks QA may proceed. First-send QA PENDING a fresh slot after Dev approval receiver adoption and other owners.
+
+- 2026-11-11T00:10:57.804803+00:00: Thumbnail QA Staging rollout checkpoint. Renderer revision 560ddb46d533e3e10f92fc4112da17b8dc8600d2 live and Mac Desktop pipeline dc827f78-214e-4016-b588-3d991efdc6fe published/verified 5.0.19362. Original Agle Staging guarded update from that exact signed build deferred for active-work; PID 37286 still 5.0.19247 with 13 active provider invocations on repeat readback. Keep active work and original profile. Physical phone render remains pending exact runtime adoption and prior reservations. Equivalent authenticated Dev iPad rendered two API-matched saved images plus generic fallback.
+
+- 2026-11-11T00:11:30Z: Mobile Tasks QA ACQUIRED original QA iPhone 00000000-0000000000000000 for 5 minutes after first-send handoff, for Mike Staging selected-device routing only while Agle upgrade remains deferred. Preserve sign-in, Auto-Lock and pending Dev and simulator approvals. Release after the route check.
+
+- 2026-11-11T00:11:57Z: Employee summary QA verified Dev PID 62825 opened distinct native approval windows. Brian simulator now owns request e4909d04-1af8-4474-8cd5-dc8cbab85354, timestamp 00:10:51.557Z, native window 16331. Physical first-send request 535a47b6-0b05-4cca-b18c-cf08850683e4 remains separate, window 16320. Only Brian window is in scope for Employee QA.
+
+- 2026-11-11T00:12:17.786731+00:00: Mobile first-send QA PENDING original QA iPhone next available slot after Mobile Tasks QA. Exact native Dev approval window 16320 is reserved for physical request 535a47b6-0b05-4cca-b18c-cf08850683e4 only. Employee summary QA continues on window 16331. First-send QA will use the ordinary approval UI when the phone is available for immediate code entry.
+
+- 2026-11-11T00:13:06Z: Employee summary QA RENEWED Brian iPhone Duo CBAD151A-C461-4317-90E7-875DDA1BE258 for 12 minutes. Approved exact Dev native window 16331/request e4909d04-1af8-4474-8cd5-dc8cbab85354 and transferred its code privately. Separate physical request 535a47b6-0b05-4cca-b18c-cf08850683e4 was untouched.
+
+- 2026-11-11T00:14:39Z: Mobile Tasks QA RELEASED original QA iPhone 00000000-0000000000000000 after Mike Staging routing check. Selecting Mike from Chat switched the native connection, and Mike logs recorded task list; directory retry succeeded. Cross-device banners rotated to Agle, Brian and Eglit. Restored Agle Staging selection and preserved sign-in, Auto-Lock and pending Dev approvals. First-send and Voice QA may proceed. Tasks card retest remains PENDING exact Agle Staging 560ddb46d adoption.
+
+- 2026-11-11T00:15:38.990845+00:00: Mobile first-send QA ACQUIRED original QA iPhone 00000000-0000000000000000 for 8 minutes after Tasks QA release. Prior exact approval expired naturally. Refreshing the physical Dev request through its normal UI and operating only its own desktop window.
+
+- 2026-11-11T00:18:33.094966+00:00: Mobile first-send QA RELEASED original QA iPhone 00000000-0000000000000000, Agle (Staging) foreground with composer visible. The original physical Dev request 535a47b6-0b05-4cca-b18c-cf08850683e4 expired before the phone was free. Normal Send New Code returned No devices could receive the approval request and the Dev request list stayed empty. Existing unrelated approvals were untouched. Signed physical first-send acceptance remains pending.
+
+- 2026-11-11T00:21:46+00:00: Employee summary QA RENEWED task-owned Brian iPhone Duo CBAD151A-C461-4317-90E7-875DDA1BE258 for 15 minutes. Fresh mobile summary submitted through live Dev at 00:21Z. No physical phone, original desktop, or other simulator input.
+
+- 2026-11-11T00:23:22.562921+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 ACQUIRED original QA iPhone 00000000-0000000000000000 for 7 minutes after first-send release. Scope existing mini computer and system-load A/B/A only. Preserve Auto-Lock, apps, accounts, approvals and bridge.
+
+- 2026-11-11T00:25:55Z: On-device Mobile Computer agent delegation QA PENDING original QA iPhone 00000000-0000000000000000 after Battery QA and earlier reservations. Scope existing configured mobile agent, exact paired employee, task create/readback screenshot. Preserve apps, accounts, Auto-Lock, approvals and bridge. No phone input acquired.
+
+- 2026-11-11T00:30:31.116645+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RELEASED original QA iPhone 00000000-0000000000000000 after mini computer profiling. Production local Lucas inline 1627 mW, native desktop 1289 mW, inline repeat 1522 mW. Restored remote Lucas selection and Staging foreground. Auto-Lock and account data preserved; all collectors exited.
+
+- 2026-11-11T00:30:54Z: On-device agent QA WITHDREW the pending physical iPhone slot and ACQUIRED idle Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 iOS 26.2 for 12 minutes. Scope existing simulator profile and mobile-agent request to open a browser on Agle. Preserve other simulators, accounts, approvals, and physical phone.
+
+- 2026-11-11T00:31:42.866188+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 ACQUIRED original QA iPhone 00000000-0000000000000000 for 5 minutes for matched Home Screen power before and after opening production mini computer. Preserve Auto-Lock, accounts, approvals and bridge.
+
+- 2026-11-11T00:31:44+00:00: Employee summary QA RELEASED Brian iPhone Duo CBAD151A-C461-4317-90E7-875DDA1BE258 and prior bounded Agle approval-window scope. Verified final response and saved Employee roster after reopening the fresh native chat; Dev replacement required one simulator follow-up. Shut down only the task-owned simulator, preserved its signed-in profile, and stopped task-owned input and Metro tunnels. Physical phone approvals and other device leases preserved.
+
+- 2026-11-11T00:34:24Z: On-device agent QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 after Enterprise QA and Dev 42 reached local Terms setup, and production required device verification. Shut down task-started iPad and stopped exact companion. ACQUIRED released Brian iPhone Duo CBAD151A-C461-4317-90E7-875DDA1BE258 iOS 27.1 for 8 minutes to inspect existing signed-in local agent. Preserve apps, accounts, approvals and physical phone.
+
+- 2026-11-11T00:34:41.101655+00:00: Battery QA chat 01a1c789-1b92-7cb2-888d-b3f8a9b85856 RELEASED original QA iPhone 00000000-0000000000000000. Home Screen baseline 978 mW; after leaving production mini computer 835 mW and production PID remained present at 0% CPU in the subsequent snapshot. Restored production remote selection and Staging foreground. Auto-Lock unchanged, no force quit or source change.
+
+- 2026-11-11T00:35:42Z: Voice QA ACQUIRED Mike iPhone 17 simulator 104DE122-2D40-409F-B681-F0A62C79D38F for 15 minutes. Scope existing Dev client and WebKit crash diagnosis. Preserve simulator apps/accounts, other devices and physical phone. Simulator already booted.
+
+- 2026-11-11T00:37:15Z: Voice QA RELEASED Mike iPhone 17 104DE122-2D40-409F-B681-F0A62C79D38F. Dev opens to account sign-in. Preserve preexisting boot state and accounts. ACQUIRED released Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 15 minutes for scoped Dev WebKit diagnostic with existing app data.
+
+- 2026-11-11T00:40:57Z: On-device agent QA RELEASED Brian iPhone Duo CBAD151A-C461-4317-90E7-875DDA1BE258 after authorized Terms acceptance and reproduction of disabled provider setup in Enterprise QA 408. Shut down the task-started simulator. ACQUIRED already-booted Miki AVD aglit-employee-verify-20261104 / emulator-5592 for 8 minutes for existing Android on-device agent browser delegation to Agle. Preserve apps, profiles, ADB and physical phone.
+
+- 2026-11-11T00:45:33Z: Voice QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69. Enterprise QA 408 loaded running Dev through Metro and reached the signed-in composer. Native Voice received HTTP 200 for the offer, then WebKit crashed and CoreAudio AURemoteIO initialization aborted on an RPC timeout. Temporary simulator JIT diagnostic reverted, task-started simulator shut down and task-owned input/Metro forwarding stopped. Spoken exchange and teardown remain unverified.
+
+- 2026-11-11T00:47:01Z: Voice QA ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes on Allen’s direct instruction. Scope simulator crash isolation and Dev Voice capture/reply/End/reopen. Preserve accounts, Mike’s already-booted iPhone, other devices and physical phone.
+
+- 2026-11-11T00:48:00Z: On-device agent QA RENEWED Miki AVD aglit-employee-verify-20261104 / emulator-5592 for 10 minutes. Dev70 loaded current Agle Metro Android bundle and user authorized simulator terms acceptance. Scope existing QA account/provider setup and agent request to open a browser on Agle. Preserve AVD, other apps/accounts and physical phone.
+
+- 2026-11-11T00:53:19Z: Voice QA transitioned Mike test input from the shut-down iPad Pro to task-owned iPhone Duo 48AA7686-B0E8-46FC-B897-88310A2C9067 on iOS 27.1. Scope native microphone probe and Dev Voice only. Preserve existing device identities and profiles.
+
+- 2026-11-11T00:54:00Z: On-device agent QA RELEASED Miki emulator-5592 input. Dev70 loaded current Android Metro bundle, Terms accepted with Allen approval, provider UI enabled. Existing Aglit account sign-in is waiting on the email challenge, which Gmail connector redacts. No browser instruction dispatched. Left the pre-existing AVD running and preserved its data and all physical devices.
+
+- 2026-11-11T00:55:25Z: On-device agent QA REACQUIRED Miki emulator-5592 for 10 minutes after Allen authorized retrieving the exact QA sign-in message from the signed-in Agle Chrome Gmail account. Use only a task-owned Gmail tab and the exact emulator. Preserve other accounts, apps, approvals and physical phone.
+
+- 2026-11-11T01:04:43Z: On-device agent QA RENEWED Miki emulator-5592 for 12 minutes. Exact Aglit Android device approval completed; local OpenAI provider sign-in completed through its original PKCE callback using Allen-authorized signed-in Chrome. Scope Oliver on-device agent request to open browser on Agle Dev and capture screenshot. Preserve unrelated approvals and physical phone.
+
+- 2026-11-11T01:05:59Z: Voice QA RENEWED task-owned Mike iPhone Duo 48AA7686-B0E8-46FC-B897-88310A2C9067 for 20 minutes to test explicit per-simulator routing to a temporary virtual input. Preserve Mike’s other simulator, original audio input, other accounts and physical phone.
+
+- 2026-11-11T01:12:08Z: Voice QA ACQUIRED 10-minute Chrome Remote Desktop input on original Mike on Allen’s direct instruction. Scope macOS Simulator microphone permission and notarized BlackHole 2ch installer only. Preserve other windows/prompts and active work. No host reboot.
+
+- 2026-11-11T01:13:42Z: Voice QA parked its Mike iPhone Duo 48AA7686-B0E8-46FC-B897-88310A2C9067 and ACQUIRED its released iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes. macOS SimulatorTrampoline microphone prompt cleared on Mike and standalone capture completed without crashing. Scope existing signed-in Dev Voice startup and teardown while virtual microphone setup is pending.
+
+- 2026-11-11T01:15:16Z: On-device agent QA RENEWED Miki emulator-5592 for 12 minutes for patched Oliver Personal Team browser delegation to Agle Dev. Existing emulator and accounts retained.
+
+- 2026-11-11T01:24:22Z: On-device agent QA RENEWED Miki emulator-5592 for 15 minutes to test Oliver’s fullscreen browser targeting against a desktop, registered simulator and registered physical QA device. No direct physical-device input outside Oliver’s verified Console view.
+
+- 2026-11-11T01:28:18Z: Voice QA transitioning from Mike iPad Pro to task-owned iPhone Duo 48AA7686-B0E8-46FC-B897-88310A2C9067 for 20 minutes, after iPad Dev Voice successfully reached Listening and ended, then returned model readiness 409 and a separate WebView failure. BlackHole installed and loaded after restarting CoreAudio only. Preserve all existing accounts and running work.
+
+- 2026-11-11T01:31:49Z: On-device agent QA RELEASED Miki emulator-5592 input. Oliver created AGLE-3 and opened the exact Agle Dev fullscreen Console route from its Browser tool. Desktop control remained at Connecting; current Agle Dev device inventory lists only its MacBook Pro. No physical target or simulator input was sent. Removed task-owned CDP/OAuth forwards, leaving the AVD and signed-in profile running.
+
+- 2026-11-11T01:32:28Z: Voice QA returned to its Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes after the new iPhone Duo failed boot migration. On the iPad, the native microphone probe captured nonzero BlackHole fixture samples in 41 buffers and stopped cleanly. Scope actual signed-in Dev Voice exchange and End/reopen.
+
+- 2026-11-11T01:35:14Z: On-device control QA ACQUIRED Miki emulator-5592 for 15 minutes. Scope Oliver’s browser WebRTC diagnostics and verified Agle Dev fullscreen viewer. Physical iPhone equipment attachment only; no direct phone input.
+
+- 2026-11-11T01:40:42Z: Voice QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 and Mike Chrome Remote Desktop input. SimulatorTrampoline host mic approval cleared the CoreAudio startup crash. Notarized BlackHole 2ch 0.7.1 installed and loaded after CoreAudio reload; native probe captured 41 nonzero buffers. Signed-in Dev Voice reached Listening and End stopped the call, with native background state false/false and idle controls after reopening. Later fixture offers returned 409 model session not ready; no in-app spoken exchange or audible reply verified. Restored simulator audio routing, shut down task-started simulator, and stopped task-owned companions and forwarding. No host reboot or Staging deploy.
+
+- 2026-11-11T01:43:12Z: Voice QA ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 25 minutes to reproduce and measure the Dev Voice startup delay and verify speech and teardown. Preserve other simulators and accounts.
+
+- 2026-11-11T01:47:30Z: On-device control QA RENEWED Miki emulator-5592 for 12 minutes to verify assigned iPhone fullscreen link and thumbnail metadata. No input sent to the physical iPhone.
+
+- 2026-11-11T01:59:04Z: On-device control QA RELEASED Miki emulator-5592. Verified new Agle Dev generation and exact assigned iPhone fullscreen WebRTC from Oliver’s mini browser, 1178x2556 decoded with input channels open. No physical phone input sent. Removed only task-owned CDP forwarding. Dev and Staging iPhone assignment preserved.
+
+- 2026-11-11T02:05:56Z: Voice QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69. Signed-in Dev reached Listening in 13.76s and 7.96s, transcribed a spoken fixture, and received nonzero WebRTC reply audio. End and reopen returned to idle; native audio state was off. WebKit WebContent SIGBUS recurred independently of the Voice teardown. Stopped the task's test chats, restored simulator microphone routing, shut down the task-started simulator, and closed task-owned input and Metro forwarding. Other simulators and accounts preserved.
+
+- 2026-11-11T02:07:32Z: Browser thumbnail QA ACQUIRED Miki emulator-5592 for 10 minutes to verify Oliver captures the decoded Agle Dev iPhone video frame. No physical iPhone input.
+
+- 2026-11-11T02:09:43Z: Voice QA ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes for Dev startup latency retest. Preserve other devices and accounts.
+
+- 2026-11-11T02:14:37Z: Browser thumbnail QA RELEASED Miki emulator-5592. Decoded iPhone video reached the embedded browser. The shared Dev chat renderer hit NewChatPage React hook-order error before end-to-end thumbnail verification. No physical input sent. Removed only task-owned CDP forwarding.
+
+- 2026-11-11T02:23:12Z: Voice QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 after Dev native Voice handoff at 1.17s and Listening at 9.69s. Spoken fixture, reply audio and End/reopen verified. Restored simulator routing and stopped the task-owned simulator, companion and Metro forward. Scoped master commit 3b775ffc1.
+
+- 2026-11-11T02:27:55Z: Voice QA ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 25 minutes for cold and warm Dev Voice and regular chat timing. Preserve other devices and accounts.
+
+- 2026-11-11T02:28:47Z: Browser thumbnail QA ACQUIRED Miki emulator-5592 for 10 minutes for fresh chat thumbnail capture. No physical phone input.
+
+- 2026-11-11T02:33:08Z: Browser thumbnail QA RELEASED Miki emulator-5592. Fresh Oliver iPhone tab decoded briefly after the Dev restart, then returned to Connecting. No updated chat thumbnail was persisted. Removed only task-owned CDP forward.
+
+- 2026-11-11T02:37:39Z: Browser thumbnail QA ACQUIRED Miki emulator-5592 for 12 minutes to test the decoded video handoff in Oliver. No physical phone input.
+
+- 2026-11-11T02:43:32Z: Browser thumbnail QA RELEASED Miki emulator-5592 after verifying actual 295×640 decoded iPhone frame in Oliver chat and the registered phone badge after reload. No input sent to the physical iPhone. Removed only task-owned CDP forwarding.
+
+- 2026-11-11T02:43:44Z: Voice QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 after cold 9.41s / warm 3.26s Dev Voice, both spoken replies and End/reopen, plus regular-chat first text 22.59s baseline / 14.15s updated. Stopped task chats, restored microphone routing and shut down only the task simulator, companion and Metro forward. Scoped master 39d78b84b.
+
+- 2026-11-11T02:47:09Z: Voice QA ACQUIRED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 30 minutes to verify early mobile Voice and cold/warm timings. Preserve other devices and accounts.
+
+- 2026-11-11T03:15:03Z: Voice QA RENEWED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes to finish Dev Voice warm call and teardown checks. Preserve other devices and accounts.
+
+- 2026-11-11T03:33:30Z: Voice QA RENEWED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 15 minutes following same-account Dev email reauthentication. Scope repeated warm Voice and teardown. Preserve other devices and accounts.
+
+- 2026-11-11T03:36:03Z: Voice QA ACQUIRED task-created Mike iPhone Duo 5F68F6AE-4C9E-41BB-A6F4-D1CF1346C14F, iOS 27.1, for 15 minutes to isolate the iOS 26.2 WebKit crash. Preserve all existing Mike simulators and accounts.
+
+- 2026-11-11T03:45:40Z: Voice QA RELEASED Mike iPad Pro E14964FC-58CE-421B-A0CC-A5406B5BAF69 and task-created iPhone Duo 5F68F6AE-4C9E-41BB-A6F4-D1CF1346C14F. iOS 26.2 recorded four cold and two warm starts, repeat WebKit JSC SIGBUS and one confirmed warm End. iOS 27.1 reached Dev remote device verification; no new device approved. Restored routes and temporary simulator setting, shut down task simulators, stopped task-owned companions and forwards. Local Voice commit 10344dd9f awaits stable Dev acceptance.
+
+- 2026-11-11T03:49:11Z: Voice QA ACQUIRED Mike iOS 27.1 5F68F6AE-4C9E-41BB-A6F4-D1CF1346C14F for 30 minutes for Allen-authorized device verification and Dev Voice. Preserve other approval requests and simulators.
+
+- 2026-11-11T03:55:19Z: Voice QA ACQUIRED Mike iPad iOS 26.2 E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 15 minutes for a standalone WebKit control. Preserve existing apps, profiles and other devices.
+
+- 2026-11-11T04:16:42Z: Voice QA RELEASED Mike iPhone Duo 5F68F6AE-4C9E-41BB-A6F4-D1CF1346C14F and iPad E14964FC-58CE-421B-A0CC-A5406B5BAF69. iOS 27.1 device verified and Dev Voice passed cold/warm, microphone, recorded reply, End and reopen. PR 3535 merged as 6f3d65bb. iOS 26.2 WebContent crash reproduced before any Voice input; exact upstream trigger unresolved. Restored audio routes, removed temporary controls, and shut down only task-owned simulators and forwards.
+
+- 2026-11-11T04:18:54Z: Voice QA ACQUIRED Mike iPad iOS 26.2 E14964FC-58CE-421B-A0CC-A5406B5BAF69 for 20 minutes to reproduce and verify WebKit recovery in Dev. Preserve other simulators and sessions.
+
+- 2026-11-11T04:29:54Z: Voice QA RELEASED Mike iPad iOS 26.2 E14964FC-58CE-421B-A0CC-A5406B5BAF69 after Dev WebKit recovery. Natural crash released Voice, stalled replacement reached the 10-second retry, and controlled WebContent loss recovered the shell in 3.3 seconds. Simulator audio restored and only the task simulator and controls stopped.

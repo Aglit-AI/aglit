@@ -5,7 +5,8 @@
 
 import type { NativeGoogleFailure } from '../auth/native-builtin-context';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
-import { accountPasskeyPolicy, type PasskeyEnv } from './passkey-service';
+import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest, type PasskeyEnv } from './passkey-service';
+import { readAccountSession, revokeAccountSession, type SessionAuthorityEnv } from './session-authority';
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
@@ -471,7 +472,7 @@ const buildOAuth1AuthorizationHeader = ({
     .join(', ')}`;
 };
 
-export const createAuthorizationService = (env: {
+export const createAuthorizationService = (env: SessionAuthorityEnv & {
   USER_SESSIONS: KVNamespace;
   PASSKEY_STATE?: PasskeyEnv['PASSKEY_STATE'];
   SESSION_HMAC_SECRET?: string;
@@ -498,9 +499,9 @@ export class AuthorizationService {
   private readonly SPOOF_TOKEN_PREFIX = 'spoof-token:';
   private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
-  private readonly passkeyEnv?: PasskeyEnv;
+  private readonly passkeyEnv?: PasskeyEnv & SessionAuthorityEnv;
 
-  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null; passkeyEnv?: PasskeyEnv } = {}) {
+  constructor(sessionsKV: KVNamespace, options: { sessionSigningKey?: string | null; passkeyEnv?: PasskeyEnv & SessionAuthorityEnv } = {}) {
     this.passkeyEnv = options.passkeyEnv;
     this.sessions = sessionsKV;
     this.sessionSigningKey = options.sessionSigningKey?.trim() || null;
@@ -1538,7 +1539,12 @@ export class AuthorizationService {
       throw new Error('Session signing key is not configured');
     }
 
-    if (persistentNative) {
+    if (this.passkeyEnv?.SESSION_AUTHORITY) {
+      const result = await passkeyRequest(this.passkeyEnv, accountPasskeyId(session.email), '/session', {
+        sessionId, expiresAt: expiresAt.getTime(),
+      });
+      if (!result.ok) throw new Error('Session registration is unavailable');
+    } else if (persistentNative) {
       await this.sessions.put(NATIVE_SESSION_REGISTRATION_PREFIX + sessionId, '1');
     }
 
@@ -1580,6 +1586,15 @@ export class AuthorizationService {
     if (!signedSession) {
       return null;
     }
+    const authority = this.passkeyEnv?.SESSION_AUTHORITY;
+    if (authority) {
+      const current = await readAccountSession(authority, signedSession.sessionId);
+      if (!current) return null;
+      if (!options.allowUnverifiedPasskey && current.passkey_version &&
+          current.passkey_version !== signedSession.passkeyVersion &&
+          current.enrolling_session_id !== signedSession.sessionId) return null;
+      return signedSession;
+    }
     if (await this.sessionIsRevoked(signedSession.sessionId, options)) {
       evictSessionValidation(this.sessions, signedSession.sessionId);
       return null;
@@ -1600,6 +1615,8 @@ export class AuthorizationService {
   }
 
   async sessionIsRevoked(sessionId: string, options: { throwOnUnavailable?: boolean } = {}): Promise<boolean> {
+    if (this.passkeyEnv?.SESSION_AUTHORITY)
+      return !(await readAccountSession(this.passkeyEnv.SESSION_AUTHORITY, this.canonicalSessionId(sessionId)));
     const canonicalSessionId = this.canonicalSessionId(sessionId);
     if (canonicalSessionId.startsWith(NATIVE_SESSION_ID_PREFIX)) {
       return !(await this.sessions.get(NATIVE_SESSION_REGISTRATION_PREFIX + canonicalSessionId, 'text'))
@@ -1619,6 +1636,11 @@ export class AuthorizationService {
     try {
       const canonicalSessionId = this.canonicalSessionId(sessionId);
       evictSessionValidation(this.sessions, canonicalSessionId);
+      if (this.passkeyEnv?.SESSION_AUTHORITY) {
+        await revokeAccountSession(this.passkeyEnv.SESSION_AUTHORITY, canonicalSessionId);
+        await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`);
+        return true;
+      }
       isolateRevokeChecks.set(canonicalSessionId, {
         revoked: true,
         originCheckedAt: Date.now(),

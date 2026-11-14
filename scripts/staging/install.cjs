@@ -5,19 +5,33 @@ const {execFileSync}=require('node:child_process');
 const {manifestAt,privateJson,ORIGIN,digest}=require('./runtime.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
+async function completeWhenReady(port,sourceSha,artifactSha256,complete){
+ const deadline=Date.now()+30000;
+ while(Date.now()<deadline){
+  let ready=false;
+  try{const response=await fetch('http://127.0.0.1:'+port+'/__aglit_staging_revision',{signal:AbortSignal.timeout(2000)});const result=await response.json();
+   ready=response.ok&&result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256;
+  }catch{/* Only health transport/response failures are retryable here. */}
+  if(ready){complete();return true;}
+  await new Promise(resolve=>setTimeout(resolve,500));
+ }
+ return false;
+}
 async function install(){
  if(process.platform!=='darwin')throw Error('Original macOS staging host required');
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
  const artifact=manifestAt(__dirname);
- if(fs.readFileSync(path.join(state,'transfer.lock/source'),'utf8')!==artifact.sourceSha)throw Error('Staging transfer owner differs');
+ const args=process.argv.slice(2);if(args.length!==2)throw Error('Explicit original transfer owner and binding digest required');
+ const custody=require('./transfer-custody.cjs').createCustody();
+ custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
  const current=path.join(state,'current'),slots=path.join(state,'releases');
  fs.mkdirSync(slots,{recursive:true,mode:0o700});
  const lock=path.join(state,'candidate.lock');
  // Exclusive creation keeps the deployed candidate reserved until acceptance
  // closes its lease. Never archive or replace another candidate implicitly.
- fs.mkdirSync(lock,{mode:0o700});
+ custody.candidate(state,args[0],args[1]);
  fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),createdAt:new Date().toISOString()}),{mode:0o600});
  const previous=fs.existsSync(current)?fs.realpathSync(current):null;
  const next=path.join(slots,previous===path.join(slots,'a')?'b':'a');
@@ -62,14 +76,12 @@ async function install(){
  fs.writeFileSync(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`,{mode:0o600});
  const domain=`gui/${process.getuid()}`;
  try{run(['print',domain+'/'+label]);run(['kickstart','-k',domain+'/'+label]);}catch{run(['bootstrap',domain,plist]);}
- const deadline=Date.now()+30000;
- while(Date.now()<deadline){
-  try{const response=await fetch('http://127.0.0.1:'+host.port+'/__aglit_staging_revision',{signal:AbortSignal.timeout(2000)});const result=await response.json();
-   if(response.ok&&result.sourceSha===artifact.sourceSha&&result.artifactSha256===digest(path.join(__dirname,'manifest.json'))){const owner=path.join(state,'transfer.lock/owner');if(fs.existsSync(owner))fs.unlinkSync(owner);fs.unlinkSync(path.join(state,'transfer.lock/source'));fs.rmdirSync(path.join(state,'transfer.lock'));console.log('Staging activated '+artifact.sourceSha+'; candidate lease remains held for acceptance');return;}
-  }catch{}
-  await new Promise(resolve=>setTimeout(resolve,500));
+ const artifactSha256=digest(path.join(__dirname,'manifest.json'));
+ if(await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,()=>custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256))){
+  console.log('Staging activated '+artifact.sourceSha+'; candidate lease remains held for acceptance');return;
  }
  if(previous){fs.symlinkSync(previous,temp);fs.renameSync(temp,current);run(['kickstart','-k',domain+'/'+label]);}
  throw Error('Staging candidate did not become ready; preserved candidate lease for inspection'+(previous?' and restored prior artifact':''));
 }
+module.exports={completeWhenReady};
 if(require.main===module)install().catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -27,7 +27,9 @@ async function listen(keyFile,state){
  if(!fs.existsSync(config))fs.writeFileSync(config,'',{flag:'wx',mode:0o600});
  const configStat=fs.lstatSync(config);if(!configStat.isFile()||configStat.isSymbolicLink()||configStat.uid!==process.getuid()||configStat.mode&0o077||fs.readFileSync(config,'utf8')!=='')throw Error('Empty isolated Stripe CLI configuration required');
  const statusFile=path.join(state,'stripe-listener-status.json'),secretFile=path.join(state,'stripe-webhook.json');
- const child=spawn('/opt/homebrew/bin/stripe',['listen','--skip-update','--config',config,'--forward-to',forwardTo,'--events',events.join(','),'--color','off'],
+ const homebrewStripe='/opt/homebrew/bin/stripe';
+ const stripe=fs.existsSync(homebrewStripe)?homebrewStripe:path.join(os.homedir(),'.local/bin/stripe');
+ const child=spawn(stripe,['listen','--skip-update','--config',config,'--forward-to',forwardTo,'--events',events.join(','),'--color','off'],
   {env:{...process.env,STRIPE_API_KEY:settings.secretKey,STRIPE_DEVICE_NAME:'aglit-staging-local-webhooks',NO_COLOR:'1'},stdio:['ignore','pipe','pipe']});
  const status={version:1,testOnly:true,accountId:settings.accountId,forwardTo,ready:false,pid:child.pid||null,events,deliveries:0,lastResponseStatus:null,updatedAt:new Date().toISOString()};
  const persist=()=>{status.updatedAt=new Date().toISOString();writePrivate(statusFile,status);};persist();

@@ -61,64 +61,6 @@ function stagingVersion(core, revision, platform, iteration) {
   return core + '-staging.' + revision.slice(0,12) +
     (platform ? '.' + require('./npm-runtime-contract.cjs').platformKey(platform) : iteration === undefined ? '' : '.' + iteration);
 }
-const CLI_BUILD_TOOLS = Object.freeze({esbuild: '0.23.1', 'javascript-obfuscator': '4.2.2'});
-const PUBLIC_PUBLISHER_CHECK = "need(value.name === name && value._npmUser?.name === 'aglit-ai-dev' && value._npmUser?.email === 'developers@aglit.ai' &&";
-const PUBLISHER_MARKER = 'need(__aglitNpmPublisherCheck()&&';
-
-function cliTransformEnabled(revision) {
-  const name = 'packages/cli/package.json';
-  const bytes = revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name));
-  const tools = JSON.parse(bytes).devDependencies || {};
-  const entries = Object.entries(CLI_BUILD_TOOLS);
-  // Historical publication checks must still reproduce their original bytes.
-  if (revision && entries.every(([name]) => !Object.hasOwn(tools, name))) return false;
-  need(entries.every(([name, version]) => tools[name] === version), 'RELEASE_CLI_TRANSFORM_TOOL_VERSION');
-  return true;
-}
-
-function transformCliSources(directory, members) {
-  const load = createRequire(path.join(root, 'packages/cli/package.json'));
-  for (const [name, version] of Object.entries(CLI_BUILD_TOOLS)) {
-    need(load(name + '/package.json').version === version, 'RELEASE_CLI_TRANSFORM_TOOL_VERSION');
-  }
-  const esbuild = load('esbuild');
-  const obfuscator = load('javascript-obfuscator');
-  const start = performance.now();
-  for (const name of members.filter(name => name.endsWith('.cjs'))) {
-    const file = path.join(directory, name);
-    const input = fs.readFileSync(file, 'utf8');
-    const updater = name === 'src/updates.cjs';
-    if (updater) {
-      need(input.split(PUBLIC_PUBLISHER_CHECK).length === 2 &&
-        !input.includes('__aglitNpmPublisherCheck'), 'RELEASE_CLI_PUBLISHER_CHECK');
-    }
-    // The independent scanner requires the exact, public publisher predicate.
-    // Keep its identifiers and restore it verbatim after the transform.
-    const source = updater ? input.replace(PUBLIC_PUBLISHER_CHECK, PUBLISHER_MARKER) : input;
-    const minified = esbuild.transformSync(source, {
-      platform: 'node', target: 'node22', format: 'cjs', minifyWhitespace: true,
-      legalComments: 'inline', charset: 'utf8',
-    }).code;
-    const shebang = minified.startsWith('#!') ? minified.slice(0, minified.indexOf('\n') + 1) : '';
-    let code = obfuscator.obfuscate(minified.slice(shebang.length), {
-      seed: 1, compact: true, controlFlowFlattening: false, deadCodeInjection: false,
-      identifierNamesGenerator: 'hexadecimal', ignoreImports: true, renameGlobals: false,
-      renameProperties: false, simplify: false, stringArray: true, stringArrayEncoding: [],
-      stringArrayThreshold: 0.25, target: 'node',
-      reservedNames: updater ? ['^(need|value|name)$'] : [],
-      reservedStrings: ['^(?:\\.{1,2}/|node:|/)', '[^\\x20-\\x7e]'],
-    }).getObfuscatedCode();
-    if (updater) {
-      need(code.split(PUBLISHER_MARKER).length === 2, 'RELEASE_CLI_PUBLISHER_CHECK');
-      code = code.replace(PUBLISHER_MARKER, PUBLIC_PUBLISHER_CHECK);
-    }
-    need(/\b_0x[0-9a-f]+\b/.test(code) && !/sourceMappingURL\s*=/.test(code), 'RELEASE_CLI_TRANSFORM_OUTPUT');
-    fs.writeFileSync(file, shebang + code + '\n');
-    run(process.execPath, ['--check', file]);
-  }
-  console.log('[cli-obfuscation] ' + JSON.stringify({durationMs: Math.round(performance.now() - start)}));
-}
-
 function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
@@ -433,29 +375,11 @@ async function main() {
     }
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
-    const members = sourceFiles(preparation.revision);
-    const scanInput = JSON.stringify({kind:'aglit-cli-scan-input-v1', privacyPolicy:privacy.readPolicy(),
-      cliMembers:members.map(name => 'package/' + name).sort()});
-    const packAndScan = (destination, removeAfterScan = false) => {
-      const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', destination], options));
-      need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
-      const artifact = path.join(destination, packed[0].filename);
-      try {
-        const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3',
-          [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: scanInput}));
-        need(receipt.name === manifest.name && receipt.version === manifest.version &&
-          receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
-        return {artifact, receipt};
-      } finally {
-        if (removeAfterScan) fs.unlinkSync(artifact);
-      }
-    };
-    if (cliTransformEnabled(preparation.revision)) {
-      // Check original text so the transform cannot hide a privacy violation.
-      packAndScan(directory, true);
-      transformCliSources(stage, members);
-    }
-    const {artifact, receipt} = packAndScan(directory);
+    const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
+    need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
+    const artifact = path.join(directory, packed[0].filename);
+    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:privacy.readPolicy(),cliMembers:sourceFiles(preparation.revision).map(name=>'package/'+name).sort()})}));
+    need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
     if(promotionCandidate?.tag==='staging')need(receipt.integrity===promotionCandidate.integrity&&receipt.sha256===promotionCandidate.sha256&&JSON.stringify(manifest.aglitDesktopRuntimeVersions)===JSON.stringify(promotionCandidate.runtimePins)&&JSON.stringify(manifest.aglitDesktopRuntimeEnvironments)===JSON.stringify(promotionCandidate.runtimeEnvironmentPins),'RELEASE_STAGING_ACCEPTED_BYTES_CHANGED');
     manifestForReadback = manifest; receiptForReadback = receipt;
     const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};

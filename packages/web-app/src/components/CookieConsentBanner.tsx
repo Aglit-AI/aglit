@@ -66,6 +66,7 @@ export function CookieConsentBanner() {
 
   return (
     <div className="aglit-cookie-consent-banner fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-3 pt-6 sm:px-4 sm:pb-4">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 bg-black/20" />
       <div className="w-full max-w-3xl rounded-2xl border border-black/10 bg-white/95 p-5 text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)] backdrop-blur sm:p-6">
         <div className="text-left">
           <h3 className="text-lg font-semibold text-black sm:text-xl">

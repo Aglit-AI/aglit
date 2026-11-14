@@ -1,4 +1,4 @@
-import { type ReactNode, memo, useState } from 'react';
+import { type ReactNode, memo, useEffect, useRef, useState } from 'react';
 
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
@@ -27,6 +27,33 @@ export const ScreenshotPreview = memo(
     const [failedScreenshotUrl, setFailedScreenshotUrl] = useState<string | null>(null);
     const imageError = Boolean(screenshotUrl && failedScreenshotUrl === screenshotUrl);
     const isTimelinePreview = useIsTimelineToolPreview();
+    const screenshotRef = useRef<HTMLDivElement>(null);
+    const [hasEnteredPrefetchRange, setHasEnteredPrefetchRange] = useState(false);
+    const shouldLoadScreenshot = !isTimelinePreview || hasEnteredPrefetchRange;
+
+    useEffect(() => {
+      const node = screenshotRef.current;
+      if (shouldLoadScreenshot || !node) return;
+      if (typeof IntersectionObserver === 'undefined') {
+        setHasEnteredPrefetchRange(true);
+        return;
+      }
+
+      // Mounting the secure image can start a signed fetch before native lazy loading applies.
+      const observer = new IntersectionObserver(
+        entries => {
+          if (!entries.some(entry => entry.isIntersecting)) return;
+          setHasEnteredPrefetchRange(true);
+          observer.disconnect();
+        },
+        {
+          root: node.closest('.session-timeline-virtuoso'),
+          rootMargin: '320px 0px',
+        }
+      );
+      observer.observe(node);
+      return () => observer.disconnect();
+    }, [shouldLoadScreenshot, screenshotUrl, imageError]);
 
     return (
       <div className="space-y-2 text-foreground">
@@ -36,19 +63,23 @@ export const ScreenshotPreview = memo(
         ) : null}
         {screenshotUrl && !imageError && (
           <div
+            ref={screenshotRef}
             className={
               isTimelinePreview
                 ? 'h-40 overflow-hidden bg-background'
                 : 'h-40 overflow-hidden rounded-lg bg-background'
             }
           >
-            <ExpandableSecureImage
-              src={screenshotUrl}
-              alt={title}
-              dialogTitle={title}
-              className="h-full w-full object-contain"
-              onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
-            />
+            {shouldLoadScreenshot ? (
+              <ExpandableSecureImage
+                src={screenshotUrl}
+                alt={title}
+                dialogTitle={title}
+                loading={isTimelinePreview ? 'eager' : undefined}
+                className="h-full w-full object-contain"
+                onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
+              />
+            ) : null}
           </div>
         )}
         {/* Visual previews intentionally use one proof surface. Keep structured/textual

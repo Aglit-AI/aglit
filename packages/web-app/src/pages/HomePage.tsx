@@ -1593,21 +1593,16 @@ function MarketingHomePage() {
   }, [isDemoRequestSubmitting]);
 
   const handleConsoleClick = useCallback(async () => {
-    const authenticated = Boolean(user || isAuthenticated);
-    const appEntryUrl = new URL(getAppEntryUrl());
-    const pathBasedConsole = new URL(APP_ORIGIN).pathname !== '/';
-    if (pathBasedConsole && (authenticated || appEntryUrl.origin !== window.location.origin)) {
-      window.location.assign(appEntryUrl.href);
+    if (new URL(APP_ORIGIN).pathname !== '/') {
+      window.location.assign(getAppEntryUrl());
       return;
     }
+    const authenticated = Boolean(user || isAuthenticated);
     trackEvent('remote_access_click', {
       surface: 'marketing_nav',
       authenticated,
     });
     if (!authenticated) {
-      if (pathBasedConsole) {
-        setPendingPostLoginRedirect(normalizeConfiguredPostLoginRedirect(appEntryUrl.href));
-      }
       openMarketingLoginDialog();
       return;
     }

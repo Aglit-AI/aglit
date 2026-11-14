@@ -27,6 +27,9 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
 const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/logo-icon.png';
 
+type NativeEmailSignIn = (input: { email: string; code?: string } | null) =>
+  Promise<{ available: boolean; ok: boolean; message?: string }>;
+
 interface CompanyEmailLoginDialogProps {
   isOpen: boolean;
   onSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
@@ -187,7 +190,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   }, [userGlobal]);
   // Pin the account-bootstrap transport when requesting a code. A browser
   // cookie does not establish the original native profile's account owner.
-  const nativeEmailSignIn = useRef<NonNullable<typeof window.electronAPI>['devEmailSignIn']>(undefined);
+  const nativeEmailSignIn = useRef<NativeEmailSignIn>(undefined);
   const resolvedCompanyName = DEFAULT_REMOTE_COMPANY_NAME;
   const emailPromptText = 'Use your email to continue. We will send a one-time verification code.';
   const emailPlaceholder = 'name@example.com';
@@ -202,10 +205,15 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
 
 
       try {
-        const native = window.electronAPI?.devEmailSignIn;
+        const native = (window as Window & {
+          electronAPI?: { devEmailSignIn?: NativeEmailSignIn };
+        }).electronAPI?.devEmailSignIn;
         if (native && (await native(null)).available) {
           nativeEmailSignIn.current = native;
-          return await native({ email: normalizedEmail });
+          const result = await native({ email: normalizedEmail });
+          return result.ok
+            ? { ok: true }
+            : { ok: false, message: result.message || 'Native account sign-in failed.' };
         }
         nativeEmailSignIn.current = undefined;
         await publicApiClient.invoke('/auth/email/request-code', {

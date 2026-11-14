@@ -1,12 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { getRemoteSessionClientId, getRemoteUserEmail } from '../../config/api';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
+import { isElectronDesktopContext } from '../../config/app-execution-context';
+import { useAuth } from '../../hooks/useAuth';
+import { SettingsLoginDialog } from './SettingsLoginDialog';
 
 const loadSettings = () => import('./SettingsDialog').then(module => ({ default: module.SettingsDialog }));
 const loadVerification = () => import('../../pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage }));
+
+function LocalAccountSettings({ onClose, children }: { onClose(): void; children: ReactNode }) {
+  const auth = useAuth();
+  if (!auth.isAuthResolved || auth.isAuthenticated) return children;
+  return <SettingsLoginDialog isOpen onClose={onClose} isSigningIn={auth.isSigningIn}
+    onGoogleSignIn={auth.signIn} onXSignIn={auth.signInWithX}
+    onFacebookSignIn={auth.signInWithFacebook} onAppleSignIn={auth.signInWithApple}
+    onMicrosoftSignIn={auth.signInWithMicrosoft} onEmailSignIn={auth.checkAuth} />;
+}
 const nativeVerificationScope = (): string | null => {
   if (!isNativeRemoteSessionContext()) return null;
   const deviceId = getNativeRemoteDeviceId(), account = getRemoteUserEmail()?.trim().toLowerCase();
@@ -19,6 +31,7 @@ const nativeVerificationScope = (): string | null => {
 /** Account settings outlive selected-employee connection/recovery surfaces. */
 export function RemoteAccountSettings() {
   const isOpen = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
+  const isAccountTab = useSettingsStore(state => state.defaultTab === 'account');
   const onClose = useSettingsStore(state => state.closeSettings);
   const pairingRequired = useRemoteBootstrapStore(state => state.status === 'needs_2fa');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
@@ -44,10 +57,15 @@ export function RemoteAccountSettings() {
     setVerificationScope(scope);
     onClose();
   } : undefined;
+  const settings = <DeferredSettingsDialog title="Settings" onClose={onClose} load={loadSettings}
+    dialogProps={{ isOpen, onClose, remoteAccountLabel, onRemoteAccountLogout, onVerifyConnection: verifyConnection }} />;
   // Preserve the requested section, but keep its modal off the pairing form.
   return <>
-    {isOpen && !pairingRequired && !verificationScope ? <DeferredSettingsDialog title="Settings" onClose={onClose} load={loadSettings}
-      dialogProps={{ isOpen, onClose, remoteAccountLabel, onRemoteAccountLogout, onVerifyConnection: verifyConnection }} /> : null}
+    {isOpen && !pairingRequired && !verificationScope
+      ? import.meta.env.DEV && isAccountTab && isElectronDesktopContext() && !remoteAccountLabel
+        ? <LocalAccountSettings onClose={onClose}>{settings}</LocalAccountSettings>
+        : settings
+      : null}
     {verificationScope && verificationScope === currentScope ? <div role="dialog" aria-modal="true" aria-label="Verify connection"
       className="fixed inset-0 z-[100020] overflow-y-auto bg-white">
       <DeferredSettingsDialog title="Verify connection" onClose={() => setVerificationScope(null)} load={loadVerification}

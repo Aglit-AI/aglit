@@ -1,5 +1,6 @@
 import { ACCOUNT_PASSKEY_RP_ID, ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import { createAuthorizationService } from '../services/authorization-service';
+import { publishSessionPolicy, registerAccountSession } from '../services/session-authority';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import {
   generateAuthenticationOptions, generateRegistrationOptions,
@@ -33,13 +34,32 @@ export class PasskeyState {
     const path = new URL(request.url).pathname;
     const body = await request.json() as Record<string, any>;
     const policy = await this.ctx.storage.get<Policy>('policy') ?? emptyPolicy();
-    if (path === '/policy') return json({ enabled: policy.enabled, version: policy.version, count: policy.credentials.length,
-      allowed: !policy.enabled || body.version === policy.version || body.sessionId === policy.enrollmentSessionId });
+    const authority = this.env.SESSION_AUTHORITY;
+    const accountId = request.headers.get('X-Aglit-Passkey-Account');
+    if (authority && (!accountId || !/^[a-f0-9]{64}$/.test(accountId))) return invalid();
+    const publishPolicy = async (current: Policy) => {
+      if (authority && accountId)
+        await publishSessionPolicy(authority, accountId, current.version, current.enrollmentSessionId);
+    };
+    if (path === '/session') {
+      if (!authority || !accountId || typeof body.sessionId !== 'string' ||
+          !Number.isSafeInteger(body.expiresAt) || body.expiresAt <= Date.now()) return invalid();
+      await publishPolicy(policy);
+      await registerAccountSession(authority, accountId, body.sessionId, body.expiresAt);
+      return json({ registered: true });
+    }
+    if (path === '/policy') {
+      // Reconcile an interrupted enrollment before reporting its current policy.
+      await publishPolicy(policy);
+      return json({ enabled: policy.enabled, version: policy.version, count: policy.credentials.length,
+        allowed: !policy.enabled || body.version === policy.version || body.sessionId === policy.enrollmentSessionId });
+    }
     if (path === '/disable') {
       // The worker already proved a fresh, non-impersonated account session.
       if (policy.enabled && body.version !== policy.version && body.sessionId !== policy.enrollmentSessionId) return invalid();
       await this.ctx.storage.put('policy', emptyPolicy());
       await this.ctx.storage.deleteAll();
+      await publishPolicy(emptyPolicy());
       return json({ enabled: false, count: 0 });
     }
     if (path === '/issue') {
@@ -69,10 +89,16 @@ export class PasskeyState {
     if (path === '/complete') {
       if (secret !== ticket.pollSecret) return invalid();
       if (!ticket.verified) return json({ pending: true }, 202);
+      if (ticket.mode === 'enroll') await publishPolicy(policy);
       await this.ctx.storage.delete(key);
       return json({ payload: ticket.payload, version: policy.version, mode: ticket.mode });
     }
-    if (secret !== ticket.browserSecret || ticket.verified) return invalid();
+    if (secret !== ticket.browserSecret) return invalid();
+    if (ticket.verified) {
+      if (path !== '/verify' || ticket.mode !== 'enroll' || !authority) return invalid();
+      await publishPolicy(policy);
+      return json({ verified: true });
+    }
     if (path === '/options') {
       if (ticket.attempts >= 5) return invalid();
       ticket.attempts++;
@@ -134,11 +160,12 @@ export class PasskeyState {
       ticket.verified = true;
       ticket.policyVersion = policy.version;
       await this.ctx.storage.put({ policy, [key]: ticket });
-      return json({ verified: true });
     } catch (error) {
       if (this.env.ENVIRONMENT === 'development') console.warn('[PasskeyVerification]', error instanceof Error ? error.message.replace(/[A-Za-z0-9_=-]{24,}/g, '[redacted]') : 'Verification error');
       return json({ error: 'Passkey verification failed. Try again.' }, 400);
     }
+    if (ticket.mode === 'enroll') await publishPolicy(policy);
+    return json({ verified: true });
   }
   async alarm(): Promise<void> {
     const tickets = await this.ctx.storage.list<Ticket>({ prefix: 'ticket:', limit: MAX_TICKETS + 1 });

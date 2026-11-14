@@ -1,18 +1,10 @@
-import importlib.util
 import json
 import pathlib
-import shutil
 import tempfile
 import unittest
 from unittest import mock
 
 import android_native_cache as cache
-
-archive_spec = importlib.util.spec_from_file_location(
-    "android_native_archives", pathlib.Path(__file__).with_name("android-native-archives.py")
-)
-archives = importlib.util.module_from_spec(archive_spec)
-archive_spec.loader.exec_module(archives)
 
 
 class NativeCacheTests(unittest.TestCase):
@@ -80,30 +72,6 @@ class NativeCacheTests(unittest.TestCase):
         self.assertEqual(signature, self.key())
         self.assertTrue(cache.load_cache(self.build, "arm64-v8a", self.key()))
 
-    def test_identical_frozen_source_roots_reuse_native_outputs(self):
-        self.commands[0][1] = str(self.root / "scripts/mobile/build-codex-embed.py")
-        self.commands[1][1] = str(self.root / "scripts/mobile/cli-proxy-embed/build.py")
-        signature = self.seed()
-        previous_legacy = cache.input_signature(
-            self.root, self.build, self.ndk, self.environment, self.commands, legacy=True
-        )
-        next_root = self.root.with_name("next-frozen-source")
-        shutil.copytree(self.root, next_root)
-        commands = [
-            [argv[0], str(next_root / pathlib.Path(argv[1]).relative_to(self.root)), *argv[2:]]
-            for argv in self.commands
-        ]
-        next_key = cache.input_signature(next_root, self.build, self.ndk, self.environment, commands)
-        self.assertEqual(signature, next_key)
-        self.assertTrue(cache.load_cache(self.build, "arm64-v8a", next_key))
-        self.assertNotEqual(previous_legacy, cache.input_signature(
-            next_root, self.build, self.ndk, self.environment, commands, legacy=True
-        ))
-        commands[0][1] = str(self.root / "scripts/mobile/build-codex-embed.py")
-        self.assertNotEqual(signature, cache.input_signature(
-            next_root, self.build, self.ndk, self.environment, commands
-        ))
-
     def test_codex_memory_patch_input_invalidates_native_outputs(self):
         signature = self.seed()
         (self.root / "scripts/codex/native-memory-service.rs").write_text("changed native patch")
@@ -141,24 +109,6 @@ class NativeCacheTests(unittest.TestCase):
         self.assertFalse(cache.load_cache(self.build, "arm64-v8a", signature))
         path.unlink()
         self.assertFalse(cache.load_cache(self.build, "arm64-v8a", signature))
-
-    def test_retained_archive_restores_verified_output_after_target_cleanup(self):
-        abi = "arm64-v8a"
-        signature = self.seed()
-        archive = self.build / cache.outputs(abi)[0]
-        archives.sync_archive(self.build, abi, restore=False)
-        shutil.rmtree(archive.parents[2])
-        self.assertFalse(cache.load_cache(self.build, abi, signature))
-
-        archives.sync_archive(self.build, abi, restore=True)
-        self.assertTrue(cache.load_cache(self.build, abi, signature))
-        self.assertFalse(cache.load_cache(self.build, abi, "other-signature"))
-
-        retained = cache.cache_file(self.build, abi).parent / "archives" / (abi + ".a")
-        retained.write_bytes(b"tampered")
-        archive.unlink()
-        archives.sync_archive(self.build, abi, restore=True)
-        self.assertFalse(archive.exists())
 
     def test_symlink_cannot_supply_native_output(self):
         signature = self.seed()

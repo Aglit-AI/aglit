@@ -1,3 +1,4 @@
+import { browserActionFields, browserActionMarker, prepareBrowserAction } from './browser-actions';
 import { buildPresentationToolReason } from '../../tool-reason';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { DesktopService } from '../../../core/desktop-automation-service';
@@ -143,7 +144,9 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       if (!['p1_computer_use', 'p1_browser_use'].includes(name) || !context?.employeeId || !context.sessionId) {
         throw new Error('Native computer control requires a scoped registry execution.');
       }
-      const allowed = args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
+      const browserFields = name === 'p1_browser_use' ? browserActionFields(args.action) : undefined;
+      const allowed = browserFields ? ['action', 'tab_id', 'x_aglit_ai_tool_reason', ...browserFields]
+        : args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
@@ -152,7 +155,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
       if (name === 'p1_computer_use' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
-      if (!['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action) ||
+      if ((!browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action)) ||
         (name !== 'p1_computer_use' && ['inspect_system_prompt', 'respond_system_prompt', 'focus_window'].includes(args.action)) ||
         Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
@@ -277,8 +280,9 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const capture = async (code: string, title: string, signal?: AbortSignal, nativeFrameStream = false, receiptPrefix?: string) => {
         await this.authorize(name, context); // Revalidate background capture after profile changes.
         const started = performance.now();
-        const { result, invocationId, preview } = await service.execute(context.employeeId!, context.sessionId!, code, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name, title }), signal, Boolean(receiptPrefix), () => this.authorize(name, context));
+        const { result, invocationId, preview } = await service.execute(context.employeeId!, context.sessionId!, code, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name, title }), signal, Boolean(receiptPrefix) && !browserFields, () => this.authorize(name, context));
         if (signal?.aborted) throw new Error('Native capture cancelled.');
+        let actionFrame: unknown;
         let capturedTabId: string | undefined;
         let capturedWindowName: string | undefined;
         if (receiptPrefix && !result.isError && Array.isArray(result.content)) {
@@ -289,6 +293,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           if (receipts.length !== 1) throw new Error('Native capture identity receipt missing or ambiguous.');
           const receipt = JSON.parse(String((receipts[0] as any).text).slice(receiptPrefix.length));
           capturedTabId = nativeTabId(receipt.tabId);
+          if (browserFields && capturedTabId !== args.tab_id) throw Error('Browser action evidence target mismatch.');
+          if (browserFields) actionFrame = receipt.frame;
           if (typeof receipt.windowName === 'string' && receipt.windowName.length <= 500) capturedWindowName = receipt.windowName;
           if ((result._meta as any)?.['codex/toolSurface']?.kind === 'browserUse' &&
               !(result._meta as any)?.['aglit/windowsNativeCapture'] && !capturedTabId) {
@@ -306,9 +312,19 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         // Screenshots in content remain original. Avoid a duplicate base64 image in metadata/audit.
         const meta = JSON.parse(JSON.stringify(result._meta ?? {}, (_key, value) =>
           typeof value === 'string' && value.startsWith('data:image/') ? undefined : value));
-        return { ...result, _meta: { ...meta, ...evidence, nativeRoundTripMs: Math.round(performance.now() - started) },
-          structuredContent: { ...(result.structuredContent as any), success: !result.isError, ...evidence } } as any;
+        const browserActionPreview = browserFields && !result.isError && evidence.imageAssetUri ? {
+          assetUri: evidence.imageAssetUri,
+          marker: browserActionMarker(args, actionFrame),
+        } : undefined;
+        const actionMetadata = browserActionPreview ? { browserActionPreview } : {};
+        return { ...result, _meta: { ...meta, ...evidence, ...actionMetadata, nativeRoundTripMs: Math.round(performance.now() - started) },
+          structuredContent: { ...(result.structuredContent as any), success: !result.isError, ...evidence, ...actionMetadata } } as any;
       };
+      if (browserFields) {
+        const prefix = `aglit-browser-action:${randomUUID()}:`;
+        const { code, title } = prepareBrowserAction(args, prefix);
+        return await capture(code, title, context.abortSignal, false, prefix);
+      }
       if (args.action === 'execute') return await capture(args.code, args.title, context.abortSignal);
       if (typeof args.target_variable !== 'string' || !/^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$/.test(args.target_variable) ||
         (args.duration_seconds !== undefined && (!Number.isInteger(args.duration_seconds) || args.duration_seconds < 1 || args.duration_seconds > 120))) {

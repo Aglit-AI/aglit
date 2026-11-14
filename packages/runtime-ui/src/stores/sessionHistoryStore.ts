@@ -820,7 +820,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           ...cached.page,
           defaultSummaries: cached.page.defaultSummaries ?? [],
           loading: false,
-          recentHistoryError: cached.page.partialHistory ? "Some employees' Codex chats could not be loaded." : null,
+          recentHistoryError: cached.page.partialHistory ? "Some employees' chats could not be loaded." : null,
         });
         recentConversationsActiveScopeKey = scopeKey;
         recentConversationsActiveFilterKey = filterKey;
@@ -961,7 +961,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
           return {
             summaries: mergedSummaries,
-            recentHistoryError: data.partialHistory ? "Some employees' Codex chats could not be loaded." : null,
+            recentHistoryError: data.partialHistory ? "Some employees' chats could not be loaded." : null,
             defaultSummaries: [...(data.defaultSummaries ?? []), ...retainedDefaults],
             totalCount: shouldPreserveRemoteRows
               ? state.totalCount
