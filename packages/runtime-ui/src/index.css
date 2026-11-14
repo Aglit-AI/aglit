@@ -2615,14 +2615,15 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
   padding-right: max(1rem, env(safe-area-inset-right));
 }
 
+/* Keep the whole composer above the lower mini-chat row. */
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
+  transform: translateY(-100%);
+}
+
 .aglit-new-chat-employee-selector button[aria-label='Select employee'] {
   height: 40px;
   min-height: 40px;
   padding: 4px 12px;
-}
-
-.aglit-new-chat-composer-surface .aglit-new-chat-composer {
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.2), 0 1px 4px rgb(0 0 0 / 0.12);
 }
 
 

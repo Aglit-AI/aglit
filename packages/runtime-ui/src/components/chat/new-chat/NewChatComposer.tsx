@@ -631,7 +631,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
   return (
     <div
-      className={`aglit-new-chat-composer relative min-h-[68px] rounded-[20px] border px-3 py-2 shadow-[0_22px_62px_-34px_rgba(15,23,42,0.5),0_0_0_1px_rgba(255,255,255,0.82),inset_0_1px_0_rgba(255,255,255,0.95)] transition-colors focus-within:ring-2 ${containerClassName}`}
+      className={`aglit-new-chat-composer relative min-h-[68px] rounded-[20px] border px-3 py-2 shadow-[0_6px_20px_rgba(0,0,0,0.2),0_1px_4px_rgba(0,0,0,0.12)] transition-colors focus-within:ring-2 ${containerClassName}`}
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
     >
