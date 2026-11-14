@@ -454,6 +454,33 @@ const loadImageFromDataUrl = (dataUrl: string): Promise<HTMLImageElement> =>
     image.src = dataUrl;
   });
 
+const createMacWebRtcSpeakerAudio = async (
+  invoke: NonNullable<NonNullable<Window['electronAPI']>['invoke']>,
+  request: RemoteDesktopWebRtcRequest,
+  onUnavailable?: () => void
+) => {
+  try {
+    return await createScreenControlAudioTrack(invoke, {
+      sessionId: request.webrtcSessionId,
+      chatSessionId: request.chatSessionId,
+      employeeId: request.employeeId,
+      streamId: request.streamId,
+      registeredDeviceId: request.registeredDeviceId,
+      primaryLaptopDeviceId: request.primaryLaptopDeviceId,
+      streamType: request.streamType ?? 'desktop',
+      displayId: request.displayId,
+      windowId: request.windowId,
+      appId: request.appId,
+      captureSpeakerAudio: true,
+    }, () => onUnavailable?.());
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcHost] Screen Control speaker audio unavailable', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
+};
+
 const createIpcFrameWebRtcMediaStream = async (
   request: RemoteDesktopWebRtcRequest,
   options: {
@@ -586,21 +613,9 @@ const createIpcFrameWebRtcMediaStream = async (
   };
   void pumpFrames();
   if (usesMacScreenControlCapture() && request.captureSpeakerAudio === true && options.includeSpeakerAudio !== false) {
-    try {
-      audioCapture = await createScreenControlAudioTrack(invoke, {
-        sessionId:request.webrtcSessionId, chatSessionId:request.chatSessionId,
-        employeeId:request.employeeId, streamId:request.streamId,
-        registeredDeviceId:request.registeredDeviceId, primaryLaptopDeviceId:request.primaryLaptopDeviceId,
-        streamType:request.streamType ?? 'desktop', displayId:request.displayId,
-        windowId:request.windowId, appId:request.appId, captureSpeakerAudio:true,
-      }, () => options.onAudioUnavailable?.());
-      if (stopped) audioCapture.cleanup();
-      else mediaStream.addTrack(audioCapture.track);
-    } catch (error) {
-      console.warn('[RemoteDesktopWebRtcHost] Screen Control speaker audio unavailable', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    audioCapture = await createMacWebRtcSpeakerAudio(invoke, request, options.onAudioUnavailable);
+    if (stopped) audioCapture?.cleanup();
+    else if (audioCapture) mediaStream.addTrack(audioCapture.track);
   }
 
   return {
@@ -2701,16 +2716,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        if (!displayStream && usesMacScreenControlCapture()) {
-          const capture = await createIpcFrameWebRtcMediaStream(normalizedRequest, {
-            onAudioUnavailable:onNativeAudioUnavailable,
-          });
-          displayStream = capture.mediaStream;
-          mediaCleanup = capture.cleanup;
-          observeDesktopCapture('ipc-frame', request.captureSpeakerAudio === true, displayStream);
-        }
-
-        if (!displayStream && !usesMacScreenControlCapture() && canUseLocalMediaCapture()) {
+        if (!displayStream && canUseLocalMediaCapture()) {
           const sourceLookupPayload = {
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
@@ -2763,7 +2769,7 @@ export function RemoteDesktopWebRtcHostProvider({
                     resolutionHint = getCaptureResolutionHintFromSource(selectedTargetResult);
                     return navigator.mediaDevices.getDisplayMedia(
                       buildDisplayMediaCaptureConstraints(
-                        request.captureSpeakerAudio === true,
+                        request.captureSpeakerAudio === true && !usesMacScreenControlCapture(),
                         request.streamType,
                         resolutionHint
                       )
@@ -2827,7 +2833,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 throw new DesktopDisplayMediaPendingError();
               }
               const nativeMessage = error instanceof Error ? error.message : String(error);
-              if (/could not start video source/i.test(nativeMessage)) {
+              if (!usesMacScreenControlCapture() && /could not start video source/i.test(nativeMessage)) {
                 const fallbackReady = await tryIpcFrameFallback(
                   'display_media_video_source_failed',
                   resolutionHint ?? undefined
@@ -2866,7 +2872,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        if (!displayStream && !usesMacScreenControlCapture() && canUseLocalMediaCapture()) {
+        if (!displayStream && canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
           const sourceLookupPayload = {
             webrtcSessionId: request.webrtcSessionId,
@@ -3046,8 +3052,22 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
+        if (!displayStream && usesMacScreenControlCapture()) {
+          const fallback = await tryIpcFrameFallback('native_capture_api_unavailable');
+          if (!fallback.ok) throw new Error(fallback.error);
+        }
         if (!displayStream) {
           throw new Error('No native WebRTC capture path available');
+        }
+        const invoke = typeof window !== 'undefined' ? window.electronAPI?.invoke : undefined;
+        // Direct video is owned here. Registered capture and the frame fallback own their audio.
+        if (usesMacScreenControlCapture() && request.captureSpeakerAudio === true &&
+            !mediaCleanup && invoke) {
+          const audio = await createMacWebRtcSpeakerAudio(invoke, normalizedRequest, onNativeAudioUnavailable);
+          if (audio) {
+            mediaCleanup = audio.cleanup;
+            displayStream.addTrack(audio.track);
+          }
         }
         for (const track of displayStream.getAudioTracks()) {
           if (track.readyState === 'ended') displayStream.removeTrack(track);
