@@ -1,4 +1,4 @@
-import { BrowserWindow, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, nativeImage, shell } from 'electron';
 import type { NativeImage } from 'electron';
 import path from 'node:path';
 
@@ -13,8 +13,10 @@ export function createComputerUsePermissionGuide(openSettings: (permission: Comp
     icon, title: 'Set up Aglit Computer Use', backgroundColor: '#ffffff', autoHideMenuBar: true,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
-  const appIcon = permissionAppPath ? nativeImage.createFromPath(path.join(permissionAppPath, "Contents", "Resources", "ScreenControl.icns")) : icon;
-  const dragIcon = (appIcon.isEmpty() ? icon : appIcon).resize({ width: 48, height: 48 });
+  let dragIcon = icon;
+  const fallbackIcon = nativeImage.createFromDataURL(
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  );
   let current: ComputerUsePermission = 'screen-recording';
   let cancelled = false;
   let finished = false;
@@ -28,8 +30,8 @@ export function createComputerUsePermissionGuide(openSettings: (permission: Comp
     if (url === 'aglit-permission:reveal' && !finished && permissionAppPath) {
       shell.showItemInFolder(permissionAppPath);
     }
-    if (url === 'aglit-permission:drag' && !finished && permissionAppPath && !dragIcon.isEmpty()) {
-      window.webContents.startDrag({ file: permissionAppPath, icon: dragIcon });
+    if (url === 'aglit-permission:drag' && !finished && permissionAppPath) {
+      window.webContents.startDrag({ file: permissionAppPath, icon: dragIcon.isEmpty() ? fallbackIcon : dragIcon });
     }
     if (url === 'aglit-permission:close') window.close();
   });
@@ -46,11 +48,16 @@ export function createComputerUsePermissionGuide(openSettings: (permission: Comp
       : `Allow ${permissionLabel} to control the keyboard and mouse when you connect remotely.`;
     const iconUrl = icon.isEmpty() ? '' : icon.resize({ width: 128, height: 128 }).toDataURL();
     const brand = iconUrl ? `<img src="${iconUrl}" alt="" width="64" height="64">` : '';
-    const canDrag = Boolean(permissionAppPath && !dragIcon.isEmpty());
-    const rowIcon = dragIcon.isEmpty() ? '' : `<img src="${dragIcon.toDataURL()}" alt="" width="48" height="48">`;
+    const canDrag = Boolean(permissionAppPath);
+    if (permissionAppPath && !complete) {
+      const fileIcon = await app.getFileIcon(permissionAppPath, { size: 'normal' }).catch(() => null);
+      if (fileIcon && !fileIcon.isEmpty()) dragIcon = fileIcon.resize({ width: 48, height: 48 });
+      if (window.isDestroyed()) return;
+    }
+    const rowIcon = dragIcon.isEmpty() ? '<span aria-hidden="true">APP</span>' : `<img src="${dragIcon.toDataURL()}" alt="" width="48" height="48">`;
     const appIdentity = `${rowIcon}<strong>${permissionLabel}</strong>`;
     const helper = canDrag
-      ? `<a class="app-identity draggable" href="aglit-permission:reveal" draggable="true" aria-label="Show ${permissionLabel} in Finder">${appIdentity}</a>`
+      ? `<a class="app-identity draggable" href="aglit-permission:reveal" draggable="true" aria-label="Drag ${permissionLabel} into System Settings">${appIdentity}</a>`
       : `<div class="app-identity">${appIdentity}</div>`;
     const html = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
