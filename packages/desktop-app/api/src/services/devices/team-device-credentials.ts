@@ -31,10 +31,13 @@ const credentialPath = (ownerId: string, teamId: string, service: string, userna
 type SavedCredential = { version: 1; ownerId: string; teamId: string; deviceId: string;
   service: string; username?: string; password: string };
 
-async function scope(storage: FileStorageManager, context: ToolExecutionContext) {
-  if (!context.employeeId || !context.sessionId) throw Error('Original employee session required');
+async function scope(storage: FileStorageManager, context: ToolExecutionContext, ownerRead = false) {
+  if (!context.employeeId || (!context.sessionId && !ownerRead)) throw Error('Original employee session required');
   context.abortSignal?.throwIfAborted();
   const owner = await currentModelOwner(storage), deviceId = getLocalSessionDeviceId();
+  // Private peer reads carry the authenticated owner principal rather than a local chat.
+  if (!context.sessionId && context.userId !== owner.ownerId)
+    throw Error('Authenticated credential owner required');
   const team = await currentEnrollmentTeam(storage, deviceId, true);
   if (!team?.computers.some(peer => peer.deviceId === deviceId)) throw Error('Current enrolled team required');
   const assertCurrent = async () => {
@@ -133,7 +136,7 @@ export async function exportKeychainCredentials(storage: FileStorageManager, con
 export async function readLocalSharedDeviceCredential(storage: FileStorageManager, context: ToolExecutionContext,
   service: string, expectedTeamId?: string, username?: string): Promise<SharedDeviceCredential | null> {
   if (!isDeviceCredentialService(service) && !username) throw Error('Exact shared account required');
-  const current = await scope(storage, context);
+  const current = await scope(storage, context, true);
   if (expectedTeamId && current.team.teamId !== expectedTeamId) throw Error('Credential team changed');
   const grant = await storage.get<Grant>(database, grantKey(current.owner.ownerId, current.team.teamId, service, username));
   if (!grant) return null;
