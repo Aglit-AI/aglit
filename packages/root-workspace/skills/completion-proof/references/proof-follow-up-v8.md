@@ -2,7 +2,7 @@
 
 Use this short follow-up on unfinished original tasks. Keep task-type proof selection in the existing v7 modules; avoid appending every module to every reminder.
 
-> Continue the original task: inspect the pending todos, choose one currently executable todo, perform its next concrete operation, verify the outcome, and mark it done with matching inspected proof. A status reply or queued message is not completion. If all remaining todos are blocked, report the exact blocker and leave them open. Cancel only abandoned work. Preserve user pauses, approvals and release holds.
+> Finish your todos
 
 Preserved baseline:
 

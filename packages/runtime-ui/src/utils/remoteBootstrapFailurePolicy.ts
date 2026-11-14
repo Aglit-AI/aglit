@@ -9,6 +9,20 @@ export type RemoteBootstrapFailurePayload = {
 
 export type RemoteBootstrapFailureDisposition = 'authenticate' | 'device-unavailable' | 'fatal';
 
+export const REMOTE_DEVICE_ENROLLMENT_REQUIRED = 'This computer needs to be re-enrolled.';
+
+export const isRemoteDeviceEnrollmentRequired = (
+  payload: RemoteBootstrapFailurePayload | string | null | undefined
+): boolean => {
+  const values = typeof payload === 'string'
+    ? [payload]
+    : [payload?.error, payload?.reason, payload?.code, payload?.message];
+  return values.some(value => typeof value === 'string' && (
+    value === REMOTE_DEVICE_ENROLLMENT_REQUIRED ||
+    value.toLowerCase().includes('enrollment_pairing_required')
+  ));
+};
+
 export type AuthorizedRemoteScope = {
   deviceId: string | null;
 };

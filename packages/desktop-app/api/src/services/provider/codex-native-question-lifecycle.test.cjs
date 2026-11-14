@@ -60,9 +60,11 @@ test('native question hook permits the builtin while preserving command denial',
     const run = name => cp.spawnSync(process.execPath, ['-e', exports.CODEX_MCP_ONLY_GUARD, 'guard.cjs', policy], {
       input: JSON.stringify({ tool_name: name }), encoding: 'utf8', timeout: 2000,
     });
-    const native = run('request_user_input');
-    assert.equal(native.status, 0);
-    assert.equal(native.stdout, '');
+    for (const name of ['request_user_input', 'get_goal', 'create_goal', 'update_goal']) {
+      const native = run(name);
+      assert.equal(native.status, 0, name);
+      assert.equal(native.stdout, '', name);
+    }
     for (const name of ['exec_command', 'request_user_input;exec_command', 'RequestUserInput']) {
       const denied = run(name);
       assert.equal(denied.status, 0);

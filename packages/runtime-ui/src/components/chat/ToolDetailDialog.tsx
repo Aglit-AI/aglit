@@ -430,9 +430,11 @@ function ToolDetailDialogComponent({
     hasVisibleExecuteToolsChildren;
   const detailHasRenderableRequestContent =
     isExecuteToolsDialog && !detailHasArguments ? false : detailHasMeaningfulRequestContent;
+  const isNativeComputerApproval = isApprovalMode &&
+    ['p1_computer_use', 'p1_codex_computer'].includes(detailPresentation.rawToolName);
   const showApprovalRequestFallback =
     isApprovalMode &&
-    !detailHasRenderableRequestContent;
+    (isNativeComputerApproval || !detailHasRenderableRequestContent);
   const isVisualRequest = isStandardVisualAction(
     detailPresentation.rawToolName,
     detailToolArguments.action,
@@ -445,7 +447,7 @@ function ToolDetailDialogComponent({
     if (isTerminalTool) {
       return 'formatted';
     }
-    if (isApprovalMode && isVisualRequest && hasStreamPreview) {
+    if (isApprovalMode && !isNativeComputerApproval && isVisualRequest && hasStreamPreview) {
       return 'stream';
     }
     if (isApprovalMode && (detailHasRenderableRequestContent || showApprovalRequestFallback)) {
@@ -456,6 +458,7 @@ function ToolDetailDialogComponent({
     detailHasRenderableRequestContent,
     hasStreamPreview,
     isApprovalMode,
+    isNativeComputerApproval,
     isTerminalTool,
     isVisualRequest,
     showApprovalRequestFallback,
@@ -488,7 +491,7 @@ function ToolDetailDialogComponent({
   }, [responseExecution?.result]);
 
   const hasResult = !isApprovalMode && Boolean(toolResult);
-  const hasRequestTab = !isImageOnlySystemPromptRequest(detailExecution) && (
+  const hasRequestTab = (isApprovalMode || !isImageOnlySystemPromptRequest(detailExecution)) && (
     hasStreamPreview ||
     detailHasRenderableRequestContent ||
     showStructuredRequestFallback ||
@@ -572,10 +575,10 @@ function ToolDetailDialogComponent({
   }, [allowStreamPreview, viewMode]);
 
   useEffect(() => {
-    if (!developerModeEnabled && viewMode === 'curl') {
+    if ((!developerModeEnabled || isNativeComputerApproval) && viewMode === 'curl') {
       setViewMode(preferredRequestViewMode);
     }
-  }, [developerModeEnabled, preferredRequestViewMode, viewMode]);
+  }, [developerModeEnabled, isNativeComputerApproval, preferredRequestViewMode, viewMode]);
 
   const preferredResponseViewMode =
     hasResult &&
@@ -657,7 +660,7 @@ function ToolDetailDialogComponent({
         >
           <FileText size={12} />
         </button>}
-        {developerModeEnabled && (
+        {developerModeEnabled && !isNativeComputerApproval && (
           <button
             type="button"
             onClick={() => setViewMode('curl')}
@@ -803,7 +806,7 @@ function ToolDetailDialogComponent({
                 <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
                   {tabBar}
                   <div
-                    className="flex-1 min-h-0 overflow-y-auto px-3 py-3 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh]"
+                    className={`min-h-0 overflow-y-auto px-3 py-2 ${isApprovalMode ? '' : 'flex-1 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh]'}`}
                     style={{ WebkitTouchCallout: 'none' }}
                     onContextMenu={event => event.preventDefault()}
                     data-tool-detail-artifact-content
@@ -828,7 +831,7 @@ function ToolDetailDialogComponent({
                             preferLiveStreamFrames
                             emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
                             emptyFallback={isApprovalMode ? (
-                              <ApprovalRequestFallback args={detailToolArguments} reason={proposalReason ?? fallbackToolReason} previewUnavailable />
+                              <ApprovalRequestFallback args={detailToolArguments} reason={proposalReason ?? fallbackToolReason} nativeComputer={isNativeComputerApproval} actionLabel={detailPresentation.operationLabel} previewUnavailable />
                             ) : undefined}
                             hideHeader
                           />
@@ -842,7 +845,7 @@ function ToolDetailDialogComponent({
                               loading="lazy"
                             />
                           </div>
-                        ) : developerModeEnabled && viewMode === 'curl' ? (
+                        ) : developerModeEnabled && !isNativeComputerApproval && viewMode === 'curl' ? (
                           <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                             {detailCurlCommand}
                           </pre>
@@ -850,6 +853,7 @@ function ToolDetailDialogComponent({
                           <ApprovalRequestFallback
                             args={detailToolArguments}
                             reason={proposalReason ?? fallbackToolReason}
+                            nativeComputer={isNativeComputerApproval} actionLabel={detailPresentation.operationLabel}
                           />
                         ) : detailHasRenderableRequestContent && detailExecution ? (
                           <FormattedToolRequestAndResponse

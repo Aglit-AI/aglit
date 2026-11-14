@@ -179,7 +179,7 @@ function stagePipelineControllerManifest(outputDir) {
     (process.env.AGLIT_LOCAL_GUEST==='1'||Boolean(process.env.AGLIT_DEV_SOURCE_MANIFEST));
   const sourceCommit=developmentSource
     ? readDevelopmentSourceManifest().baseCommit
-    : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
+    : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:sourceApi ? 30000 : 5000}).trim();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',

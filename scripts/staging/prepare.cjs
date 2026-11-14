@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
-const {ORIGIN,digest,privateJson}=require('./runtime.cjs');
+const {ORIGIN,digest,manifestAt,privateJson}=require('./runtime.cjs');
 async function prepare(){
  const root=path.resolve(__dirname,'../..');
  const source=await require('./source.cjs').verifyStagingSource(root);
@@ -15,11 +15,22 @@ async function prepare(){
  if(serverBuild.version!==1||serverBuild.qualificationOnly!==true||!path.isAbsolute(serverBuild.publisherPublicKeyFile)||!/^[a-f0-9]{64}$/.test(serverBuild.publisherKeySha256))throw Error('Explicit nonpublished server qualification authority required');
  const publisher=crypto.createPublicKey(fs.readFileSync(serverBuild.publisherPublicKeyFile));
  if(publisher.asymmetricKeyType!=='ed25519'||crypto.createHash('sha256').update(publisher.export({format:'der',type:'spki'})).digest('hex')!==serverBuild.publisherKeySha256)throw Error('Qualification public authority differs');
+ // The exact source, public registrations, qualification key and build runtime
+ // must match before reusing a prepared candidate.
+ const cacheKey=crypto.createHash('sha256').update(JSON.stringify({
+  source,registration,publisherKeySha256:serverBuild.publisherKeySha256,
+  node:process.versions.node,platform:process.platform,arch:process.arch
+ })).digest('hex');
  const lock=path.join(output,'prepare.lock');fs.mkdirSync(lock,{mode:0o700});
  try{
   const artifact=path.join(output,'artifact');
   if(fs.existsSync(artifact)){
    if(fs.realpathSync(artifact)!==artifact||path.dirname(artifact)!==output)throw Error('Original staging output required');
+   let cached;
+   try{cached=manifestAt(artifact);}catch{/* An incomplete or changed output is rebuilt. */}
+   if(cached?.cacheKey===cacheKey&&cached.sourceSha===sourceSha){
+    console.log('Reused verified staging candidate '+sourceSha+' at '+artifact);return artifact;
+   }
    fs.rmSync(artifact,{recursive:true});
   }
   fs.mkdirSync(artifact,{mode:0o700});
@@ -60,14 +71,14 @@ async function prepare(){
    if(!websiteConfig)throw Error('Canonical website build configuration required');
    await build(mergeConfig(websiteConfig.config,{root:website,configFile:false,envDir:false,build:{outDir:path.join(artifact,'website'),emptyOutDir:true,watch:null}}));
   }finally{process.env=previousEnv;}
-  for(const name of ['runtime.cjs','install.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
+  for(const name of ['runtime.cjs','install.cjs','transfer-custody.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   const files={};
   function inventory(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){
    const f=path.join(dir,e.name);if(e.isSymbolicLink())throw Error('Staging artifacts cannot contain links');
    if(e.isDirectory())inventory(f);else if(e.isFile())files[path.relative(artifact,f).split(path.sep).join('/')]=digest(f);else throw Error('Regular staging artifacts required');
   }}
   inventory(artifact);
-  fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:2,engine:'@aglit-ai/server',qualificationOnly:true,licenseMode:'unlicensed-local-login-ledger',services:['public-api','notification-capabilities'],origin:ORIGIN,...source,createdAt:new Date().toISOString(),files},null,2));
+  fs.writeFileSync(path.join(artifact,'manifest.json'),JSON.stringify({version:2,engine:'@aglit-ai/server',qualificationOnly:true,licenseMode:'unlicensed-local-login-ledger',services:['public-api','notification-capabilities'],origin:ORIGIN,...source,cacheKey,createdAt:new Date().toISOString(),files},null,2));
   if(JSON.stringify(await require('./source.cjs').verifyStagingSource(root))!==JSON.stringify(source))throw Error('Source changed while preparing staging');
   console.log('Prepared staging candidate '+sourceSha+' at '+artifact);return artifact;
  }finally{fs.rmdirSync(lock);}

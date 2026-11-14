@@ -22,6 +22,7 @@ stages:
     runner:
       platform: darwin
   - id: default
+    enabledByDefault: false
     manualApproval: true
     name: Production
     command: deploy

@@ -2,9 +2,9 @@
 
 `https://staging.aglit.ai` runs a built candidate from integrated `master`, with a separate Aglit (Staging) mobile identity (`ai.aglit.mobile.staging`). Dev continues to run HMR/Metro; `aglit.app` remains available during migration. Staging does not start Vite, Metro, a source watcher or a Cloudflare resource.
 
-## Manual bootstrap before production gating
+## First staging deployment
 
-The separate [Staging bootstrap package](../../packages/staging-environment/README.md) provides the initial Dependencies → Build → Deploy staging → Verify readiness path through the normal controller. It has `selfUpdate: false` and no production command, so no global production gate needs to be changed to bring up the first staging candidate. Normal native account/device pairing, runner qualification and explicit New build admission still apply. It cannot run until those boundaries are ready. Readiness leaves the candidate lease held for real acceptance and does not activate the production gate.
+Use the Public API Pipeline to build and deploy the first integrated staging candidate. The existing native account pairing, runner qualification and target provisioning apply.
 
 ## Daily use and production pool
 
@@ -14,13 +14,13 @@ This setup does not unenroll existing devices, remove accounts or interrupt curr
 
 ## Pipeline progression
 
-The proposed Public API gate runs Build → Staging deployment → source/health check → real staging account/device acceptance → close candidate lease → Production. `deploy:staging` no longer aliases the production Cloudflare deploy command. The gate definition is a separate activation change after staging is provisioned; the additive environment implementation alone does not insert a blocking production stage. Existing production commands, explicit holds and release ownership remain authoritative.
+The Public API Build feeds Staging and a separate Production stage. Production starts disabled and requires explicit approval. Staging verifies source and health, then runs browser account and device acceptance and closes the staging candidate lease. The integrated staging deployment serves the website and Console. `deploy:staging` no longer aliases the production Cloudflare deploy command.
 
 The staging preparation command verifies clean, integrated source using the existing release-source guard, then builds the actual `@aglit-ai/server` qualification package with its isolated public-source build, exact package allowlist and credential/privacy audit. It separately builds a production-mode trusted renderer with the staging API origin. Version-2 artifact metadata binds the exact source, audited server archive, renderer and wrapper hashes. The original worker-build receipt remains available for Public API builds, but does not substitute for server package provenance. Production assets are preserved. Generated artifacts use fixed folders under `~/.aglit-ai/pipelines/public-api-staging`.
 
-Only the verified original staging host runs the API. Other Pipeline runners upload the compiled candidate over their existing authorized SSH connection. Builds do not run on each staging device. Initial host support is macOS launchd; API and Miniflare listeners bind to loopback. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and verified private routing and no public sidecar listener. The existing TLS gateway/Tailscale Serve on Agle (`TAILNET_IP`) provides private HTTPS. Restricted Tailscale DNS routes for dev/staging resolve through the verified original Windows controller at `TAILNET_IP:53`; see [private environment DNS](private-environment-dns.md). No public development/staging IP records, Funnel, public device endpoint or Cloudflare Tunnel are created. Certificate DNS-01 TXT challenges are temporary public validation records; the private certificate advertises only `aglit.ai` and `*.aglit.ai`, not environment labels.
+Milly (`TAILNET_IP`) runs the staging API and its private HTTPS gateway. Other Pipeline runners upload the compiled candidate over their existing authorized SSH connection. The API, Miniflare and TLS listeners bind to loopback under macOS launchd. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and private routing. Milly's Tailscale Serve forwards tailnet TCP 443 to the staging-only TLS listener. Agle runs Dev and its phone Metro service. The private DNS resolver on Eglit serves both zones with distinct addresses. See [private environment DNS](private-environment-dns.md).
 
-A device-local transfer lock serializes uploads; a candidate lease remains held through acceptance so another build cannot replace the candidate under its tests. Interrupted or failed acceptance preserves the lease and blocks promotion. Inspect the exact recorded source and original Pipeline outcome before recovering that lease; never delete another active run's lock. Successful source-bound acceptance closes only its own lease.
+A device-local transfer lock serializes uploads; a candidate lease remains held through acceptance so another build cannot replace the candidate under its tests. Interrupted or failed acceptance preserves the lease for investigation. Inspect the exact recorded source and original Pipeline outcome before recovering that lease; never delete another active run's lock. Successful source-bound acceptance closes only its own lease.
 
 ## Private host provisioning
 
@@ -50,7 +50,9 @@ On each admitted Public API Pipeline execution device, owner-only `~/.aglit-ai/s
 {"version":1,"mode":"ssh","sshTarget":"<existing-user>@<verified-tailnet-host>","nodeBinary":"<absolute existing Node executable>"}
 ```
 
-When the deployment runner is the same original physical staging host, use `mode: "local"` with `hardwareUuid` and `nodeBinary` instead of `sshTarget`. Local mode rechecks the original hardware UUID and does not create SSH trust or credentials. Agle's prepared nonsecret host/target configuration selects this mode; the staging service and builds remain stopped until separately admitted.
+When the deployment runner is the same physical staging host, use `mode: "local"` with `hardwareUuid` and `nodeBinary` instead of `sshTarget`. Local mode rechecks the hardware UUID and uses the loopback TLS listener for verification. Agle's Pipeline deployment target uses SSH to `allen@aglit.ai`.
+
+Milly supervises `ai.aglit.staging.api`, `ai.aglit.staging.tls-gateway`, and the test-only `ai.aglit.staging.stripe-listener` in its signed-in `aglit` session. Its owner-only `~/.aglit-ai/development/private-dev-access/gateway.json` uses version 4, `tlsPort`, `stagingPort`, and the staging and Console certificate/key paths. Install renewed pairs on Milly before their expiry and verify both staging SNI names after reloading the gateway. The existing issuance job on Agle does not distribute renewed material to Milly.
 
 Each admitted staging build runner also needs owner-only `~/.aglit-ai/staging/public-config.json`, containing only registered public identifiers:
 
@@ -93,7 +95,7 @@ Only after every real case passes, the acceptance workflow writes owner-local `~
 
 Keep original screenshots and tool logs on the execution device. The verifier requires all seven passing cases, original nonempty regular evidence files, original task ID, exact origin, current admitted commit and artifact digest. It rejects stale, missing or blocked receipts. This is an operator evidence gate, not cryptographic attestation of browser input; a readiness response cannot produce it.
 
-`deploy:accept-staging` repeats source/health checks and closes that exact source-and-artifact candidate lease only after validating this receipt. Manual use is an acceptance/promotion action, not a substitute for the checks.
+`deploy:accept-staging` repeats source/health checks and closes that exact source-and-artifact candidate lease only after validating this receipt.
 
 `/__aglit_staging_revision` exposes only the candidate commit and artifact digest; no accounts, credentials or device metadata. It is served only by the loopback staging service behind the private TLS gateway.
 

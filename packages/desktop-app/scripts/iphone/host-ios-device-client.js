@@ -333,12 +333,13 @@ async function main() {
       throw new Error('Usage: launch-dev-client <udid> <bundleId> <initialUrl>');
     }
     const devClientUrl = prepareDevClientUrl(initialUrl);
+    const scheme = bundleId === 'ai.aglit.mobile.dev' ? 'aglit-ai-dev' : 'aglit-ai';
     print(
       await request('POST', '/launch', {
         udid,
         bundleId,
         env: { AGLIT_EXPO_INITIAL_URL: devClientUrl },
-        payloadUrl: `aglit-ai://expo-development-client/?url=${encodeURIComponent(devClientUrl)}`,
+        payloadUrl: `${scheme}://expo-development-client/?url=${encodeURIComponent(devClientUrl)}`,
         arguments: ['--', '--initialUrl', devClientUrl, 'initialUrl', devClientUrl],
       })
     );

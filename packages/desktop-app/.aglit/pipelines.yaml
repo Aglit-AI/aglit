@@ -2,7 +2,7 @@ version: 1
 repair:
   enabled: false
 name: Desktop
-# Relevant merges queue staging automatically; production stays manually approved.
+# Build both app identities on the same runner and cache lane per platform.
 selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
@@ -26,13 +26,17 @@ stages:
   - parallel:
       mac:
         - id: build
-          name: Build the Mac staging candidate
+          name: Build (Mac)
           command: build:staging
           runner:
             platform: darwin
             employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          workflows:
+            - id: build-production
+              name: Package production identity
+              command: build
         - id: staging-agle
-          name: Publish the Mac staging runtime
+          name: Staging (Mac)
           command: deploy:staging
           runner:
             platform: darwin
@@ -41,14 +45,24 @@ stages:
             - id: verify-staging-agle
               name: Verify the Mac staging runtime
               command: deploy:staging-verify
+        - id: production
+          name: Production (Mac)
+          command: deploy
+          needs: [build, build-production]
+          enabledByDefault: false
+          manualApproval: true
       windows:
         - id: build
-          name: Build the Windows staging candidate
+          name: Build (Windows)
           command: build:staging
           runner:
             platform: win32
+          workflows:
+            - id: build-production
+              name: Package production identity
+              command: build
         - id: staging
-          name: Publish the approved Windows staging candidate
+          name: Staging (Windows)
           command: deploy:staging
           manualApproval: true
           runner:
@@ -57,3 +71,9 @@ stages:
             - id: verify-staging
               name: Verify the Windows staging runtime
               command: deploy:staging-verify
+        - id: production
+          name: Production (Windows)
+          command: deploy
+          needs: [build, build-production]
+          enabledByDefault: false
+          manualApproval: true

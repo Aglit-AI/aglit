@@ -323,8 +323,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderRunner(step: Step, attempt?: Attempt) {
     const runner = attempt?.runner;
     const name = runner?.name || (runner && remote()?.deviceName?.(runner.deviceId)) ||
+      (attempt?.task?.employeeId && remote()?.employeeName?.(attempt.task.employeeId)) ||
       (step.employeeId && remote()?.employeeName?.(step.employeeId));
-    const label = element('small', name ? 'Employee · ' + name : 'Employee · Assigned when scheduled', 'step-employee muted');
+    if (!name) return null;
+    const label = element('small', 'Employee · ' + name, 'step-employee muted');
     if (step.platform) label.title = 'Required platform: ' + step.platform;
     return label;
   }
@@ -342,7 +344,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       : attemptStatus(attempt);
     const text = attempt ? 'Attempt ' + attempt.attempt : '';
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
-    append(card, renderRunner(step, attempt), renderTargetMetadata(view, step.id));
+    const runner = renderRunner(step, attempt);
+    if (runner) append(card, runner);
+    append(card, renderTargetMetadata(view, step.id));
     if (awaitingApproval && view.management?.canManage) {
       append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
       const approve = actionButton('Approve ' + stepName(step), () => changeDevicePipeline(view, 'deviceGate',
@@ -536,7 +540,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           for (const step of value.steps) {
             const attempt = value.attempts.filter(item => item.stepId === step.id).sort((a, b) => b.attempt - a.attempt)[0];
             const card = stageCard(stepName(step), attemptStatus(attempt), attempt ? 'Attempt ' + attempt.attempt : '');
-            append(card, renderRunner(step, attempt));
+            const runner = renderRunner(step, attempt);
+            if (runner) append(card, runner);
             if (attempt) append(card, renderLogs(attempt, view.runnerId));
             append(content, card);
           }

@@ -84,6 +84,8 @@ import {
   classifyRemoteBootstrapFailure,
   isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
+  isRemoteDeviceEnrollmentRequired,
+  REMOTE_DEVICE_ENROLLMENT_REQUIRED,
   shouldRetainRemoteBootstrapAuth,
 } from '../utils/remoteBootstrapFailurePolicy';
 import { normalizeExplicitRemoteEmployeeId } from '../utils/remoteChatRouteSession';
@@ -296,6 +298,7 @@ export const isSelectedDeviceUnavailableError = (value: string | null | undefine
   }
   return (
     isRemoteDeviceUnavailableText(normalized) ||
+    isRemoteDeviceEnrollmentRequired(value) ||
     normalized.includes('selected desktop device is offline') ||
     normalized.includes('offline or unreachable') ||
     normalized.includes('unable to reach the selected desktop device') ||
@@ -1612,13 +1615,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     const renderShellForUnavailableSelectedDevice = async (
-      _payload: RemoteSurfaceAuthPayload | null | undefined,
+      payload: RemoteSurfaceAuthPayload | null | undefined,
       preferredDeviceId: string | null | undefined
     ): Promise<void> => {
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
       if (!isCurrentAuthCheck()) return;
-      const unavailableMessage =
-        refreshedDevices.length > 0
+      const unavailableMessage = isRemoteDeviceEnrollmentRequired(payload)
+        ? REMOTE_DEVICE_ENROLLMENT_REQUIRED
+        : refreshedDevices.length > 0
           ? 'The selected desktop device is offline or unreachable right now.'
           : 'Unable to reach the selected desktop device.';
       const hasRetainedRuntimeAuth = Boolean(
@@ -2311,6 +2315,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           payload,
           payloadDeviceId || effectiveDeviceId || null
         );
+        return;
+      }
+
+      // A missing device pairing is scoped to this computer, not the public
+      // account. Keep the selector available without granting runtime readiness.
+      if (effectiveDeviceId && isRemoteDeviceEnrollmentRequired(payload)) {
+        await renderShellForUnavailableSelectedDevice(payload, effectiveDeviceId);
         return;
       }
 

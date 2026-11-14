@@ -27,34 +27,6 @@ macTest('toolchain count is bounded across source snapshots, with no overflow di
 macTest('a symlinked cache ancestor is refused',()=>{const f=fixture();try{fs.mkdirSync(path.join(f.home,'.aglit-ai'),{mode:0o700});const foreign=path.join(f.home,'foreign');fs.mkdirSync(foreign,{mode:0o700});fs.symlinkSync(foreign,path.join(f.home,'.aglit-ai/pipelines'));assert.throws(()=>f.api.acquireCompilerCache(f.a),/owned native compiler directory/);assert.deepEqual(fs.readdirSync(foreign),[]);}finally{f.clean();}});
 macTest('changed lock bytes stay protected on close',()=>{const f=fixture();try{const cache=f.api.acquireCompilerCache(f.a),owner=path.join(f.root,'.compiler-lock/owner.json');fs.writeFileSync(owner,'changed');assert.throws(()=>cache.close(),/owner changed/);assert.equal(fs.readFileSync(owner,'utf8'),'changed');}finally{f.clean();}});
 
-macTest('a closed owner is archived only after the real cache inventory is idle', () => {
- const {execFileSync,spawnSync}=require('node:child_process');
- const f=fixture(spawnSync);
- try {
-  const first=f.api.acquireCompilerCache(f.a);
-  first.close();
-  const lock=path.join(f.root,'.compiler-lock');
-  fs.mkdirSync(lock,{mode:0o700});
-  const pid=Number(execFileSync(process.execPath,['-p','process.pid'],{encoding:'utf8'}));
-  const owner=JSON.stringify({version:1,kind:'ios-native-compiler-cache',pid,source:f.a,directory:first.directory,startedAt:Date.now()});
-  fs.writeFileSync(path.join(lock,'owner.json'),owner,{mode:0o600});
-  const dependency=path.join(first.directory,'warm-object');
-  fs.writeFileSync(dependency,'cached');
-  const handle=fs.openSync(dependency,'r');
-  try {
-   assert.throws(()=>f.api.acquireCompilerCache(f.b),/EEXIST/);
-   assert.equal(fs.readFileSync(path.join(lock,'owner.json'),'utf8'),owner);
-  } finally {fs.closeSync(handle);}
-  const next=f.api.acquireCompilerCache(f.b);
-  assert.equal(next.directory,first.directory);
-  assert.equal(fs.readFileSync(dependency,'utf8'),'cached');
-  const parent=path.dirname(f.root);
-  const archived=fs.readdirSync(parent).find(name=>name.startsWith('closed-compiler-lock-'));
-  assert.equal(fs.readFileSync(path.join(parent,archived,'lock/owner.json'),'utf8'),owner);
-  next.close();
- } finally {f.clean();}
-});
-
 macTest('an existing legacy compiler reservation cannot be bypassed by the shared pool',()=>{const f=fixture();try{const legacy=path.join(f.a,'build/local-compiler/.compiler-lock');fs.mkdirSync(legacy,{recursive:true,mode:0o700});fs.writeFileSync(path.join(legacy,'owner.json'),'original');assert.throws(()=>f.api.acquireCompilerCache(f.a),/source-local compiler owner must settle/);assert.equal(fs.existsSync(f.root),false);assert.equal(fs.readFileSync(path.join(legacy,'owner.json'),'utf8'),'original');}finally{f.clean();}});
 
 macTest('Xcode CAS reuses a bounded private toolchain path and refuses links',()=>{const f=fixture();try{

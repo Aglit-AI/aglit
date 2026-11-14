@@ -6,7 +6,7 @@ export async function passkeyRequest(env: PasskeyEnv, accountId: string, path: s
   if (!env.PASSKEY_STATE) throw new Error('Passkey authority is unavailable');
   if (!/^[a-f0-9]{64}$/.test(accountId)) throw new Error('Invalid passkey account');
   const response = await env.PASSKEY_STATE.get(env.PASSKEY_STATE.idFromName(accountId)).fetch(`https://passkeys.internal${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aglit-Passkey-Account': accountId }, body: JSON.stringify(body),
   });
   return new Response(response.body as ReadableStream<Uint8Array> | null, { status: response.status, headers: Array.from(response.headers.entries()) });
 }

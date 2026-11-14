@@ -1,5 +1,6 @@
 import { getPublicAppOrigin } from '../../config/service-endpoints';
 import { isRemoteClientUpdateRequired } from '@/utils/remoteClientCompatibility';
+import { isRemoteDeviceEnrollmentRequired } from '@/utils/remoteBootstrapFailurePolicy';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
@@ -39,6 +40,7 @@ export function RemoteEmployeeUnavailable({
   const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
   const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
   const updateRequired = isRemoteClientUpdateRequired(error);
+  const enrollmentRequired = isRemoteDeviceEnrollmentRequired(error);
   const name = employeeName || 'This employee';
   const noComputers = error === 'No remote devices are available for this account.' &&
     devices.length === 0 && !selectedDeviceId;
@@ -110,12 +112,14 @@ export function RemoteEmployeeUnavailable({
         />
         <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
           <h1 className="text-xl font-semibold" role="status">
-            {noComputers ? 'Set up a computer' : authError ? 'Sign-in didn’t finish' : updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : `${name} is unavailable`}
+            {noComputers ? 'Set up a computer' : authError ? 'Sign-in didn’t finish' : enrollmentRequired ? `${name} needs to reconnect` : updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : `${name} is unavailable`}
           </h1>
           <p className="max-w-md text-sm text-neutral-600">
             {noComputers
               ? 'Open Aglit on your mobile device to use its computer, or install Aglit on your desktop and set up a computer. Sign in with the same account to see it here.'
-              : authError || (updateRequired
+              : authError || (enrollmentRequired
+              ? 'This computer’s secure connection needs to be set up again. Open Aglit on that computer and reconnect it to your account, then try again. You can also switch employees above.'
+              : updateRequired
               ? 'Your installed app needs a newer version to connect. You can use the web app in Safari or Chrome while waiting for the update.'
               : connecting ? 'Trying the connection again.'
                 : 'We can’t connect right now. You can switch employees above or try connecting again.')}

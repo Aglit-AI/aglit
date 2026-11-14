@@ -63,26 +63,26 @@ function createLifecycle(options={}) {
  function stagingPipelineOutput(r){
   return r.pool==='staging-ios'&&path.dirname(r.output)===path.join(pipeline,'mobile-staging-ios')&&pipelinePreparationName.test(path.basename(r.output));
  }
- function closedUpload(r){
+ function completedPublication(r){
   const match=pipelinePreparationName.exec(path.basename(r.output));
   if(!stagingPipelineOutput(r)||r.status!=='complete'||!closedPid(r.ownerPid))throw Error('Original completed staging output required');
   const registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
   const journal=privateEvidence(path.join(r.output,uploadJournal)),value=journal.value;
   const bytes=journal.bytes.toString('utf8'),ipa=build.value.ipa;
   const exports=['export','export-recovery'].map(directory=>path.join(r.output,directory,'AglitAI.ipa'));
-  if(Object.keys(value).sort().join(',')!=='phase,run,sha256,source'||!['internal-testflight-completed','upload-failed-or-uncertain','upload-command-succeeded'].includes(value.phase)||
+  if(Object.keys(value).sort().join(',')!=='phase,run,sha256,source'||value.phase!=='internal-testflight-completed'||
      value.run!==match[1]||value.source!==registration.value.sourceCommit||value.source!==build.value.sourceCommit||
      build.value.kind!=='aglit-staging-ios-build-v1'||build.value.internalOnly!==true||build.value.bundleId!==registration.value.bundleId||
      String(build.value.build)!==String(registration.value.build)||!/^\d+$/.test(String(build.value.build))||
      !/^[a-f0-9]{64}$/.test(value.sha256)||value.sha256!==build.value.sha256||!Buffer.from(bytes).equals(journal.bytes)||
-     !exports.includes(ipa)||fs.realpathSync(ipa)!==ipa||!owned(ipa).size)throw Error('Original closed TestFlight upload journal required');
-  return {phase:value.phase,bytes,sha256:journal.sha256,assertCurrent(){
+     !exports.includes(ipa)||fs.realpathSync(ipa)!==ipa||!owned(ipa).size)throw Error('Original completed TestFlight journal required');
+  return {bytes,sha256:journal.sha256,assertCurrent(){
    registration.assertCurrent();build.assertCurrent();journal.assertCurrent();
    if(!closedPid(r.ownerPid))throw Error('Original staging producer changed');
   }};
  }
  function sealedStagingPreparation(r){
-  if(r.pool!=='staging-ios'||!['prepared','complete'].includes(r.status)||!closedPid(r.ownerPid)||
+  if(r.pool!=='staging-ios'||r.status!=='prepared'||!closedPid(r.ownerPid)||
      path.dirname(r.output)!==path.join(pipeline,'mobile-staging-ios')||
      !fs.existsSync(path.join(r.output,'staging-build.json')))return false;
   try{
@@ -94,25 +94,8 @@ function createLifecycle(options={}) {
       value.bundleId!==registration.value.bundleId||!/^\d+$/.test(String(value.build))||String(value.build)!==String(registration.value.build)||
       value.internalOnly!==true||!exports.includes(ipa)||!/^[a-f0-9]{64}$/.test(value.sha256)||
       fs.realpathSync(ipa)!==ipa||!owned(ipa).size)return false;
-   return {registration,build};
+   return true;
   }catch{return false;}
- }
- const stagingDependencies=['source/node_modules','source/packages/mobile-app/node_modules','source/packages/mobile-app/ios/Pods'];
- function generatedStagingDependencies(output){
-  const directories=stagingDependencies.map(relative=>path.join(output,relative)).filter(file=>fs.existsSync(file));
-  for(const file of directories){owned(file,true);if(fs.realpathSync(file)!==file)throw Error('Aliased staging dependency directory');}
-  return directories;
- }
- function trimSealedStagingDependencies(r){
-  const sealed=sealedStagingPreparation(r);
-  if(!sealed)return;
-  const {registration,build}=sealed;
-  const directories=generatedStagingDependencies(r.output);
-  if(!directories.length||pinned(r.output)||!native(r.output))return;
-  if(hash(fs.readFileSync(build.value.ipa))!==build.value.sha256)return;
-  registration.assertCurrent();build.assertCurrent();
-  if(!closedPid(r.ownerPid)||pinned(r.output)||!native(r.output))return;
-  for(const file of directories)fs.rmSync(file,{recursive:true});
  }
  function originalGenerated(r){
   const receipt=stagingRegistration(r.output),v=receipt.value;
@@ -192,7 +175,9 @@ function createLifecycle(options={}) {
   if(path.dirname(r.output)!==path.join(pipeline,'mobile-staging-ios')||JSON.stringify(fs.readdirSync(r.output).sort())!==JSON.stringify(['source','staging-client.json','staging.env']))return false;
   const registration=stagingRegistration(r.output);
   if(registration.value.sourceCommit!==evidence.sourceCommit||fs.realpathSync(r.output)!==r.output||pinned(r.output)||!native(r.output))return false;
-  const directories=generatedStagingDependencies(r.output);
+  const paths=['source/node_modules','source/packages/mobile-app/node_modules','source/packages/mobile-app/ios/Pods'];
+  const directories=paths.map(relative=>path.join(r.output,relative)).filter(file=>fs.existsSync(file));
+  for(const file of directories){owned(file,true);if(fs.realpathSync(file)!==file)return false;}
   record.assertCurrent();evidence.assertCurrent();registration.assertCurrent();
   if(!native(r.output)||pinned(r.output))return false;
   for(const file of directories)fs.rmSync(file,{recursive:true});
@@ -227,23 +212,17 @@ function createLifecycle(options={}) {
  });}
 
  function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind),complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
-  const publications=new Map(),keep=new Set();let verified=0,unverified=0,otherComplete=0;
+  const publications=new Map(),keep=new Set();let otherComplete=0;
   for(const {r}of complete){
    if(stagingPipelineOutput(r)){
     try{
-     const publication=closedUpload(r);
-     const retain=publication.phase==='internal-testflight-completed'?verified++<2:unverified++<1;
-     if(retain)keep.add(r.id);
+     const publication=completedPublication(r);
+     if(publications.size<2)keep.add(r.id);
      publications.set(r.id,publication);
-    }catch{keep.add(r.id);/* Pending or changed uploads retain their original custody. */}
+    }catch{keep.add(r.id);/* An unconfirmed export cannot displace a verified rollback. */}
    }else if(otherComplete++<2)keep.add(r.id);
   }
   const result=[];
-  if(kind==='staging-ios'&&process.platform==='darwin')for(const {r}of all){
-   // TestFlight reads the sealed IPA. Retained archives and upload journals
-   // do not need their private copies of pnpm dependencies or CocoaPods.
-   try{trimSealedStagingDependencies(r);}catch{/* Preserve uncertain dependency ownership. */}
-  }
   for(const {file,r}of all){if(!fs.existsSync(r.output)||keep.has(r.id)||!['complete','preparation-failed','consumer-failed'].includes(r.status)||!r.snapshot)continue;
    try{
     let consumer,original,failureRecord;
@@ -272,8 +251,8 @@ function createLifecycle(options={}) {
   // A closed failed build may still need its files for diagnosis. Count its
   // bytes against the disk budget, rather than reserving a build slot.
   if(r.status==='consumer-failed'&&closedPid(r.ownerPid))return false;
-  // Closed staging exports are retained artifacts, even when a later upload
-  // changes the journal and the original output is no longer safe to retire.
+  // A legacy export may have written its signed build receipt before recording
+  // completion in the preparation catalog. Preserve the archive and upload journal.
   if(sealedStagingPreparation(r))return false;
   return fs.existsSync(r.output)||['preparing','prepared'].includes(r.status);
  });if(materialized.length>=3)throw Error('Mobile preparation pool is full: reconcile its current/rollback/pending inputs before allocating another source');if(fs.existsSync(output))throw Error('Existing preparation must be reused or reconciled, never overwritten');const file=path.join(dir,id(output)+'.json');if(fs.existsSync(file))throw Error('An original preparation record already owns this output');const r={kind:'aglit-mobile-preparation-v1',pool:kind,id:id(output),output,status:'preparing',createdAt:Date.now(),ownerPid:process.pid};write(file,r);return {file,r};});}

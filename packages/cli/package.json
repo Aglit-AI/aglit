@@ -29,8 +29,6 @@
     "yauzl": "3.4.0"
   },
   "devDependencies": {
-    "esbuild": "0.23.1",
-    "javascript-obfuscator": "4.2.2",
     "npm": "11.21.1",
     "typescript": "5.9.3"
   },

@@ -1,52 +1,34 @@
 'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const YAML = require('yaml');
-const { compilePipelineConfig } = require('./pipeline-config.cjs');
-const { ancestors } = require('../../../scripts/deploy/cli-device-acceptance-report.cjs');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),YAML=require('yaml');
+const {compilePipelineConfig}=require('./pipeline-config.cjs');
+const {ancestors}=require('../../../scripts/deploy/cli-device-acceptance-report.cjs');
 
-for (const branch of ['staging-mac', 'staging-windows']) {
-  test(`${branch} verifies its own publication before independently held production`, () => {
-    const file = path.resolve(__dirname, '../../cli/.aglit/pipelines.yaml');
-    const document = YAML.parseDocument(fs.readFileSync(file, 'utf8'), { uniqueKeys: true, maxAliasCount: 0 });
-    assert.equal(document.errors.length, 0);
-    const { nodes } = compilePipelineConfig(document.toJS({ maxAliasCount: 0 }));
-    const run = { nodes };
-    const byKey = new Map(nodes.map(node => [node.key, node]));
-    const key = name => `${branch}/${name}`;
-    const build = byKey.get(key('build'));
-    const publish = byKey.get(key('publish'));
-    const verify = byKey.get(key('verify-staging'));
-    const production = byKey.get(key('production'));
-
-    assert.equal(nodes.length, 8);
-    assert.deepEqual(build.needs, []);
-    assert.deepEqual(publish.needs, [build.key]);
-    assert.equal(publish.command, 'deploy:staging');
-    assert.deepEqual(verify.needs, [publish.key]);
-    assert.equal(verify.workflow, true);
-    assert.equal(verify.command, 'deploy:staging-verify');
-    assert.deepEqual(production.needs, [verify.key]);
-    assert.equal(production.command, 'deploy');
-    assert.equal(production.manualApproval, true);
-    assert.equal(production.enabledByDefault, false);
-    for (const node of [build, publish, verify, production]) assert.equal(node.platform, 'darwin');
-
-    const predecessors = ancestors(run, production);
-    assert.deepEqual(predecessors.filter(node => node.command === 'deploy:staging-verify').map(node => node.key), [verify.key]);
-    assert.deepEqual(predecessors.filter(node => node.command === 'deploy:staging').map(node => node.key), [publish.key]);
-    assert.ok(predecessors.every(node => node.branch === branch));
-
-    // Neither publication alone nor the other platform's completed verification
-    // satisfies this production node's own verification prerequisite.
-    const other = branch === 'staging-mac' ? 'staging-windows' : 'staging-mac';
-    const completed = new Set([build.key, publish.key, `${other}/verify-staging`]);
-    assert.equal(production.needs.every(id => completed.has(id)), false);
-    completed.add(verify.key);
-    assert.equal(production.needs.every(id => completed.has(id)), true);
-    // Dependency readiness does not open the manual gate.
-    assert.equal(production.enabledByDefault, false);
-  });
-}
+test('CLI verification is sequential before parallel QA and the production gate joins both platforms',()=>{
+ const file=path.resolve(__dirname,'../../cli/.aglit/pipelines.yaml');
+ const document=YAML.parseDocument(fs.readFileSync(file,'utf8'),{uniqueKeys:true,maxAliasCount:0});
+ assert.equal(document.errors.length,0);
+ const {nodes}=compilePipelineConfig(document.toJS({maxAliasCount:0}));
+ const run={nodes},byKey=new Map(nodes.map(node=>[node.key,node]));
+ const verification=byKey.get('verify-staging');
+ assert.equal(verification.command,'deploy:staging-verify');
+ assert.notEqual(verification.workflow,true);
+ assert.deepEqual(verification.needs,['staging']);
+ assert.equal(verification.platform,'darwin');
+ for(const [key,platform] of [['qa-mac','darwin'],['qa-windows','win32']]){
+  const qa=byKey.get(key);assert.deepEqual(qa.needs,['verify-staging']);
+  assert.equal(qa.platform,platform);assert.equal(qa.acceptance.target,'cli');
+  const candidates=ancestors(run,qa).filter(node=>node.command==='deploy:staging-verify');
+  assert.deepEqual(candidates.map(node=>node.key),['verify-staging']);
+ }
+ const production=byKey.get('default');
+ assert.deepEqual(production.needs,['qa-mac','qa-windows']);
+ assert.equal(production.manualApproval,true);assert.equal(production.enabledByDefault,false);
+ const completed=new Set(['staging']);
+ const ready=node=>node.needs.every(key=>completed.has(key));
+ assert.equal(ready(verification),true);
+ assert.equal(ready(byKey.get('qa-mac')),false);assert.equal(ready(byKey.get('qa-windows')),false);
+ completed.add('verify-staging');
+ assert.equal(ready(byKey.get('qa-mac')),true);assert.equal(ready(byKey.get('qa-windows')),true);
+ completed.add('qa-mac');assert.equal(ready(production),false);
+ completed.add('qa-windows');assert.equal(ready(production),true);
+});

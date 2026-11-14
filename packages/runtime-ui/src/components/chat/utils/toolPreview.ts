@@ -230,7 +230,7 @@ const resultProofMetadata = (value: unknown): Record<string, unknown> => {
       'thumbnailPath', 'sessionAssetUri', 'latestFrameSessionAssetUri',
       'imageAssetUri', 'screenshotUri', 'latestFrameHostPath', 'latestFrameLocalPath',
       'capturePath', 'latestScreenshot', 'screenshot',
-      'focusSupported', 'evidenceMode',
+      'focusSupported', 'evidenceMode', 'browserActionPreview',
     ]) {
       if (source?.[key] !== undefined) proof[key] = source[key];
     }
