@@ -59,9 +59,10 @@ export function useAssignedStreamDevices(scope: {
     return inventory.devices.map(device => {
       // Name the captured computer, independently of the conversation's agent.
       if (device.kind !== 'laptop') return device;
+      // Inventory carries the hardware name; header deviceName is an employee alias.
+      if (device.displayName.trim() && device.displayName !== 'Computer') return device;
       const computer = registeredComputers.find(row => row.deviceId === device.deviceId);
-      return computer ? { ...device, displayName: computer.deviceName?.trim() ||
-        (device.displayName === 'Computer' ? formatDeviceTypeLine(computer) : device.displayName) } : device;
+      return computer ? { ...device, displayName: formatDeviceTypeLine(computer) } : device;
     });
   }, [enabled, inventory, scopeKey, registeredComputers]);
   const participants = useMemo(() => enabled && inventory.scopeKey === scopeKey
@@ -184,7 +185,7 @@ export function useAssignedStreamDevices(scope: {
     ? registeredComputers.find(computer => computer.deviceId === deviceId) : undefined;
   const currentDevice: CurrentDeviceSummary = {
     displayName: selected?.displayName ?? (currentComputer
-      ? currentComputer.deviceName?.trim() || formatDeviceTypeLine(currentComputer) : 'Current device'),
+      ? formatDeviceTypeLine(currentComputer) : 'Current device'),
     platform: selected?.platform ?? currentComputer?.platform,
     icon: selected?.icon,
   };

@@ -1,6 +1,6 @@
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
-import { type Ref, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Folder, GitPullRequest } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
@@ -8,6 +8,7 @@ import { ProjectSyncDialog } from './ProjectSyncDialog';
 import { projectName } from './projectDirectory';
 
 type Props = {
+  employeeSelector?: ReactNode;
   deviceSelectorHostRef?: Ref<HTMLDivElement>;
   employeeId: string;
   teamId?: string;
@@ -23,7 +24,8 @@ type Props = {
 };
 const chip = 'inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500';
 
-export function NewChatProjectCard({ deviceSelectorHostRef, employeeId: requestedEmployeeId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+export function NewChatProjectCard({ employeeSelector, deviceSelectorHostRef, employeeId: requestedEmployeeId, teamId, value, projectLabel, projects = [], preferenceError, disabled, onSelect, onOpenChange, onAvailabilityChange }: Props) {
+  const drag = useRef<{ pointerId: number; x: number; scrollLeft: number; moved: boolean } | null>(null);
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   const [available, setAvailable] = useState(false);
   const [mode, setMode] = useState<'project' | 'sync' | null>(null);
@@ -50,9 +52,36 @@ export function NewChatProjectCard({ deviceSelectorHostRef, employeeId: requeste
   const open = (next: 'project' | 'sync') => { setMode(next); onOpenChange(true); };
   const close = () => { setMode(null); onOpenChange(false); };
   return <div className="contents" onPointerDownCapture={preserveEditableFocus} onMouseDownCapture={preserveEditableFocus}>
-    <div className="mb-2 flex max-w-full items-end gap-2" data-testid="chat-context-controls">
-      <div ref={deviceSelectorHostRef} className="min-w-0 max-w-[45%] empty:hidden" data-testid="chat-device-selector-slot" />
-      <div className="flex min-w-0 items-center gap-2">
+    <div className="mb-2 flex max-w-full items-center gap-2 overflow-x-auto overscroll-x-contain pb-1" data-testid="chat-context-controls"
+      role="region" aria-label="Chat context controls" tabIndex={0}
+      onPointerDown={event => {
+        drag.current = null;
+        const row = event.currentTarget;
+        if (event.pointerType !== 'mouse' || event.button !== 0 || row.scrollWidth <= row.clientWidth) return;
+        drag.current = { pointerId: event.pointerId, x: event.clientX, scrollLeft: row.scrollLeft, moved: false };
+      }}
+      onPointerMove={event => {
+        const active = drag.current;
+        if (!active || active.pointerId !== event.pointerId || !event.buttons) return;
+        const delta = event.clientX - active.x;
+        if (!active.moved && Math.abs(delta) < 6) return;
+        active.moved = true;
+        event.preventDefault();
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
+        event.currentTarget.scrollLeft = active.scrollLeft - delta;
+      }}
+      onPointerUp={event => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+      }}
+      onPointerCancel={() => { drag.current = null; }}
+      onClickCapture={event => {
+        if (!drag.current?.moved || event.detail === 0) return;
+        drag.current = null;
+        event.preventDefault(); event.stopPropagation();
+      }}>
+      {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
+      <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot" />
+      <div className="flex shrink-0 items-center gap-2">
       <button type="button" disabled={disabled || !employeeId} onClick={() => open('project')} className={chip} title={value ?? 'Choose a project folder'} aria-label="Select project folder" aria-haspopup="dialog" aria-expanded={mode === 'project'}>
         <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">

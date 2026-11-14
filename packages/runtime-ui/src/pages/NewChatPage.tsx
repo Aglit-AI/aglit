@@ -5169,7 +5169,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <EmployeePageHeader
-            selector={remoteWorkspaceHeaderSelector}
+            selector={activeChatSessionId || (pendingSubmission && !pendingSubmission.windowed) ? remoteWorkspaceHeaderSelector : null}
             recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
@@ -5375,6 +5375,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   ) : null}
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
+                      employeeSelector={remoteWorkspaceHeaderSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       key={projectScopeKey}
                       employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
