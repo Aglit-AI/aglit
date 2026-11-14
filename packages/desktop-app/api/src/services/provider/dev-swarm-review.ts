@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readDevSwarmLocalChanges } from './dev-swarm-local-changes';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 
@@ -82,6 +83,14 @@ function readEvidence(comments: Comment[], prUrl: string) {
 }
 
 export async function readDevSwarmReview(projectPath: string, commitSha?: string) {
+  const [published, local] = await Promise.all([
+    readPublishedReview(projectPath, commitSha),
+    readDevSwarmLocalChanges(projectPath),
+  ]);
+  return published ? { ...published, local_changes: local } : undefined;
+}
+
+async function readPublishedReview(projectPath: string, commitSha?: string) {
   const origin = await run('git', ['-C', projectPath, 'config', '--local', '--get', 'remote.origin.url'], options)
     .then(result => result.stdout.trim(), () => '');
   const repository = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?$/i.exec(origin)?.[1];

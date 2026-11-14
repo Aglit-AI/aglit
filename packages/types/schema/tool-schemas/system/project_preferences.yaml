@@ -99,3 +99,18 @@ $defs:
                 deletions: {type: integer}
                 patch: {type: string}
           files_limited: {type: boolean}
+          local_changes:
+            type: object
+            required: [files, files_limited]
+            properties:
+              files_limited: {type: boolean}
+              files:
+                type: array
+                items:
+                  type: object
+                  required: [path, additions, deletions]
+                  properties:
+                    path: {type: string}
+                    additions: {type: integer}
+                    deletions: {type: integer}
+                    patch: {type: string}
