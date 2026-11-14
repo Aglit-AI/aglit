@@ -41,19 +41,50 @@ export function TaskChecklistProgress(props: Props) {
   const task = record(record(summary.sessionContext)?.task);
   const progress = record(task?.progress);
   const percentage = validPercentage(task?.percentageComplete);
+  const completed = progress?.completed;
+  const total = progress?.total;
+  const acceptanceCounts =
+    typeof completed === 'number' &&
+    Number.isInteger(completed) &&
+    completed >= 0 &&
+    typeof total === 'number' &&
+    Number.isInteger(total) &&
+    total > 0 &&
+    completed <= total
+      ? { completed, total }
+      : null;
   if (compact) {
-    if (percentage === null) return null;
+    const isProject =
+      task?.kind === 'project' || progress?.basis === 'accepted_canonical_deliverables';
+    const counts = isProject ? acceptanceCounts : (checklist ?? acceptanceCounts);
+    const percent = counts ? (counts.completed / counts.total) * 100 : percentage;
+    if (percent === null) return null;
+    const unit = isProject ? 'tasks' : 'todos';
+    const label = counts ? `${counts.completed}/${counts.total} ${unit}` : `${percent}%`;
     return (
       <span
         role="progressbar"
-        aria-label="Acceptance progress"
+        aria-label={isProject ? 'Project task progress' : 'Todo progress'}
         aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percentage}
-        aria-valuetext={`${percentage}% complete`}
-        className="shrink-0 tabular-nums text-neutral-600"
+        aria-valuemax={counts?.total ?? 100}
+        aria-valuenow={counts?.completed ?? percent}
+        aria-valuetext={
+          counts
+            ? `${counts.completed} of ${counts.total} ${unit} ${isProject ? 'accepted' : 'resolved'}`
+            : `${percent}% complete`
+        }
+        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-neutral-600"
       >
-        {percentage}%
+        <svg aria-hidden="true" viewBox="0 0 56 6" className="h-1.5 w-14 shrink-0">
+          <rect width="56" height="6" rx="3" className="fill-neutral-200" />
+          <rect
+            width={56 * (percent / 100)}
+            height="6"
+            rx="3"
+            className={percent === 100 ? 'fill-emerald-600' : 'fill-neutral-900'}
+          />
+        </svg>
+        <span>{label}</span>
       </span>
     );
   }
@@ -109,18 +140,7 @@ export function TaskChecklistProgress(props: Props) {
       : progress?.basis === 'original_acceptance_todos'
         ? 'implemented'
         : 'complete';
-  const completed = progress?.completed;
-  const total = progress?.total;
-  const counts =
-    typeof completed === 'number' &&
-    Number.isInteger(completed) &&
-    completed >= 0 &&
-    typeof total === 'number' &&
-    Number.isInteger(total) &&
-    total > 0 &&
-    completed <= total
-      ? `${completed}/${total} · `
-      : '';
+  const counts = acceptanceCounts ? `${acceptanceCounts.completed}/${acceptanceCounts.total} · ` : '';
   const label = `${counts}${percentage}% ${outcome}`;
   return (
     <span>
