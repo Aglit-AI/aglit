@@ -10,7 +10,6 @@ inputs:
   - ../../docs/development/staging-environment.md
   - ../desktop-app
   - ../server
-  - ../staging-environment
   - ../host-app/package.json
   - ../host-setup-shared
   - ../runtime-ui
@@ -46,7 +45,7 @@ stages:
         url: https://staging.aglit.ai
     workflows:
       - id: staging-readiness
-        name: Revision and health
+        name: Revision, health, and console alias
         command: deploy:verify-staging
       - id: staging-acceptance
         name: Browser acceptance
