@@ -87,10 +87,12 @@ stages:
     metadata:
       - label: npm staging
         url: https://www.npmjs.com/package/@aglit-ai/cli?activeTab=versions
+  - id: verify-staging
+    name: Verify both staging runtime pins
+    command: deploy:staging-verify
+    runner:
+      platform: darwin
     workflows:
-      - id: verify-staging
-        name: Verify both staging runtime pins
-        command: deploy:staging-verify
       - id: qa-mac
         name: Mac npm installation, reconnect and self-update
         runner:

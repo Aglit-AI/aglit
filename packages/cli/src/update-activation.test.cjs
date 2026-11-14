@@ -49,7 +49,7 @@ for(const active of [0,1,12]) test('install preserves host with '+active+' activ
   assert.equal(result.runtimeStaged,true);
   assert.equal(result.activation,'next-launch');
   assert.equal(result.runtimePid,123);
-  assert.deepEqual(f.actions,['status','update-status']);
+  assert.deepEqual(f.actions,['status']);
   assert.equal(f.records.get('pending-update.json').activation,'next-launch');
   assert.equal(f.pointer().current.directory,'/fixture/cli/candidate');
   for(const file of ['installation.json','update-transaction.json','update-activation.json']) assert.equal(f.records.has(file),false);
@@ -57,15 +57,16 @@ for(const active of [0,1,12]) test('install preserves host with '+active+' activ
 test('staged update recheck avoids updater restart loop',async()=>{
   const f=fixture(1,true);
   assert.equal((await f.run()).updated,false);
-  assert.deepEqual(f.actions,['status','update-status']);
+  assert.deepEqual(f.actions,['status']);
 });
-test('restart-capable host activates with active providers',async()=>{
+test('restartOnUpdate true never authorizes quitting twelve live providers',async()=>{
   const f=fixture(12,false,false,true);
   const result=await f.run();
-  assert.equal(result.runtimeUpdated,true);
-  assert.equal(result.runtimePid,456);
-  assert.deepEqual(f.actions,['status','update-status','update-prepare','status']);
-  assert.equal(f.records.get('installation.json').version,'5.0.2');
+  assert.equal(result.runtimeUpdated,false);
+  assert.equal(result.runtimeStaged,true);
+  assert.equal(result.runtimePid,123);
+  assert.deepEqual(f.actions,['status']);
+  assert.equal(f.records.has('installation.json'),false);
   assert.equal(f.records.has('update-transaction.json'),false);
 });
 test('unavailable running host is never replaced or signalled',async()=>{

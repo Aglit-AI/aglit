@@ -627,28 +627,19 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       if (!runtimeStopped(installed)) {
         need(Number.isSafeInteger(original.pid) && original.pid > 0 && original.version === installed.version,
           'Authenticated installed runtime identity required before restart');
-        const readiness = await control(config, 'update-status');
-        if (readiness?.restartOnUpdate === true) {
-          need(readiness.pid === original.pid, 'Runtime restart owner changed');
-          cancelled();
-          writeJson(transaction, {...before, retirementRequested: true});
-          const retiring = await control(config, 'update-prepare');
-          need(retiring?.quitting === true && retiring.pid === original.pid,
-            'Runtime restart acknowledgement differs from the installed occurrence');
-          const deadline = Date.now() + 15000;
-          while (live(original.pid) && Date.now() < deadline) await delay(250);
-        } else {
-          fs.unlinkSync(transaction);
-          const newlyStaged = prepared.activation !== 'next-launch';
-          writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
-          const current = state();
-          if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
-            savePointer({...current, current: candidate, previous: current.current});
-            writeStartup();
-          }
-          return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
-            runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
+        // Never ask a live owner to quit. A restart capability boolean cannot
+        // transfer its provider pipes, tools, mailbox or pending approvals.
+        // Live adoption needs a separately validated retained-generation protocol.
+        fs.unlinkSync(transaction);
+        const newlyStaged = prepared.activation !== 'next-launch';
+        writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
+        const current = state();
+        if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
+          savePointer({...current, current: candidate, previous: current.current});
+          writeStartup();
         }
+        return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
+          runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
       }
       need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
       oldRetired = true; cancelled();
