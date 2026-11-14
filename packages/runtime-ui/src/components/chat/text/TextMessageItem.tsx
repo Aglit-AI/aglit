@@ -1,6 +1,7 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
+import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { AideOutcomeCard, parseAideReviewReport } from '../shared/AideOutcomeCard';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ import {
   CheckCircle2,
   FileText,
   ImageIcon,
+  ListTodo,
   Music,
   Paperclip,
   Play,
@@ -726,6 +728,25 @@ const AttachmentList = ({
 };
 
 export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
+  const message = props.item.data;
+  const metadata = message.metadata;
+  const isTaskAutomation = message.role === 'user' && (
+    metadata?.source === 'pending_todo_automation' ||
+    (metadata?.source === 'p1_chat' && metadata?.sourceDetail === 'background_task_execution')
+  );
+  if (isTaskAutomation) {
+    return (
+      <div className="px-1 sm:px-3" data-task-automation-entry>
+        <TaskActivityCard icon={ListTodo} navigation={null}>
+          <span className="font-medium">Task Automation</span>
+          {': '}
+          <span className="whitespace-pre-wrap">
+            {stripPastedTags(resolveMessageContentText(message.content))}
+          </span>
+        </TaskActivityCard>
+      </div>
+    );
+  }
   if (props.item.data.metadata?.source === 'task_message') {
     return (
       <div className="px-1 sm:px-3" data-task-message-entry>
@@ -738,7 +759,6 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
       <TaskLifecycleCard metadata={props.item.data.metadata} employeeName={props.agentName} />
     </div>;
   }
-  const message = props.item.data;
   const review = message.role === 'assistant' && getChatCardKind(message) === 'reply'
     ? parseAideReviewReport(message.content) : null;
   if (review) {
