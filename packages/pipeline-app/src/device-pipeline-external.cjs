@@ -185,19 +185,37 @@ function createExternalNodeService(deps,options){
     const value={...copy(input),createdAt:instant()};index.bindings[key]=value;save();return copy(value);
   }
   function getNativeBinding(pipelineId,platform,nodeKey){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');const exact=nodeKey&&index.bindings[pipelineId+':node:'+nodeKey];if(exact)return copy(exact.platform===platform&&validScope(exact)?exact:null);if(Object.values(index.bindings).some(value=>value.sourcePipelineId===pipelineId&&value.platform===platform&&value.nodeKey))return null;const saved=index.bindings[pipelineId+':'+platform];return copy(saved&&validScope(saved)?saved:null);}
-  function bindRequest(input,verified){
+  function bindRequest(input,verified,cancelBeforeStart=false){
     closed(input,['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256','instructionSha256']);
     const grant=authorization(input.authorizationId);verify(grant,verified);
     if(input.pipelineId!==grant.sourcePipelineId||!uuid.test(input.runId||'')||!uuid.test(input.sourceAttemptId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||'')||!hex.test(input.configRevision||'')||
       (input.kind==='command'? !hex.test(input.scriptSha256||'')||!/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/.test(input.command||'')||input.instructionSha256!==undefined : input.kind==='agent'? !hex.test(input.instructionSha256||'')||input.command!==undefined||input.scriptSha256!==undefined : true)||!/^([a-z0-9][a-z0-9-]{0,63}\/)*[a-z0-9][a-z0-9-]{0,63}$/.test(input.nodeKey||''))throw Error('Native node identity differs');
     const requestKey=sha(JSON.stringify([grant.id,input.runId,input.nodeKey,input.sourceAttemptId])),requestSha256=sha(JSON.stringify(input));
     const previous=index.requests[requestKey]?readRow(index.requests[requestKey]):null;
-    if(previous){if(previous.requestSha256!==requestSha256)throw Error('Native source attempt was already bound to a different plan');return previous;}
+    if(previous){
+      // Recovery reconstructs the same closed tuple in a different property
+      // order. Verify the saved digest, then compare fields rather than JSON order.
+      if(!previous.request||previous.requestSha256!==sha(JSON.stringify(previous.request))||
+        Object.keys(previous.request).length!==Object.keys(input).length||
+        Object.keys(input).some(key=>previous.request[key]!==input[key]))throw Error('Native source attempt was already bound to a different plan');
+      if(!cancelBeforeStart)return previous;
+      // Never claim closure of a preparation, process, task, host writer or
+      // retained lease. Cancellation of those owners needs their own receipt.
+      if(previous.preparationStartedAt||previous.executionStarted||previous.attemptDirectory||previous.task||previous.hostExecution||previous.parentCustodyReference||previous.custodyReleasePending||previous.repair||held.has(previous.id))return previous;
+      if(previous.closureConfirmed===true&&!index.active.includes(previous.id))return previous;
+      previous.status='failed';previous.closureConfirmed=true;previous.completedAt=instant();
+      previous.reason='Source attempt cancelled before native preparation';
+      saveRow(previous);index.active=index.active.filter(id=>id!==previous.id);save();return previous;
+    }
     if(Object.keys(index.requests).length>=1000||index.active.length>=64)throw Error('Native receipt limit reached');
     const row={...copy(input),id:crypto.randomUUID(),request:copy(input),verified:copy(verified),requestSha256,sourceDeviceId:grant.sourceDeviceId,targetDeviceId:grant.targetDeviceId,status:'preparing',executionStarted:false,createdAt:instant(),packagePath:path.posix.dirname(path.posix.dirname(grant.configPath))};
-    index.requests[requestKey]=row.id;index.active.push(row.id);saveRow(row);save();return row;
+    if(cancelBeforeStart){row.status='failed';row.closureConfirmed=true;row.completedAt=instant();row.reason='Source attempt cancelled before native preparation';}
+    // Save the terminal row before its deduplication index. A successful reply
+    // follows both durable writes; late admission returns this same receipt.
+    index.requests[requestKey]=row.id;if(!cancelBeforeStart)index.active.push(row.id);saveRow(row);save();return row;
   }
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
+  async function cancelExternalNode(input,verified){return publicReceipt(bindRequest(input,verified,true));}
   async function readOriginForRow(row,grant,candidateOnly=false){
     if(!options.executionAdapter?.readOriginCliAcceptance)throw Error('Authenticated original acceptance reader unavailable');
     const selector=Object.fromEntries(['authorizationId','pipelineId','runId','nodeKey','sourceCommit','configRevision','sourceAttemptId'].map(key=>[key,row[key]]));selector.receiptId=row.id;
@@ -348,7 +366,10 @@ function createExternalNodeService(deps,options){
   }
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(receipt.id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
-  async function tick(){init();deliverExecutionNotifications();for(const id of [...index.active]){const row=readRow(id);await observe(row);
+  async function tick(){init();deliverExecutionNotifications();for(const id of [...index.active]){let row=readRow(id);await observe(row);
+    // A cancellation can fence an unstarted row while observation yields.
+    // Re-read durable custody before reserving preparation; never revive it.
+    if(!index.active.includes(id))continue;row=readRow(id);
     if(!deps.isDraining()&&(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore))){
       // Persist before slow source work. A generation lost mid-preparation must
       // hold this immutable attempt rather than replay an uncertain mutation.
@@ -370,6 +391,6 @@ function createExternalNodeService(deps,options){
     for(const [id,handle] of pending)held.set(id,handle);
   }
   function detachForControllerHandoff(){notificationsClosed=true;held.clear();}
-  return {...hostQueue,controllerOwnerReferences,reattachControllerCustody,detachForControllerHandoff,readNativeCliAcceptanceProjection,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,listRunnerActivity,observeLocalExecutionNotification,tick,close};
+  return {...hostQueue,controllerOwnerReferences,reattachControllerCustody,detachForControllerHandoff,readNativeCliAcceptanceProjection,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,cancelExternalNode,getExternalNodeReceipt,getExternalNodeLog,listRunnerActivity,observeLocalExecutionNotification,tick,close};
 }
 module.exports={createExternalNodeService};

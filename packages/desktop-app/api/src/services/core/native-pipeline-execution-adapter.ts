@@ -54,7 +54,7 @@ export function createNativePipelineExecutionAdapter(options: {
     return {employeeId:matches[0].employeeId,primaryLaptopDeviceId:matches[0].deviceId};
   }
 
-  async function request(binding: Omit<NativePipelineBinding, 'authorizationId' | 'sourcePipelineId'>, operation: 'authorizations' | 'admissions' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown,
+  async function request(binding: Omit<NativePipelineBinding, 'authorizationId' | 'sourcePipelineId'>, operation: 'authorizations' | 'admissions' | 'cancellations' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown,
     onSubmit?: () => void): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     if (binding.scopeKind === 'owner-account') {
@@ -124,7 +124,7 @@ export function createNativePipelineExecutionAdapter(options: {
       throw Error('Native pipeline receipt scope could not be confirmed.');
     return value as unknown as PipelineNativeReceipt;
   }
-  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string}): Promise<Reference> {
+  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
     if (!input.node.platform || !['win32','darwin','linux'].includes(input.node.platform)) throw Error('Original native platform required.');
     const platform = input.node.platform as Platform;
     const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
@@ -139,7 +139,8 @@ export function createNativePipelineExecutionAdapter(options: {
       ? { kind:'agent', instructionSha256:input.instructionSha256 }
       : { kind:'command', command:input.node.command, scriptSha256:input.scriptSha256 };
     const admission = parsePipelineNativeAdmission({ ...selector, pipelineId:input.pipelineId, sourceCommit:input.sourceCommit, configRevision:input.configRevision, ...execution });
-    const receipt = validateReceipt(await request(binding, 'receipts', selector), admission, binding);
+    const receipt = validateReceipt(await request(binding, input.cancelBeforeStart ? 'cancellations' : 'receipts',
+      input.cancelBeforeStart ? admission : selector), admission, binding);
     return { ...admission, receiptId:receipt.id, platform, binding };
   }
   return {

@@ -575,7 +575,8 @@ function createDevicePipelineService(options = {}) {
           attempt.execution=await options.executionAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
             node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,
-            instructionSha256:node.agent?digest(node.agent):undefined})||undefined;
+            instructionSha256:node.agent?digest(node.agent):undefined,
+            cancelBeforeStart:Boolean(command.cancelRequestedAt||run.cancelRequestedAt)})||undefined;
           if(attempt.execution)saveRun(run);
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
@@ -1029,6 +1030,7 @@ function createDevicePipelineService(options = {}) {
     createNativeAuthorization:(input,settings)=>readOnly(()=>external().createNativeAuthorization(input,settings)),
     getNativeAuthorization:id=>readOnly(()=>external().getNativeAuthorization(id)),
     admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
+    cancelExternalNode:(input,verified)=>readOnly(()=>external().cancelExternalNode(input,verified)),
     getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),
     readCliAcceptanceProjection:(input,verified)=>readOnly(()=>readCliAcceptanceProjection(input,verified)),
     readNativeCliAcceptanceProjection:input=>readOnly(()=>external().readNativeCliAcceptanceProjection(input)),
