@@ -2846,7 +2846,9 @@ final class ScreenCaptureHelper {
                     guard let display = content.displays.first(where: { $0.displayID == captureDisplayId }) else {
                         throw HelperError.missingDisplay(captureDisplayId)
                     }
-                    let session = try SystemAudioCapture(sessionKey: command.sessionKey, display: display)
+                    // The response echoes the admitted alias while capture uses the exact display.
+                    let session = try SystemAudioCapture(sessionKey: command.sessionKey,
+                        requestedDisplayId: displayId, display: display)
                     do { try await startStreamCapture(session.stream, timeoutMs: 5000) }
                     catch { await session.stop(); throw error }
                     systemAudioSession = session

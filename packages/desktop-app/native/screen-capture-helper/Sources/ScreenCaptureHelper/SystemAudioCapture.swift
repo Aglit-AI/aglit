@@ -36,6 +36,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     let sessionKey: String
     let displayId: UInt32
     private(set) var stream: SCStream!
+    private let requestedDisplayId: UInt32
     private let lock = NSLock()
     private var pcm = Data()
     private var firstTimestampUs: Double = 0
@@ -47,8 +48,9 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private static let bytesPerFrame = 8
     private static let maxBufferedBytes = 48000 * bytesPerFrame
 
-    init(sessionKey: String, display: SCDisplay) throws {
+    init(sessionKey: String, requestedDisplayId: UInt32, display: SCDisplay) throws {
         self.sessionKey = sessionKey
+        self.requestedDisplayId = requestedDisplayId
         self.displayId = display.displayID
         super.init()
         let configuration = SCStreamConfiguration()
@@ -102,7 +104,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         firstTimestampUs += Double(count / Self.bytesPerFrame) * 1_000_000 / 48000
         sequence += 1
         return SystemAudioResponse(requestId: requestId, sessionKey: sessionKey,
-            displayId: displayId, frames: count / Self.bytesPerFrame,
+            displayId: requestedDisplayId, frames: count / Self.bytesPerFrame,
             data: bytes.base64EncodedString(), sequence: sequence,
             timestampUs: lastTimestampUs, droppedFrames: droppedFrames)
     }
