@@ -224,9 +224,19 @@ export class CodexNativeControlService {
     assertCurrent?:()=>Promise<void>,
     focusApp?:(target:Readonly<CodexNativeTarget>)=>Promise<void>): Promise<NativeRecord> {
     const target=await this.focusTarget(context,streamId,browserOnly);
+    // Native focus emits audited observations that replace the presentation record.
+    // Keep the original routing identity fixed without treating that refresh as a new target.
+    const identity=(value:CodexNativeTarget)=>JSON.stringify(
+      Object.fromEntries(Object.entries(value).filter(([key])=>
+        !['appName','windowName','url','appIcon','faviconUrl'].includes(key))),
+      (_key,item)=>item && typeof item==='object' && !Array.isArray(item)
+        ? Object.fromEntries(Object.entries(item).sort(([left],[right])=>left.localeCompare(right))) : item,
+    );
+    const originalIdentity=identity(target);
     const assertTargetCurrent=async()=>{
       await assertCurrent?.();
-      if(await this.focusTarget(context,streamId,browserOnly)!==target)throw Error('Original native focus target changed.');
+      if(identity(await this.focusTarget(context,streamId,browserOnly))!==originalIdentity)
+        throw Error('Original native focus target changed.');
     };
     await assertTargetCurrent();
     if (target.tabId) {

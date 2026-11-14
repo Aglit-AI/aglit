@@ -88,6 +88,29 @@ export const focusLiveStreamPreviewTarget = async ({
   // Re-observe that exact tab through the canonical adapter to recover its binding.
   const hasLegacyNativeTabAlias = streamType === 'browser' && browserTabId != null &&
     stream.streamId === String(browserTabId);
+  if (stream.captureTransport === 'native-screenshot-frames' && streamType === 'app' &&
+      stream.appId && extractNumericId(stream.windowId, { prefix: 'window' }) == null) {
+    // An old app screenshot has no OS handle. Observe the app again through the
+    // canonical capture path; only a new exact-window receipt may authorize focus.
+    const observed = await p1_desktopTools.desktop(
+      { action: 'capture', appId: stream.appId },
+      'UI: Refresh app thumbnail target before focus',
+      context
+    );
+    assertToolSucceeded(observed);
+    const target = observed?.data;
+    if (target?.appId !== stream.appId || target?.focusSupported !== true ||
+        typeof target.streamId !== 'string' || !target.streamId || target.streamId === stream.streamId ||
+        !/^[1-9]\d{0,15}$/.test(String(target.windowId)) ||
+        !Number.isSafeInteger(Number(target.windowId))) return false;
+    const focused = await p1_computer_useTools.computer(
+      { action: 'focus', stream_id: target.streamId },
+      'UI: Focus freshly verified app thumbnail target',
+      context
+    );
+    assertNativeFocusSucceeded(focused, target.streamId);
+    return true;
+  }
   if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId &&
       !hasLegacyNativeTabAlias) {
     const focus = streamType === 'browser'
