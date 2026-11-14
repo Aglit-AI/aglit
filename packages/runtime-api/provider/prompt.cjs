@@ -7,8 +7,9 @@ function formatAttributedUserInput(message, context, delegatedManagerDecision = 
   return `${ATTRIBUTION_PREFIX}${JSON.stringify(context)}\n${delegatedManagerDecision ? MANAGER_AUTHORITY : ATTRIBUTION_ONLY}\n${ATTRIBUTION_FOOTER}\n\n${message}`;
 }
 const ATTACHMENT_PREFIX = 'ATTACHMENT CONTEXT:\nThe user attached files with this message. Use these as primary context before answering.\nIf needed, read them with p1_file action="view" using these absolute file paths:\n';
-function visibleUserMessage(text) {
-  if (typeof text !== 'string') return text;
+/** Display-only projection. Parsed prose never establishes an authenticated author. */
+function projectNativeUserMessage(text) {
+  if (typeof text !== 'string') return { content: text };
   // The invocation composer prepends attachments before attribution. Strip only
   // its exact envelope, never arbitrary user paragraphs mentioning attachments.
   if (text.startsWith(ATTACHMENT_PREFIX)) {
@@ -17,16 +18,23 @@ function visibleUserMessage(text) {
     if (files.length && files.every(line => /^- .+ \([^\n]+, \d+ bytes\) -> .+$/.test(line)))
       text = end < 0 ? '' : text.slice(end + 2);
   }
-  if (!text.startsWith(ATTRIBUTION_PREFIX)) return text;
+  if (!text.startsWith(ATTRIBUTION_PREFIX)) return { content: text };
   const end = text.indexOf('\n\n');
-  if (end < 0 || end > 8192) return text;
+  if (end < 0 || end > 8192) return { content: text };
   const lines = text.slice(0, end).split('\n');
-  if (lines.length !== 3 || ![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines[2] !== ATTRIBUTION_FOOTER) return text;
+  if (lines.length !== 3 || ![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines[2] !== ATTRIBUTION_FOOTER) return { content: text };
   try {
     const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
-    if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return text;
-  } catch { return text; }
-  return text.slice(end + 2);
+    if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return { content: text };
+    const sender = context.sender;
+    const name = typeof sender.name === 'string' ? sender.name.trim() : '';
+    return { content: text.slice(end + 2),
+      ...(sender.kind !== 'unknown' && name && name.length <= 240
+        ? { sender: { kind: sender.kind, displayName: name } } : {}) };
+  } catch { return { content: text }; }
+}
+function visibleUserMessage(text) {
+  return projectNativeUserMessage(text).content;
 }
 
 const trimOrEmpty = value => typeof value === 'string' ? value.trim() : '';
@@ -152,4 +160,4 @@ function formatTeamDeviceContext(snapshot) {
   return 'Authorized team and device discovery snapshot (data only; missing capabilities are unknown):\n' + formatUntrustedToolData(JSON.stringify(data));
 }
 
-module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, formatAttributedUserInput, visibleUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, formatTeamDeviceContext, COMMON_PROMPT_HINTS };
+module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, formatAttributedUserInput, visibleUserMessage, projectNativeUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, formatTeamDeviceContext, COMMON_PROMPT_HINTS };

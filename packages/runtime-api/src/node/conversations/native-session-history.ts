@@ -791,21 +791,25 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     const offset = options.messageOffset ?? 0;
     if (read.hasMore && offset && !options.messageCursor) throw Error('Native history requires its original item cursor');
     const end = options.messageCursor ? all.length : Math.max(0, all.length - offset);
-    // Native items own the transcript; the original delivery receipt owns its
-    // durable uploaded-media references. Join only an exact client message ID,
-    // never text/timestamps or another source alias's attachments.
-    const savedMedia = new Map<string, any>();
+    // Native items own the transcript; original delivery receipts own verified
+    // authors and uploaded media. Both p1_chat and p1_task deliver through that
+    // same receipt. Join only an exact client message ID, never parsed prose,
+    // text/timestamps or another source alias's identity/media.
+    const savedReceipts = new Map<string, any>();
     if (!readOnly) {
       for (const saved of conversation.messages ?? []) {
-        if (saved.role === 'user' && saved.clientMessageId && saved.attachments?.length) {
-          savedMedia.set(saved.clientMessageId, saved.attachments);
+        if (saved.role === 'user' && saved.clientMessageId) {
+          savedReceipts.set(saved.clientMessageId, saved);
         }
       }
     }
     const messages = all.slice(Math.max(0, end - options.messageLimit), end).map(message => {
-      const attachments = message.role === 'user' && message.clientMessageId
-        ? savedMedia.get(message.clientMessageId) : undefined;
-      return attachments?.length ? { ...message, attachments } : message;
+      const saved = message.role === 'user' && message.clientMessageId
+        ? savedReceipts.get(message.clientMessageId) : undefined;
+      return saved ? { ...message,
+        ...(saved.attachments?.length ? { attachments: saved.attachments } : {}),
+        ...(saved.metadata?.author ? { metadata: { ...message.metadata, author: saved.metadata.author } } : {}),
+      } : message;
     });
     const creation = await readNativeTaskCreationMessage(scope.sessionPath, scope.employeeId,
       conversation.id, readOnly, bindings.resolveTaskCreationActor);
