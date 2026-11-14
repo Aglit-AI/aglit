@@ -2609,6 +2609,7 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
   z-index: 20;
   top: 33.333333%;
   bottom: auto;
+  transform: translateY(-50%);
   background: transparent;
   padding-left: max(1rem, env(safe-area-inset-left));
   padding-right: max(1rem, env(safe-area-inset-right));
@@ -2809,15 +2810,27 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock {
     position: absolute;
-    top: auto;
+    top: 33.333333%;
     inset-inline: 0;
     z-index: 20;
-    bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
+    bottom: auto !important;
     background: transparent;
     gap: 0.375rem;
     padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
     padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
   }
+
+/* Older native clients inject a bottom-docked flex layout. The shared renderer
+   owns this anchor so those clients adopt it without an app rebuild. */
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
+  .aglit-new-chat-composer-dock {
+  position: absolute !important;
+  top: 33.333333% !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: auto !important;
+}
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer {
     display: grid;
@@ -3159,7 +3172,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 
   html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock,
   body.aglit-mobile-webview-embed .aglit-new-chat-composer-dock {
-    bottom: max(0.125rem, env(safe-area-inset-bottom)) !important;
+    bottom: auto !important;
     gap: 0.25rem;
     padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
     padding-right: max(6.25rem, env(safe-area-inset-right)) !important;
@@ -4388,13 +4401,11 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
-/* The native bridge lays the preview and composer out as a column. A fitted
-   preview can leave spare height above the keyboard; keep that space above
-   the composer, including after the visual viewport shrinks. */
+/* Keep the overlaid composer independent of spare space in the preview column. */
 html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
   .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
   .aglit-new-chat-composer-dock {
-  margin-top: auto;
+  margin-top: 0;
 }
 
 /* The native WebView fills the screen behind the system navigation area.
@@ -4419,18 +4430,18 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-nati
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
+    bottom: auto !important;
   }
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    bottom: 4px !important;
+    bottom: auto !important;
   }
-/* Align the dock to WKWebView's visual viewport when the keyboard opens. */
+/* The viewport hook resizes the frame when the keyboard opens; retain its anchor. */
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    transform: translateY(var(--aglit-new-chat-composer-offset, 0px));
+    transform: translateY(-50%);
   }
 /* Fit the desktop preview to its video while the iOS keyboard is open. */
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']:not(
