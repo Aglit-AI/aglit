@@ -193,12 +193,7 @@ export const resolveTaskAdmissionBannerState = ({
     };
   }
   if (hasPreviousRun || hasStartedRun) {
-    return {
-      visible: true,
-      title: 'Task waiting to continue',
-      description: 'This task has already started. This task is queued to continue.',
-      kind: 'continuing',
-    };
+    return { visible: false, title: '' };
   }
   return {
     visible: true,
