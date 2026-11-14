@@ -203,7 +203,7 @@ export class ModelConnectionService {
     }));
     await this.deps.assertOwner();
     const raw = [...localViews, ...remote.flat()];
-    const connections = routing?.connectionId && /^(local|remote):/.test(routing.connectionId)
+    const connections: ModelConnection[] = routing?.connectionId && /^(local|remote):/.test(routing.connectionId)
       ? raw : flattenModelConnections(raw, model);
     const preferred = connections.find(value => value.id === state.preferred_connection_id ||
       value.connection_ids?.includes(state.preferred_connection_id ?? ''))?.id ?? state.preferred_connection_id;
