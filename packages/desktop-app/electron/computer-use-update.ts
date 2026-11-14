@@ -55,7 +55,8 @@ export function createComputerUseUpdateControl(deps: {
         restartScheduled = true;
         // Let the authenticated acknowledgement reach the updater before exiting.
         setTimeout(() => {
-          deps.checkpointChats?.();
+          try { deps.checkpointChats?.(); }
+          catch (error) { console.warn('[ComputerUseUpdate] Kept the initial chat checkpoint', error); }
           deps.quit();
         }, 500);
       }

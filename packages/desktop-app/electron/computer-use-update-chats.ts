@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
+import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 import { readSessionTerminalReason } from '../api/src/runtime/desktop-conversation-lifecycle';
@@ -9,7 +10,6 @@ import type { FileStorageManager } from '../api/src/services/core/file-storage-m
 import { readSessionConfig } from '../api/src/services/chat/chat-history-service';
 import {
   getActiveProviderInvocations, hasProviderInvocationOwnerForSession, invokeSession,
-  hasRecentCodexAuthFailure, hasRecentCodexQuotaFailure,
   isSessionProviderExplicitlyReleased, readCodexNativeSessionId,
   wasSessionClarificationRequested, wasSessionUserCancelled,
 } from '../api/src/services/chat/chat-orchestrator-service';
@@ -17,6 +17,7 @@ import {
 type InterruptedChat = { employeeId: string; sessionId: string; startedAt: number; threadId: string };
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && identifier.test(value);
+const providerCooldownMs = 30 * 60 * 1000;
 const recoveryPrompt = 'A Desktop update interrupted this turn. Continue the unfinished work in this chat. Check the existing conversation and the results of in-progress tools before repeating an operation.';
 
 export function createComputerUseUpdateChatRecovery(storage: FileStorageManager) {
@@ -93,8 +94,8 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           continue;
         }
         if (hasProviderInvocationOwnerForSession(chat.sessionId) ||
-            hasRecentCodexAuthFailure(chat.sessionId, current.sessionPath) ||
-            hasRecentCodexQuotaFailure(chat.sessionId, current.sessionPath)) continue;
+            hasRecentCodexFailure(current.sessionPath, 'auth', providerCooldownMs) ||
+            hasRecentCodexFailure(current.sessionPath, 'quota', providerCooldownMs)) continue;
         const started = await invokeSession({
           employeeId: chat.employeeId, sessionId: chat.sessionId, provider: 'codex',
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,
