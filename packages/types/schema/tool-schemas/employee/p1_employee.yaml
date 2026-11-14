@@ -1,6 +1,6 @@
 p1_employee:
   displayName: Employee
-  description: Discover employees and operate their canonical tasks over the existing paired private-device channels. Use list_tasks to find tasks and continue their original task and chat IDs. Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task.
+  description: Discover employees and operate their canonical tasks over the existing paired private-device channels. Use list_tasks to find tasks and continue their original task and chat IDs. Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task. When an existing local task lacks a required device or this computer is overloaded, use reassign_task after checking the destination devices and capacity; preserve its original task/history instead of creating replacement work.
   x_aglit_ai_autoexecute:
     - team_security_status
     - list_pending_approvals
@@ -35,6 +35,7 @@ p1_employee:
       - $ref: ./list_devices.yaml#/$defs/P1EmployeeListDevicesInput
       - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
+      - $ref: ./reassign_task.yaml#/$defs/P1EmployeeReassignTaskInput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateInput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueInput
       - $ref: ./run.yaml#/$defs/P1EmployeeRunInput
@@ -66,6 +67,7 @@ p1_employee:
         list_devices: ./list_devices.yaml#/$defs/P1EmployeeListDevicesInput
         list_tasks: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
         computer_load: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
+        reassign_task: ./reassign_task.yaml#/$defs/P1EmployeeReassignTaskInput
         create: ./create.yaml#/$defs/P1EmployeeCreateInput
         continue: ./continue.yaml#/$defs/P1EmployeeContinueInput
         run: ./run.yaml#/$defs/P1EmployeeRunInput
@@ -92,6 +94,7 @@ p1_employee:
       - $ref: ./list_devices.yaml#/$defs/P1EmployeeListDevicesOutput
       - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksOutput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadOutput
+      - $ref: ./reassign_task.yaml#/$defs/P1EmployeeReassignTaskOutput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateOutput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueOutput
       - $ref: ./run.yaml#/$defs/P1EmployeeRunOutput

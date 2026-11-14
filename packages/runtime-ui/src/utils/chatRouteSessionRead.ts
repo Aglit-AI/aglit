@@ -2,7 +2,7 @@ import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
 import { shouldRevokeChatRead } from './restoredChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, isCustomerHostGuestView } from '../api/customer-host-transport';
-import type { ChatRouteScope } from './chatRouteTarget';
+import type { ChatRouteScope, ChatRouteTarget } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
@@ -27,7 +27,7 @@ export async function readChatRouteSession(
     cachedConversation?: SessionConversation | null;
     onAuthorized: (snapshot: AuthorizedChatHistorySnapshot) => void;
   }
-): Promise<boolean> {
+): Promise<boolean | ChatRouteTarget> {
   const identity =
     history?.account && scope.employeeId
       ? { account: history.account, deviceId: scope.deviceId, employeeId: scope.employeeId, sessionId }
@@ -107,6 +107,20 @@ export async function readChatRouteSession(
     }
     if (result.success === false || !(result.chat || result.conversation)) {
       throw new Error('Chat unavailable');
+    }
+    const authorizedConversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
+    const forwarding = authorizedConversation?.sessionContext?.reassignmentTarget;
+    if (forwarding !== undefined && (authorizedConversation?.id !== sessionId ||
+        !authorizedConversation.employeeId || !customerHostChatDeviceMatches(scope.deviceId,
+          authorizedConversation.sessionContext?.deviceId, authorizedConversation.employeeId)))
+      throw new Error('Forwarded chat identity mismatch');
+    if (forwarding !== undefined) {
+      if (!forwarding || typeof forwarding !== 'object' ||
+          typeof forwarding.sessionId !== 'string' || !forwarding.sessionId.trim() ||
+          typeof forwarding.deviceId !== 'string' || !forwarding.deviceId.trim() ||
+          typeof forwarding.employeeId !== 'string' || !forwarding.employeeId.trim())
+        throw new Error('Invalid chat reassignment target');
+      return { sessionId: forwarding.sessionId, deviceId: forwarding.deviceId, employeeId: forwarding.employeeId };
     }
     if (history) {
       let conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;

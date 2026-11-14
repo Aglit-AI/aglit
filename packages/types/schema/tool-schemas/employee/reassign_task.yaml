@@ -1,0 +1,49 @@
+$defs:
+  P1EmployeeReassignTaskInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, task_id, reason, request_id]
+    properties:
+      action:
+        type: string
+        const: reassign_task
+        description: Move a local employee task to another enrolled employee when this computer lacks resources. Transfers the full native Codex history and todos, fences the original execution, and forwards existing task/chat references. Use the same request_id to inspect or recover an uncertain transfer; never create replacement work.
+        x_aglit_ai_action_presentation:
+          reassign_task:
+            actionLabel: Reassign Task
+            resolvedToolId: p1_employee
+      employee_id:
+        type: string
+        minLength: 1
+        description: Destination employee from current list/list_devices and computer_load. Check required devices, current reservations and measured capacity first.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing local task ID or ticket. Ownership is checked against the executing employee.
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 2000
+        description: Resource or capability gap and concrete remaining work for the receiving employee.
+      request_id:
+        type: string
+        format: uuid
+        description: Stable idempotency key for this transfer. Reuse on retry.
+  P1EmployeeReassignTaskOutput:
+    type: object
+    additionalProperties: false
+    required: [action, request_id, task_id, status, destination]
+    properties:
+      action: { const: reassign_task, type: string }
+      request_id: { type: string }
+      task_id: { type: string }
+      status: { type: string, enum: [pending, staged, committed, completed] }
+      destination:
+        type: object
+        additionalProperties: false
+        required: [employee_id, device_id, session_id]
+        properties:
+          employee_id: { type: string }
+          device_id: { type: string }
+          session_id: { type: string }
+      advisory: { type: string }

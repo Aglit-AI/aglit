@@ -3773,6 +3773,9 @@ export class TaskSchedulerService {
     if (!(await this.tryOwnSchedulerLease(source))) {
       return;
     }
+    const { recoverTaskReassignments } = await import('../devices/task-reassignment');
+    void recoverTaskReassignments(container.resolve(FileStorageManager)).catch(error =>
+      console.warn('[TaskScheduler] Task reassignment recovery unavailable:', error instanceof Error ? error.message : 'unknown'));
     appendTaskSchedulerDebugLog('tick.schedule', { source });
     this.tickInFlightStartedAt = Date.now();
     const tickPromise = this.tick()
@@ -5258,6 +5261,8 @@ export class TaskSchedulerService {
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
+    const { assertTaskNotReassigning } = await import('../devices/task-reassignment-state');
+    assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id, task.chatSessionId);
     const controller = await this.aideController.active(task.id);
     const controllerRun = controller ? await this.durableRuntime.get(controller.root.runId) : null;
     if (controller && (!controller.terminal || controllerRun?.state !== 'succeeded')) {
@@ -5438,6 +5443,8 @@ export class TaskSchedulerService {
   }
 
   private async assertTaskAgentAvailable(task: Task): Promise<void> {
+    const { assertTaskNotReassigning } = await import('../devices/task-reassignment-state');
+    assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id, task.chatSessionId);
     const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
     if (!configuredEmployeeId || configuredEmployeeId === 'root-agent') {
       throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');

@@ -2457,6 +2457,26 @@ components:
         ticketNumber:
           type: integer
           description: Monotonic team-local ticket number used to build ticketId.
+        reassignmentOrigin:
+          readOnly: true
+          type: object
+          additionalProperties: false
+          required: [deviceId, employeeId, taskId, sessionId]
+          properties:
+            deviceId: { type: string }
+            employeeId: { type: string }
+            taskId: { type: string }
+            sessionId: { type: string }
+        reassignment:
+          readOnly: true
+          type: object
+          additionalProperties: false
+          required: [requestId, status, destination]
+          properties:
+            requestId: { type: string }
+            status: { type: string, enum: [pending, staged, committed, completed] }
+            destination:
+              $ref: '#/components/schemas/TaskChatTarget'
         delegatedExecution:
           readOnly: true
           $ref: '#/components/schemas/DelegatedTaskExecution'
@@ -3490,6 +3510,8 @@ components:
       type: object
       description: Non-sensitive session context for remote access
       properties:
+        reassignmentTarget:
+          $ref: '#/components/schemas/TaskChatTarget'
         coverImageAssetUri:
           type: string
           nullable: true

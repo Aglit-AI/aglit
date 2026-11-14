@@ -2492,6 +2492,7 @@ paths:
   /models/connections/preference: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1preference/put"}}
   /models/connections/publication: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1publication/put"}}
   /models/connections/{connection_id}: {"delete":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1{connection_id}/delete"}}
+  /models/task-reassignments: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1task-reassignments/post"}}
   /models/codex-memory-snapshots: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1codex-memory-snapshots/post"}}
 
   /models/codex-memories: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1codex-memories/post"}}

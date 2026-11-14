@@ -66,7 +66,7 @@ export class EmployeeTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'List employees and their devices, discover team tasks, and delegate work';
+    return 'Discover team resources, delegate work, and reassign existing tasks with history';
   }
 
   get categories(): string[] {
@@ -111,6 +111,12 @@ export class EmployeeTool extends BaseTool {
       if (!validateGeneratedToolInput('p1_employee', args).ok)
         return this.createErrorResult('Invalid employee device input.');
       return this.createSuccessResult(await employeeDeviceSettings(args, context));
+    }
+    if (args.action === 'reassign_task') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok)
+        return this.createErrorResult('Invalid task reassignment input.');
+      const { reassignEmployeeTask } = await import('../../../../devices/task-reassignment');
+      return this.createSuccessResult(await reassignEmployeeTask(args, context));
     }
     if (args.action === 'list_runs' && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid employee run list input.');
