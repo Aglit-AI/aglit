@@ -33,13 +33,13 @@ inputs:
 stages:
   - id: build
     name: Build
-    command: build:raw
+    command: build:pipeline
     runner:
       platform: darwin
     retry: automatic
   - id: staging
     name: Staging
-    command: deploy:staging
+    command: deploy:staging:artifact
     metadata:
       - label: Staging website
         url: https://staging.aglit.ai

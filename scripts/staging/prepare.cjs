@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {ORIGIN,digest,manifestAt,privateJson}=require('./runtime.cjs');
-async function prepare(){
+async function prepare({reuseOnly=false}={}){
  const root=path.resolve(__dirname,'../..');
  const source=await require('./source.cjs').verifyStagingSource(root);
  const {sourceSha}=source;
@@ -31,8 +31,9 @@ async function prepare(){
    if(cached?.cacheKey===cacheKey&&cached.sourceSha===sourceSha){
     console.log('Reused verified staging candidate '+sourceSha+' at '+artifact);return artifact;
    }
-   fs.rmSync(artifact,{recursive:true});
+   if(!reuseOnly)fs.rmSync(artifact,{recursive:true});
   }
+  if(reuseOnly)throw Error('Verified staging artifact for this source is unavailable. Run Build first.');
   fs.mkdirSync(artifact,{mode:0o700});
   fs.writeFileSync(path.join(artifact,'public-registration.json'),JSON.stringify(registration));
   const server=path.join(root,'packages/server'),serverDist=path.join(server,'dist');
