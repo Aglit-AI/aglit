@@ -242,7 +242,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     Partial<Record<WebRtcAudioWarningKind, string>>
   >({});
   const handleAudioWarning = useCallback((kind: WebRtcAudioWarningKind, message: string | null) => {
-    setWebRtcAudioWarnings(previous => ({ ...previous, [kind]: message ?? undefined }));
+    // Older hosts send this nonfatal Screen Control capability notice. Keep
+    // its diagnostics in the viewer log without covering the live desktop.
+    const screenControlNotice = kind === 'speaker' &&
+      message?.startsWith('Sound is unavailable from Screen Control.');
+    setWebRtcAudioWarnings(previous => ({
+      ...previous,
+      [kind]: screenControlNotice ? undefined : message ?? undefined,
+    }));
   }, []);
   const handleViewerMicrophoneCaptureFailed = useCallback(() => {
     setViewerMicrophoneEnabled(false);
