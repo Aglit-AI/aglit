@@ -6,7 +6,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { CheckCircle2, Download, Eye, Key, Layers, List, Plus, RefreshCw, Trash2, Upload, Volume2, Wrench, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Eye, Key, Layers, List, ListTodo, Plus, RefreshCw, Trash2, Upload, Volume2, Wrench, XCircle } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,
@@ -801,7 +801,7 @@ export const CreateOrUpdateTaskResponse = memo(
       const navigation = resolveToolPreviewNavigation(_meta?.navigation);
       const label = [ticket, title].filter(Boolean).join(': ');
       return (
-        <TaskActivityCard icon={Plus} navigation={navigation}>
+        <TaskActivityCard icon={ListTodo} navigation={navigation}>
           <span>{t('toolResponse.taskCreated')}</span>
           {label && (
             <span>

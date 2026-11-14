@@ -49,6 +49,10 @@ export const ToolIcon = memo(function ToolIcon({
   const action = presentation?.execution?.arguments?.action;
   const normalizedAction = typeof action === 'string' ? action.trim().toLowerCase() : null;
   if (
+    normalizedToolId === 'p1_pipeline' || normalizedToolId.startsWith('p1_pipeline_') ||
+    normalizedToolId === 'p1_task' || normalizedToolId.startsWith('p1_task_') ||
+    normalizedToolId === 'p1_goal' || normalizedToolId.startsWith('p1_goal_') ||
+    ['create_goal', 'get_goal', 'update_goal'].includes(normalizedToolId) ||
     normalizedToolId === 'p1_wait' ||
     normalizedToolId === 'p1_system_wait' ||
     (normalizedToolId === 'p1_system' && normalizedAction === 'wait')

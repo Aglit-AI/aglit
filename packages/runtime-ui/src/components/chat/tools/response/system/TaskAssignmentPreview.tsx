@@ -1,5 +1,5 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
-import { GitBranch } from 'lucide-react';
+import { ListTodo } from 'lucide-react';
 
 import { TaskChatLink } from '../../../../tasks/TaskChatLink';
 import { TaskActivityCard } from '../../../shared/TaskActivityCard';
@@ -100,7 +100,7 @@ export function TaskAssignmentPreview({
       response && !isError && operationResult.success === true && text(operationTask.id)) {
     const identity = [ticket, title].filter(Boolean).join(': ');
     return (
-      <TaskActivityCard icon={GitBranch} navigation={meta.navigation}>
+      <TaskActivityCard icon={ListTodo} navigation={meta.navigation}>
         <span>{text(managerName) ? `${text(managerName)} created task ` : 'Created task '}</span>
         {meta.navigation ? identity : <TaskChatLink task={operationTask}>{identity}</TaskChatLink>}
       </TaskActivityCard>
@@ -130,7 +130,7 @@ export function TaskAssignmentPreview({
     text(stateContent);
   const updateIdentity = [ticket, title === 'Task' ? undefined : title].filter(Boolean).join(': ');
   return (
-    <TaskActivityCard icon={GitBranch} navigation={isError ? null : meta.navigation}>
+    <TaskActivityCard icon={ListTodo} navigation={isError ? null : meta.navigation}>
       <span>
         {update
           ? isError

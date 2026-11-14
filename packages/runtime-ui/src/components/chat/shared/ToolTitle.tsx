@@ -22,7 +22,7 @@ export const formatPendingToolTitle = (value: string): string =>
 export const ToolTitle = memo(function ToolTitle({
   presentation,
   maxLength = 32,
-  className = 'font-medium',
+  className = 'text-[11px] font-medium leading-[14px]',
 }: ToolTitleProps) {
   const reason = formatToolPresentationCaption(presentation);
   const label = maxLength > 0 && reason.length > maxLength

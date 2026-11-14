@@ -2,13 +2,13 @@ import React from 'react';
 
 import {
   Bug,
-  CalendarClock,
   File,
   Globe,
   Hourglass,
   Image,
   Layers,
   ListChecks,
+  ListTodo,
   MessageCircle,
   Monitor,
   Settings,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { PipelineIcon } from '../../shared/PipelineIcon';
 import {
   DesktopPlatformIcon,
   detectLocalDesktopPlatform,
@@ -37,6 +38,13 @@ export const resolveCoreToolPillGlyph = (
 
   const normalized = normalizeToolIdentifier(toolName) || toolName.trim().toLowerCase();
   const normalizedAction = action?.trim().toLowerCase();
+  if (['create_goal', 'get_goal', 'update_goal'].includes(normalized) ||
+      normalized === 'p1_goal' || normalized.startsWith('p1_goal_')) {
+    return <ListTodo className={className} aria-hidden="true" />;
+  }
+  if (normalized === 'p1_pipeline' || normalized.startsWith('p1_pipeline_')) {
+    return <PipelineIcon className={className} aria-hidden="true" />;
+  }
   if (['exec_command', 'write_stdin', 'bash', 'shell_command', 'shell'].includes(normalized.toLowerCase())) {
     return <Terminal className={className} aria-hidden="true" />;
   }
@@ -51,7 +59,7 @@ export const resolveCoreToolPillGlyph = (
     return <ListChecks className={className} aria-hidden="true" />;
   }
   if (isTaskToolName(normalized)) {
-    return <CalendarClock className={className} aria-hidden="true" />;
+    return <ListTodo className={className} aria-hidden="true" />;
   }
   if (
     normalized === 'p1_wait' ||
