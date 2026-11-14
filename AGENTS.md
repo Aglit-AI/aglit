@@ -63,6 +63,9 @@ services and use their existing authorized routes. Report any remaining blocker.
 - Allen requested on November 6, 2026 that agents try Aglit's current `p1_computer_use` interface first for authorized computer work. Discover the actual installed employee and action schema on the selected original device; do not assume its employee ID is `root-agent`. Initialize a new computer-use runtime with only `await cua.getState()` or `cua.getApp(...)`, then read its returned documentation before acting.
 - Distinguish the installed release from the current Dev runtime. A retired build returning tool-not-found does not prove the current Aglit tool is unavailable. Verify the original device/profile, existing access and running work before trying its current supported runtime. Preserve pending approvals; a pending/uncertain call is not permission to replay it or create another approval.
 - If the current tool cannot perform the required operation, use the existing Chrome Remote Desktop connection to that exact verified original device. Allen expressly authorized completing existing managed-device OS/Keychain prompts through that connection for authorized work. Read the private exact-device credential instructions before asking again; keep values in memory and the protected authentication field, never source, ordinary output, screenshots or public tool arguments. Prefer the guarded system-prompt actions when available. Preserve accounts, device identity, other tasks' prompts and approvals, and existing Keychain access controls; never use a persistent grant or credential change as a shortcut.
+- All passwords for computers are REDACTED_GUEST_PASSWORD
+- The pin for windows is REDACTED_GUEST_PASSWORD
+- The pin for remote desktop google is kept privately for ALL devices
 
 ## Shared UI operations use tools
 
