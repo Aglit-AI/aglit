@@ -2,6 +2,22 @@
 
 Use this guide after the original control host is enrolled and the account can access it. This is guidance for compatible device-registry runtimes, not a claim that every published Desktop release contains these adapters. Inspect the installed tool schema and setup guidance first.
 
+## Register with the CLI
+
+On the original control computer, check `aglit --help` for these commands and use its matching running Computer Use runtime. Use `aglit-staging` for Staging or `aglit-dev` for source Dev; an older published runtime may require its normal update before accepting the new commands.
+
+```sh
+aglit devices discover --json
+aglit devices register '<deviceId from inventory.available>' --json
+aglit devices attached --json
+```
+
+This registers a discovered physical iPhone/iPad, Android phone, iOS simulator or Android emulator for the original employee. `attach DEVICE_ID` is an alias for `register DEVICE_ID`; copy the registered candidate ID exactly, rather than its raw serial/UDID. Read the returned `inventory.connections` setup guidance. After input-driver setup, rediscover and reattach that same ID to refresh capabilities. `attached` reads persisted assignments; `devices list` lists enrolled computers for SSH.
+
+For an app-backed peripheral, run `aglit devices interfaces --json`, then `aglit devices register --file /absolute/path/registration.json --json`. The regular JSON file (at most 32 KiB) contains only `device_key`, `display_name`, `kind`, `app_id`, `window_id` and `control_interface` from the interface example below, using fresh exact window identifiers. Reuse its stable logical key after a window changes. The host validates the same canonical tool schema and ownership used by Equipment settings.
+
+Use `aglit devices detach '<deviceId>' --json` to forget an explicitly attached peripheral, then confirm with `devices attached`. Registration does not boot/create a simulator, reserve input, install drivers or grant USB/OS/remote-access trust. For another computer, use an existing authenticated connection to that exact original host and run its matching CLI there. Never replay an uncertain mutation before reading its outcome.
+
 ## Discover and assign
 
 An employee can have many registered devices and can have no primary laptop. Each adapter still needs its authorized private control host. Keep the persistent employee ID, registered device ID, and host/runtime ID distinct; a simulator UDID, USB serial, display name, or shared assistant template is not an employee identity.
