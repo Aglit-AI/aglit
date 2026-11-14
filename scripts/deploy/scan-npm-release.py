@@ -28,10 +28,12 @@ _NATIVE = {'package/src/native-codex.cjs', 'package/src/native-codex-harness.cjs
 _STAGING_RECOVERY = {'package/src/staging-host-recovery.cjs'}
 _SCREEN_CONTROL = {'package/src/devices.cjs', 'package/src/screen-control.cjs',
                    'package/src/screen-control-identity.cjs'}
+_MANAGEMENT = {'package/src/management.cjs'}
 _LEGACY = MEMBERS - {'package/src/software-retention.cjs'}
 _BASE = _LEGACY - _STARTUP - _NATIVE
 MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, _LEGACY, MEMBERS, MEMBERS | _STAGING_RECOVERY,
-                  MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL)
+                  MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL,
+                  MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL | _MANAGEMENT)
 
 
 # Permit only the public company email inside its exact publisher check.
@@ -65,7 +67,7 @@ def main():
         scanner.need(set(request) == {'kind', 'privacyPolicy', 'cliMembers'} and
                      request['kind'] == 'aglit-cli-scan-input-v1' and
                      type(request['privacyPolicy']) is dict and type(request['cliMembers']) is list and
-                     len(request['cliMembers']) <= len(MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL) and
+                     len(request['cliMembers']) <= len(MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL | _MANAGEMENT) and
                      all(type(name) is str for name in request['cliMembers']), 'npm-source-inventory')
         names = request['cliMembers']
         scanner.need(any(names == sorted(cohort) for cohort in MEMBER_COHORTS), 'npm-source-inventory')

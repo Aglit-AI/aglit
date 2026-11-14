@@ -70,6 +70,26 @@ console.log(JSON.stringify(fixture.exports.inventory().map(name=>'package/'+name
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['members'], self.members)
 
+    def test_actual_package_preparation_resolves_all_current_local_imports(self):
+        script = r'''
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {createRequire}=require('node:module'),file=process.argv[1],fixture={exports:{}};
+vm.runInNewContext(fs.readFileSync(file,'utf8'),
+ {module:fixture,exports:fixture.exports,__dirname:path.dirname(file),__filename:file,process,Buffer,console,performance,require:createRequire(file)});
+fixture.exports.prepare(fs.realpathSync(process.argv[2]),{bootstrap:true});
+'''
+        with tempfile.TemporaryDirectory(prefix='aglit-cli-closure-test-') as directory:
+            result = subprocess.run(['node', '-e', script, str(HERE / 'npm-package-release.cjs'), directory],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            source = HERE.parents[1] / 'packages/cli/src/management.cjs'
+            self.assertEqual((Path(directory) / 'src/management.cjs').read_bytes(), source.read_bytes())
+
+    def test_prior_screen_control_cohort_without_management_remains_accepted(self):
+        self.assertIn('package/src/management.cjs', self.members)
+        result = self.scan(set(self.members) - {'package/src/management.cjs'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_all_preexisting_closed_cohorts_remain_accepted(self):
         cohorts = (policy._BASE, policy._BASE | policy._STARTUP, policy._LEGACY,
                    policy.MEMBERS, policy.MEMBERS | policy._STAGING_RECOVERY)
