@@ -1,4 +1,5 @@
 'use strict';
+const {emailSettings,validateEmailSecrets}=require('./email-settings.cjs');
 // Public configuration and explicit private binding references; no ambient credentials.
 const secretName=value=>typeof value==='string'&&/^AUTH_[A-Z][A-Z0-9_]*$/.test(value);
 const clientId=value=>typeof value==='string'&&/^[0-9]+-[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/.test(value);
@@ -7,7 +8,10 @@ function providerSettings(source){
  const vars={},aliases={},providers=[];
  if(source.builtinAuth!==undefined){
   const auth=source.builtinAuth;
-  if(!auth||typeof auth!=='object'||Array.isArray(auth)||!Object.keys(auth).length||Object.keys(auth).some(k=>!['google','apple'].includes(k)))throw Error('invalid_server_config');
+  if(!auth||typeof auth!=='object'||Array.isArray(auth)||!Object.keys(auth).length||Object.keys(auth).some(k=>!['google','apple','email'].includes(k)))throw Error('invalid_server_config');
+  if(auth.email!==undefined){
+   const e=emailSettings(auth.email);Object.assign(vars,e.vars);Object.assign(aliases,e.aliases);providers.push('email');
+  }
   if(auth.google){
    const g=auth.google;
    if(!exact(g,['loginWebClientId','loginIosClientId','toolsWebClientId','toolsIosClientId','loginSecretEnv','toolsSecretEnv'])||![g.loginWebClientId,g.loginIosClientId,g.toolsWebClientId,g.toolsIosClientId].every(clientId)||!secretName(g.loginSecretEnv)||!secretName(g.toolsSecretEnv)||g.loginSecretEnv===g.toolsSecretEnv||[g.loginWebClientId,g.loginIosClientId].some(id=>[g.toolsWebClientId,g.toolsIosClientId].includes(id)))throw Error('invalid_server_config');
@@ -46,6 +50,7 @@ function providerSettings(source){
 }
 function bindProviderSecrets(settings,secrets){
  const bindings={};for(const [name,reference]of Object.entries(settings.aliases)){if(typeof secrets[reference]!=='string'||!secrets[reference].trim())throw Error('provider_secret_required');bindings[name]=secrets[reference];}
+ validateEmailSecrets(bindings);
  if(bindings.STRIPE_SECRET_KEY&&(!/^(sk|rk)_test_/.test(bindings.STRIPE_SECRET_KEY)||!/^whsec_/.test(bindings.STRIPE_WEBHOOK_SECRET)))throw Error('invalid_server_config');
  if(bindings.APNS_KEY){
   try{const key=require('node:crypto').createPrivateKey(bindings.APNS_KEY);if(key.asymmetricKeyType!=='ec'||key.asymmetricKeyDetails.namedCurve!=='prime256v1')throw Error();}catch{throw Error('invalid_apns_key');}
