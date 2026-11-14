@@ -175,6 +175,48 @@ If the target requires an Anywhere Access security code, connect interactively a
 
 This path uses Aglit's authenticated private transport; it does not require router port forwarding or enabling macOS System Remote Login. Preserve strict host verification. Disable Anywhere Access in local user settings, retaining its OS approval boundary, when the user requests disabling SSH.
 
+## Reuse a remote computer with less wrapping
+
+Delegate independent QA through `p1_employee` when another employee can work while
+you continue. For a short check, reuse the selected computer's existing app or test
+environment through its authorized Console or tools yourself; another provider
+run is not required. Check current owners, input reservations and host capacity.
+
+Keep the verified employee/device binding, original task/session and native
+browser/app handles across related actions. Prefer a currently advertised remote
+tool adapter when it supports the action. If SSH is required, discover the installed
+SDK and environment once, then reuse a small task-scoped helper rather than writing
+nested JSON-RPC, shell and SDK bootstrap code for every action. The SDK supplies
+JSON-RPC defaults; the verified target employee and its owning session remain
+explicit. Inside an authorized remote SDK script, the helper can be:
+
+```js
+const { executeTool } = require('@aglit-ai/sdk');
+// employeeId and sessionId are the verified target and its existing owning chat.
+const call = (name, args) => executeTool({
+  employeeId,
+  request: { _meta: { sessionId }, params: { name, arguments: args } },
+});
+const result = await call('p1_system', {
+  action: 'get_system_prompt',
+  x_aglit_ai_tool_reason: 'Inspect effective instructions',
+  x_aglit_ai_risk_score: 0,
+});
+// Inspect the documented result; return relevant findings and original proof IDs.
+```
+
+Batch known related actions in one admitted SSH command where practical; keep
+approvals, dependent actions and uncertain mutations sequential. Reuse an
+interactive connection only when the installed CLI/runtime supports it. Do not
+retain detached helpers, copy credentials, bypass approvals or build a parallel
+execution service. A saved helper must not embed another task's identity.
+
+Return relevant status, errors, execution IDs and original resource/proof links.
+Keep full evidence available on the owning device and fetch it when needed;
+avoid repeatedly printing full envelopes, base64 screenshots or complete logs.
+Never truncate an error into success or replay an uncertain action for cleaner
+output. This reduces repeated context; token savings still require measurement.
+
 ## Troubleshooting
 
 | Observation | Next step |
