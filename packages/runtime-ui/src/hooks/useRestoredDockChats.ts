@@ -4,7 +4,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
-import { isConfirmedMissingChatError } from '../utils/restoredChatRead';
+import { isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import {
@@ -229,13 +229,8 @@ export function useRestoredDockChatState(
             if (!currentRequest()) return;
             if (isConfirmedMissingChatError(error)) {
               useWebChatDockStore.getState().forgetMissingRestoredChat(accountScopeKey, chat);
-              revoke(key);
-            } else if (
-              error && typeof error === 'object' && 'status' in error &&
-              (error.status === 401 || error.status === 403)
-            ) {
-              revoke(key);
             }
+            if (shouldRevokeChatRead(error)) revoke(key);
             checkedKeys.add(key);
             // A timeout, 5XX, or transport failure is not deletion or revocation.
             // Keep an already verified chat mounted; never authorize a new one here.

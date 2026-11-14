@@ -1,4 +1,5 @@
 import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
+import { shouldRevokeChatRead } from './restoredChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, isCustomerHostGuestView } from '../api/customer-host-transport';
 import type { ChatRouteScope } from './chatRouteTarget';
@@ -114,7 +115,7 @@ export async function readChatRouteSession(
         !conversation.employeeId ||
         !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.employeeId)
       )
-        throw new Error('Chat identity mismatch');
+        throw Object.assign(new Error('Chat identity mismatch'), { code: 'chat_identity_mismatch' });
       if (cached && cached.employeeId !== conversation.employeeId) {
         // Discovery authorized a different owner. The hinted owner's cached history
         // cannot serve that chat; read the actual owner's history before delivery.
@@ -129,7 +130,7 @@ export async function readChatRouteSession(
           conversation.employeeId !== actualOwner ||
           !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.employeeId)
         )
-          throw new Error('Chat identity mismatch');
+          throw Object.assign(new Error('Chat identity mismatch'), { code: 'chat_identity_mismatch' });
       }
       const normalized = {
         ...conversation,
@@ -165,9 +166,10 @@ export async function readChatRouteSession(
     }
     return true;
   } catch (error) {
-    if (history?.account) revokeWarmChatRead(history.account, scope.deviceId, sessionId);
-    if (identity && [401, 403, 404, 410].includes((error as { status?: number }).status ?? 0))
-      void deleteRecentChatSnapshot(identity);
+    if (shouldRevokeChatRead(error)) {
+      if (history?.account) revokeWarmChatRead(history.account, scope.deviceId, sessionId);
+      if (identity) void deleteRecentChatSnapshot(identity);
+    }
     if ((error as { status?: number }).status === 404) return false;
     throw error;
   }

@@ -1,4 +1,5 @@
 import { getPublicAppOrigin } from '../config/service-endpoints';
+import { shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
@@ -2066,7 +2067,7 @@ const makeRequest = async <T>(
         else revokeWarmChatRead(account,read.deviceId,read.sessionId);
       }
       return data as T;
-    }catch(error){if(read)revokeWarmChatRead(account,read.deviceId,read.sessionId);throw error;}
+    }catch(error){if(read&&shouldRevokeChatRead(error))revokeWarmChatRead(account,read.deviceId,read.sessionId);throw error;}
   }
   const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));

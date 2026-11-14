@@ -14,3 +14,11 @@ export function isConfirmedMissingChatError(error: unknown): boolean {
   return [body?.error, body?.message, nested?.message]
     .some(message => typeof message === 'string' && /^(?:chat|conversation|session|thread) (?:not found|has been deleted|was deleted|is deleted)[.!]?$/i.test(message.trim()));
 }
+
+/** Transient reads cannot revoke an earlier successful read of the same scope. */
+export function shouldRevokeChatRead(error: unknown): boolean {
+  if (isConfirmedMissingChatError(error)) return true;
+  if (!error || typeof error !== 'object') return false;
+  const value = error as { status?: unknown; code?: unknown };
+  return value.status === 401 || value.status === 403 || value.code === 'chat_identity_mismatch';
+}
