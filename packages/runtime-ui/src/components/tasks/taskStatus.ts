@@ -535,6 +535,18 @@ export const getTaskStatusBucket = (
   if (normalizeText(getTaskRecord(summary)?.status) === 'paused') {
     return 'paused';
   }
+  // A recurring definition stays in Backlog; its occurrence has a separate
+  // execution label. A long-lived chat or stale run must not move the schedule
+  // into In Progress indefinitely between checks.
+  const triggers = getTaskRecord(summary)?.trigger;
+  if (taskStatus === 'active' && Array.isArray(triggers) && triggers.some(trigger => {
+    if (!trigger || typeof trigger !== 'object') return false;
+    const value = trigger as Record<string, unknown>;
+    return value.type === 'time' && typeof value.frequency === 'string' &&
+      value.frequency !== 'once';
+  })) {
+    return 'draft';
+  }
   if (hasUnresolvedTodos(summary, options?.conversationContext)) {
     return isTaskDefinition ? (hasUnfinishedTaskRun(summary) ? 'active' : 'draft') : 'active';
   }

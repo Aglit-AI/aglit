@@ -43,7 +43,6 @@ import { EmployeeLoadingState } from '../components/aglit/EmployeeLoadingState';
 import {
   normalizePrimaryAssistantEmployeeId,
 } from '../utils/employee-identity';
-import { TaskTriggerSettingsCard } from '../components/chat/TaskTriggerSettingsCard';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import {
@@ -6682,16 +6681,6 @@ function ResolvedRemoteChatPage({
                     onMinimize={floatingChatViewport && !isMobileEmbed ? handleMinimizeCompactChat : undefined}
                     onClose={floatingChatViewport && !isMobileEmbed ? handleCloseCompactChat : undefined}
                   />
-                  {compactDockChat.taskId ? (
-                    <div className="px-2 py-1">
-                      <TaskTriggerSettingsCard
-                        taskId={compactDockChat.taskId}
-                        sessionId={compactDockChat.sessionId}
-                        employeeId={compactDockChat.employeeId}
-                        deviceId={compactDockChat.deviceId}
-                      />
-                    </div>
-                  ) : null}
                 </div>
               ) : undefined
             }
