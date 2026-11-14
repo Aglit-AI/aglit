@@ -73,6 +73,6 @@ test('setup requests the service grant and preserves the separate Chromium app g
   const result = await api.requestComputerUsePermissions();
   assert.equal(result.permissions.screenRecording, 'granted');
   assert.equal(requests, 1); assert.equal(appRequests, initialAppGrant ? 0 : 1); assert.equal(finished, true);
-  assert.equal(targetName, 'Aglit Screen Capture Helper');
+  assert.equal(targetName, 'Aglit Screen Capture Helper (screen-capture-helper)');
   }
 });

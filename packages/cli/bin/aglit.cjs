@@ -337,6 +337,7 @@ async function main() {
       ['screen-recording', 'screenRecording', 'Step 1 of 2: Allow screen capture'],
       ['accessibility', 'accessibility', 'Step 2 of 2: Allow screen control (keyboard and mouse)'],
     ]) {
+      if (!interactive) ui.info(label + ': waiting for macOS approval.');
       const result = await ui.step(label, () => control('permissions', { permission }));
       if (!interactive) ui.result(result);
       if (result.permissions?.supported && result.permissions[key] !== 'granted')
