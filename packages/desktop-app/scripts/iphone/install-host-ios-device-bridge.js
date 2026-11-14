@@ -522,6 +522,43 @@ function checkVideoPermission() {
   );
 }
 
+function updateSimulatorRuntimeOnly() {
+  if (process.argv.slice(2).some(arg => arg !== '--update-simulator-runtime-only'))
+    throw new Error('Simulator runtime update cannot be combined with other installation options');
+  const st = fs.lstatSync(plistPath);
+  if (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o077) !== 0)
+    throw new Error('Existing private simulator bridge LaunchAgent required');
+  const installed = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plistPath], { encoding: 'utf8' }));
+  const environment = installed.EnvironmentVariables || {};
+  if (installed.Label !== label || environment.AGLIT_HOST_IOS_SIMULATORS_ONLY !== '1' ||
+      !['127.0.0.1', '::1'].includes(environment.AGLIT_HOST_IOS_BRIDGE_BIND) ||
+      installed.ProgramArguments?.[1] !== bridgeTarget)
+    throw new Error('Update requires the existing loopback simulator-only bridge; physical bridges are excluded');
+  const target = path.join(supportDir, 'host-ios-simulators.js');
+  const targetStat = fs.lstatSync(target);
+  if (!targetStat.isFile() || targetStat.uid !== process.getuid())
+    throw new Error('Existing owned simulator module required');
+  const candidate = `${target}.candidate-${process.pid}`;
+  try {
+    fs.writeFileSync(candidate, fs.readFileSync(simulatorSource), { mode: targetStat.mode & 0o777, flag: 'wx' });
+    fs.renameSync(candidate, target);
+  } finally { fs.rmSync(candidate, { force: true }); }
+  const domain = `gui/${process.getuid()}`;
+  const stopped = launchctl(['bootout', `${domain}/${label}`], { quiet: true });
+  if (stopped.status !== 0) throw new Error('Simulator module updated; inspect original supervisor before retrying restart');
+  // launchd may finish removing the old job after bootout returns.
+  let removed = false;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (launchctl(['print', `${domain}/${label}`], { quiet: true }).status === 113) { removed = true; break; }
+    spawnSync('/bin/sleep', ['0.1']);
+  }
+  if (!removed) throw new Error('Original simulator bridge is still stopping; inspect it before bootstrap');
+  const restarted = launchctl(['bootstrap', domain, plistPath], { quiet: true });
+  if (restarted.status !== 0) throw new Error('Simulator module updated; original LaunchAgent bootstrap requires recovery: ' +
+    (restarted.stderr || restarted.stdout || restarted.status));
+  console.log('[host-ios-device-bridge] Updated simulator input module; LaunchAgent, credentials and physical-device runtime preserved');
+}
+
 function updateRuntimeOnly() {
   if (!fs.existsSync(plistPath)) {
     throw new Error(`Existing host bridge LaunchAgent is missing: ${plistPath}`);
@@ -719,6 +756,10 @@ function main() {
     console.log(
       `[host-ios-device-bridge] Built capture candidate: ${destination}; serving runtime unchanged`
     );
+    return;
+  }
+  if (process.argv.includes('--update-simulator-runtime-only')) {
+    updateSimulatorRuntimeOnly();
     return;
   }
   if (process.argv.includes('--update-runtime-only')) {
