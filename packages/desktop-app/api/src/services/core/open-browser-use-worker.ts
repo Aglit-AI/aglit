@@ -22,6 +22,7 @@ const documentation = [
   'await tab.playwright.getByRole("button", {name:"Continue"}).click();',
   'await tab.playwright.locator("input").fill(text);',
   'await tab.getScreenshot(); await tab.cua.click({x,y}); await tab.cua.type({text});',
+  'At most 2 screenshot attempts and 2 emitted images per execution, including automatic previews and direct CDP capture. Inspect those frames before requesting more in another call.',
   'await tab.cua.keypress({key:"Enter"}); await tab.cua.scroll({x,y,deltaX,deltaY});',
   'await tab.cdp.send(method, params); // exact tab, existing admission remains enforced',
   'await browser.tabs.list(); await tab.markHandoff(); await tab.close();',
@@ -43,8 +44,13 @@ const output = value => {
 };
 const emitImage = async value => {
   if (active?.id !== owner.getStore()) throw Error('Browser invocation is no longer active');
+  const appendImage = item => {
+    if (active.content.filter(value => value.type === 'image').length >= 2)
+      throw Error('Image limit reached (2 per execution). Inspect the emitted frames, then use a separate call for another image.');
+    active.content.push(item);
+  };
   if (value?.content) {
-    for (const item of value.content) if (item.type === 'image') active.content.push({ type:'image', data:item.data, mimeType:item.mimeType });
+    for (const item of value.content) if (item.type === 'image') appendImage({ type:'image', data:item.data, mimeType:item.mimeType });
     return;
   }
   let data, mimeType = 'image/png';
@@ -57,7 +63,7 @@ const emitImage = async value => {
     mimeType = value?.mimeType ?? mimeType;
     data = Buffer.from(bytes).toString('base64');
   }
-  active.content.push({ type:'image', data, mimeType });
+  appendImage({ type:'image', data, mimeType });
 };
 const idOf = value => {
   const id = Number(value);

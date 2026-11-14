@@ -14,7 +14,7 @@ type Client = { request(method: string, params?: RecordValue): Promise<any>; clo
 type Invocation = {
   id: string; employeeId: string; sessionId: string; signal?: AbortSignal; captureOnly: boolean; toolReason: string;
   assertAdmitted: () => Promise<void>; captures: Map<string, OpenAutomationCapture | null>; previewTabs: Set<number>;
-  previews: Map<number, RecordValue>;
+  previews: Map<number, RecordValue>; screenshotAttempts: number;
   transportFailure?: Error;
   resolve: (result: RecordValue) => void; reject: (error: Error) => void;
 };
@@ -31,6 +31,7 @@ const tabId = (value: unknown): number => {
 };
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
 const readMethods = new Set(['getInfo', 'getTabs', 'getUserTabs']);
+const MAX_SCREENSHOTS_PER_EXECUTION = 2;
 const rpcMethods = new Set([
   'getInfo', 'getTabs', 'getUserTabs', 'createTab', 'claimUserTab', 'attach', 'detach', 'executeCdp',
   'moveMouse', 'waitForFileChooser', 'setFileChooserFiles',
@@ -200,6 +201,13 @@ export class OpenBrowserUseService {
     }
     const callId = randomUUID();
     let result: any;
+    if (method === 'executeCdp' && params.method === 'Page.captureScreenshot') {
+      if ((invocation.screenshotAttempts ?? 0) >= MAX_SCREENSHOTS_PER_EXECUTION)
+        throw new Error('Screenshot limit reached (2 per execution). Inspect the captured frames, then use a separate call for another screenshot.');
+      // Count attempts, including failures, before dispatch so retries and direct
+      // CDP calls cannot create an unbounded burst in the same invocation.
+      invocation.screenshotAttempts = (invocation.screenshotAttempts ?? 0) + 1;
+    }
     try { result = await client.request(method, params); }
     catch (error) {
       await this.options.onNativeCall?.({backend:'open-browser-use', employeeId:invocation.employeeId,
@@ -271,6 +279,7 @@ export class OpenBrowserUseService {
 
   private async capturePreview(session: Session, invocation: Invocation, id: number): Promise<void> {
     if (!this.target(session, id)) return;
+    if (invocation.screenshotAttempts >= MAX_SCREENSHOTS_PER_EXECUTION) return;
     try {
       await this.native(session, invocation, 'attach', {tabId:id});
       await this.native(session, invocation, 'executeCdp', {
@@ -329,7 +338,7 @@ export class OpenBrowserUseService {
       let invocation!: Invocation;
       const output = new Promise<RecordValue>((resolve,reject) => {
         invocation = {id:invocationId,employeeId,sessionId,signal,captureOnly,toolReason,assertAdmitted,
-          captures:new Map(),previewTabs:new Set(),previews:new Map(),resolve,reject};
+          captures:new Map(),previewTabs:new Set(),previews:new Map(),screenshotAttempts:0,resolve,reject};
       });
       void output.catch(() => {});
       session.active = invocation;
@@ -348,7 +357,10 @@ export class OpenBrowserUseService {
         await this.admitted(session,invocation);
         // One final original frame per exact tab touched by this cell, rather
         // than requiring agents to remember a separate screenshot call.
-        for (const id of [...invocation.previewTabs]) await this.capturePreview(session, invocation, id);
+        for (const id of [...invocation.previewTabs]) {
+          if (invocation.screenshotAttempts >= MAX_SCREENSHOTS_PER_EXECUTION) break;
+          await this.capturePreview(session, invocation, id);
+        }
         // Worker-authored metadata never becomes native capture evidence.
         const content = Array.isArray(raw.content) ? raw.content.map((value: unknown) => {
           const item = record(value);
@@ -396,7 +408,7 @@ export class OpenBrowserUseService {
         if(session.closed || signal?.aborted)throw new Error('Browser focus cancelled.');
         if(session.idle)clearTimeout(session.idle);
         const invocation:Invocation={id:randomUUID(),employeeId,sessionId,signal,captureOnly:false,toolReason,
-          assertAdmitted,captures:new Map(),previewTabs:new Set(),previews:new Map(),resolve:()=>{},reject:()=>{}};
+          assertAdmitted,captures:new Map(),previewTabs:new Set(),previews:new Map(),screenshotAttempts:0,resolve:()=>{},reject:()=>{}};
         session.active=invocation;
         const cancel=()=>{void this.retire(key,session);};
         signal?.addEventListener('abort',cancel,{once:true});
