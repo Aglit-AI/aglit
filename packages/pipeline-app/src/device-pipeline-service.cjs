@@ -1067,7 +1067,12 @@ function createDevicePipelineService(options = {}) {
       save();return safePublicPipeline(value);
     }),
     listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
-    listPipelines:scope=>readOnly(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline),
+    listPipelines:scope=>readOnly(()=>({pipelines:Object.values(state.pipelines).filter(value=>{
+      if(value.activeRunId || value.status!=='configuration-error')return true;
+      const repository=repo(value.repositoryId);
+      return repository.pipelineIds.includes(value.id) ||
+        repository.configurationErrors.some(error=>error.configPath===value.configPath);
+    }).map(safePublicPipeline),
       ...(scope?{runnerActivity:external().listRunnerActivity(scope)}:{})})),
     getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
     listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
