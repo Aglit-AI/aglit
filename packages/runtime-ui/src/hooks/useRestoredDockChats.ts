@@ -51,7 +51,7 @@ export function useRestoredDockChatState(
   useEffect(() => {
     const refresh = () => {
       // Focus is not a principal change. Keep already verified surfaces mounted while the
-      // server rechecks them; a rejected read removes that identity as soon as it answers.
+      // server rechecks them; only confirmed deletion or access denial revokes visibility.
       // Let the current batch finish: repeatedly changing foreground must not abort and
       // restart otherwise healthy employee reads before they can authorize their chats.
       if (restorationInFlight.current) return;
@@ -189,15 +189,19 @@ export function useRestoredDockChatState(
             if (!currentRequest()) return;
             if (!result || result.success === false) {
               checkedKeys.add(key);
-              revoke(key);
+              // An unavailable response grants nothing, but does not invalidate a
+              // successful read for this same account/device/chat generation.
               return;
             }
             const conversation = (result.conversation ?? result.chat) as
               | SessionConversation
               | undefined;
+            if (!conversation) {
+              checkedKeys.add(key);
+              return;
+            }
             const context = conversation?.sessionContext as Record<string, unknown> | undefined;
             if (
-              !conversation ||
               conversation.id !== chat.sessionId ||
               conversation.employeeId !== chat.employeeId ||
               (context?.deviceId != null && typeof context.deviceId !== 'string') ||
@@ -225,10 +229,16 @@ export function useRestoredDockChatState(
             if (!currentRequest()) return;
             if (isConfirmedMissingChatError(error)) {
               useWebChatDockStore.getState().forgetMissingRestoredChat(accountScopeKey, chat);
+              revoke(key);
+            } else if (
+              error && typeof error === 'object' && 'status' in error &&
+              (error.status === 401 || error.status === 403)
+            ) {
+              revoke(key);
             }
             checkedKeys.add(key);
-            // Saved descriptors are layout only. Failed reads never grant or retain visibility.
-            revoke(key);
+            // A timeout, 5XX, or transport failure is not deletion or revocation.
+            // Keep an already verified chat mounted; never authorize a new one here.
           }
         })();
       }));
@@ -242,9 +252,8 @@ export function useRestoredDockChatState(
       // Scope switches intentionally abort old reads. Consume that cancellation
       // instead of forwarding an unhandled rejection to the native WebView.
       if (!currentRequest()) return;
-      // Unexpected batch failures still grant nothing; only authenticated reads
-      // above may publish restored chats.
-      for (const chat of missing) revoke(miniChatIdentityKey(chat));
+      // Unexpected batch failures grant nothing and do not revoke earlier reads.
+      // Principal changes are still handled by the generation guard above.
       setRestoredAccount(accountScopeKey);
       console.warn('[ChatDock] Restored chat verification did not complete.');
     }).finally(() => {
