@@ -1,4 +1,5 @@
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
+import { shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
   type RefObject,
   memo,
@@ -544,7 +545,7 @@ const MiniChat = memo(function MiniChat({
           hydrated.employeeId !== chat.employeeId ||
           !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.employeeId)
         ) {
-          throw new Error('Chat history owner does not match the requested scope');
+          throw Object.assign(new Error('Chat history owner does not match the requested scope'), { code: 'chat_identity_mismatch' });
         }
         store.updateConversation(chat.sessionId, {
           ...hydrated,
@@ -589,7 +590,7 @@ const MiniChat = memo(function MiniChat({
           return;
         }
         setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'initial', reason: classifyChatHydrationFailure(error) });
-        if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
+        if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         setHydrationError(hydrationScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
         // refresh it can come from an unready runtime generation, stale auth binding, or a
@@ -599,9 +600,7 @@ const MiniChat = memo(function MiniChat({
           sessionId: chat.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
-        const denied = [401, 403, 404, 410].includes(
-          (error as { status?: number }).status ?? 0
-        );
+        const denied = shouldRevokeChatRead(error);
         if (denied) {
           deniedAttemptRef.current = hydrationAttempt;
           setDeniedHydrationScopeKey(hydrationScopeKey);
@@ -665,9 +664,10 @@ const MiniChat = memo(function MiniChat({
           });
         }
         const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
-        if (!hydrated || hydrated.id !== chat.sessionId || hydrated.employeeId !== chat.employeeId ||
+        if (!hydrated) throw new Error('Chat history was not returned');
+        if (hydrated.id !== chat.sessionId || hydrated.employeeId !== chat.employeeId ||
           !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.employeeId)) {
-          throw new Error('Chat history owner does not match the requested scope');
+          throw Object.assign(new Error('Chat history owner does not match the requested scope'), { code: 'chat_identity_mismatch' });
         }
         const store = useSessionConversationStore.getState();
         // The shared merge retains paginated history and optimistic rows and reconciles actual
@@ -685,7 +685,7 @@ const MiniChat = memo(function MiniChat({
       } catch (error) {
         if (cancelled) return;
         setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'latest-tail', reason: classifyChatHydrationFailure(error) });
-        if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
+        if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         const denied = [401, 403, 404, 410].includes((error as { status?: number }).status ?? 0);
         if (denied) {
           deniedAttemptRef.current = hydrationAttempt;
