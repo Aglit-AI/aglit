@@ -235,6 +235,7 @@ export function CompactChatHeader({
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       {!isMinimizedBar && chat.sessionId ? (
         <ChatHeaderStar
+          inverted={showDarkAttention}
           title={title}
           deviceId={chat.deviceId}
           employeeId={chat.employeeId}
