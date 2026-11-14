@@ -427,11 +427,14 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const providerDisplay =
         normalizedProvider !== null ? providerDisplayLabel(normalizedProvider) : null;
       const providerLabel = providerDisplay ?? providerNameRaw ?? 'Provider';
-      const errorMessage = event.message ?? event.error;
+      const errorMessage =
+        typeof event.message === 'string' && event.message.trim().length > 0
+          ? event.message
+          : event.error;
       const messageTextRaw =
         typeof errorMessage === 'string' && errorMessage.trim().length > 0
           ? errorMessage.trim()
-          : null;
+          : extractProviderEventDetailText(errorMessage);
       const detailText = extractProviderEventDetailText(event.details);
       const details = asProviderEventMap(event.details);
       const statusValue =
@@ -446,6 +449,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         null;
       const isAuthRequired =
         hasAuthStatus(statusValue) ||
+        hasAuthStatus(event.error) ||
         (messageTextRaw ? isAuthErrorMessage(messageTextRaw) : false) ||
         (detailText ? isAuthErrorMessage(detailText) : false);
       const hasQuotaHint =
