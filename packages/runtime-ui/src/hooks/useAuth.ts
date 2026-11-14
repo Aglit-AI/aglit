@@ -28,6 +28,7 @@ import { isBrowserHostedAppContext, isRemoteBrowserContext, isElectronDesktopCon
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 
 import { useSubscriptionClear } from './useUser';
+import { createAuthObserver } from './auth-observer';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
 import { normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
 
@@ -70,8 +71,32 @@ const useAuthStore = create<AuthState>(set => ({
   setIsAuthResolved: isAuthResolved => set({ isAuthResolved }),
 }));
 
-let authCheckScheduled = false;
-let oauthListenersAttached = false;
+const authObserver = createAuthObserver<UserType>({
+  setUser: user => useAuthStore.getState().setUser(user),
+  setResolved: () => useAuthStore.getState().setIsAuthResolved(true),
+  setSigningIn: value => useAuthStore.getState().setIsSigningIn(value),
+  attachEvents(events) {
+    if (typeof window === 'undefined') return () => {};
+    const electronAPI = window.electronAPI as {
+      onOAuthComplete?: (callback: () => void) => () => void;
+      onOAuthError?: (callback: () => void) => () => void;
+    } | undefined;
+    const removeComplete = electronAPI?.onOAuthComplete?.(events.complete);
+    const removeError = electronAPI?.onOAuthError?.(events.failed);
+    const visible = () => { if (document.visibilityState !== 'hidden') events.refresh(); };
+    window.addEventListener('aglit-account-server-authenticated', events.complete);
+    window.addEventListener('aglit-account-server-changed', events.changed);
+    window.addEventListener('focus', events.refresh);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      removeComplete?.(); removeError?.();
+      window.removeEventListener('aglit-account-server-authenticated', events.complete);
+      window.removeEventListener('aglit-account-server-changed', events.changed);
+      window.removeEventListener('focus', events.refresh);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  },
+});
 
 const GOOGLE_CLIENT_ID = privateDevAccountValue('googleLoginClientId',
   import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
@@ -278,48 +303,13 @@ export function useAuth(): UseAuthResult {
     [resolveElectronInvoke]
   );
 
-  const pollForAuthCompletion = useCallback(() => {
-    const checkForUser = async () => {
-      try {
-        const userResponse = await callAuthApi<{ user?: UserType | null }>({
-          method: 'GET',
-          path: '/oauth/user',
-        });
-        if (userResponse.user) {
-          setUser(userResponse.user);
-          setIsAuthResolved(true);
-          setIsSigningIn(false);
-          return;
-        }
-      } catch {
-        // No user found yet, continue polling.
-      }
-      setTimeout(checkForUser, 2000);
-    };
+  useEffect(() => authObserver.subscribe(async () => {
+    const response = await callAuthApi<{ user?: UserType | null }>({ method: 'GET', path: '/oauth/user' });
+    return response.user ?? null;
+  }), [callAuthApi]);
 
-    checkForUser();
-  }, [callAuthApi, setIsAuthResolved, setIsSigningIn, setUser]);
-
-  const checkAuth = useCallback(async () => {
-    try {
-      const response = await callAuthApi<{ user?: UserType | null }>({
-        method: 'GET',
-        path: '/oauth/user',
-      });
-      if (response.user) {
-        setUser(response.user);
-      } else {
-        setUser(null);
-      }
-    } catch {
-      // User not authenticated, stay as null
-      setUser(null);
-    } finally {
-      setIsAuthResolved(true);
-    }
-  }, [callAuthApi, setIsAuthResolved, setUser]);
-
-  useEffect(()=>{const refresh=()=>{void checkAuth();};window.addEventListener('aglit-account-server-authenticated',refresh);window.addEventListener('aglit-account-server-changed',refresh);return()=>{window.removeEventListener('aglit-account-server-authenticated',refresh);window.removeEventListener('aglit-account-server-changed',refresh);};},[checkAuth]);
+  const pollForAuthCompletion = useCallback(() => authObserver.poll(), []);
+  const checkAuth = useCallback(() => authObserver.check(), []);
 
   const signInWithProvider = useCallback(
     async (path: string, failureMessage: string) => {
@@ -545,89 +535,37 @@ export function useAuth(): UseAuthResult {
   }, [setIsSigningIn, signInWithProvider]);
 
   const signOut = useCallback(async () => {
-    if(browserAccountServerOrigin()){try{await browserPublicApiClient().invoke('/users/me/logout',{});}finally{clearBrowserAccountServerSession();setUser(null);setIsAuthResolved(true);useRemoteScopeStore.getState().bumpCacheEpoch();clearSubscriptionData();}return;}
-    useRemoteScopeStore.getState().bumpCacheEpoch();
+    const resumeObservation = authObserver.pause();
     try {
-      // Clear authentication via backend
-      await callAuthApi({
-        method: 'POST',
-        path: '/oauth/logout',
-      });
+      if(browserAccountServerOrigin()){try{await browserPublicApiClient().invoke('/users/me/logout',{});}finally{clearBrowserAccountServerSession();setUser(null);setIsAuthResolved(true);useRemoteScopeStore.getState().bumpCacheEpoch();clearSubscriptionData();}return;}
+      useRemoteScopeStore.getState().bumpCacheEpoch();
+      try {
+        // Clear authentication via backend
+        await callAuthApi({
+          method: 'POST',
+          path: '/oauth/logout',
+        });
 
-      // Clear local state
-      setUser(null);
-      setIsAuthResolved(true);
-      // Clear subscription data from localStorage
-      clearSubscriptionData();
-
-
-    } catch (error) {
-      console.error('Sign out failed:', error);
-      // Clear local state anyway
-      setUser(null);
-      // Clear subscription data even if backend call fails
-      clearSubscriptionData();
+        // Clear local state
+        setUser(null);
+        setIsAuthResolved(true);
+        // Clear subscription data from localStorage
+        clearSubscriptionData();
 
 
+      } catch (error) {
+        console.error('Sign out failed:', error);
+        // Clear local state anyway
+        setUser(null);
+        // Clear subscription data even if backend call fails
+        clearSubscriptionData();
+
+
+      }
+    } finally {
+      resumeObservation();
     }
   }, [callAuthApi, clearSubscriptionData]);
-
-  // Check authentication status once on mount (deferred to not block initial render)
-  useEffect(() => {
-    if (authCheckScheduled) {
-      return;
-    }
-    authCheckScheduled = true;
-    const authCheckTimer = setTimeout(() => {
-      void checkAuth();
-    }, 0);
-
-    return () => {
-      clearTimeout(authCheckTimer);
-    };
-  }, [checkAuth]);
-
-  // Listen for OAuth deep link callbacks (for Apple Sign In)
-  useEffect(() => {
-    const electronAPI = window.electronAPI as
-      | {
-          onOAuthComplete?: (callback: (data: { provider: string }) => void) => () => void;
-          onOAuthError?: (
-            callback: (data: { provider: string; error: string }) => void
-          ) => () => void;
-        }
-      | undefined;
-
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    if (oauthListenersAttached) {
-      return;
-    }
-
-    if (!electronAPI?.onOAuthComplete || !electronAPI?.onOAuthError) {
-      return;
-    }
-
-    oauthListenersAttached = true;
-    const removeCompleteListener = electronAPI.onOAuthComplete(_data => {
-      setIsSigningIn(false);
-      void checkAuth(); // Refresh user data
-    });
-
-    const removeErrorListener = electronAPI.onOAuthError(data => {
-      console.error('❌ OAuth error via deep link:', data.provider, data.error);
-      setIsSigningIn(false);
-      // Could show a toast/alert here
-    });
-
-    return () => {
-      removeCompleteListener();
-      removeErrorListener();
-      oauthListenersAttached = false;
-    };
-  }, [checkAuth]);
 
   return {
     user,
