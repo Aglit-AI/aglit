@@ -1,6 +1,7 @@
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
 import { shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
+  Activity,
   type RefObject,
   memo,
   useCallback,
@@ -811,9 +812,21 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat.examplePhrases, chat.participants, renderedChat.employeeId, storedAgent, storedAgentName]);
 
-  const shouldMountRuntimeSurface =
+  const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
       (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
+  const [retainedRuntimeScopeKey, setRetainedRuntimeScopeKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (shouldActivateRuntimeSurface && hasRenderableConversation) {
+      setRetainedRuntimeScopeKey(hydrationScopeKey);
+    }
+  }, [shouldActivateRuntimeSurface, hasRenderableConversation, hydrationScopeKey]);
+  // Scroll visibility controls effects, not the lifetime of an opened transcript.
+  // Activity preserves drafts, pagination and scroll state while suspending the
+  // offscreen dialog's subscriptions. Unvisited cards remain unmounted, and an
+  // account/device/authorization change cannot reuse a retained dialog.
+  const shouldMountRuntimeSurface =
+    shouldActivateRuntimeSurface || retainedRuntimeScopeKey === hydrationScopeKey;
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
       ? participantInventory.participants
@@ -912,6 +925,7 @@ const MiniChat = memo(function MiniChat({
           </button>
         ) : null}
         {shouldMountRuntimeSurface && hasRenderableConversation ? (
+          <Activity key={hydrationScopeKey} mode={shouldActivateRuntimeSurface ? 'visible' : 'hidden'}>
           <div className="min-h-0 flex-1">
             <ChatDialog
             isOpen={true}
@@ -947,6 +961,7 @@ const MiniChat = memo(function MiniChat({
             onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
             />
           </div>
+          </Activity>
         ) : !minimized ? (
           <div
             className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm text-neutral-600"
