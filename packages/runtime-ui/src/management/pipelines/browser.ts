@@ -390,6 +390,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (attempt) append(card, renderLogs(attempt, view.runnerId));
     return card;
   }
+  function renderWorkflows(view: Queue, name: string, workflows: Array<{ step: Step; name?: string }>) {
+    const parallel = workflows.length > 1;
+    const box = element('section', undefined, 'workflows production' + (parallel ? ' parallel-workflows-group' : ''));
+    const rows = element('div', undefined, 'release-workflow workflow-items');
+    box.setAttribute('aria-label', name + ' workflows');
+    append(box, element('h3', parallel ? 'Parallel workflows' : 'Workflows'), rows);
+    for (const workflow of workflows) append(rows, renderStep(view, workflow.step, workflow.name));
+    return box;
+  }
   type Stage = { name: string; command: Step; workflows: Step[] };
   function stageCommands(steps: Step[], persisted?: View['definition']['stages']): Stage[] {
     if (persisted) return persisted.map(stage => ({name:stage.name,command:stage.command,workflows:stage.workflows}));
@@ -458,14 +467,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
         appendProgression(flow, renderStep(view, command, entry.name ?? entry.id), view, command);
         if (entry.workflows?.length) {
-          const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
-          box.setAttribute('aria-label', (entry.name ?? entry.id) + ' workflows');
-          append(box, element('h3', 'Workflows'), rows);
-          for (const item of entry.workflows) {
-            const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
-            if (workflow) appendProgression(rows, renderStep(view, workflow, item.name ?? item.id), view, workflow);
-          }
-          appendProgression(flow, box);
+          const workflows = entry.workflows.flatMap(item => {
+            const step = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
+            return step ? [{ step, name: item.name ?? item.id }] : [];
+          });
+          appendProgression(flow, renderWorkflows(view, entry.name ?? entry.id, workflows));
         }
       }
     }
@@ -489,11 +495,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
       appendProgression(flow, renderStep(view, stage.command, stage.name), view, stage.command);
       if (stage.workflows.length) {
-        const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
-        box.setAttribute('aria-label', stage.name + ' workflows');
-        append(box, element('h3', 'Workflows'), rows);
-        for (const workflow of stage.workflows) appendProgression(rows, renderStep(view, workflow), view, workflow);
-        appendProgression(flow, box);
+        appendProgression(flow, renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
       }
     }
     append(lane, flow);

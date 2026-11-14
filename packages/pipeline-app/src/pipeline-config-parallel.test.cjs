@@ -1,0 +1,57 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const config = stages => ({version:1,name:'Parallel workflows',cache:{directory:'~/.aglit-ai/pipelines/parallel-fixture'},stages});
+
+test('same-stage workflows fork after the stage and all join before the next stage', () => {
+  const {nodes} = compilePipelineConfig(config([
+    {id:'staging',command:'deploy',workflows:[{id:'health',command:'verify:health'},{id:'browser',agent:'Inspect the staged app'}]},
+    {id:'production',command:'publish',manualApproval:true}
+  ]));
+  const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
+  assert.deepEqual(byKey.health.needs,['staging']);
+  assert.deepEqual(byKey.browser.needs,['staging']);
+  assert.deepEqual(byKey.production.needs,['health','browser']);
+  assert.equal(byKey.production.manualApproval,true);
+  assert.equal(byKey.production.enabledByDefault,false);
+});
+
+test('parallel platform branches retain independent workflow fan-out and their outer join', () => {
+  const {nodes} = compilePipelineConfig(config([
+    {id:'build',command:'build'},
+    {parallel:{mac:[{id:'stage',command:'stage',runner:{platform:'darwin',employeeId:'fixture-mac'},workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',runner:{platform:'win32'},workflows:[{id:'qa',agent:'Inspect Windows'}]}]}},
+    {id:'publish',command:'publish'}
+  ]));
+  const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
+  assert.deepEqual(byKey['mac/a'].needs,['mac/stage']);
+  assert.deepEqual(byKey['mac/b'].needs,['mac/stage']);
+  assert.equal(byKey['mac/b'].employeeId,'fixture-mac');
+  assert.equal(byKey['mac/b'].platform,'darwin');
+  assert.deepEqual(byKey['windows/qa'].needs,['windows/stage']);
+  assert.deepEqual(byKey.publish.needs,['mac/a','mac/b','windows/qa']);
+});
+
+test('a stage with no workflows remains sequential', () => {
+  const {nodes} = compilePipelineConfig(config([{id:'build',command:'build'},{id:'stage',command:'stage'}]));
+  assert.deepEqual(nodes[1].needs,['build']);
+});
+
+test('an explicit-needs terminal stage retains earlier independent workflows in an outer join', () => {
+  const {nodes} = compilePipelineConfig(config([
+    {parallel:{mac:[
+      {id:'stage',command:'stage',workflows:[{id:'health',command:'verify:health'},{id:'browser',agent:'Inspect browser'}]},
+      {id:'optional',command:'capture',needs:['stage'],enabledByDefault:false}
+    ],windows:[{id:'stage',command:'stage'}]}},
+    {id:'publish',command:'publish'}
+  ]));
+  const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
+  assert.deepEqual(byKey['mac/optional'].needs,['mac/stage']);
+  assert.deepEqual(byKey.publish.needs,['mac/health','mac/browser','mac/optional','windows/stage']);
+  assert.equal(byKey['mac/optional'].enabledByDefault,false);
+  // Explicit-needs stages currently cannot own workflows; retain that admission guard.
+  assert.throws(() => compilePipelineConfig(config([
+    {id:'stage',command:'stage'},
+    {id:'optional',command:'capture',needs:['stage'],enabledByDefault:false,workflows:[{id:'qa',command:'verify'}]}
+  ])), /Optional terminal stage/);
+});
