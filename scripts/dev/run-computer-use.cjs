@@ -63,7 +63,7 @@ env.AGLIT_AI_PATH = runtime.resourcesRoot;
 if (values.helper) env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE = values.helper;
 if(env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE){
  const helper = env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE;
- require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(helper);
+ require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(helper, { signatureTimeoutMs: 120000 });
  env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE=helper;
  // Reuse the input helper paired with this installed native generation.
  // Preparing the JS runtime alone does not provision native input binaries.
@@ -104,9 +104,9 @@ if(!values['prepare-only']) void (async()=>{
  const child=process.platform==='darwin'
   ? spawn('/usr/bin/open',guiArgs,{cwd:sourceRoot,env,stdio:'inherit'})
   : spawn(executable,[app,'--computer-use'],{cwd:sourceRoot,env,stdio:'inherit'});
- // Every normal source launch maintains its guarded watcher. Folder sync delivers
- // authored files, not generated dependencies; the watcher builds/adopts one coherent
- // generation after real executing work drains. Its profile lock prevents duplicates.
+ // Normal source launches observe edits; native replacement is an explicit request.
+ // Preserve an existing observer, including the supervisor's bounded update owner.
+ // Its profile lock prevents duplicate watchers.
  if(env.AGLIT_DEV_AUTO_WATCH!=='0'){
   void (async()=>{
    const {control}=require('../../packages/cli/src/control.cjs');
@@ -120,14 +120,13 @@ if(!values['prepare-only']) void (async()=>{
      try{const owner=JSON.parse(fs.readFileSync(lock,'utf8'));
       if(owner.source===sourceRoot&&Number.isSafeInteger(owner.pid)&&owner.pid>0){
        process.kill(owner.pid,0);
-       if(owner.followsNative===false){await new Promise(resolve=>setTimeout(resolve,1000));continue;}
        console.log('[dev] Existing source watcher preserved');return;
       }
      }catch{}
      const output=fs.openSync(path.join(root,'source-watch.log'),'a',0o600);
      try{
       const watcher=spawn(process.execPath,[path.join(sourceRoot,'scripts/dev/watch-computer-use.cjs'),
-       '--root',root,'--reload-native'],{cwd:sourceRoot,env,stdio:['ignore',output,output],
+       '--root',root],{cwd:sourceRoot,env,stdio:['ignore',output,output],
        detached:true,windowsHide:true});
       watcher.once('error',error=>console.error('[dev] Source watcher unavailable: '+error.message));
       watcher.unref();

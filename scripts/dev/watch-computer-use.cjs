@@ -210,7 +210,14 @@ async function nativeControl(endpoint,action){
   socket.on('data',chunk=>{buffer+=chunk;if(buffer.length>262144)return finish(Error('Native response too large'));let n;
    while((n=buffer.indexOf('\n'))>=0){let reply;try{reply=JSON.parse(buffer.slice(0,n));}catch{return finish(Error('Invalid native response'));}buffer=buffer.slice(n+1);
     if(!authenticated){if(reply.type!=='handshake'||reply.ok!==true||reply.version!==1)return finish(Error('Native authentication rejected'));authenticated=true;socket.write(JSON.stringify({id,request:{method:'POST',path:'/computer-use/control',body:{action}}})+'\n');}
-    else {if(reply.id!==id||reply.ok!==true)return finish(Error('Native update command rejected'));finish(null,reply.result);}
+    else {
+     if(reply.id!==id)return finish(Error('Native update '+action+' response identity differs'));
+     if(reply.ok!==true){
+      const detail=typeof reply.error==='string'?reply.error.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,240):'';
+      return finish(Error('Native update '+action+' rejected'+(detail?': '+detail:'')));
+     }
+     finish(null,reply.result);
+    }
    }
   });
  });
