@@ -72,6 +72,8 @@ import {
   dispatchWebRtcInput,
   type WebRtcInputMessage,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch';
+import { assertNativeWebRtcFrameTarget } from './native-webrtc-frame-target';
+import { createNativeWebRtcAudioTransport } from './native-webrtc-audio-transport';
 import {
   RemoteDesktopWebRtcService,
   filterWebRtcSessionsForCurrentRuntimeGeneration,
@@ -6802,6 +6804,7 @@ const registerAppLevelIpcHandlers = () => {
       }
     }
   );
+  const handleNativeWebRtcAudio = createNativeWebRtcAudioTransport();
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
   ipcMain.handle(
     'remote-desktop:webrtc-capture-frame',
@@ -6809,6 +6812,14 @@ const registerAppLevelIpcHandlers = () => {
       _event: IpcMainInvokeEvent,
       payload?: {
         sessionId?: string;
+        chatSessionId?: string;
+        employeeId?: string;
+        streamId?: string;
+        registeredDeviceId?: string;
+        primaryLaptopDeviceId?: string;
+        captureSpeakerAudio?: boolean;
+        operation?: 'audio-start' | 'audio-read' | 'audio-stop';
+        audioCaptureId?: string;
         streamType?: 'desktop' | 'app' | 'browser';
         displayId?: number | null;
         windowId?: string;
@@ -6821,8 +6832,22 @@ const registerAppLevelIpcHandlers = () => {
     ) => {
       const captureStartMs = Date.now();
       try {
+        const assertNativeTarget = () => {
+          if (process.platform !== 'darwin') return;
+          if (!isOriginalCaptureHostFrame(_event.sender, _event.senderFrame) || (app as any).isQuitting)
+            throw Error('Original native capture host required');
+          assertNativeWebRtcFrameTarget(payload ?? {},
+            container.resolve(RemoteDesktopWebRtcService).getSession(payload?.sessionId ?? ''),
+            getLocalSessionDeviceId());
+        };
         const windowRecordingService =
           container.resolve<WindowRecordingService>(WindowRecordingService);
+        if (payload?.operation) {
+          if (process.platform !== 'darwin') throw Error('Native audio requires macOS');
+          return await handleNativeWebRtcAudio(payload.operation, payload, _event,
+            windowRecordingService, assertNativeTarget);
+        }
+        assertNativeTarget();
         const streamType =
           payload?.streamType === 'desktop' ||
           payload?.streamType === 'app' ||
@@ -6853,6 +6878,7 @@ const registerAppLevelIpcHandlers = () => {
           try {
             buffer = await withTimeout(
               windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
+                nativeOwnerOnly: process.platform === 'darwin',
                 format: 'jpeg',
                 quality: 90,
                 width,
@@ -6906,6 +6932,8 @@ const registerAppLevelIpcHandlers = () => {
                 width,
                 height,
                 sessionId,
+                nativeOwnerOnly: process.platform === 'darwin',
+                allowBoundsFallback: process.platform === 'darwin' ? false : undefined,
               }
             ),
             12000,
@@ -6913,6 +6941,7 @@ const registerAppLevelIpcHandlers = () => {
           );
         }
 
+        assertNativeTarget();
         const response = {
           success: true,
           mimeType: detectImageMimeType(buffer),
