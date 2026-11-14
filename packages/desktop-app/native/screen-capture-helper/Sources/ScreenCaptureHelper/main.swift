@@ -2835,14 +2835,16 @@ final class ScreenCaptureHelper {
                     systemAudioSession = nil
                     throw HelperError.captureFailed("Screen Control requires Screen Recording for system audio")
                 }
+                // Display 1 is the same primary-display alias used by WebRTC video.
+                let captureDisplayId = displayId == 1 ? CGMainDisplayID() : displayId
                 if let existing = systemAudioSession {
-                    guard existing.sessionKey == command.sessionKey, existing.displayId == displayId else {
+                    guard existing.sessionKey == command.sessionKey, existing.displayId == captureDisplayId else {
                         throw HelperError.invalidCommand("Stop the owned system audio session before changing its target")
                     }
                 } else {
                     let content = try await getShareableContent()
-                    guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
-                        throw HelperError.missingDisplay(displayId)
+                    guard let display = content.displays.first(where: { $0.displayID == captureDisplayId }) else {
+                        throw HelperError.missingDisplay(captureDisplayId)
                     }
                     let session = try SystemAudioCapture(sessionKey: command.sessionKey, display: display)
                     do { try await startStreamCapture(session.stream, timeoutMs: 5000) }

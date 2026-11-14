@@ -9,7 +9,7 @@ import { initializeRemoteSecurityWindow } from './remote-security-window';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
-import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
+import { captureInterruptedComputerUseChats, initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { configureComputerUseTray, setDesktopTrayIdentity } from './computer-use-tray';
@@ -7495,6 +7495,7 @@ if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
 }
 const shouldStartElectronApp =
   isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
+const interruptedComputerUseChats = shouldStartElectronApp ? captureInterruptedComputerUseChats() : [];
 
 // Dependencies (python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
@@ -11783,7 +11784,7 @@ if (shouldRunRuntimeSupervisor) {
           focusWindow: () => focusMainApplicationWindow({ forceReveal: true }),
         }),
         requestPermissions: options => requestComputerUsePermissions({ ...options, permissionAppName: app.getName() }),
-      });
+      }, interruptedComputerUseChats);
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
       scheduleActiveRuntimeStartup();
