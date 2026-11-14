@@ -25,7 +25,14 @@ function control(configPath, action, fields = {}, sdkRequest) {
     const id = crypto.randomUUID();
     const socket = net.createConnection(config.endpoint);
     let buffer = '', authenticated = false, settled = false;
-    const timeout = setTimeout(() => finish(Error('Native command timed out; its outcome may be uncertain. Check aglit status before retrying.')), ['permissions','enroll-team'].includes(action) ? 5 * 60000 : ['enable','models-test','models-login'].includes(action) ? 120000 : 30000);
+    // Model discovery and saves can wait for multiple provider catalogs.
+    const timeoutMs = ['permissions','enroll-team'].includes(action) ? 5 * 60000 :
+      ['models-list','configure','models-setup','enable','models-test','models-login'].includes(action) ? 120000 : 30000;
+    const timeout = setTimeout(() => {
+      const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
+      const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';
+      finish(Error('Native command timed out (' + action + ', ' + phase + ').' + guidance));
+    }, timeoutMs);
     const finish = (error, result) => {
       if (settled) return;
       settled = true; clearTimeout(timeout); socket.destroy();

@@ -63,7 +63,7 @@ const help = `Aglit Computer Use
   aglit codex [CODEX_ARGUMENTS...] Run Codex with shared native memories
   aglit update [--check] [--channel latest|embedded|staging] [--json]
   aglit update --build /absolute/path/to/built-package-receipt.json [--json]
-  aglit updates on|off|status [--json]
+  aglit updates status [--json]
   aglit enable | disable
   aglit access status|enable|disable [--json]
   aglit employees list [--capacity] [--json]
@@ -156,7 +156,7 @@ async function main() {
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'screen-control' && !['status','setup'].includes(email)) throw Error('Use aglit screen-control status|setup [--json].');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
-  if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
+  if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
   if (values.channel !== undefined && !['latest', 'embedded', 'staging'].includes(values.channel)) throw Error('Update channel must be latest, embedded or staging');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
   if (values.provider && !/^[a-z0-9._-]{1,64}$/.test(values.provider)) throw Error('Invalid provider');
@@ -177,8 +177,8 @@ async function main() {
     ui.finish('Update check complete'); return;
   }
   if (command === 'updates') {
-    if (!installed()) throw Error('Run aglit init before configuring automatic updates');
-    ui.result(email === 'status' ? await updates.status() : await updates.automatic(email === 'on'));
+    if (!installed()) throw Error('Run aglit init before checking update status');
+    ui.result(await updates.status());
     ui.finish('Automatic updates'); return;
   }
   if (command === 'install') {

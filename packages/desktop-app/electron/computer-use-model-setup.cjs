@@ -13,7 +13,6 @@ async function setupComputerUseModel(service, settings, connectionId, provider, 
   if (provider && provider !== 'aglit' && model.provider !== provider) throw Error('Selected connection does not supply that provider');
   view = await service.prefer(connectionId, view.revision);
   if (view.selection.status !== 'selected' || view.selection.connection_id !== connectionId) throw Error('Selected model connection is unavailable');
-  await service.setProxying(true, view.revision);
   await service.assertCurrentOwner();
   await settings.updateSettings({providerSettings:{chatProvider:model.provider,chatModel:model.id,useModelProxy:true}});
   await service.assertCurrentOwner();

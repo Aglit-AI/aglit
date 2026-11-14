@@ -61,8 +61,10 @@ async function createUi(interactive, prompts) {
       const labels = { codex: 'OpenAI (ChatGPT / Codex)', openai: 'OpenAI', claude: 'Anthropic (Claude)', gemini: 'Google (Gemini)', grok: 'xAI (Grok)', copilot: 'GitHub Copilot' };
       const provider = await answer(p.select({ message: 'Choose your AI provider', options: [
         ...providers.map(value => ({ value, label: labels[value] || clean(value) })),
+        {value:'__refresh_accounts__',label:'Refresh available accounts'},
         {value:'__add_account__',label:'Add an account or API key…'},
       ] }));
+      if (provider === '__refresh_accounts__') return {refresh:true};
       if (provider === '__add_account__') return {addLocal:true};
       const eligible = accounts.filter(value => value.models.some(model => model.provider === provider));
       const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose your account',
