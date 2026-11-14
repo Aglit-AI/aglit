@@ -52,6 +52,8 @@ const help = `Aglit Computer Use
   aglit ssh DEVICE_ID [--command COMMAND]
   aglit capture-display         Write a JPEG from the running macOS desktop app to stdout
   aglit status [--json]
+  aglit screen-control status|setup [--json]
+                                Verify or grant the stable native Screen Control identity
   aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
   aglit rename --name "Computer name"
   aglit console
@@ -121,20 +123,22 @@ async function main() {
     'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','json'],
     codex: [],
     'capture-display': [],
+    'screen-control': ['json'],
     'account-server':['server','auth-provider','json'],
     'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['command', 'json'], 'devices-list': ['json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], web: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'screen-control', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','capture-display','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','capture-display','screen-control','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
+  if (command === 'screen-control' && !['status','setup'].includes(email)) throw Error('Use aglit screen-control status|setup [--json].');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'embedded', 'staging'].includes(values.channel)) throw Error('Update channel must be latest, embedded or staging');
@@ -202,6 +206,13 @@ async function main() {
   if (!installation.development && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
+  if (command === 'screen-control') {
+    const result = await require('../src/screen-control.cjs').screenControlCommand(control, email, {environment: installation.development ? 'dev' : installation.environment.name});
+    ui.result(result);
+    ui.finish(result.ready ? 'Screen Control ready' : result.supported ? 'Screen Control setup required' : 'Screen Control platform status');
+    if (result.supported && !result.ready) process.exitCode = 1;
+    return;
+  }
   if (command === 'capture-display') {
     const result = await control('capture-display');
     if (typeof result?.jpeg !== 'string') throw Error('Desktop capture returned no image');

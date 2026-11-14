@@ -7,9 +7,10 @@ const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
 const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs', 'src/software-retention.cjs'];
 files.push('src/staging-host-recovery.cjs');
+files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs']);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs']);
 function sourceFiles(revision){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -27,6 +28,8 @@ function sourceFiles(revision){
  }
  const native=present.has('src/native-codex.cjs')||present.has('src/native-codex-harness.cjs');
  need(!native||present.has('src/startup.cjs')&&present.has('src/native-codex.cjs')&&present.has('src/native-codex-harness.cjs'),'RELEASE_SOURCE_COHORT');
+ const screenControl=present.has('src/screen-control.cjs')||present.has('src/screen-control-identity.cjs');
+ need(!screenControl||present.has('src/screen-control.cjs')&&present.has('src/screen-control-identity.cjs'),'RELEASE_SOURCE_COHORT');
  const selected=files.filter(name=>!featureFiles.has(name)||present.has(name));
  if(modes)need(selected.every(name=>['100644','100755'].includes(modes.get(name))),'RELEASE_SOURCE_TREE');
  return selected;
@@ -119,6 +122,10 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
   const selectedFiles = sourceFiles(revision);
+  if (selectedFiles.includes('src/screen-control-identity.cjs')) {
+    const readIdentity = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
+    need(readIdentity('packages/cli/src/screen-control-identity.cjs') === readIdentity('packages/desktop-app/shared/screen-control-identity.cjs'), 'RELEASE_SCREEN_CONTROL_IDENTITY_STALE');
+  }
   if (selectedFiles.includes('src/native-codex-harness.cjs')) {
     // Verify the same policy for both live-source and closed revision packages.
     const readPolicy = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
