@@ -24,12 +24,14 @@ aglit tasks get TASK_ID --employee EMPLOYEE_ID --json
 
 Use fresh exact employee IDs from the authorized roster. `self`, `teammates`, partial results, and unavailable devices retain distinct meanings; missing capacity is unknown. Capacity reads do not reserve a device. Task reads default to the original local computer; an explicit other employee uses the signed private-device task channel. `tasks get` reads canonical details without starting work. Continue pagination with the returned cursor and identical filters; local pages use `nextCursor`, remote pages use `next_cursor`.
 
-## Read or replace a saved system prompt
+## Read or replace an employee’s soul
+
+An employee’s **soul** is its saved system prompt: the standing instructions that guide its behavior.
 
 ```sh
-aglit prompt get > prompt.txt
-aglit prompt set --file prompt.txt
-aglit prompt get --employee LOCAL_AGENT_ID --json
+aglit soul get > soul.md
+aglit soul set --file soul.md
+aglit soul get --employee LOCAL_AGENT_ID --json
 ```
 
 Without `--employee`, the installed local employee is selected. `get` emits exact saved text unless `--json` is supplied. Review the regular UTF-8 file before replacing the prompt: at most 16,000 characters, including newlines; an empty file explicitly clears it. `set` performs a fresh persisted readback and returns the selected employee and character count rather than echoing private prompt contents.

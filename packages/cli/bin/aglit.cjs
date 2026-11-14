@@ -67,8 +67,8 @@ const help = `Aglit Computer Use
   aglit enable | disable
   aglit access status|enable|disable [--json]
   aglit employees list [--capacity] [--json]
-  aglit prompt get [--employee EMPLOYEE_ID] [--json]
-  aglit prompt set --file UTF8_FILE [--employee EMPLOYEE_ID] [--json]
+  aglit soul get [--employee EMPLOYEE_ID] [--json]
+  aglit soul set --file UTF8_FILE [--employee EMPLOYEE_ID] [--json]
   aglit tasks list [--employee EMPLOYEE_ID] [--status STATUS] [--search TEXT]
     [--limit 1..100] [--cursor CURSOR] [--json]
   aglit tasks get TASK_ID [--employee EMPLOYEE_ID] [--json]
@@ -222,7 +222,7 @@ async function main() {
   const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
   if (management) {
     const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values);
-    if (command === 'prompt-get' && !values.json) process.stdout.write(result.systemPrompt);
+    if (command === 'soul-get' && !values.json) process.stdout.write(result.systemPrompt);
     else if (values.json) ui.result(result);
     else process.stdout.write(require('../src/management.cjs').format(command,result));
     if (command === 'messages-send' && !result.queued) process.exitCode = 1;
