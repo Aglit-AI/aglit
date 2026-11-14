@@ -58,15 +58,20 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     const openedSettings = permissions[key] !== 'granted' && await openSettings(permission);
     const request = { permission, granted: permissions[key] === 'granted', openedSettings };
     requests.push(request);
-    // A permission prompt is a user-paced step, not a timed deployment gate.
-    // Only a detected grant or explicit guide cancellation ends this wait.
-    while (permissions[key] !== 'granted' && !guide.cancelled) {
+    // A disconnected terminal can leave the native guide open. Release the
+    // setup command after a bounded wait so a later init can resume.
+    const deadline = Date.now() + 120_000;
+    while (permissions[key] !== 'granted' && !guide.cancelled && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       permissions = await status();
       assertOwner(permissions);
     }
     // No automatic retry, no later prompt, and no remote enable after an unapproved grant.
     if (guide.cancelled) break;
+    if (permissions[key] !== 'granted') {
+      guide.close();
+      throw new Error(`Enable ${permissionName} in System Settings, then rerun aglit init to continue.`);
+    }
     request.granted = true;
   }
   const permissions = await status();
