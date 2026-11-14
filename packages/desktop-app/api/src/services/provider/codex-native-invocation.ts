@@ -231,7 +231,17 @@ export async function answerOwnedCodexVoice(options: {
   options.signal?.addEventListener('abort', cancel, { once: true });
   if (options.signal?.aborted) cancel();
   try {
-    if (!activeNativeConversations.has(options.sessionId) && options.prepareOwner) {
+    // A text owner may still be closing. Wait briefly for its natural retirement;
+    // do not stop or replace a live owner to start a voice call.
+    const transitionDeadline = Date.now() + 3_000;
+    let current = activeNativeConversations.get(options.sessionId);
+    while (current && !current.isReadyForVoice(options.employeeId) &&
+        !pending.abort.signal.aborted && Date.now() < transitionDeadline) {
+      await new Promise<void>(resolve => setTimeout(resolve, 100));
+      current = activeNativeConversations.get(options.sessionId);
+    }
+    if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
+    if (!current && options.prepareOwner) {
       await options.assertAuthorized();
       if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
       const prepared = await admittedPreparation?.ready;
@@ -1199,9 +1209,13 @@ export class CodexNativeConversation {
     }
   }
 
+  isReadyForVoice(employeeId: string): boolean {
+    return this.options.employeeId === employeeId && !this.stopped && !this.closing &&
+      Boolean(this.threadId && this.options.resident && this.nativeChild && this.nativeChildIsLive?.());
+  }
+
   async startVoice(employeeId: string, input: { callId: string; sdp: string; voice: string }, assertAuthorized: () => Promise<void>): Promise<{ sdp: string }> {
-    if (this.options.employeeId !== employeeId || this.stopped || !this.threadId || !this.options.resident ||
-        !this.nativeChild || !this.nativeChildIsLive?.())
+    if (!this.isReadyForVoice(employeeId))
       throw new Error('The original native conversation must be ready before starting Voice');
     if (this.voiceLease) throw new Error('A native voice call is already active in this chat');
     this.voice ??= createCodexVoiceGateway({

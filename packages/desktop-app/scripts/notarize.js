@@ -31,6 +31,13 @@ exports.default = async function notarizing(context) {
     return;
   }
 
+  const publicDesktopRelease = process.env.AGLIT_GITHUB_RELEASE === '1' &&
+    process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
+  if (publicDesktopRelease && (process.env.APPLE_SKIP_NOTARIZE === '1' ||
+      process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' || process.env.SKIP_CODE_SIGNING === '1')) {
+    throw new Error('Public Mac Desktop releases require signing and notarization');
+  }
+
   if (process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' && process.env.SKIP_CODE_SIGNING !== '1') {
     const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
     const { sealMacNativeProvenance } = require('./utils/seal-mac-native-provenance');
@@ -39,12 +46,6 @@ exports.default = async function notarizing(context) {
     } catch {
       throw new Error('Native signing provenance failed');
     }
-  }
-
-  // Desktop releases retain Developer ID sealing above but never submit to Apple.
-  if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
-    log('Desktop company signature complete; notarization is not part of this release');
-    return;
   }
 
   // Skip if explicitly disabled
@@ -61,6 +62,7 @@ exports.default = async function notarizing(context) {
 
   const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
   await require('../../../scripts/deploy/release-timings.cjs').measure('app-notarize', () => notarizeArtifact(appPath));
+  if (publicDesktopRelease) validateNotarizedArtifact(appPath, 'execute');
   // Notary waits can outlast the signing keychain's existing auto-lock timeout.
   // Refresh once before electron-builder proceeds to final artifact signing.
   try {
@@ -138,6 +140,9 @@ async function notarizeArtifact(appPath) {
       // Check if it's a stapling error (stapling errors happen after successful notarization)
       const message = String(error?.message || '');
       if (message.includes('staple') && message.includes('code: 65')) {
+        if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+          throw new Error('Public Mac Desktop notarization ticket could not be stapled');
+        }
         log('✅ Notarization completed successfully!');
         warn(
           '⚠️  Stapling failed (this is non-fatal). The app is notarized but the ticket needs to be stapled manually.'
@@ -185,12 +190,21 @@ exports.notarizeDmg = async function notarizeDmg(dmgPath) {
     throw new Error('Absolute Mac DMG required for notarization');
   }
   await require('../../../scripts/deploy/release-timings.cjs').measure('dmg-notarize', () => notarizeArtifact(dmgPath));
-  const { spawnSync } = require('child_process');
-  for (const [program, args] of [
-    ['xcrun', ['stapler', 'validate', dmgPath]],
-    ['/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath]],
-  ]) {
-    const result = spawnSync(program, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 65536 });
-    if (result.error || result.status !== 0) throw new Error('Packaged Mac DMG notarization admission failed');
-  }
+  validateNotarizedArtifact(dmgPath, 'open');
 };
+
+function validateNotarizedArtifact(artifactPath, type) {
+  const { spawnSync } = require('child_process');
+  const ticket = spawnSync('/usr/bin/xcrun', ['stapler', 'validate', artifactPath],
+    { encoding: 'utf8', timeout: 120000, maxBuffer: 65536 });
+  if (ticket.error || ticket.status !== 0) throw new Error('Mac notarization ticket validation failed');
+  const args = ['--assess', '--type', type, '--verbose=2'];
+  if (type === 'open') args.push('--context', 'context:primary-signature');
+  args.push(artifactPath);
+  const assessment = spawnSync('/usr/sbin/spctl', args,
+    { encoding: 'utf8', timeout: 120000, maxBuffer: 65536 });
+  if (assessment.error || assessment.status !== 0 ||
+      !String(assessment.stderr || '').split(/\r?\n/).some(line => line.trim() === 'source=Notarized Developer ID')) {
+    throw new Error('Mac Gatekeeper notarization admission failed');
+  }
+}

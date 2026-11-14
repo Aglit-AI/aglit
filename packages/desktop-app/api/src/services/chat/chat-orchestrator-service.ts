@@ -1694,7 +1694,7 @@ export const deferNativePendingTodoReply = async (
   const mailbox = container.resolve(PendingUserMessageService);
   if (!mailbox.usesNativeUserInput(sessionId)) return false;
   const config = readSessionConfig(entry.sessionPath);
-  if (!config?.taskRunId || config.pausedByUser === true) return false;
+  if (config?.pausedByUser === true) return false;
   if (container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId))
     return false;
   // The completion hook rechecks durable run ownership and stop/input state after this
@@ -5417,8 +5417,7 @@ configEnv.OPENAI_MODEL = requestedModel;
               onTurnCompleted: async () => {
                 const initialConfig = readSessionConfig(sessionPath);
                 const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
-                if (!runId) return;
-                const run = await container.resolve(DurableTaskRuntimeStore).get(runId);
+                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
                 const { PausedToolService } = await import('../../runtime/desktop-approvals');
                 // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
                 const config = readSessionConfig(sessionPath);
@@ -5432,9 +5431,9 @@ configEnv.OPENAI_MODEL = requestedModel;
                     isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
                   released: entry?.status !== 'active' || isSessionProviderExplicitlyReleased(sessionId),
                   paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
-                    (!run || run.sessionId !== sessionId || run.state !== 'running' ||
+                    (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
                       (run.providerPid !== null && run.providerPid !== handle.pid) ||
-                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now())) ||
+                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
                     config?.taskRunId !== initialConfig?.taskRunId,
                   awaitingInput: entry?.awaitingUserMessage === true ||
                     wasSessionClarificationRequested(sessionId),
