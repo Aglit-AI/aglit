@@ -1014,6 +1014,7 @@ class SSESubscriptionManager {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let sliceStartedAt = performance.now();
 
         while (true) {
           const { done, value } = await reader.read();
@@ -1031,6 +1032,13 @@ class SSESubscriptionManager {
           buffer = segments.pop() || '';
 
           for (const segment of segments) {
+            // Queued reads can resolve immediately. Give input and paint a turn during
+            // bursts while processing the remaining events in their original order.
+            if (performance.now() - sliceStartedAt >= 8) {
+              await new Promise<void>(resolve => setTimeout(resolve, 0));
+              if (!isCurrentConnection()) return;
+              sliceStartedAt = performance.now();
+            }
             const payload = segment
               .split(/\r?\n/)
               .map(line => line.trim())
