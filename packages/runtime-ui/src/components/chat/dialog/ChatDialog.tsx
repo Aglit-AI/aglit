@@ -1684,6 +1684,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionContextRef.current[storeSessionKey]?.employeeId ??
       null;
     if (isRemoteScopedViewer) {
+      // Hydration can restore the same stale snapshot. Reconcile it once and let
+      // new stream activity or the normal history refresh drive further updates.
+      if (lastRecoveryAttemptAt >= streamingLastActivity) return;
       sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] = Date.now();
       console.warn('[ChatDialogController] Reconciling stale remote session stream', {
         sessionId: storeSessionKey,
