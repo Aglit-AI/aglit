@@ -31,6 +31,7 @@ stages:
     metadata:
       - label: Staging Console
         url: https://staging.aglit.ai
-  - id: readiness
-    name: Verify candidate provenance and readiness
-    command: verify
+    workflows:
+      - id: verify-staging
+        name: Verify deployed staging candidate and console alias
+        command: verify

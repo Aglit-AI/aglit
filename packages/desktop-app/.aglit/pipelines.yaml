@@ -25,8 +25,14 @@ inputs:
 stages:
   - parallel:
       mac:
+        - id: build
+          name: Build the Mac staging candidate
+          command: build:staging
+          runner:
+            platform: darwin
+            employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
         - id: staging-agle
-          name: Build and publish the Mac staging runtime
+          name: Publish the Mac staging runtime
           command: deploy:staging
           runner:
             platform: darwin
