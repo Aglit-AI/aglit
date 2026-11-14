@@ -116,6 +116,37 @@ async function main() {
     const windowsSigningPolicy = policy(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
     if (windowsSigningPolicy === 'unsigned-build-only' && !nativeAdmission) throw Error('Closed Windows local build inputs required');
     if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY === 'signed') delete process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY;
+    {
+      // Cache reuse belongs to the build command, regardless of its caller.
+      const cachedReceipt = receiptFiles.read(state);
+      if (cachedReceipt) {
+        const cached = JSON.parse(cachedReceipt.bytes);
+        receiptCustody.validateBuild(cached, 'desktop-app', platform);
+        if (cached.source === source && cached.version === version && cached.continuous === continuous &&
+            cached.windowsSigningPolicy === windowsSigningPolicy &&
+            JSON.stringify(cached.aglitDesktopEnvironment) === JSON.stringify(environment)) {
+          receiptCustody.sourceHead(root);
+          let reusable = false;
+          try {
+            reusable = JSON.stringify(cached.assets) === JSON.stringify(await assets(cached.directory, version));
+            if (reusable && nativeAdmission) {
+              require('../../../scripts/deploy/package-cd-windows-native-input.cjs').verifyBuild({
+                sourceRoot: root, source, packageName: 'desktop-app', buildReceiptPath: state, identity: nativeAdmission.identity
+              });
+            }
+          } catch {
+            reusable = false;
+          }
+          if (reusable) {
+            await nativeAdmission?.verify();
+            receiptFiles.unchanged(state, cachedReceipt);
+            if (receiptCustody.sourceHead(root) !== source) throw Error('Native cache source changed');
+            console.log(`Reused verified desktop-app ${version}: ${cached.directory}`);
+            return;
+          }
+        }
+      }
+    }
     const operation = await receiptCustody.begin({ packageName: 'desktop-app', platform, sourceRoot: root, source, version, stateFile: state });
     try {
       await nativeAdmission?.verify();
