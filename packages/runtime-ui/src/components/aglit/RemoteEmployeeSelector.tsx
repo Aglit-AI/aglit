@@ -9,7 +9,8 @@ import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../ap
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
-import { type MouseEvent, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   ChevronDown,
@@ -134,6 +135,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [pendingEmployeeSelection, setPendingEmployeeSelection] =
     useState<PendingEmployeeSelection | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPosition, setMenuPosition] = useState({ left: 16, top: 0, maxHeight: 480 });
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
   const pendingEmployeeSelectionTimerRef = useRef<number | null>(null);
   const selectorRefreshInFlightRef = useRef(false);
@@ -141,6 +144,20 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [selectorRefreshing, setSelectorRefreshing] = useState(false);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const update = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(384, window.innerWidth - 32);
+      setMenuPosition({ left: Math.max(16, Math.min(rect.left, window.innerWidth - width - 16)), top: rect.bottom + 10, maxHeight: Math.max(120, Math.min(480, window.innerHeight - rect.bottom - 26)) });
+    };
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') {
@@ -153,7 +170,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         return;
       }
       if (target instanceof Element && target.closest('.employee-removal-overlay')) return;
-      if (containerRef.current?.contains(target)) {
+      if (containerRef.current?.contains(target) || menuRef.current?.contains(target)) {
         return;
       }
       setIsOpen(false);
@@ -426,10 +443,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
           />
         </button>
 
-        {isOpen ? (
+        {isOpen ? createPortal(
           <div
+            ref={menuRef}
+            style={{ ...menuPosition, zIndex: 100150 }}
             data-employee-selector-dialog="true"
-            className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-neutral-200 bg-neutral-50 p-2 text-neutral-950 shadow-lg max-sm:!fixed max-sm:!inset-0 max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-neutral-50 max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
+            className={`fixed w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-neutral-200 bg-neutral-50 p-2 text-neutral-950 shadow-lg max-sm:!inset-0 max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-neutral-50 max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
             onPointerDown={event => event.stopPropagation()}
             onPointerUp={event => event.stopPropagation()}
             onClick={event => event.stopPropagation()}
@@ -589,7 +608,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               ))}
             </div>
             <MobileEmployeeLoginFooter onClose={() => setIsOpen(false)} />
-          </div>
+          </div>, document.body
         ) : null}
 
         {removalTarget && <EmployeeRemovalDialog name={removalTarget.name} busy={removing} error={actionError}

@@ -2,6 +2,8 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 import { AssignedDevicePicker } from './AssignedDevicePicker';
 import { AssignedDeviceIcon, CurrentDevicePill, type CurrentDeviceSummary } from './CurrentDevicePill';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
+import { useRef, useState } from 'react';
+import { AnchoredMenu } from '../../AnchoredMenu';
 
 export function AssignedStreamDeviceSelector({
   devices,
@@ -16,6 +18,8 @@ export function AssignedStreamDeviceSelector({
   error: string | null;
   currentDevice?: CurrentDeviceSummary;
 }) {
+  const [peripheralsOpen, setPeripheralsOpen] = useState(false);
+  const peripheralsAnchor = useRef<HTMLButtonElement>(null);
   const screens = devices.filter(device => device.capabilities.includes('screen_view'));
   const selected = screens.find(device => device.deviceId === selectedId);
   const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
@@ -42,13 +46,17 @@ export function AssignedStreamDeviceSelector({
         </AssignedDevicePicker>
       ) : <CurrentDevicePill device={currentDevice ?? { displayName: 'Current device' }} />}
       {peripherals.length > 0 ? (
-        <details className="relative text-xs text-neutral-900">
-          <summary className="flex h-10 cursor-pointer items-center rounded-full border border-neutral-200 bg-white px-2.5">
+        <div className="text-xs text-neutral-900">
+          <button ref={peripheralsAnchor} type="button" onClick={() => setPeripheralsOpen(open => !open)}
+            aria-haspopup="dialog" aria-expanded={peripheralsOpen}
+            className="flex h-10 cursor-pointer items-center whitespace-nowrap rounded-full border border-neutral-200 bg-white px-2.5">
             Other devices ({peripherals.length})
-          </summary>
+          </button>
+          <AnchoredMenu isOpen={peripheralsOpen} anchorRef={peripheralsAnchor} mobilePresentation="popover"
+            onClose={() => setPeripheralsOpen(false)} widthClassName="w-64" bodyClassName="p-3">
           <ul
             aria-label="Assigned peripheral capabilities"
-            className="absolute right-0 z-50 border border-neutral-200 bg-neutral-100 text-neutral-900 shadow-lg mt-2 max-h-64 w-64 max-w-[80vw] overflow-y-auto rounded-2xl p-3"
+            className="max-h-64 overflow-y-auto text-neutral-900"
           >
             {peripherals.map(device => (
               <li key={device.deviceId} className="flex items-start gap-2 py-2">
@@ -67,7 +75,8 @@ export function AssignedStreamDeviceSelector({
               </li>
             ))}
           </ul>
-        </details>
+          </AnchoredMenu>
+        </div>
       ) : null}
     </div>
   );
