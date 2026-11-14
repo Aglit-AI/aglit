@@ -1,4 +1,6 @@
-export const COMPACT_STREAM_WINDOW_MAX_WIDTH_PX = 960;
+import { MOBILE_LAYOUT_MAX_VIEWPORT_WIDTH } from '../constants/responsiveLayout';
+
+export const COMPACT_STREAM_WINDOW_MAX_WIDTH_PX = MOBILE_LAYOUT_MAX_VIEWPORT_WIDTH;
 
 export const isCompactStreamWindow = (windowWidth: number): boolean =>
   Number.isFinite(windowWidth) && windowWidth <= COMPACT_STREAM_WINDOW_MAX_WIDTH_PX;

@@ -2159,13 +2159,11 @@ html.aglit-mobile-webview-embed
   will-change: right, bottom;
 }
 
-@media (min-width: 961px) {
-  .aglit-new-chat-stream-stage {
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
     position: absolute;
     inset: 0;
     right: 0;
   }
-}
 
 .aglit-new-chat-stream-focused-layout {
   display: grid;
@@ -2470,12 +2468,10 @@ html.aglit-mobile-webview-embed
   display: none;
 }
 
-@media (min-width: 961px) {
-  .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary {
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary {
     /* Keep the selected stream as its own card when the chat panel slides in. */
     border-radius: 20px;
   }
-}
 
 .aglit-new-chat-desktop-frame.is-stream-fullscreen {
   min-height: 100% !important;
@@ -2517,14 +2513,12 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   border-radius: 0;
 }
 
-@media (min-width: 961px) {
-  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage.is-chat-open {
     right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
     width: auto;
     max-width: none;
   }
-}
 
 .aglit-new-chat-desktop-frame.is-stream-fullscreen .aglit-new-chat-composer-dock,
 .aglit-new-chat-desktop-frame.is-stream-fullscreen .aglit-new-chat-mobile-stream-exit {
@@ -2613,17 +2607,13 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   position: absolute;
   inset-inline: 0;
   z-index: 20;
-  bottom: max(1rem, env(safe-area-inset-bottom));
+  top: 33.333333%;
+  bottom: auto;
   background: transparent;
   padding-left: max(1rem, env(safe-area-inset-left));
   padding-right: max(1rem, env(safe-area-inset-right));
 }
 
-@media (min-width: 640px) {
-  .aglit-new-chat-composer-dock {
-    bottom: max(1rem, env(safe-area-inset-bottom));
-  }
-}
 
 .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
   background: #ffffff;
@@ -2644,28 +2634,26 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   background: #ffffff !important;
 }
 
-@media (min-width: 961px) {
-  .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
+html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
     flex-direction: row;
     gap: 0;
   }
 
-  .aglit-remote-chat-layout .aglit-public-stream-pane,
-  .aglit-remote-chat-layout .aglit-public-chat-pane {
+html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-stream-pane,
+  html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-chat-pane {
     height: 100%;
     transition:
       flex-basis 360ms cubic-bezier(0.22, 1, 0.36, 1),
       max-width 360ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .aglit-remote-chat-layout .aglit-public-stream-resize-handle {
+html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-stream-resize-handle {
     display: flex;
   }
 
-  .aglit-remote-chat-layout .aglit-public-chat-pane {
+html[data-aglit-mobile-layout='false'] .aglit-remote-chat-layout .aglit-public-chat-pane {
     max-width: min(420px, 42vw);
   }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .aglit-remote-chat-layout .aglit-public-stream-pane,
@@ -2758,12 +2746,11 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   box-shadow: none;
 }
 
-@media (max-width: 960px) {
-  .aglit-new-chat-stream-stage.is-chat-open {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-stream-stage.is-chat-open {
     right: 0;
   }
 
-  .aglit-new-chat-desktop-frame.is-chat-open {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open {
     display: flex;
     min-height: 0;
     flex-direction: column;
@@ -2772,7 +2759,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     border-radius: 24px;
   }
 
-  .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-stage {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-stage {
     position: relative;
     inset: auto;
     flex: 0 0 clamp(260px, 48vh, 420px);
@@ -2781,7 +2768,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     border-radius: 24px;
   }
 
-  .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-drawer {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-drawer {
     position: relative;
     inset: auto;
     right: auto;
@@ -2795,9 +2782,10 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     opacity: 1;
   }
 
-  /* Draw the conversation outline above its white children, not behind them.
+/* Draw the conversation outline above its white children, not behind them.
      The adjacent computer surface intentionally remains borderless. */
-  .aglit-new-chat-desktop-frame.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded)
+
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded)
     .aglit-new-chat-drawer::after {
     content: '';
     position: absolute;
@@ -2808,21 +2796,20 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     border-radius: inherit;
   }
 
-  .aglit-new-chat-panel-resize-handle {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-panel-resize-handle {
     display: none;
   }
 
-  .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-recents-drawer {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-recents-drawer {
     inset: 12px;
     right: 12px !important;
     height: auto;
     width: auto;
   }
-}
 
-@media (max-width: 720px), (max-height: 560px) {
-  .aglit-new-chat-composer-dock {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock {
     position: absolute;
+    top: auto;
     inset-inline: 0;
     z-index: 20;
     bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
@@ -2832,7 +2819,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
   }
 
-  .aglit-new-chat-composer {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-height: 84px !important;
@@ -2840,14 +2827,15 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     padding: 8px !important;
   }
 
-  .aglit-new-chat-composer-actions {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-actions {
     position: static !important;
     justify-self: end;
     margin-top: 4px;
     gap: 6px !important;
   }
-  .aglit-new-chat-composer-actions > button:not(.aglit-new-chat-speak-action),
-  .aglit-new-chat-composer-actions
+
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-actions > button:not(.aglit-new-chat-speak-action),
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-actions
     [data-chat-attachment-controls='true']
     > [data-chat-attachment-trigger='true'] {
     min-height: 40px !important;
@@ -2856,7 +2844,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     width: 40px !important;
   }
 
-  .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action {
     min-height: 32px !important;
     height: 32px !important;
     min-width: 80px !important;
@@ -2865,19 +2853,19 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     white-space: nowrap;
   }
 
-  .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action[data-icon-only='true'] {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action[data-icon-only='true'] {
     min-height: 40px !important;
     height: 40px !important;
     min-width: 40px !important;
     width: 40px !important;
   }
 
-  .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action > span {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action > span {
     flex-shrink: 0;
     white-space: nowrap;
   }
 
-  .aglit-new-chat-composer-dock .aglit-new-chat-composer-input {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock .aglit-new-chat-composer-input {
     /* iOS zooms focused editable text below 16px, shifting the send controls. */
     font-size: 16px;
     box-sizing: border-box;
@@ -2887,57 +2875,59 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     padding: 12px !important;
   }
 
-  .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
     height: 48px !important;
     min-height: 48px !important;
     max-height: 48px !important;
     overflow: hidden !important;
   }
 
-  html.aglit-mobile-webview-embed
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
     height: auto !important;
     min-height: 72px !important;
     max-height: 96px !important;
   }
 
-  .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
+html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
     background: #ffffff;
   }
 
-  .aglit-remote-chat-layout .aglit-public-stream-chat-layout-stacked .aglit-public-stream-pane {
+html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-stream-chat-layout-stacked .aglit-public-stream-pane {
     flex: 0 0 min(42dvh, 40dvw);
     min-height: 168px;
     max-height: 42dvh;
   }
-  .aglit-remote-chat-layout .chat-dialog-footer-theme,
-  .aglit-remote-chat-layout footer {
+
+html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .chat-dialog-footer-theme,
+  html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout footer {
     border-top-color: rgb(229 229 229 / 0.9) !important;
     background: #ffffff !important;
     padding: 0.5rem max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom))
       max(0.5rem, env(safe-area-inset-left)) !important;
   }
 
-  .aglit-remote-chat-layout .aglit-public-chat-pane-stacked {
+html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-chat-pane-stacked {
     min-height: 0;
     background: #ffffff;
   }
 
-  html.aglit-mobile-webview-embed .aglit-remote-workspace-brand,
-  body.aglit-mobile-webview-embed .aglit-remote-workspace-brand {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-remote-workspace-brand,
+  html[data-aglit-mobile-layout='true'] body.aglit-mobile-webview-embed .aglit-remote-workspace-brand {
     max-width: none;
     overflow: visible;
     font-size: 12px;
     letter-spacing: 0.12em;
   }
-  html.aglit-mobile-webview-embed .aglit-remote-workspace-header,
-  body.aglit-mobile-webview-embed .aglit-remote-workspace-header {
+
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-remote-workspace-header,
+  html[data-aglit-mobile-layout='true'] body.aglit-mobile-webview-embed .aglit-remote-workspace-header {
     /* Reserve both rows when the selector and actions wrap on a phone. */
     height: auto;
     min-height: 48px;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
     position: relative;
     display: flex;
     min-height: 0;
@@ -2946,7 +2936,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     border-radius: 12px !important;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage {
     position: relative;
     inset: auto;
@@ -2955,14 +2945,14 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     min-height: 0;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage.is-chat-open {
     position: absolute;
     inset: 0;
     z-index: 0;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-focused-layout {
     display: flex;
     height: 100%;
@@ -2973,7 +2963,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     padding: 0;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-primary {
     min-height: 0;
     height: 100%;
@@ -2983,9 +2973,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     background: #000;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-testid='webrtc-live-stream-player'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-testid='webrtc-live-stream-interactive-container'] {
     height: 100% !important;
     min-height: 100% !important;
@@ -2993,11 +2983,11 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     max-width: 100% !important;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-testid='webrtc-live-stream-video'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-remote-stream-fallback-media='true'] {
     height: 100% !important;
     width: 100% !important;
@@ -3005,28 +2995,26 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     background: #000 !important;
   }
 
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-aglit-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-aglit-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-aglit-mobile-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-aglit-mobile-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video'],
-  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+  html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video-mobile'] {
     object-fit: contain !important;
   }
-
-}
 
 /* Mobile desktop-only mode also fills unfolded phones and tablets. */
 .aglit-new-chat-desktop-frame.is-mobile-stream-expanded {
@@ -4385,15 +4373,13 @@ textarea:focus {
 
 /* Connection status occupies only the visible space above the floating composer,
    including when WKWebView moves the dock for the native keyboard. */
-@media (max-width: 960px) {
-  .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage.is-employee-connecting {
     flex: 0 1 var(--aglit-new-chat-loading-height, 100%) !important;
     height: var(--aglit-new-chat-loading-height, 100%) !important;
     max-height: var(--aglit-new-chat-loading-height, 100%) !important;
     min-height: 0;
   }
-}
 
 html.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame:not(.has-stream-surface),
 html.aglit-mobile-webview-embed
@@ -4414,47 +4400,40 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 /* The native WebView fills the screen behind the system navigation area.
    Reserve only the native safe inset; it drops to zero as Android opens its
    keyboard, keeping the flex composer directly above the keys. */
-@media (max-width: 960px) {
-  html.aglit-mobile-webview-embed
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
     padding-bottom: var(--aglit-native-safe-area-bottom, 0px);
   }
-
-  /* Legacy WebViews need extra room behind the home bar. Viewport-owned
+/* Legacy WebViews need extra room behind the home bar. Viewport-owned
      pages already fit the visible area and reserve only the real safe inset. */
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios']:not(
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios']:not(
       [data-aglit-mobile-chat-viewport='true']
     )
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
     padding-bottom: 104px;
   }
-
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
     padding-bottom: 0;
   }
-
-  html.aglit-mobile-webview-embed
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
     bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
   }
-
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
     bottom: 4px !important;
   }
-
-  /* Align the dock to WKWebView's visual viewport when the keyboard opens. */
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
+/* Align the dock to WKWebView's visual viewport when the keyboard opens. */
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
     transform: translateY(var(--aglit-new-chat-composer-offset, 0px));
   }
-
-  /* Fit the desktop preview to its video while the iOS keyboard is open. */
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']:not(
+/* Fit the desktop preview to its video while the iOS keyboard is open. */
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']:not(
       [data-aglit-mobile-stream-fullscreen='true']
     )
     .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop):not(
@@ -4465,15 +4444,13 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
     height: var(--aglit-new-chat-stream-keyboard-height, auto) !important;
     max-height: var(--aglit-new-chat-stream-keyboard-height, none) !important;
   }
-
-  html.aglit-mobile-webview-embed
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage {
     flex: 1 1 auto;
     min-height: 0;
   }
-
-  html.aglit-mobile-webview-embed
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage {
     position: absolute !important;
@@ -4481,40 +4458,35 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
     visibility: hidden;
     pointer-events: none;
   }
-
-  html.aglit-mobile-webview-embed
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-mobile-stream.is-chat-open:not(.is-mobile-stream-expanded)
     .aglit-new-chat-drawer {
     flex: 1 1 auto;
     border-radius: inherit !important;
   }
-
-  /* The stream stays mounted but hidden behind the mobile conversation.
+/* The stream stays mounted but hidden behind the mobile conversation.
      Match the drawer backing so its rounded white corners cannot expose black. */
-  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
     .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
       .is-stream-fullscreen
     ) {
     background: #fff !important;
   }
-
-  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
     .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
       .is-stream-fullscreen
     )
     .aglit-new-chat-drawer {
     border-radius: inherit !important;
   }
-
-  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
     .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
       .is-stream-fullscreen
     )
     .aglit-new-chat-embedded-panel {
     border-radius: inherit;
   }
-
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer {
     border-radius: 14px !important;
     border-color: rgba(255, 255, 255, 0.72) !important;
     background: rgba(248, 251, 255, 0.88) !important;
@@ -4524,7 +4496,6 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
       0 14px 40px rgba(15, 23, 42, 0.2),
       inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
   }
-}
 
 /* Give the phone composer room for suggested phrases without hiding its actions. */
 @media (max-width: 960px) and (orientation: portrait) {
@@ -4553,36 +4524,29 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 }
 
 /* Native new chat keeps the full text width above its controls. */
-@media (max-width: 960px) {
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: flex !important;
     flex-direction: column;
   }
-
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
+  html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
     padding-right: 16px !important;
   }
-
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
     -webkit-line-clamp: 2;
   }
-
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
     position: static !important;
     align-self: flex-end;
     margin: 4px 4px 0 !important;
   }
-
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action,
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions [data-chat-attachment-trigger='true'] {
+html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action,
+  html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer-actions [data-chat-attachment-trigger='true'] {
     min-width: 40px !important;
     width: 40px !important;
     min-height: 40px !important;
     height: 40px !important;
   }
-
-}
 
 @media (max-width: 960px) and (orientation: landscape) {
   html.aglit-mobile-webview-embed .aglit-new-chat-main-shell {
