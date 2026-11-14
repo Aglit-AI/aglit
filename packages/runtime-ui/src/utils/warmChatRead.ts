@@ -162,15 +162,33 @@ export function hasWarmChatRead(
   return Boolean(receipt && receipt.workspace === (conversation.sessionContext?.workspaceId ?? null) && receipt.current());
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, clearWarmChatReads);
+  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, event => {
+    const key = (event as CustomEvent<{ key?: string }>).detail?.key;
+    // Session credentials belong to the selected connection. Their
+    // rotation/navigation must not reset every independently authenticated chat.
+    // Each receipt's current() still fences its original transport and account.
+    if (key != null && /^aglit\.remoteSession\.(?:token|sessionId)$/.test(key)) publish();
+    else clearWarmChatReads();
+  });
   window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, clearWarmChatReads);
-  window.addEventListener('storage', event => { if (!event.key || /^(aglit\.remoteSession\.|aglit\.remoteUser\.|aglit\.publicChat\.)/.test(event.key)) clearWarmChatReads(); });
+  window.addEventListener('storage', event => {
+    if (!event.key || /^(aglit\.remoteUser\.|aglit\.publicChat\.)/.test(event.key)) clearWarmChatReads();
+    else if (event.key.startsWith('aglit.remoteSession.')) {
+      if (/^aglit\.remoteSession\.(?:token|sessionId)(?:\.scope\.v2\.|$)/.test(event.key)) publish();
+      else clearWarmChatReads();
+    }
+  });
 }
 useRemoteScopeStore.subscribe((state, previous) => {
-  if (state.cacheEpoch !== previous.cacheEpoch || state.deviceId !== previous.deviceId ||
-      state.enabled !== previous.enabled || state.apiBasePath !== previous.apiBasePath ||
+  if (state.cacheEpoch !== previous.cacheEpoch || state.enabled !== previous.enabled) {
+    clearWarmChatReads();
+  } else if (state.deviceId !== previous.deviceId || state.apiBasePath !== previous.apiBasePath ||
       state.pageBasePath !== previous.pageBasePath || state.authReady !== previous.authReady ||
-      state.activeContext !== previous.activeContext) clearWarmChatReads();
+      state.activeContext !== previous.activeContext) {
+    // Selection/readiness changes are not account or chat revocation. Notify
+    // receipt consumers without changing mounted chats' hydration identities.
+    publish();
+  }
 });
 
 subscribeCustomerHostTransport(clearWarmChatReads);
