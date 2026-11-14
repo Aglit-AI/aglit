@@ -19,6 +19,15 @@ The final setup result includes `setup.scope`, `setup.modelConnectionId` and
 request, viewer action and bidirectional project sync still need their respective
 runtime checks. Local-only setup does not enable Anywhere Access.
 
+## Screen Control permission ownership
+
+The approved native permission architecture is defined in
+[Screen Control permission identity](screen-control-identity.md). One stable
+Aglit Screen Control app per environment owns both capture and input; production
+has no environment suffix. Keep this contract when changing native setup,
+packaging, helper signing or CLI updates. The migration and installed-device
+acceptance must be verified separately from source configuration.
+
 ## Native helpers in source development
 
 Each original isolated `Aglit Computer Use` root can retain a private
