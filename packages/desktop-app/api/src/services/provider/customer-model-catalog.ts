@@ -34,24 +34,32 @@ export function mountCustomerModelCatalog(deps: {
   const lifetime = new AbortController();
   const pending = new Map<string,Promise<CustomerModelCatalog>>();
   const current: Binding = { read: (connectionId) => { const key = connectionId ?? ''; const existing = pending.get(key); if (existing) return existing; const request = (async () => {
+    const startedAt = Date.now();
+    let phase = 'owner-before', timedOut = false, httpStatus: number | undefined;
     const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
-    const timer = setTimeout(stop, 15000);
+    const timer = setTimeout(() => { timedOut = true; stop(); }, 15000);
     lifetime.signal.addEventListener('abort', stop, { once: true });
     if (lifetime.signal.aborted) stop();
     try {
       await deps.assertOwner();
       if (shared.binding !== current || lifetime.signal.aborted) throw unavailable();
+      phase = 'connection-before';
       const admitted = connection();
+      phase = 'fetch';
       const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token, ...(connectionId ? { 'x-aglit-model-connection-id': connectionId } : {}) },
         signal: requestLifetime.signal });
       try {
+        phase = 'response'; httpStatus = response.status;
         if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
         const reader = response.body?.getReader(); if (!reader) throw unavailable();
         const chunks: Uint8Array[] = []; let size = 0;
         try {
+          phase = 'body';
           for (;;) { const next = await reader.read(); if (next.done) break;
-            size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
+            size += next.value.byteLength; if (size > 262144) { phase = 'body-limit'; throw unavailable(); } chunks.push(next.value); }
+          phase = 'decode';
           const data = object(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          phase = 'validate';
           if (!data || data.object !== 'list' || !Array.isArray(data.data)) throw unavailable();
           const seen = new Set<string>();
           const models = data.data.map(value => {
@@ -63,14 +71,31 @@ export function mountCustomerModelCatalog(deps: {
               name: typeof model.name === 'string' && model.name.trim() && model.name.length <= 200 ? model.name : model.id });
           });
           if (data.default_model !== null && (typeof data.default_model !== 'string' || !seen.has(data.default_model))) throw unavailable();
+          phase = 'owner-after';
           await deps.assertOwner();
           if (shared.binding !== current || lifetime.signal.aborted) throw unavailable();
+          phase = 'connection-after';
           const latest = connection();
           if (latest.url.href !== admitted.url.href || latest.token !== admitted.token) throw unavailable();
           return Object.freeze({ models: Object.freeze(models), defaultModel: data.default_model as string | null });
         } finally { await reader.cancel().catch(() => undefined); }
       } finally { await response.body?.cancel().catch(() => undefined); }
-    } catch { throw unavailable(); }
+    } catch {
+      // Only fixed categories and numeric metadata: never log raw errors,
+      // URLs, credentials, connection/account IDs, or response bodies.
+      const category = timedOut ? 'timeout' : lifetime.signal.aborted ? 'revoked'
+        : phase.startsWith('owner-') ? 'ownership'
+        : phase.startsWith('connection-') ? 'connection'
+        : phase === 'response' && httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300) ? 'http'
+        : ['response', 'body-limit', 'decode', 'validate'].includes(phase) ? 'invalid-response' : 'transport';
+      try {
+        console.warn('[CustomerModelCatalog] lookup failed', {
+          phase, category, elapsedMs: Math.max(0, Date.now() - startedAt),
+          ...(httpStatus !== undefined ? { httpStatus } : {}),
+        });
+      } catch { /* Diagnostics must not change failure or cancellation behavior. */ }
+      throw unavailable();
+    }
     finally { clearTimeout(timer); lifetime.signal.removeEventListener('abort', stop); stop(); }
   })().finally(() => { pending.delete(key); }); pending.set(key,request); return request; } };
   const close = () => {
