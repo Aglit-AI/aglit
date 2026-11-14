@@ -34,7 +34,14 @@ async function supervise(file) {
   atomic(plan.receiptPath, receipt);
   let commandAdmissionStarted=false;
   try {
-    const inherited={...resolveCommandContext(plan.commandContext,plan.nativeEnvironment).environment};delete inherited.ELECTRON_RUN_AS_NODE;
+    const context = resolveCommandContext(plan.commandContext, plan.nativeEnvironment);
+    const inherited = {...context.environment};
+    delete inherited.ELECTRON_RUN_AS_NODE;
+    // POSIX package scripts resolve Node through PATH even when the supervisor
+    // itself was launched with the verified standalone executable.
+    if (process.platform !== 'win32') {
+      inherited.PATH = [path.dirname(context.executable), inherited.PATH].filter(Boolean).join(path.delimiter);
+    }
     for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
     const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
     cacheDirectory(outputs);
