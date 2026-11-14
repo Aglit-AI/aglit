@@ -184,7 +184,7 @@ import {
   resolveChatDialogDeviceId,
   resolveSessionActionDeviceId,
 } from './resolveSessionActionDeviceId';
-import { getChatReplyQuestion, getPendingNativeInput, replyToNativeInput } from '../nativeUserInputReply';
+import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, replyToNativeInput } from '../nativeUserInputReply';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -6361,7 +6361,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const pendingNativeInput = getPendingNativeInput(
     sessionForTimeline.pausedAction, sessionForTimeline.id, employeeId
   );
-  const canReplyToNativeInput = Boolean(getChatReplyQuestion(pendingNativeInput?.userInputRequest));
+  const canReplyToNativeInput = supportsNativeChatReply(pendingNativeInput?.userInputRequest);
   const nativeReplyInFlightRef = useRef<string | null>(null);
 
   const handleSend = useCallback(
