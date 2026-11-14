@@ -2914,7 +2914,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       latestAuthCheckIdRef.current += 1;
       authCheckInFlightScopeRef.current = null;
       lastAuthenticatedScopeRef.current = null;
-      clearStaleRemoteSessionState();
+      // Browser credentials are already bound to account/client/device. Selecting
+      // another employee must not revoke the connection that owns our open chats.
+      // Native embeds still supply a single selected-device transport.
+      if (isNativeRemoteSessionContext()) clearStaleRemoteSessionState();
       setIsRemoteScopeSwitching(true);
       setIsInitializing(true);
       setIsAuthenticated(false);
