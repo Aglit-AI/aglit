@@ -39,12 +39,12 @@ async function recoverTransfer(owner,hash){
  if(JSON.stringify(proof.producer)!==JSON.stringify(p))throw Error('Original native producer binding changed');
  console.log(readOnTarget(selected,remote(receiverScript('recover',[owner,hash,proof]))));
 }
-async function deploy(){
+async function deploy(reuseOnly=false){
  const selected=target();
  // Confirm the target is already provisioned before spending resources on a build.
  onTarget(selected,'test -f "$HOME/.aglit-ai/staging/host.json" && test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"');
  const receiver=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
- const artifact=await require('./prepare.cjs').prepare();
+ const artifact=await require('./prepare.cjs').prepare({reuseOnly});
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const owner=require('node:crypto').randomUUID(),binding={version:1,owner,receiverHardwareUuid:receiver.hardwareUuid,sourceSha:source.sourceSha,artifactSha256:transfer.sha(fs.readFileSync(path.join(artifact,'manifest.json'))),producer:transfer.currentProducer(source.sourceSha)};
  const bindingHash=transfer.sha(JSON.stringify(binding));
@@ -73,4 +73,4 @@ async function deploy(){
  console.log('Staging deployment submitted for '+source.sourceSha+' at '+ORIGIN+'; staging acceptance is pending');
 }
 module.exports={target,quote,onTarget,receiverScript,readOnTarget,recoverTransfer};
-if(require.main===module){const args=process.argv.slice(2);(async()=>{if(!args.length)return deploy();if(args.length===3&&args[0]==='--recover-transfer')return recoverTransfer(args[1],args[2]);throw Error('Use deploy or --recover-transfer OWNER BINDING_SHA256');})().catch(e=>{console.error(e.message);process.exitCode=1;});}
+if(require.main===module){const args=process.argv.slice(2);(async()=>{if(!args.length)return deploy();if(args.length===1&&args[0]==='--prepared')return deploy(true);if(args.length===3&&args[0]==='--recover-transfer')return recoverTransfer(args[1],args[2]);throw Error('Use deploy, --prepared or --recover-transfer OWNER BINDING_SHA256');})().catch(e=>{console.error(e.message);process.exitCode=1;});}
