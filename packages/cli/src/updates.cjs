@@ -627,19 +627,24 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       if (!runtimeStopped(installed)) {
         need(Number.isSafeInteger(original.pid) && original.pid > 0 && original.version === installed.version,
           'Authenticated installed runtime identity required before restart');
-        // Never ask a live owner to quit. A restart capability boolean cannot
-        // transfer its provider pipes, tools, mailbox or pending approvals.
-        // Live adoption needs a separately validated retained-generation protocol.
-        fs.unlinkSync(transaction);
-        const newlyStaged = prepared.activation !== 'next-launch';
-        writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
-        const current = state();
-        if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
-          savePointer({...current, current: candidate, previous: current.current});
-          writeStartup();
+        const ready = await control(config, 'update-status');
+        if (ready?.restartOnUpdate !== true || ready.pid !== original.pid) {
+          fs.unlinkSync(transaction);
+          const newlyStaged = prepared.activation !== 'next-launch';
+          writeJson(pendingFile, {...prepared, activation: 'next-launch', policy: {channel: selected, revision: policy.revision, automatic: policy.automatic}});
+          const current = state();
+          if (candidate.directory !== current.current?.directory || candidate.sha256 !== current.current?.sha256) {
+            savePointer({...current, current: candidate, previous: current.current});
+            writeStartup();
+          }
+          return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
+            runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
         }
-        return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
-          runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid};
+        writeJson(transaction, {...before, retirementRequested: true});
+        const closing = await control(config, 'update-prepare');
+        need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
+        const deadline = Date.now() + 15_000;
+        while (!runtimeStopped(installed) && Date.now() < deadline) await delay(250);
       }
       need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
       oldRetired = true; cancelled();

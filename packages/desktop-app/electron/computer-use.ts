@@ -36,6 +36,7 @@ import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
+import { createComputerUseUpdateChatRecovery } from './computer-use-update-chats';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
@@ -204,9 +205,15 @@ export function initializeComputerUse(setup: NativeSetup): void {
     const saved = await storage.modelConnections<{ endpoints: unknown[]; preferred_connection_id: string | null; serving_enabled: boolean }>('read', { ownerId: owner.ownerId });
     if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) { await prepareComputerUseModelConnections(storage); await prepareUserModelConnectionBroker(storage); }
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
+  const updateChatRecovery = development ? null : createComputerUseUpdateChatRecovery(storage);
+  if (updateChatRecovery) {
+    updateChatRecovery.start();
+    app.once('before-quit', updateChatRecovery.stop);
+  }
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
+    checkpointChats: updateChatRecovery?.checkpoint,
     quit: () => {
       app.emit('before-quit-for-update');
       // Cleanup can be blocked on an active tool. Bound the exit transition.
