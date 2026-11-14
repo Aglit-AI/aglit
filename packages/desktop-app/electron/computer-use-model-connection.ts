@@ -42,11 +42,17 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     if (!imported) return bytes;
     let originalAccountId: string;
     try {
-      const accountId = JSON.parse(bytes.toString('utf8'))?.tokens?.account_id;
-      if (typeof accountId !== 'string' || !accountId || accountId.length > 256 || /[\x00-\x20\x7f]/.test(accountId))
-        throw Error('Original Codex account unavailable');
-      originalAccountId = accountId;
-    } finally { bytes.fill(0); }
+      const { parseCustomerCodexSessionCredential } = await import('./customer-codex-session');
+      const { codexAccessTokenExpiresSoon } = await import('../../model-proxy-service/src/server');
+      const tokens = parseCustomerCodexSessionCredential(bytes, imported.accountId);
+      originalAccountId = tokens.account_id;
+      // A fresh credential is a read; only rotation needs the exclusive owner.
+      if (!codexAccessTokenExpiresSoon(tokens.access_token)) {
+        await assertOwner();
+        return bytes;
+      }
+    } catch (error) { bytes.fill(0); throw error; }
+    bytes.fill(0);
     const { acquireCustomerCodexSession } = await import('./customer-codex-session');
     const { acquireRetainedCustomerCodexSession } = await import('./customer-codex-session-lifetime');
     const directory = fs.lstatSync(home);
