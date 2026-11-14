@@ -22,6 +22,7 @@ export const stageActivityStyle = `
 .platform-branches>.platform-lane,.platform-branches>.release-workflow{width:320px;max-width:100%;flex:none}
 .platform-lane{align-items:center;width:100%}
 .workflows.production{width:320px;max-width:100%;box-sizing:border-box;margin:0;padding:12px;border-style:dashed;background:#fafafa}
+.release-stage>.workflows.production{grid-column:1/-1;width:100%;margin-top:8px}
 .workflows.production>h3{text-align:center;font-size:11px;color:var(--muted);margin-bottom:10px}
 .workflows.production .release-stage{width:100%;background:#fff}
 .workflows.production .workflow-row{margin-top:0}

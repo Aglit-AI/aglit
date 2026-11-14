@@ -399,9 +399,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const dependenciesKnown = workflows.every(workflow => Array.isArray(workflow.step.needs));
     const dependencies = workflows.map(workflow => (workflow.step.needs ?? []).filter(id => ids.includes(id)));
     const dependent = dependencies.some(needs => needs.length > 0);
-    // Frozen runs keep their original graph even after the compiler changes.
-    const sequential = dependenciesKnown && workflows.length > 1 && dependencies[0].length === 0 && dependencies.every((needs, index) =>
-      index === 0 || needs.includes(ids[index - 1]) && needs.every(id => ids.indexOf(id) < index));
     const parallel = dependenciesKnown && workflows.length > 1 && !dependent;
     const names = new Map(workflows.map(workflow => [workflow.step.id, workflow.name || stepName(workflow.step)]));
     const box = element('section', undefined, 'workflows production' + (parallel ? ' parallel-workflows-group' : ''));
@@ -410,9 +407,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     append(box, element('h3', parallel ? 'Parallel workflows' : 'Workflows'), rows);
     for (const [index, workflow] of workflows.entries()) {
       const card = renderStep(view, workflow.step, workflow.name);
-      if (dependent && !sequential && dependencies[index].length) append(card,
+      if (dependencies[index].length) append(card,
         element('small', 'After ' + dependencies[index].map(id => names.get(id)).join(', '), 'workflow-detail muted'));
-      if (sequential) appendProgression(rows, card); else append(rows, card);
+      append(rows, card);
     }
     return box;
   }
@@ -434,9 +431,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function appendProgression(flow: HTMLElement, next: HTMLElement, view?: Queue, step?: Step) {
     const previous = flow.lastElementChild;
     if (previous) {
-      const states = previous instanceof HTMLElement && previous.dataset.stepStatus
-        ? [previous.dataset.stepStatus]
-        : Array.from(previous.querySelectorAll<HTMLElement>('[data-step-status]'), card => card.dataset.stepStatus);
+      const states = Array.from(previous.querySelectorAll<HTMLElement>('[data-step-status]'), card => card.dataset.stepStatus);
+      if (previous instanceof HTMLElement && previous.dataset.stepStatus) states.unshift(previous.dataset.stepStatus);
       const tone = states.length && states.every(status => status === 'Success') ? ' completed'
         : states.some(status => ['Failed', 'Cancelled', 'Skipped'].includes(status ?? '')) ? ' stopped' : '';
       const management = view?.management;
@@ -482,14 +478,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         const key = (scope ? scope + '/' : '') + entry.id;
         const command = view.definition.steps.find(step => step.id === key);
         if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
-        appendProgression(flow, renderStep(view, command, entry.name ?? entry.id), view, command);
+        const stage = renderStep(view, command, entry.name ?? entry.id);
         if (entry.workflows?.length) {
           const workflows = entry.workflows.flatMap(item => {
             const step = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
             return step ? [{ step, name: item.name ?? item.id }] : [];
           });
-          appendProgression(flow, renderWorkflows(view, entry.name ?? entry.id, workflows));
+          if (workflows.length) append(stage, renderWorkflows(view, entry.name ?? entry.id, workflows));
         }
+        appendProgression(flow, stage, view, command);
       }
     }
     return flow;
@@ -510,10 +507,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     const flow = element('div', undefined, 'release-workflow');
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
-      appendProgression(flow, renderStep(view, stage.command, stage.name), view, stage.command);
+      const card = renderStep(view, stage.command, stage.name);
       if (stage.workflows.length) {
-        appendProgression(flow, renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
+        append(card, renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
       }
+      appendProgression(flow, card, view, stage.command);
     }
     append(lane, flow);
     return lane;
