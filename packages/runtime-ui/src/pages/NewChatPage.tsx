@@ -3182,7 +3182,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       existingEncryptionKey &&
       isRemoteAccessAuthReady()
     ) {
-      await ensureRemoteScopedEncryptionReady('reuse');
+      // Let the signed, encrypted initSession request validate the existing
+      // binding and repair rejected credentials. A separate session probe can
+      // fail transiently and block the send before that request is attempted.
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse', {
         authReady: isRemoteAccessAuthReady(),
         hasSessionToken: existingSessionToken.length > 0,
@@ -3229,7 +3231,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!result?.bootstrap?.sessionId || !result.bootstrap.sessionToken) {
       throw new Error('Failed to establish remote session.');
     }
-    await ensureRemoteScopedEncryptionReady('post-authenticate');
+    // Bootstrap already verified and installed the endpoint credentials. A second
+    // read is redundant; initSession must still pass signed, encrypted admission.
     const payload = result?.payload;
     const authenticatedEmail =
       typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail.trim() : '';
