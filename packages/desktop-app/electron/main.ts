@@ -74,6 +74,8 @@ import {
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch';
 import { assertNativeWebRtcFrameTarget } from './native-webrtc-frame-target';
 import { createNativeWebRtcAudioTransport } from './native-webrtc-audio-transport';
+import { createNativeWebRtcVideoTransport } from './native-webrtc-video-transport';
+import { verifyScreenControlExecutable } from '../api/src/services/core/screen-control-native';
 import {
   RemoteDesktopWebRtcService,
   filterWebRtcSessionsForCurrentRuntimeGeneration,
@@ -6817,6 +6819,26 @@ const registerAppLevelIpcHandlers = () => {
       container.resolve(RemoteDesktopWebRtcService).getSession(payload?.sessionId ?? ''),
       getLocalSessionDeviceId());
     return {success:true, screenControlCaptureBridgeVersion:1};
+  });
+  const handleNativeWebRtcVideo = createNativeWebRtcVideoTransport(() =>
+    verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath())
+  );
+  ipcMain.removeHandler('remote-desktop:webrtc-capture-video');
+  ipcMain.handle('remote-desktop:webrtc-capture-video', (
+    event: IpcMainInvokeEvent, payload: Parameters<typeof handleNativeWebRtcVideo>[0]
+  ) => {
+    if (!payload || process.platform !== 'darwin' ||
+        !isOriginalCaptureHostFrame(event.sender, event.senderFrame)) {
+      throw Error('Original native capture host required');
+    }
+    return handleNativeWebRtcVideo(payload, event, () => {
+      if ((app as any).isQuitting || !isOriginalCaptureHostFrame(event.sender, event.senderFrame)) {
+        throw Error('Original native capture host required');
+      }
+      assertNativeWebRtcFrameTarget(payload,
+        container.resolve(RemoteDesktopWebRtcService).getSession(payload.sessionId ?? ''),
+        getLocalSessionDeviceId());
+    });
   });
   const handleNativeWebRtcAudio = createNativeWebRtcAudioTransport();
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');

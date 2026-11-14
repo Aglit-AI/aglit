@@ -12,6 +12,7 @@ enum CaptureService {
         case requestScreenRecording = 4
         case requestAccessibility = 5
         case computerUse = 6
+        case video = 7
     }
 
     private struct Failure: LocalizedError {
@@ -265,7 +266,7 @@ enum CaptureService {
                     throw Failure("Screen capture service did not admit the connection")
                 }
                 if byte == 0 {
-                    let permission = role == .capture ? "Screen Recording" : "Accessibility"
+                    let permission = (role == .capture || role == .video) ? "Screen Recording" : "Accessibility"
                     throw Failure("Screen Control requires \(permission)")
                 }
                 guard byte == 1 else { throw Failure("Invalid screen capture service response") }
@@ -338,6 +339,7 @@ enum CaptureService {
         // during promotion, while keeping the native keyboard and pointer state exclusive.
         let captureSlot = DispatchSemaphore(value: 4)
         let inputSlot = DispatchSemaphore(value: 1)
+        let videoSlot = DispatchSemaphore(value: 4)
         let computerUseSlot = DispatchSemaphore(value: 8)
         DispatchQueue.global(qos: .userInitiated).async {
             while true {
@@ -419,14 +421,14 @@ enum CaptureService {
                     }
                     continue
                 }
-                let permitted = role == .capture ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted()
+                let permitted = (role == .capture || role == .video) ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted()
                 var admitted: UInt8 = permitted ? 1 : 0
                 guard permitted else {
                     _ = write(client, &admitted, 1)
                     close(client)
                     continue
                 }
-                let slot = role == .capture ? captureSlot : inputSlot
+                let slot = role == .video ? videoSlot : role == .capture ? captureSlot : inputSlot
                 guard slot.wait(timeout: .now() + 1) == .success else {
                     close(client)
                     continue
@@ -438,10 +440,25 @@ enum CaptureService {
                 }
                 Task {
                     let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
-                    let helper = ScreenCaptureHelper(output: handle, serviceRole: role)
-                    helper.writeReady()
                     let reader = SocketLineReader(fd: client)
-                    await helper.run { await reader.readLine() }
+                    if role == .video {
+                        if #available(macOS 14.0, *),
+                           let line = await reader.readLine(),
+                           let target = try? JSONDecoder().decode(ScreenControlVideo.Target.self, from: Data(line.utf8)) {
+                            let video = ScreenControlVideo(output: handle)
+                            do {
+                                try await video.start(target)
+                                // Closing the authenticated bridge releases this exact capture.
+                                _ = await reader.readLine()
+                            } catch { }
+                            shutdown(client, SHUT_RDWR)
+                            await video.stop()
+                        }
+                    } else {
+                        let helper = ScreenCaptureHelper(output: handle, serviceRole: role)
+                        helper.writeReady()
+                        await helper.run { await reader.readLine() }
+                    }
                     try? handle.close()
                     slot.signal()
                 }
