@@ -2,8 +2,8 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "31117b3677cd0e076ebedb9bfbeb535d472aaea970ff3824c831b98cd6bf711c",
-  "packages/types/schema/runtime-api.openapi.yaml": "87d64fd57aa00eb2a882186f73640582c5c2e11575acadf54dd6e8aa9009a009",
-  "packages/types/schema/remote-api.openapi.yaml": "a81d5fe6ad9c096efb5c815f776b572b7077ae9c48a0b7ec07bc609e3fd15de3",
+  "packages/types/schema/runtime-api.openapi.yaml": "be6ae972fc6bcb9c444e08d7b10ab9f4fe032ded82f2672e52b7e9d76083029f",
+  "packages/types/schema/remote-api.openapi.yaml": "9b7ae3ada7f9dba2f6cab4fc0da90885b988f6f7c8ada134535573e8757883e5",
   "scripts/sync/sync-runtime-api.js": "52a93e78ce5eb8c817658ba3c48947e8521ea94df11a562ebab8496fda0185de",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
@@ -1456,6 +1456,14 @@ const routes = [
     "operationId": "admitPipelineNativeNode",
     "method": "POST",
     "expressPath": "/pipelines/native/admissions",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "cancelPipelineNativeNode",
+    "method": "POST",
+    "expressPath": "/pipelines/native/cancellations",
     "params": [],
     "nativeMainOnly": false,
     "sdkSecured": false

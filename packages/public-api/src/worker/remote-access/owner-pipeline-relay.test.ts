@@ -77,6 +77,22 @@ test('same-owner enabled endpoints relay only a signed opaque Pipeline envelope'
   assert.equal((duplicate as Response).status, 409);
 });
 
+test('cancellation envelopes retain owner, signature, route and replay protection', async () => {
+  const path = '/remote-access/api/pipelines/native/cancellations';
+  const f = fixture(), request = f.request(path);
+  const accepted = await authenticateEmployeeRequest(request.clone(), f.env);
+  assert.ok(accepted && !(accepted instanceof Response));
+  assert.equal(accepted.kind, 'pipeline');
+  assert.equal((await authenticateEmployeeRequest(request.clone(), f.env) as Response).status, 409);
+  const denied = fixture(); denied.records.get(targetId).ownerUserId = 'other-owner';
+  assert.equal((await authenticateEmployeeRequest(denied.request(path), denied.env) as Response).status, 403);
+  assert.equal(denied.consumed.size, 0);
+  const changed = fixture(), original = changed.request();
+  assert.ok(await authenticateEmployeeRequest(new Request(original.url.replace('admissions', 'cancellations'),
+    {method:'POST',headers:original.headers,body:await original.text()}), changed.env) instanceof Response);
+  assert.equal(changed.consumed.size, 0);
+});
+
 test('owner metadata without enabled enrollment or the same owner never authorizes relay', async () => {
   for (const mutation of [
     (f: ReturnType<typeof fixture>) => f.records.delete(sourceId),

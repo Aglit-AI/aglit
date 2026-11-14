@@ -96,14 +96,14 @@ export function createNativePipelinesRouter(): Router {
       localKeyFingerprint:identity.keyFingerprint,actorEmail:principal.targetOwnerEmail,
     }));
   }));
-  for (const operation of ['admissions', 'receipts', 'logs'] as const) router.post('/' + operation, handle(async (req, res) => {
+  for (const operation of ['admissions', 'cancellations', 'receipts', 'logs'] as const) router.post('/' + operation, handle(async (req, res) => {
     const principal = getAuthenticatedNativePipelineRequest(req);
     if (!principal) return res.status(403).json({ error: 'Authenticated sealed native pipeline capability required' });
     const { payload } = principal;
     const verified = { sourceDeviceId: principal.sourceDeviceId, targetDeviceId: principal.targetDeviceId,
       scopeKind: principal.scopeKind, ownerId: principal.ownerId, targetKeyFingerprint: principal.targetKeyFingerprint, sourceKeyFingerprint: principal.sourceKeyFingerprint };
     const service = getDevicePipelineRuntime();
-    const request = operation === 'admissions'
+    const request = operation === 'admissions' || operation === 'cancellations'
       ? { kind: 'admission' as const, input: parsePipelineNativeAdmission(payload) }
       : { kind: 'receipt' as const, input: parsePipelineNativeReceiptRead(payload) };
     const grant = await service.getNativeAuthorization(request.input.authorizationId);
@@ -111,7 +111,8 @@ export function createNativePipelinesRouter(): Router {
         grant.ownerId !== verified.ownerId || grant.targetKeyFingerprint !== verified.targetKeyFingerprint || (grant.scopeKind === 'owner-account') !== (verified.scopeKind === 'owner-account') || grant.sourceKeyFingerprint !== verified.sourceKeyFingerprint ||
         grant.actorEmail !== principal.targetOwnerEmail)
       return res.status(403).json({ error: 'Native pipeline authorization denied' });
-    if (request.kind === 'admission') return res.json(await service.admitExternalNode(request.input, verified));
+    if (request.kind === 'admission') return res.json(await (operation === 'cancellations'
+      ? service.cancelExternalNode(request.input, verified) : service.admitExternalNode(request.input, verified)));
     const selector = request.input;
     return res.json(operation === 'receipts'
       ? await service.getExternalNodeReceipt('receiptId' in selector ? selector.receiptId : selector, { ...verified, authorizationId: selector.authorizationId })

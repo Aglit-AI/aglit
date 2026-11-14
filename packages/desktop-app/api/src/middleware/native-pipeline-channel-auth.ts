@@ -14,7 +14,7 @@ import { resolveOwnerPipelineEndpoints, ownerPipelineEmployeeId } from '../servi
 const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
   verifyThirdPartyDeviceRequest(input: Record<string, unknown>): Promise<any>;
 };
-const routes = /^\/remote-access\/api\/pipelines\/native\/(authorizations|admissions|receipts|logs|cli-acceptance)$/;
+const routes = /^\/remote-access\/api\/pipelines\/native\/(authorizations|admissions|cancellations|receipts|logs|cli-acceptance)$/;
 export type NativePipelinePeer = Readonly<{
   sourceDeviceId: string; targetDeviceId: string; scopeKind: 'owner-account'; ownerId: string; targetKeyFingerprint: string; sourceKeyFingerprint: string;
 }>;
@@ -71,7 +71,7 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
       sealResponse: (payload, status) => opened.response(payload, status) });
     admitPreparedRemoteChannel(req);
     let payload;
-    try { payload = matched[1] === 'authorizations' ? parsePipelineNativeAuthorizationRequest(opened.payload) : matched[1] === 'admissions' ? parsePipelineNativeAdmission(opened.payload) : matched[1] === 'cli-acceptance' ? parsePipelineNativeCliAcceptanceRead(opened.payload) : parsePipelineNativeReceiptRead(opened.payload); }
+    try { payload = matched[1] === 'authorizations' ? parsePipelineNativeAuthorizationRequest(opened.payload) : (matched[1] === 'admissions' || matched[1] === 'cancellations') ? parsePipelineNativeAdmission(opened.payload) : matched[1] === 'cli-acceptance' ? parsePipelineNativeCliAcceptanceRead(opened.payload) : parsePipelineNativeReceiptRead(opened.payload); }
     catch { return deny(400, 'Invalid native pipeline request'); }
     principals.set(req, Object.freeze({
       sourceDeviceId: peer.sourceDeviceId, targetDeviceId: peer.targetDeviceId,
