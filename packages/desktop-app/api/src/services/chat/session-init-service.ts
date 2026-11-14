@@ -24,7 +24,7 @@ import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
-import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
+import { hasCustomerModelCatalog } from '../provider/customer-model-catalog';
 import { resolveProjectDirectory } from './project-directory';
 
 export interface InitSessionDeps {
@@ -264,11 +264,14 @@ export async function initializeAgentSession(
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
-    const customerCatalog = normalizedProvider === 'codex' ? await readCustomerModelCatalog() : null;
-    if ((!normalizedModel || isProviderDefaultModelSelection(normalizedModel)) && normalizedProvider) {
-      normalizedModel = customerCatalog ? customerCatalog.defaultModel : resolveProviderModelSelection(normalizedProvider, null) ?? null;
+    // An empty chat can save the requested selection before its account is resolved.
+    // The send path validates it against the exact connection before starting a turn.
+    if (normalizedProvider !== 'codex' || !hasCustomerModelCatalog()) {
+      if (!normalizedModel || isProviderDefaultModelSelection(normalizedModel)) {
+        normalizedModel = resolveProviderModelSelection(normalizedProvider, null) ?? null;
+      }
+      normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
     }
-    normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel, customerCatalog);
 
     const toolIdsSnapshot = buildToolIdsSnapshot(resolvedAgentConfig);
     const resolvedAutoApproveTools =
