@@ -203,6 +203,7 @@ struct ReadyResponse: Encodable {
     let type: String = "ready"
     let heldAppKeysVersion: Int = 1
     let credentialInputVersion: Int = 1
+    let protectedPromptObservationVersion: Int = 1
     let systemAudioVersion: Int = 1
     let servicePid: Int32?
 }
@@ -2816,7 +2817,7 @@ final class ScreenCaptureHelper {
             if let role = serviceRole {
                 let allowed = role == .capture
                     ? ["capture", "release", "list_windows", "audio_start", "audio_read", "audio_stop"]
-                    : ["input", "cursor"]
+                    : ["input", "cursor", "system_prompt"]
                 guard allowed.contains(raw.type) else {
                     throw HelperError.invalidCommand("Command is unavailable on this connection")
                 }
@@ -2905,6 +2906,12 @@ final class ScreenCaptureHelper {
                 let result = try await listWindows(command: listCommand)
                 let response = ListWindowsResult(requestId: requestId, windows: result.windows, appIcons: result.appIcons)
                 try write(response)
+            case "system_prompt":
+                guard serviceRole == .input else {
+                    throw HelperError.invalidCommand("Protected observation requires the admitted Screen Control input connection")
+                }
+                let command = try decoder.decode(ProtectedPromptCommand.self, from: data)
+                try write(ProtectedSystemPrompt(command).run())
             case "input":
                 let inputCommand = try decoder.decode(InputCommand.self, from: data)
                 try dispatchInput(inputCommand)
