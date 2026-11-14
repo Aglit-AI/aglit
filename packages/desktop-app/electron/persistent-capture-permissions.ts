@@ -12,6 +12,7 @@ const runHelper = promisify(execFile);
 export const SCREEN_CONTROL_IDENTITY = descriptor(desktopEnvironment?.environment ?? (PathManager.isDevMode() ? 'dev' : 'production'));
 export const PERSISTENT_CAPTURE_PERMISSION_NAME: string = SCREEN_CONTROL_IDENTITY.productName;
 export type ScreenControlPermissionStatus = {
+  nativePermissionPanelVisible?: boolean;
   protocolVersion: 1; environment: 'production' | 'staging' | 'dev'; bundleIdentifier: string;
   bundlePath: string; servicePid: number; accessibilityTrusted: boolean;
   screenCaptureGranted: boolean; allGranted: boolean; screenRecording: 'granted' | 'denied';
