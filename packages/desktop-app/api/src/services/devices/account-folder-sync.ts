@@ -87,6 +87,19 @@ export class AccountFolderSync {
   async configure(scope:FolderSyncScope,folders:Folder[],teamId?:string){
     return this.serialize(()=>this.configureNow(scope,folders,teamId));
   }
+  async rebind(scope:FolderSyncScope,groupId:string,target:string,teamId?:string){
+    return this.serialize(async()=>{
+      const registry=await this.snapshot(true);
+      const group=registry.groups.find(value=>value.id===groupId&&value.team_id===teamId&&!value.deleted);
+      if(!group)throw Error('Choose an existing project in this account and team');
+      const records=managementRecords(await this.engine.records(),scope,teamId);
+      const record=records.find(value=>value.folder.account_group_id===groupId);
+      if(!record)throw Error('Original local project binding required');
+      // This changes only the local source path. The shared group and peer
+      // registration are immutable and are never replaced by an adoption.
+      return this.engine.rebind(record.scope,record.folder.id,target);
+    });
+  }
   /** Read and update inside the same owner queue so concurrent initializations
    * and renames cannot drop another registered project. */
   async project(scope:FolderSyncScope,input:{path:string;name?:string;initialize?:boolean;rename?:boolean},teamId?:string):Promise<Folder>{

@@ -4,14 +4,17 @@ $defs:
     additionalProperties: false
     required: [action, employee_id]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
       team_id: {type: string, maxLength: 200}
-      project_id: {type: string, format: uuid, description: 'Stable registered project ID for explicit removal. Files and recovery copies are retained.'}
+      project_id: {type: string, format: uuid, description: 'Stable registered project ID for removal or local source adoption. Adoption preserves group membership and retains the previous source without overwriting target files or Git state.'}
       path: {type: string, minLength: 1, maxLength: 4096, description: 'Absolute project directory on this employee computer. Initialization creates missing directories and enables account sync.'}
       commit_sha: {type: string, pattern: '^[a-f0-9]{40}$', description: 'Optional commit from the current dev swarm review. Omit for all changes.'}
       name: {type: string, minLength: 1, maxLength: 100, description: 'Shared project display name. Initialization with only name creates the folder in this computer''s aglit-ai drive. Renaming preserves the project ID and local directory on every device.'}
     allOf:
+      - if:
+          properties: {action: {const: rebind_project}}
+        then: {required: [project_id, path]}
       - if:
           properties: {action: {const: remove_project}}
         then:
@@ -35,11 +38,12 @@ $defs:
     additionalProperties: false
     required: [action, success, projects]
     properties:
-      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm]}
+      action: {type: string, enum: [get_project_preferences, select_project, get_team_projects, initialize_project, rename_project, remove_project, review_dev_swarm, rebind_project]}
       success: {type: boolean}
       project_id: {type: string}
       project_name: {type: string}
       sync_enabled: {type: boolean}
+      recovery_path: {type: string, description: 'Retained previous source after an owner-selected local adoption. Review remaining source differences before retiring it.'}
       sync_pending: {type: boolean, description: 'Registration succeeded, but the local synced copy is not ready. Do not create another project; wait for foreground synchronization and refresh project preferences.'}
       import_pending: {type: boolean, description: 'Original source files are retained, but their import into the synced local copy is unfinished. Reusing the same initialization name, path and team resumes its existing registration.'}
       selected: {type: [string, 'null']}
