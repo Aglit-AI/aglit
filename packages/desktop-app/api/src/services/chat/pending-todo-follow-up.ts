@@ -9,7 +9,7 @@ import { withMessageSenderContext } from './message-sender-context';
 import type { PendingUserMessageService } from './pending-user-message-service';
 
 export const PENDING_TODO_FOLLOW_UP =
-  'Finish your todos';
+  'Finish your todos. Do the next actionable step and verify the result before marking it done. Cancel todos that were abandoned or are impossible. Use Require user input when you need a specific answer or action from the user. Leave temporarily blocked todos open and explain what is blocking them.';
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 export const TODO_AUTOMATION_AUTHOR = {
   kind: 'agent' as const,
