@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
+import { unlinkSync } from 'node:fs';
 import { PathManager } from '../../utils/path-manager';
 import { readPrivateCredentialFile, writePrivateCredentialFile } from './private-credential-file';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -18,6 +19,20 @@ export type DeviceCredentialService = typeof deviceCredentialServices[number];
 type Grant = { ownerId: string; teamId: string; deviceId: string; service: string;
   username?: string; keychainItem?: string; keychainAccount?: string };
 export type SharedDeviceCredential = { password: string; source: string };
+type WriteMode = 'create' | 'update';
+// Serialize check-and-write operations for a single local credential. Never hold
+// this lock while waiting for another employee or a caller's approval.
+const writes = new Map<string, Promise<void>>();
+async function withCredentialWrite<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const previous = writes.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const tail = previous.then(() => pending);
+  writes.set(key, tail);
+  await previous;
+  try { return await operation(); }
+  finally { release(); if (writes.get(key) === tail) writes.delete(key); }
+}
 
 export function isDeviceCredentialService(value: unknown): value is DeviceCredentialService {
   return deviceCredentialServices.includes(value as DeviceCredentialService);
@@ -70,37 +85,96 @@ async function readKeychain(item: string, account: string, signal?: AbortSignal)
 }
 
 export async function shareKeychainDeviceCredential(storage: FileStorageManager, context: ToolExecutionContext,
-  service: string, keychainItem: string, keychainAccount: string) {
+  service: string, keychainItem: string, keychainAccount: string, mode?: WriteMode) {
   const current = await scope(storage, context);
   const password = await readKeychain(keychainItem, keychainAccount, context.abortSignal);
   await current.assertCurrent();
   const username = isDeviceCredentialService(service) ? undefined : keychainAccount;
-  writePrivateCredentialFile(credentialPath(current.owner.ownerId, current.team.teamId, service, username), {
-    version: 1, ownerId: current.owner.ownerId, teamId: current.team.teamId,
-    deviceId: current.deviceId, service, username, password,
-  } satisfies SavedCredential);
   const grant: Grant = { ownerId: current.owner.ownerId, teamId: current.team.teamId,
     deviceId: current.deviceId, service, username, keychainItem, keychainAccount };
-  await storage.put(database, grantKey(grant.ownerId, grant.teamId, service, username), grant);
-  await current.assertCurrent();
-  return { team_id: grant.teamId, source_device_id: grant.deviceId, requires_source_online: true };
+  return saveCredential(storage, current, grant, password, mode);
 }
 
 /** Called only with a credential read from the original private account file. */
 export async function shareFileCredential(storage: FileStorageManager, context: ToolExecutionContext,
-  service: string, username: string, password: string) {
+  service: string, username: string, password: string, mode?: WriteMode) {
   const current = await scope(storage, context);
   if (!service || !username || !password || password.length > 8192)
     throw Error('Configured local credential required');
   const account = isDeviceCredentialService(service) ? undefined : username;
   const grant: Grant = { ownerId: current.owner.ownerId, teamId: current.team.teamId,
     deviceId: current.deviceId, service, username: account };
-  writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, service, account),
-    { version: 1, ...grant, password } satisfies SavedCredential);
+  return saveCredential(storage, current, grant, password, mode);
+}
+
+async function saveCredential(storage: FileStorageManager, current: Awaited<ReturnType<typeof scope>>,
+  grant: Grant, password: string, mode?: WriteMode) {
+  const key = grantKey(grant.ownerId, grant.teamId, grant.service, grant.username);
+  return withCredentialWrite(key, async () => {
+    await current.assertCurrent();
+    const existing = await storage.get<Grant>(database, key);
+    if (existing && (existing.ownerId !== grant.ownerId || existing.teamId !== grant.teamId ||
+        existing.deviceId !== grant.deviceId || existing.service !== grant.service ||
+        existing.username?.toLowerCase() !== grant.username?.toLowerCase()))
+      throw Error('Credential sharing grant changed');
+    if (mode === 'create' && existing) throw Error('Credential already exists; use update');
+    if (mode === 'update' && !existing) throw Error('Credential does not exist; use create');
+    await current.assertCurrent();
+    writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, grant.service, grant.username),
+      { version: 1, ...grant, password } satisfies SavedCredential);
+    await current.assertCurrent();
+    await storage.put(database, key, grant);
+    await current.assertCurrent();
+    return { team_id: grant.teamId, source_device_id: grant.deviceId, requires_source_online: true };
+  });
+}
+
+/** Metadata only, restricted to this owner's grants on this original device. */
+export async function listLocalCredentials(storage: FileStorageManager, context: ToolExecutionContext,
+  service?: string, username?: string) {
+  const current = await scope(storage, context);
+  const keys = await storage.list(database);
+  if (keys.length > 128) throw Error('Bounded credential listing required');
+  const credentials: { website: string; username: string; source_device_id: string }[] = [];
+  for (const key of keys) {
+    const grant = await storage.get<Grant>(database, key);
+    if (!grant || grant.ownerId !== current.owner.ownerId || grant.teamId !== current.team.teamId ||
+        grant.deviceId !== current.deviceId ||
+        key !== grantKey(grant.ownerId, grant.teamId, grant.service, grant.username) ||
+        (service && grant.service !== service) ||
+        (username && grant.username?.toLowerCase() !== username.toLowerCase())) continue;
+    credentials.push({ website: grant.service, username: grant.username ?? '', source_device_id: grant.deviceId });
+  }
   await current.assertCurrent();
-  await storage.put(database, grantKey(grant.ownerId, grant.teamId, service, account), grant);
-  await current.assertCurrent();
-  return { team_id: grant.teamId, source_device_id: grant.deviceId, requires_source_online: true };
+  return { credentials, team_id: current.team.teamId, source_device_id: current.deviceId };
+}
+
+/** Revoke this source's shared copy; never modify the original account or Keychain. */
+export async function deleteLocalCredential(storage: FileStorageManager, context: ToolExecutionContext,
+  service: string, username?: string) {
+  const current = await scope(storage, context);
+  const key = grantKey(current.owner.ownerId, current.team.teamId, service, username);
+  return withCredentialWrite(key, async () => {
+    await current.assertCurrent();
+    const grant = await storage.get<Grant>(database, key);
+    if (!grant) return { deleted: false };
+    if (grant.ownerId !== current.owner.ownerId || grant.teamId !== current.team.teamId ||
+        grant.deviceId !== current.deviceId || grant.service !== service ||
+        grant.username?.toLowerCase() !== username?.toLowerCase())
+      throw Error('Credential sharing grant changed');
+    const file = credentialPath(grant.ownerId, grant.teamId, service, username);
+    // Validate private ownership, permissions and symlink policy before removing.
+    const saved = readPrivateCredentialFile<SavedCredential>(file);
+    if (saved && (saved.ownerId !== grant.ownerId || saved.teamId !== grant.teamId ||
+        saved.deviceId !== grant.deviceId || saved.service !== service ||
+        saved.username?.toLowerCase() !== username?.toLowerCase()))
+      throw Error('Saved credential scope changed');
+    await current.assertCurrent();
+    if (saved) unlinkSync(file);
+    await storage.delete(database, key);
+    await current.assertCurrent();
+    return { deleted: true };
+  });
 }
 
 /** Migrate only this owner's existing explicit grants, never dump the Keychain. */
@@ -117,12 +191,18 @@ export async function exportKeychainCredentials(storage: FileStorageManager, con
         key !== grantKey(grant.ownerId, grant.teamId, grant.service, grant.username)) continue;
     if (!grant.keychainItem || !grant.keychainAccount) continue;
     try {
-      const password = await readKeychain(grant.keychainItem, grant.keychainAccount, context.abortSignal);
-      await current.assertCurrent();
-      writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, grant.service, grant.username),
-        { version: 1, ownerId: grant.ownerId, teamId: grant.teamId, deviceId: grant.deviceId,
-          service: grant.service, username: grant.username, password } satisfies SavedCredential);
-      exported++;
+      await withCredentialWrite(key, async () => {
+        await current.assertCurrent();
+        const latest = await storage.get<Grant>(database, key);
+        // A concurrent update/delete must not be undone by an old import.
+        if (JSON.stringify(latest) !== JSON.stringify(grant)) return;
+        const password = await readKeychain(grant.keychainItem!, grant.keychainAccount!, context.abortSignal);
+        await current.assertCurrent();
+        writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, grant.service, grant.username),
+          { version: 1, ownerId: grant.ownerId, teamId: grant.teamId, deviceId: grant.deviceId,
+            service: grant.service, username: grant.username, password } satisfies SavedCredential);
+        exported++;
+      });
     } catch {
       context.abortSignal?.throwIfAborted();
       unavailable++;
