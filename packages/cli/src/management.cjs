@@ -3,7 +3,7 @@
 const options = {
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
-  'prompt-get':['employee','json'], 'prompt-set':['employee','file','json'],
+  'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'tasks-list':['employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
 };
@@ -35,7 +35,7 @@ function validate(command, argument, values) {
   if (values.status !== undefined && !['draft','active','paused','completed'].includes(values.status)) throw Error('Use --status draft|active|paused|completed.');
   if (values.search !== undefined && (!values.search.trim() || values.search.length > 200)) throw Error('--search must contain 1–200 characters.');
   if (values.cursor !== undefined && (!values.cursor || values.cursor.length > 2048)) throw Error('Use the cursor returned by the previous page.');
-  if (command === 'prompt-set' && !values.file) throw Error('Provide --file UTF8_FILE. An empty file explicitly clears the saved prompt.');
+  if (command === 'soul-set' && !values.file) throw Error('Provide --file UTF8_FILE. An empty file explicitly clears the saved soul.');
   if (command === 'messages-send') {
     id(values.employee,'destination employee'); id(values.task,'destination task');
     if ((values.message === undefined) === (values.file === undefined)) throw Error('Provide exactly one of --message TEXT or --file UTF8_FILE.');
@@ -72,13 +72,13 @@ async function managementCommand(configPath, control, command, argument, values)
       ...(sessionId ? {_meta:{sessionId,conversationSessionId:sessionId}} : {})}}),requestId);
   };
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
-  if (command.startsWith('prompt-')) {
+  if (command.startsWith('soul-')) {
     const args = {employee_id:values.employee || employee,section:'prompt'};
-    if (command === 'prompt-get') return call('p1_system',{action:'get_agent_settings',...args});
+    if (command === 'soul-get') return call('p1_system',{action:'get_agent_settings',...args});
     const text = textFile(values.file,16000);
     await call('p1_system',{action:'update_agent_settings',...args,system_prompt:text},40);
     const saved = await call('p1_system',{action:'get_agent_settings',...args});
-    if (saved.systemPrompt !== text) throw Error('Prompt saved response differs from persisted readback.');
+    if (saved.systemPrompt !== text) throw Error('Soul saved response differs from persisted readback.');
     return {success:true,employeeId:args.employee_id,characters:text.length};
   }
   if (command.startsWith('tasks-')) {
@@ -137,7 +137,7 @@ function format(command,value) {
     lines = task ? ['Task: '+clean(task.ticketId || task.ticket_id || task.id || task.task_id), 'Name: '+clean(task.name),
       'Status: '+clean(task.status),task.description ? 'Description: '+clean(task.description) : '',value.chatLink ? 'Chat: '+clean(value.chatLink) : ''].filter(Boolean)
       : ['Task unavailable.'];
-  } else if (command === 'prompt-set') lines = ['Saved prompt for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
+  } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
   else if (command === 'messages-send') lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
   else return JSON.stringify(value,null,2)+'\n';

@@ -1,7 +1,7 @@
 'use strict';
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
-  const management = {access:['status','enable','disable'], employees:['list'], prompt:['get','set'], messages:['send'], tasks:['list','get']};
+  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get']};
   if (Object.hasOwn(management, group)) {
     if (management[group].includes(action) && positionals.length === (group === 'tasks' && action === 'get' ? 3 : 2))
       return [group+'-'+action, ...(argument ? [argument] : [])];
