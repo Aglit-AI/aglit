@@ -99,7 +99,7 @@ function canReplaceWindowsRunner(run, gates, currentNodes) {
   if(run.imported||run.historicalOnly||run.packagePath!=='packages/desktop-app'||
     !currentNodes.some(node=>
       node.key==='windows/build'&&node.command==='windows:build'&&node.platform==='darwin'||
-      node.key==='windows/staging'&&node.command==='deploy:staging'&&node.platform==='win32'))return false;
+      ['windows/staging','windows/staging-windows'].includes(node.key)&&node.command==='deploy:staging'&&node.platform==='win32'))return false;
   const nodes=new Map(run.nodes.map(node=>[node.key,node]));
   const build=nodes.get('windows/build');
   const script=run.scriptDefinitions[build?.command];

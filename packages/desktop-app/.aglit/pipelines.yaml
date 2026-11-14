@@ -53,10 +53,10 @@ stages:
           command: build
           runner:
             platform: win32
-        - id: staging
+        # A new key prevents the retired manual gate from carrying forward.
+        - id: staging-windows
           name: Staging (Windows)
           command: deploy:staging
-          manualApproval: true
           runner:
             platform: win32
           workflows:

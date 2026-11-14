@@ -38,6 +38,11 @@ stages:
           command: build
           runner:
             platform: darwin
+        - id: ready
+          name: Wait for the qualified Mac staging runtime
+          command: deploy:staging-check
+          runner:
+            platform: darwin
         - id: publish
           name: Staging (Mac)
           command: deploy:staging
@@ -59,6 +64,11 @@ stages:
         - id: build
           name: Build (Windows)
           command: build
+          runner:
+            platform: darwin
+        - id: ready
+          name: Wait for the qualified Windows staging runtime
+          command: deploy:staging-check
           runner:
             platform: darwin
         - id: publish
