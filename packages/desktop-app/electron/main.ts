@@ -6804,6 +6804,20 @@ const registerAppLevelIpcHandlers = () => {
       }
     }
   );
+  // A separate read-only channel lets a newer renderer reject older native hosts
+  // before invoking the legacy frame handler, which may still capture in Electron.
+  ipcMain.removeHandler('remote-desktop:webrtc-capture-capabilities');
+  ipcMain.handle('remote-desktop:webrtc-capture-capabilities', (
+    event: IpcMainInvokeEvent, payload?: Parameters<typeof assertNativeWebRtcFrameTarget>[0]
+  ) => {
+    if (process.platform !== 'darwin' || (app as any).isQuitting ||
+        !isOriginalCaptureHostFrame(event.sender, event.senderFrame))
+      throw Error('Original native capture host required');
+    assertNativeWebRtcFrameTarget(payload ?? {},
+      container.resolve(RemoteDesktopWebRtcService).getSession(payload?.sessionId ?? ''),
+      getLocalSessionDeviceId());
+    return {success:true, screenControlCaptureBridgeVersion:1};
+  });
   const handleNativeWebRtcAudio = createNativeWebRtcAudioTransport();
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
   ipcMain.handle(

@@ -477,6 +477,22 @@ const createIpcFrameWebRtcMediaStream = async (
   if (typeof invoke !== 'function') {
     throw new Error('Electron IPC is unavailable for desktop WebRTC frame fallback');
   }
+  if (usesMacScreenControlCapture()) {
+    const capability = await invoke('remote-desktop:webrtc-capture-capabilities', {
+      sessionId:request.webrtcSessionId, chatSessionId:request.chatSessionId,
+      employeeId:request.employeeId, streamId:request.streamId,
+      registeredDeviceId:request.registeredDeviceId, primaryLaptopDeviceId:request.primaryLaptopDeviceId,
+      streamType:request.streamType ?? 'desktop', displayId:request.displayId,
+      windowId:request.windowId, appId:request.appId,
+      captureSpeakerAudio:request.captureSpeakerAudio === true,
+    }).catch(error => {
+      if (/No handler registered/i.test(error instanceof Error ? error.message : String(error)))
+        throw Error('Screen Control video requires an updated Aglit native runtime. Update Aglit and reconnect.');
+      throw error;
+    }) as {success?: boolean; screenControlCaptureBridgeVersion?: number};
+    if (!capability?.success || capability.screenControlCaptureBridgeVersion !== 1)
+      throw Error('This native runtime does not support Screen Control video. Update Aglit and reconnect.');
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(options.width || 1280));

@@ -1613,7 +1613,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         webRtcAudioWarnings={
           selectedPeripheral
             ? undefined
-            : [webRtcAudioWarnings.microphone].filter((message): message is string => Boolean(message))
+            : [webRtcAudioWarnings.speaker, webRtcAudioWarnings.microphone].filter((message): message is string => Boolean(message))
         }
         webRtcBootstrapping={webRtcBootstrapping}
         webRtcUnavailableMessage={webRtcUnavailableMessage}
