@@ -130,7 +130,7 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
 export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
   containerClassName?: string;
-  /** Primary action for a saved native target; the separate audit control opens the image. */
+  /** Primary action for a saved native target. */
   onActivate?: () => void;
 }
 
@@ -175,19 +175,6 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   return (
     <span className="relative block h-full w-full [&>button:first-child]:h-full [&>button:first-child]:w-full">
       {image}
-      <button
-        type="button"
-        data-prevent-assistant-dialog
-        className="absolute bottom-2 right-2 rounded bg-black/75 px-2 py-1 text-[10px] text-white"
-        onClick={event => {
-          event.preventDefault();
-          event.stopPropagation();
-          openExpandableMediaDialog({ src, kind: 'image', title });
-        }}
-        aria-label={`View saved image: ${title}`}
-      >
-        View saved image
-      </button>
     </span>
   );
 });
