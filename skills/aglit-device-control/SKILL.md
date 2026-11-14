@@ -3,6 +3,36 @@ name: aglit-device-control
 description: Integrate physical devices, simulators and app-backed peripherals with the shared desktop WebRTC interface. Use for registration, device controls, custom toolbar actions/icons and keyboard, touch or scrolling support.
 ---
 
+
+## CLI device registration
+
+Run on the original computer hosting the phone, simulator/emulator or control app. Select the matching installed profile: `aglit-dev` for source Dev, `aglit-staging` for Staging, or `aglit` for production. Check `--help` first; both the CLI and its running Computer Use runtime must support these commands. An older runtime must be updated through its normal owner-controlled updater, not replaced with another identity.
+
+```sh
+aglit-staging devices discover --json
+aglit-staging devices register '<deviceId from discovery>' --json
+aglit-staging devices attached --json
+```
+
+`discover` returns local candidate devices, current attachments and connection/setup guidance. Copy the candidate's registered `deviceId` exactly; do not pass an employee ID, raw iOS UDID or ADB serial. `register DEVICE_ID` and `attach DEVICE_ID` are aliases for canonical `p1_employee attach_device`. They support discovered physical iPhones/iPads, Android phones, iOS simulators and Android emulators. `attached` reads persisted assignments for the original employee. `devices list` continues to list enrolled computers for SSH; it is not peripheral discovery.
+
+For iOS, preserve existing USB pairing/Trust and developer/input-driver setup. Simulators require installed Xcode/runtime and the exact input companion configuration described below. Android requires an already-authorized ADB connection and the exact discovered emulator/AVD identity. Registration does not create/boot a simulator, install drivers, reserve input, enable remote access or bypass OS authorization. Refresh discovery and reattach the same ID after input setup, then verify the actual Console viewer and declared inputs.
+
+To forget an explicitly attached peripheral, run `aglit-staging devices detach '<deviceId>' --json`, then read `devices attached` again. This does not delete native simulator definitions, erase a phone or remove the primary computer. Never replay a timed-out mutation before inspecting its outcome.
+
+For a printer or other app-backed peripheral:
+
+```sh
+aglit-staging devices interfaces --json
+aglit-staging devices register --file /absolute/path/registration.json --json
+aglit-staging devices attached --json
+```
+
+The JSON file contains exactly `device_key`, `display_name`, `kind` (`printer` or `peripheral`), `app_id`, `window_id` and `control_interface`, using the registration example in this skill. Use fresh exact app/window IDs returned by `interfaces`, a stable logical key and only verified supported events. The file must be a regular JSON file of at most 32 KiB; it contains no credentials, employee routing or raw device endpoints. These commands use the same generated `p1_employee` validation and original-host registration service as Equipment settings. For cross-computer work, first use the supported authenticated SSH connection to the exact registered computer, then run that computer's matching CLI. There is no cross-host registration flag.
+
+
+## Adapter development
+
 Use `packages/types/src/device-control.ts` as the shared command and action contract. `DeviceControlEvent` is the existing desktop WebRTC message without routing. A device declares supported inputs and actions (ID, label, icon and key event); do not add an enabled flag or a second UI command vocabulary.
 
 Reuse the existing WebRTC viewer, input queue, session binding and authenticated localhost/device proxy. `device-control-events.ts` maps click, drag, scroll, type, key and supported gesture events to native handlers. The registered iOS and Android adapters use it behind the shared browser viewer. The standalone p1_iphone agent tool is retired; do not add desktop device-switching logic as a replacement. Keep provisioning, credentials, original native identity and assignment admission in the existing transports; a localhost address never grants authority.

@@ -230,6 +230,19 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'update-prepare':
       case 'update-accept': return updateControl(input.action);
       case 'ssh-discover': return sshTunnels(storage).discovery();
+      case 'devices-discover':
+      case 'devices-attached':
+      case 'devices-interfaces':
+      case 'devices-attach':
+      case 'devices-detach':
+      case 'devices-register': {
+        await account();
+        const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
+        if (!installed) throw Error('Original installed employee is unavailable');
+        const { deviceRequest } = require('../../cli/src/devices.cjs');
+        const { employeeDeviceSettings } = await import('../api/src/services/devices/employee-device-settings');
+        return employeeDeviceSettings(deviceRequest(input), { id: randomUUID(), employeeId: installed.id });
+      }
       case 'devices-list': {
         await account();
         const installed = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();

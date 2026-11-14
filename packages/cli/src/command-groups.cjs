@@ -2,8 +2,10 @@
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
   if (group === 'devices') {
-    if (action === 'list' && positionals.length === 2) return ['devices-list'];
-    throw Error('Use aglit devices list.');
+    if (['list','discover','attached','interfaces'].includes(action) && positionals.length === 2) return ['devices-'+action];
+    if (['attach','register','detach'].includes(action) && argument && positionals.length === 3) return [action === 'register' ? 'devices-attach' : 'devices-'+action, argument];
+    if (action === 'register' && positionals.length === 2) return ['devices-register'];
+    throw Error('Use aglit devices list|discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, or devices detach DEVICE_ID.');
   }
   if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
   if (group === 'teams') {
