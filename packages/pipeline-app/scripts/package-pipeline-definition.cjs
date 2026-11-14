@@ -107,7 +107,7 @@ function parsePipelineConfig(value) {
   return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true,repair:{enabled:value.repair?.enabled ?? true,notify:value.repair?.notify ?? true}}));
 }
 /** Lists are sequential, named parallel members split, following entries join.
- * Workflows are sequential commands belonging to their enclosing stage. */
+ * Same-stage workflows fork after their stage and all join before the next stage. */
 function compilePipelineConfig(input) {
   const config = parsePipelineConfig(input), nodes = [];
   function sequence(items, scope, predecessors, platform, employeeId) {
@@ -123,13 +123,15 @@ function compilePipelineConfig(input) {
         nodes.push({key, branch:scope, stageId:item.id, command:item.command,
           name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];
+        const workflowKeys = [];
         for (const workflow of item.workflows ?? []) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
           const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
-          tail = [workflowKey];
+            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+          workflowKeys.push(workflowKey);
         }
+        if (workflowKeys.length) tail = tail.flatMap(predecessor => predecessor === key ? workflowKeys : [predecessor]);
       }
     }
     return tail;

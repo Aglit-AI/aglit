@@ -30,7 +30,7 @@ const formatTerminalEvent = (event: TerminalEvent): string | null => {
   if (event.type === 'command_input') {
     const lines = normalized.split('\n');
     return lines
-      .map((line, index) => (index === 0 ? `> ${line}` : line))
+      .map((line, index) => (index === 0 ? `$ ${line}` : line))
       .join('\n')
       .trimEnd();
   }

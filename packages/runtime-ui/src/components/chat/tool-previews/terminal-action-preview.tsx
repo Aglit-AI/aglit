@@ -79,10 +79,12 @@ export const TerminalActionTimelinePreview = memo(
         aria-label={terminalLabel || 'Terminal'}
         className={`min-w-0 overflow-hidden rounded-md border bg-neutral-950 shadow-inner ${terminalBorderClass}`}
       >
-        <div className="grid min-w-0 grid-cols-[auto_1fr] items-start px-2.5 py-2 font-mono text-[10px] leading-[14px]">
-          <span className="select-none whitespace-pre pr-1 text-emerald-400" aria-hidden="true">
-            {'$ '}
-          </span>
+        <div className={`grid min-w-0 ${requestText ? 'grid-cols-[auto_1fr]' : 'grid-cols-1'} items-start px-2.5 py-2 font-mono text-[10px] leading-[14px]`}>
+          {requestText ? (
+            <span className="select-none whitespace-pre pr-1 text-emerald-400" aria-hidden="true">
+              {'$ '}
+            </span>
+          ) : null}
           <div className="min-w-0">
             {requestText ? (
               <div
@@ -115,7 +117,19 @@ export const TerminalActionTimelinePreview = memo(
                   </div>
                 ) : resultText ? (
                   <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] leading-[14px] text-neutral-100">
-                    {resultText}
+                    {resultText.split('\n').map((line, index) => (
+                      <span key={index}>
+                        {index > 0 ? '\n' : null}
+                        {line.startsWith('$ ') ? (
+                          <>
+                            <span className="text-emerald-400">{'$ '}</span>
+                            {line.slice(2)}
+                          </>
+                        ) : (
+                          line
+                        )}
+                      </span>
+                    ))}
                   </pre>
                 ) : isError ? (
                   <div className="text-[10px] text-rose-300">Terminal action failed</div>

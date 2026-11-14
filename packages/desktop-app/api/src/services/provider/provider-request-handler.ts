@@ -3616,8 +3616,36 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         : effectiveAgentProviderSettings;
       const useModelProxy=hasUserModelConnectionBroker() || resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
-      const directCodexConnectionId = hasUserModelConnectionBroker()
-        ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,connectionSettings?.chatEndpointId) : undefined;
+      let directCodexConnectionId: string | undefined;
+      try {
+        directCodexConnectionId = hasUserModelConnectionBroker()
+          ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,connectionSettings?.chatEndpointId) : undefined;
+      } catch (error) {
+        // Account rotation can temporarily remove the selected connection. Accept the
+        // human turn into the existing durable mailbox before ending its send stream.
+        // Internal continuations must fail normally so the dispatcher retains the input.
+        if (!isExplicitUserFollowUp || !pendingUserMessageService || !(error instanceof Error) ||
+            !['Selected model account is unavailable', 'Preferred model account is unavailable for this provider'].includes(error.message)) {
+          throw error;
+        }
+        await queueFollowUpMessage(actualSessionId, query, 'model_account_rotation');
+        res.write(`data: ${JSON.stringify({
+          type: 'message_added',
+          sessionId: actualSessionId,
+          employeeId,
+          message: {
+            id: userTurnId,
+            clientMessageId: userTurnId,
+            role: 'user',
+            content: trimmedIncomingQuery,
+            status: 'queued',
+            timestamp: new Date().toISOString(),
+            metadata: { source: 'queued_user_message', sourceDetail: 'model_account_rotation' },
+          },
+        })}\n\n`);
+        res.end();
+        return;
+      }
       const catalogSelection = await resolveCustomerHarnessSelection({
         provider: effectiveProviderForAgent,
         model: sourceModel,

@@ -207,6 +207,12 @@ export function initializeComputerUse(setup: NativeSetup): void {
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
+    quit: () => {
+      app.emit('before-quit-for-update');
+      // Cleanup can be blocked on an active tool. Bound the exit transition.
+      setTimeout(() => app.exit(0), 5000);
+      app.quit();
+    },
   });
   const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
   const applicationControl = require('./computer-use-application.cjs').createApplicationControl({
