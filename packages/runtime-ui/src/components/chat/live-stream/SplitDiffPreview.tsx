@@ -147,8 +147,8 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
 
   if (rows.length === 0) {
     return (
-      <div className={`rounded-2xl border border-border/70 bg-card/60 p-4 ${className ?? ''}`}>
-        <p className="text-sm text-muted-foreground">{t('liveStream.splitDiff.noChanges')}</p>
+      <div className={`rounded border border-border/70 bg-card/60 px-2 py-1.5 ${className ?? ''}`}>
+        <p className="text-[10px] leading-[14px] text-muted-foreground">{t('liveStream.splitDiff.noChanges')}</p>
       </div>
     );
   }

@@ -270,6 +270,7 @@ export const CodePreview = memo(function CodePreview({
   }, [showLineNumbers, codeLines, compact]);
 
   const textSizeClass = (() => {
+    if (compact) return 'text-[10px]';
     switch (textSize) {
       case 'xxs':
         return 'text-[10px]';

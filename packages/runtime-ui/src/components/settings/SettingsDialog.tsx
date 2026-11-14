@@ -1,4 +1,5 @@
 import {AccountServerSettings} from './AccountServerSettings';
+import { PipelineIcon as PipelinePipe } from '../shared/PipelineIcon';
 import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
@@ -37,7 +38,6 @@ import {
   CheckCircle,
   ChevronDown,
   CreditCard,
-  createLucideIcon,
   User,
   Download,
   Earth,
@@ -557,9 +557,6 @@ const getUserCompanyAssociation = (user: unknown): UserCompanyAssociation | null
   };
 };
 
-const PipelinePipe = createLucideIcon('PipelinePipe', [
-  ['path', { d: 'M3 4h3v8H3zM6 5h7a6 6 0 0 1 6 6v5M6 11h6a1 1 0 0 1 1 1v4M12 16h8v3h-8z', key: 'pipe' }],
-]);
 
 export const SettingsDialog = memo(function SettingsDialog({
   isOpen,

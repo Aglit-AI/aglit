@@ -4,7 +4,7 @@ import { memo, useState } from 'react';
 
 import {
   Bot,
-  CalendarClock,
+  ListTodo,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -56,7 +56,7 @@ const getSpecialSystemIcon = (toolId: string): SpecialSystemIcon | null => {
     return { icon: <ListChecks className="h-4 w-4" />, bare: true };
   }
   if (isTaskToolName(normalized)) {
-    return { icon: <CalendarClock className="h-4 w-4" />, bare: true };
+    return { icon: <ListTodo className="h-4 w-4" />, bare: true };
   }
   if (normalized === 'p1_wait') {
     return { icon: <Hourglass className="h-4 w-4 text-sky-300" /> };

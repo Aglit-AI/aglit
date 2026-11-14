@@ -2102,7 +2102,7 @@ export const FormattedToolRequestAndResponse = memo(
       <ToolPreviewPresentationProvider presentation={presentation}>
         <div
           ref={previewRef}
-          className={isTimelinePreview ? 'flex h-full min-h-0 w-full flex-col' : 'min-h-0 w-full'}
+          className={`min-w-0 text-[10px] leading-[14px] ${isTimelinePreview ? 'flex h-full min-h-0 w-full flex-col' : 'min-h-0 w-full'}`}
           data-tool-execution-preview
         >
           {props.showHeader !== false && (

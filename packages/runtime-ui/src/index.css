@@ -4648,6 +4648,12 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   background: #f3f4f7 !important;
 }
 
+/* Compact artifacts share one density, regardless of a renderer's detail-view defaults. */
+[data-timeline-tool-preview-card] [data-tool-preview-body] :is(p, pre, code, .text-xs, .text-sm, .text-base) {
+  font-size: 10px;
+  line-height: 14px;
+}
+
 /* Timeline motion never hides the live preview while the next tool is prepared. */
 .timeline-tool-transition {
   position: relative;

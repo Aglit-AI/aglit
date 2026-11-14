@@ -17,7 +17,7 @@ export function TaskActivityCard({
   return (
     <ToolPreviewDestination
       navigation={navigation}
-      className="flex items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground transition-colors hover:bg-muted/50"
+      className="flex w-full min-w-0 items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-[14px] text-foreground transition-colors hover:bg-muted/50"
     >
       <Icon size={12} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 break-words">{children}</div>
