@@ -18,6 +18,7 @@ type MacWebRtcInputCommand = {
     | 'drag'
     | 'scroll'
     | 'gesture'
+    | 'focusWindow'
     | 'type'
     | 'systemPromptPassword'
     | 'replaceText'
@@ -39,6 +40,7 @@ type MacWebRtcInputCommand = {
   globalSeatAuthorized?: boolean;
   pressEnter?: boolean;
   pid?: number;
+  appId?: string;
   windowNumber?: number;
   text?: string;
   key?: string;
@@ -473,7 +475,11 @@ export const dispatchMacWebRtcInput = async (
     }
   }
   const scopedOwner = appInputOwner.getStore();
-  if (scopedOwner && command.pid) command = { ...command, heldAppKeyOwner: scopedOwner.owner, windowNumber: scopedOwner.windowNumber };
+  if (scopedOwner && command.pid) {
+    if (command.type === 'focusWindow' && command.windowNumber !== scopedOwner.windowNumber)
+      throw new Error('The focus target differs from the owned window');
+    command = { ...command, heldAppKeyOwner: scopedOwner.owner, windowNumber: scopedOwner.windowNumber };
+  }
   if (!worker || worker.killed || !worker.stdin.writable) {
     throw new Error('macOS input helper is not writable');
   }

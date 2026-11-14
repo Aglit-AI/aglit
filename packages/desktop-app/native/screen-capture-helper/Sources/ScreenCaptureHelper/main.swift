@@ -141,6 +141,7 @@ struct InputCommand: Decodable {
     let type: String
     let requestId: String
     let action: String
+    let appId: String?
     let pid: Int32?
     let windowNumber: UInt32?
     let x: Double?
@@ -1739,6 +1740,53 @@ private func hasExactFocusedAppKeyWindow(pid: Int32, windowNumber: UInt32) -> Bo
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
 }
 
+private func focusExactAppWindow(_ command: InputCommand) throws {
+    let failure = HelperError.inputFailed("Could not focus the requested app window")
+    guard let pid = command.pid, pid > 0,
+          let windowNumber = command.windowNumber, windowNumber > 0,
+          let appId = command.appId, !appId.isEmpty,
+          appId != "com.apple.Passwords", appId != "com.apple.SecurityAgent",
+          let running = NSRunningApplication(processIdentifier: pid),
+          let launchDate = running.launchDate else { throw failure }
+
+    func isCurrent() -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+              app.launchDate == launchDate, app.bundleIdentifier == appId else { return false }
+        return ownsExactAppKeyWindow(pid: pid, windowNumber: windowNumber)
+    }
+
+    guard isCurrent() else { throw failure }
+    let app = AXUIElementCreateApplication(pid)
+    guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { throw failure }
+    let windows = copyAXElementArrayAttribute(app, kAXWindowsAttribute as CFString)
+    guard windows.count <= 128 else { throw failure }
+    let lookupDeadline = ProcessInfo.processInfo.systemUptime + 1
+    for window in windows {
+        guard ProcessInfo.processInfo.systemUptime < lookupDeadline else { break }
+        var owner: pid_t = 0
+        var number: CGWindowID = 0
+        guard AXUIElementSetMessagingTimeout(window, 0.15) == .success,
+              AXUIElementGetPid(window, &owner) == .success, owner == pid,
+              _AXUIElementGetWindow(window, &number) == .success, number == windowNumber else { continue }
+        guard isCurrent() else { throw failure }
+        if hasExactFocusedAppKeyWindow(pid: pid, windowNumber: windowNumber) { return }
+        _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        guard isCurrent() else { throw failure }
+        _ = running.activate(options: [])
+        _ = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, window)
+        _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        let verifyDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        while ProcessInfo.processInfo.systemUptime < verifyDeadline, isCurrent() {
+            if hasExactFocusedAppKeyWindow(pid: pid, windowNumber: windowNumber) { return }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        break
+    }
+    throw failure
+}
+
 private func postHeldAppKey(_ key: HeldAppKey, keyboard: HeldAppKeyboard, down: Bool) throws {
     guard isOriginalAppKeyProcess(keyboard) else {
         if down { throw HelperError.inputFailed("The held app key process changed") }
@@ -2123,6 +2171,8 @@ private func dispatchInput(_ command: InputCommand) throws {
     }
     if command.action != "systemPromptPassword" { try ensureInputTrusted() }
     switch command.action {
+    case "focusWindow":
+        try focusExactAppWindow(command)
     case "move":
         try releasePointerButtonLatchIfNeeded()
         let point = try requiredInputPoint(command.x, command.y)
@@ -2918,6 +2968,9 @@ final class ScreenCaptureHelper {
                 try write(ProtectedSystemPrompt(command).run())
             case "input":
                 let inputCommand = try decoder.decode(InputCommand.self, from: data)
+                if inputCommand.action == "focusWindow" && serviceRole != .input {
+                    throw HelperError.invalidCommand("Window focus requires the Screen Control input connection")
+                }
                 try dispatchInput(inputCommand)
                 try writeAck(requestId: requestId)
             case "cursor":

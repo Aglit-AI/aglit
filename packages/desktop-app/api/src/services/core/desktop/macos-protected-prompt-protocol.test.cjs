@@ -50,13 +50,12 @@ test('protected Desktop observation/focus uses typed helper and never prewarms o
  const calls=[];
  const worker={inspectMacProtectedSystemPrompt:async(input,action='observe')=>{
   calls.push({input,action});return validate(fixture());
- }};
+ }, dispatchMacWebRtcInput:async input=>calls.push({input,action:input.type})};
  const filename=path.resolve(__dirname,'../../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation.ts');
  const {MacOSDesktopAutomation}=load(filename,{
   '../IDesktopAutomation':{AutomationMethod:{}},
   '../../constants':{ERROR_MESSAGES:{}},
   '../../../../../core/desktop/customer-native-automation-preparation':{prepareCustomerNativeAutomation:()=>{throw Error('Unexpected preparation');}},
-  '../../../../../core/desktop/macos-native-window-focus':{macNativeWindowFocusScript:()=>{throw Error('Unexpected JXA focus');}},
   '../../../../../core/desktop/macos-webrtc-input-worker':worker,
   '../../../../../core/window':{enumerateWindows:()=>[]},
   '../../../../../../utils/permission-manager':{PermissionManager:{}},
@@ -71,6 +70,16 @@ test('protected Desktop observation/focus uses typed helper and never prewarms o
  assert.equal(calls.length,3);assert.equal(calls[1].action,'focus');assert.equal(calls[2].action,'observe');
  assert.equal((await app.getAccessibilityTree({appId:'com.example.Other',processId:target.pid,windowId:42,systemPrompt:true})).success,false);
  assert.equal(calls.length,3);
+
+ const calculator = 'com.apple.calculator';
+ app.getWindows = async () => [{id: 17, appId: calculator, ownerProcessId: 456}];
+ assert.equal(await app.focusWindow(17, calculator, undefined, 457), false);
+ assert.equal(await app.focusWindow(18, calculator), false);
+ assert.equal(calls.length, 3);
+ assert.equal(await app.focusWindow(17, calculator, undefined, 456), true);
+ assert.equal(JSON.stringify(calls[3].input), JSON.stringify({
+  type: 'focusWindow', appId: calculator, pid: 456, windowNumber: 17,
+ }));
 });
 function workerFixture(version,mutate=value=>value){
  const {EventEmitter}=require('node:events'),child=new EventEmitter(),sent=[];
