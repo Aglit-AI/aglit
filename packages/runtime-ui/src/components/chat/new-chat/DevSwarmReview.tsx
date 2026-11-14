@@ -10,6 +10,7 @@ type Props = {
   teamId?: string;
   path: string;
   onClose(): void;
+  embedded?: boolean;
 };
 
 async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId' | 'teamId' | 'path'>, commit?: string) {
@@ -65,7 +66,7 @@ function VirtualizedFileDiff({ file, local = false }: { file: Review['files'][nu
 }
 
 export function DevSwarmReview(props: Props) {
-  const { employeeId, teamId, path, onClose } = props;
+  const { employeeId, teamId, path, onClose, embedded = false } = props;
   const [revision, setRevision] = useState('');
   const [loaded, setLoaded] = useState<{ revision: string; review: Review }>();
   const [error, setError] = useState(false);
@@ -98,17 +99,15 @@ export function DevSwarmReview(props: Props) {
   const review = loaded?.review;
   const pending = loaded?.revision !== revision && !error && !unavailable;
   const commits = review?.commits.filter(commit => !revision || commit.sha === revision) ?? [];
-  return (
-    <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"
-      headerContent={<div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3 pr-12">
-        <h2 className="break-words text-base font-semibold text-neutral-950">Status</h2>
+  const header = <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="break-words text-base font-semibold text-neutral-950">Changes</h2>
         {review && <a href={review.url} target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-semibold">
             <GitPullRequest size={14} /> {review.number ? `GitHub PR #${review.number}` : 'Compare on GitHub'} <ArrowUpRight size={12} />
           </a>}
-      </div>}>
-      <div className="space-y-4 text-neutral-900">
-        <p className="break-all text-xs text-neutral-600">{path}</p>
+      </div>;
+  const content = <div className="space-y-4 text-neutral-900">
+        {embedded ? header : <p className="break-all text-xs text-neutral-600">{path}</p>}
         {unavailable && <p role="status" className="text-sm text-neutral-600">
           No Git comparison is available yet. This project needs a GitHub remote and a dev-swarm branch. Changes will appear automatically after the Git metadata has synchronized.
         </p>}
@@ -132,7 +131,7 @@ export function DevSwarmReview(props: Props) {
         </div>}
         {review && !pending && !error && <>
           <section aria-label="Local changes" className="space-y-2">
-            <h3 className="text-sm font-semibold">Local changes <span className="font-normal text-neutral-500">{review.local_changes?.files.length ?? 0}</span></h3>
+            <h3 className="text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-neutral-500">{review.local_changes.files.length}</span>}</h3>
             <p className="text-xs text-neutral-600">Uncommitted changes in this project, including staged, unstaged, and untracked files.</p>
             {!review.local_changes && <p className="text-xs text-neutral-600">Local changes are unavailable on this computer’s current runtime.</p>}
             {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-neutral-600">No local changes.</p>}
@@ -142,6 +141,13 @@ export function DevSwarmReview(props: Props) {
             </div>
           </section>
           {!review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the default branch.</p>}
+          <section aria-label="Files changed" className="space-y-2">
+            <h3 className="text-sm font-semibold">Published changes <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
+            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
+            <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+              {review.files.map(file => <VirtualizedFileDiff key={file.path} file={file} />)}
+            </div>
+          </section>
           <section aria-label="Commits" className="space-y-2">
             <h3 className="text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></h3>
             {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-neutral-200 p-3 text-xs">
@@ -166,15 +172,8 @@ export function DevSwarmReview(props: Props) {
               </ul>}
             </article>)}
           </section>
-          <section aria-label="Files changed" className="space-y-2">
-            <h3 className="text-sm font-semibold">Files changed <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
-            {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
-            <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
-              {review.files.map(file => <VirtualizedFileDiff key={file.path} file={file} />)}
-            </div>
-          </section>
         </>}
-      </div>
-    </Dialog>
-  );
+      </div>;
+  return embedded ? content : <Dialog isOpen onClose={onClose} title="Status" showHeaderIcon={false} maxWidth="3xl"
+    headerContent={<div className="border-b border-neutral-200 px-4 py-3 pr-12">{header}</div>}>{content}</Dialog>;
 }

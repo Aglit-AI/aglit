@@ -1,9 +1,8 @@
 import { useProjectEmployeeIdentity } from './useProjectEmployeeIdentity';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Folder, GitPullRequest } from 'lucide-react';
+import { ChevronDown, Folder } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
-import { ProjectDirectoryPicker } from './ProjectDirectoryPicker';
 import { ProjectSyncDialog } from './ProjectSyncDialog';
 import { projectName } from './projectDirectory';
 
@@ -28,7 +27,7 @@ export function NewChatProjectCard({ employeeSelector, deviceSelectorHostRef, em
   const drag = useRef<{ pointerId: number; x: number; scrollLeft: number; moved: boolean } | null>(null);
   const employeeId = useProjectEmployeeIdentity(requestedEmployeeId);
   const [available, setAvailable] = useState(false);
-  const [mode, setMode] = useState<'project' | 'sync' | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
   const report = useRef(onAvailabilityChange);
   useEffect(() => {
     let current = true;
@@ -49,8 +48,8 @@ export function NewChatProjectCard({ employeeSelector, deviceSelectorHostRef, em
     return () => { current = false; };
   }, [employeeId]);
   useEffect(() => () => onOpenChange(false), [onOpenChange]);
-  const open = (next: 'project' | 'sync') => { setMode(next); onOpenChange(true); };
-  const close = () => { setMode(null); onOpenChange(false); };
+  const open = () => { setIsOpen(true); onOpenChange(true); };
+  const close = () => { setIsOpen(false); onOpenChange(false); };
   return <div className="contents" onPointerDownCapture={preserveEditableFocus} onMouseDownCapture={preserveEditableFocus}>
     <div className="mb-2 flex max-w-full items-center gap-2 overflow-x-auto overscroll-x-contain pb-1" data-testid="chat-context-controls"
       role="region" aria-label="Chat context controls" tabIndex={0}
@@ -82,7 +81,7 @@ export function NewChatProjectCard({ employeeSelector, deviceSelectorHostRef, em
       {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
       <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot" />
       <div className="flex shrink-0 items-center gap-2">
-      <button type="button" disabled={disabled || !employeeId} onClick={() => open('project')} className={chip} title={value ?? 'Choose a project folder'} aria-label="Select project folder" aria-haspopup="dialog" aria-expanded={mode === 'project'}>
+      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a project folder'} aria-label={value ? 'Open project changes and switch projects' : 'Choose a project'} aria-haspopup="dialog" aria-expanded={isOpen}>
         <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">
           <span className="text-[10px] font-medium leading-3 text-neutral-500">Project</span>
@@ -90,13 +89,8 @@ export function NewChatProjectCard({ employeeSelector, deviceSelectorHostRef, em
         </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
       </button>
-      {value && <button type="button" className={chip} disabled={disabled || !employeeId} onClick={() => open('sync')} aria-label="Project status" aria-haspopup="dialog" aria-expanded={mode === 'sync'}>
-        <GitPullRequest className="h-3.5 w-3.5" aria-hidden="true" />
-        <span className="text-xs font-medium">Status</span>
-      </button>}
       </div>
     </div>
-    {mode === 'project' && employeeId && <ProjectDirectoryPicker employeeId={employeeId} teamId={teamId} value={value} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
-    {mode === 'sync' && employeeId && value && <ProjectSyncDialog employeeId={employeeId} teamId={teamId} path={value} onClose={close} />}
+    {isOpen && employeeId && <ProjectSyncDialog key={`${employeeId}:${teamId ?? ''}`} employeeId={employeeId} teamId={teamId} path={value} projectLabel={projectLabel} projects={projects} preferenceError={preferenceError} supported={available} onSelect={onSelect} onClose={close} />}
   </div>;
 }
