@@ -269,8 +269,15 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   fs.writeFileSync(path.join(output,channel + '-client.json'), JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
   return {output,appRoot,...receipt};
 }
-async function prepare(output, options, {pipelineSource = false} = {}) {
-  return require('./mobile-preparation-lifecycle.cjs').createLifecycle().withPreparation(output, 'staging-'+options.platform, () => prepareInput(output,options,settings,pipelineSource));
+async function prepare(output, options, {pipelineSource = false, consume} = {}) {
+  const lifecycle = require('./mobile-preparation-lifecycle.cjs').createLifecycle();
+  const prepared = await lifecycle.withPreparation(output, 'staging-'+options.platform, async () => {
+    const candidate = await prepareInput(output, options, settings, pipelineSource);
+    if (consume) await consume();
+    return candidate;
+  });
+  if (consume) lifecycle.complete(output);
+  return prepared;
 }
 async function prepareAndroidDevelopment(output, options) {
   if (options?.platform !== 'android') throw Error('Explicit Android development platform required');

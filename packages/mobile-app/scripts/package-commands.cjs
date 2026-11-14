@@ -97,12 +97,26 @@ async function main() {
   const admitted=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
   if(admitted!==undefined&&admitted!==source)throw Error('Mobile package release source differs');
   const releaseBuild=action==='build'&&admitted===source;
+  const stateDir = path.join(root, '.deploy-state');
+  if (releaseBuild && process.env.AGLIT_PIPELINE_RUN_ID && targets.length === 1) {
+    const platform = targets[0];
+    const previous = custody.read(path.join(stateDir, 'mobile-app-' + platform + '-package.json'));
+    if (previous) {
+      const built = JSON.parse(previous.bytes);
+      custody.validateBuild(built);
+      if (built.source === source && built.platform === platform &&
+          built.version === admittedMobileVersion(root, source, platform) && fs.existsSync(built.artifact)) {
+        if (await digest(built.artifact) !== built.sha256) throw Error('Original production package changed; preserve its receipt and artifact');
+        console.log('Reusing verified production ' + platform + ' artifact for ' + source);
+        return;
+      }
+    }
+  }
   const versions=new Map();
   for(const platform of targets)versions.set(platform,action==='build'?(releaseBuild?await allocateMobileVersion(root,source,platform):mobileVersion(root,source)):admittedMobileVersion(root,source,platform));
   const unchangedSource = () => {
     if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain', '--untracked-files=no')) throw Error('Mobile package source changed; preserve original artifacts and receipts.');
   };
-  const stateDir = path.join(root, '.deploy-state');
   const builds = new Map();
   if (action === 'build') {
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');

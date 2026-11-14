@@ -11,6 +11,12 @@ function validateReceipt(receipt,source){
  if(receipt.kind!=='aglit-staging-ios-build-v1'||receipt.sourceCommit!==source||receipt.bundleId!==bundle||receipt.internalOnly!==true||receipt.uploaded!==false||!path.isAbsolute(receipt.ipa||'')||!/^[a-f0-9]{64}$/.test(receipt.sha256||''))throw Error('Exact genuine signed staging build required');
  return receipt;
 }
+async function readSelectedCandidate(selected,context){
+ if(selected.version!==1||selected.run!==context.run||selected.source!==context.source||!path.isAbsolute(selected.out||''))throw Error('Same-run staging candidate required');
+ const receipt=validateReceipt(readPrivate(path.join(selected.out,'staging-build.json')),context.source);
+ if(selected.sha256!==receipt.sha256||await require('./package-receipt-custody.cjs').digestArtifact(receipt.ipa)!==receipt.sha256)throw Error('Original signed staging artifact changed');
+ return receipt;
+}
 async function assertStagingAppIdentity(client){
  if(!client||client.appId!==appId||typeof client.getAppIdentity!=='function')throw Error('Exact existing staging App Store app required');
  const app=await client.getAppIdentity();
@@ -72,6 +78,14 @@ async function main(action){
   if(r.status!==0)throw Object.assign(Error('Staging build admission failed'),{exitCode:r.status===75?75:1});
   return;
  }
+ const selection=path.join(context.cache,'staging-ios-'+context.run+'.json');
+ const selected=fs.existsSync(selection)?readPrivate(selection):null;
+ const candidate=selected&&await readSelectedCandidate(selected,context);
+ if(action==='build'&&candidate){
+  console.log('Reusing the signed Staging iOS candidate for this run');
+  return;
+ }
+ if(action==='testflight'&&!candidate)throw Error('Same-run staging candidate required');
  const config=readPrivate(path.join(os.homedir(),'.aglit-ai/staging/mobile-ios-release.json'));
  if(Object.keys(config).sort().join(',')!=='registration,signing,version'||config.version!==1||![config.registration,config.signing].every(x=>typeof x==='string'&&path.isAbsolute(x)))throw Error('Closed original staging registration/signing configuration required');
  const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
@@ -86,14 +100,11 @@ async function main(action){
  const key=path.resolve(roots.operatorPackageRoot,raw);if(path.basename(key)!=='AuthKey_'+keyId+'.p8')throw Error('Original ASC key path required');readOperatorFile(key,{bound:roots.bound,optional:false});
  for(const name of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','ASC_KEY_PATH'])process.env[name]=key;
  const setIdentity=()=>Object.assign(process.env,{ASC_APP_ID:appId,APP_STORE_CONNECT_APP_ID:appId,APPLE_BUNDLE_ID:bundle,APPLE_TEAM_ID:'JXF6MR68Q8'});setIdentity();
- const selection=path.join(context.cache,'staging-ios-'+context.run+'.json');
  const flags=['--submit-only','--testflight-internal-only','--no-submit-for-review','--no-submit-beta-review','--skip-git'];
- const selectedForSubmit=action==='testflight'?readPrivate(selection):null;
- process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,...(selectedForSubmit?['--output-dir',path.join(selectedForSubmit.out,'export')]:[])];
+ process.argv=[process.execPath,path.join(__dirname,'deploy-ios.js'),...flags,...(candidate?['--output-dir',path.join(selected.out,'export')]:[])];
  const native=require('./deploy-ios.js');setIdentity();
  const client=native.createReadOnlyAppStoreClient();await assertStagingAppIdentity(client);
  if(action==='build'){
-  if(fs.existsSync(selection))throw Error('Preserve selected completed staging candidate');
   console.log(JSON.stringify({...await timed('prepare-dependencies',prepareStagingDependencies),sourceCommit:context.source}));
   const version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'))).expo.version;
   const build=String(await native.reserveFreshBuildNumber(version));
@@ -112,12 +123,12 @@ async function main(action){
   await timed('archive',()=>run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'archive',out,'--registration',config.registration],source,env));
   run([process.execPath,path.join(source,'scripts/deploy/ios-signing-keychain.cjs'),'--prepare','--output-dir',out],source,env);
   await timed('export',()=>run([process.execPath,path.join(mobile,'scripts/build-staging-client.cjs'),'export',out,'--registration',config.registration,'--signing',config.signing],source,env));
-  const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(out,'staging-build.json'))),context.source);if(hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Signed staging artifact changed');
+  const receipt=validateReceipt(readPrivate(path.join(out,'staging-build.json')),context.source);
+  if(await require('./package-receipt-custody.cjs').digestArtifact(receipt.ipa)!==receipt.sha256)throw Error('Signed staging artifact changed');
   writeNew(selection,{version:1,run:context.run,source:context.source,out,sha256:receipt.sha256});console.log('Pipeline selected genuine signed staging iOS candidate');return;
   }catch(error){try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().failConsumer(out,'staging-ios');}catch{}throw error;}
  }
- const selected=selectedForSubmit;if(selected.version!==1||selected.run!==context.run||selected.source!==context.source||!path.isAbsolute(selected.out||''))throw Error('Same-run staging candidate required');
- const receipt=validateReceipt(JSON.parse(fs.readFileSync(path.join(selected.out,'staging-build.json'))),context.source);if(selected.sha256!==receipt.sha256||hash(fs.readFileSync(receipt.ipa))!==receipt.sha256)throw Error('Original signed staging artifact changed');
+ const receipt=candidate;
  const identity=native.assertExportedIpaApnsEnvironment(receipt.ipa);if(identity.bundleId!==bundle||identity.version!==receipt.version||identity.build!==receipt.build)throw Error('Signed staging identity differs');
  const journal=path.join(selected.out,'pipeline-upload.json');if(fs.existsSync(journal))throw Error('Preserve original upload outcome; inspect Apple before retry');
  const existing=await client.get('/builds?filter[app]='+appId+'&filter[version]='+receipt.build+'&limit=200');if(!Array.isArray(existing.data)||existing.data.length)throw Error('Staging build collision or unconfirmed inventory');
