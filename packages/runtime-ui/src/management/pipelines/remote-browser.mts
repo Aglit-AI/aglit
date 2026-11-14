@@ -139,6 +139,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
   }
   const commands = new Map<string, Json>((run?.commands || []).map((command: Json) => [command.key, command]));
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
+    ...(Array.isArray(node.needs) ? { needs: [...node.needs] } : {}),
     ...(commands.has(node.key) ? { commandState: commands.get(node.key)!.status,
       cancellationRequested: Boolean(commands.get(node.key)!.cancelRequestedAt) } : {}),
     ...(node.employeeId ? { employeeId: node.employeeId } : {}), ...(node.platform ? { platform: node.platform } : {}),

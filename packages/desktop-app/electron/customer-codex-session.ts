@@ -92,7 +92,9 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
     // unlinking it would permit another process to lock a different inode.
     const file=path.join(deps.home,'.aglit-refresh.lock');
     const fd=await openRefreshLock(file,deps.assertOwner);
-    let pending:Promise<boolean>|undefined,closed=false;
+    let pending:Promise<boolean>|undefined,closed=false,stopping=false;
+    let periodic:Promise<void>|undefined;
+    let interval:ReturnType<typeof setInterval>|undefined;
     try{
       const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
       if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
@@ -115,8 +117,17 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
       })().finally(()=>{pending=undefined});
       state={binding:deps.binding,home:deps.home,references:0,assertCurrent,refresh,
         async credential(){await assertCurrent();if(pending)await pending;let bytes=await deps.credential();try{const tokens=validate(bytes);if(codexAccessTokenExpiresSoon(tokens.access_token)){bytes.fill(0);if(!await refresh())throw unavailable();bytes=await deps.credential();validate(bytes)}return bytes}catch{bytes.fill(0);throw unavailable()}},
-        async close(){await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
+        async close(){stopping=true;if(interval)clearInterval(interval);await periodic;await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
       };
+      const original=state;
+      // The existing lock owner checks expiry while a native session is retained.
+      // Reuse credential() so refresh remains single-flight and account-scoped.
+      interval=setInterval(()=>{
+        if(stopping||periodic)return;
+        periodic=(async()=>{const bytes=await original.credential();bytes.fill(0)})()
+          .catch(()=>undefined).finally(()=>{periodic=undefined});
+      },60000);
+      interval.unref();
       registry.set(deps.home,state);
     }catch(error){fs.closeSync(fd);throw error}
   }

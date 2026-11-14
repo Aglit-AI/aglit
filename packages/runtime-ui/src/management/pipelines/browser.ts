@@ -83,7 +83,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (text) append(card, element('small', text, 'workflow-detail'));
     return card;
   }
-  type Step = View['definition']['steps'][number] & { commandState?: string; cancellationRequested?: boolean };
+  type Step = View['definition']['steps'][number] & { commandState?: string; cancellationRequested?: boolean; needs?: readonly string[] };
   function renderTargetMetadata(view: Queue, stageId: string) {
     const rows = element('dl', undefined, 'target-metadata');
     for (const item of view.definition.targetMetadata ?? []) {
@@ -391,12 +391,25 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return card;
   }
   function renderWorkflows(view: Queue, name: string, workflows: Array<{ step: Step; name?: string }>) {
-    const parallel = workflows.length > 1;
+    const ids = workflows.map(workflow => workflow.step.id);
+    const dependenciesKnown = workflows.every(workflow => Array.isArray(workflow.step.needs));
+    const dependencies = workflows.map(workflow => (workflow.step.needs ?? []).filter(id => ids.includes(id)));
+    const dependent = dependencies.some(needs => needs.length > 0);
+    // Frozen runs keep their original graph even after the compiler changes.
+    const sequential = dependenciesKnown && workflows.length > 1 && dependencies[0].length === 0 && dependencies.every((needs, index) =>
+      index === 0 || needs.includes(ids[index - 1]) && needs.every(id => ids.indexOf(id) < index));
+    const parallel = dependenciesKnown && workflows.length > 1 && !dependent;
+    const names = new Map(workflows.map(workflow => [workflow.step.id, workflow.name || stepName(workflow.step)]));
     const box = element('section', undefined, 'workflows production' + (parallel ? ' parallel-workflows-group' : ''));
     const rows = element('div', undefined, 'release-workflow workflow-items');
     box.setAttribute('aria-label', name + ' workflows');
     append(box, element('h3', parallel ? 'Parallel workflows' : 'Workflows'), rows);
-    for (const workflow of workflows) append(rows, renderStep(view, workflow.step, workflow.name));
+    for (const [index, workflow] of workflows.entries()) {
+      const card = renderStep(view, workflow.step, workflow.name);
+      if (dependent && !sequential && dependencies[index].length) append(card,
+        element('small', 'After ' + dependencies[index].map(id => names.get(id)).join(', '), 'workflow-detail muted'));
+      if (sequential) appendProgression(rows, card); else append(rows, card);
+    }
     return box;
   }
   type Stage = { name: string; command: Step; workflows: Step[] };
