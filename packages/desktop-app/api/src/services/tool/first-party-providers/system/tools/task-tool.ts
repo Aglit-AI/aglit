@@ -799,6 +799,18 @@ export class TaskTool extends BaseTool {
         callerEmployeeId: context?.employeeId, callerSessionId: context?.sessionId,
         employeeIdProvided: args.employee_id !== undefined });
       if (!authorization.allowed) return this.createErrorResult(authorization.reason);
+      if (requestedTask?.chatSessionId && !['get', 'get_run', 'list_runs'].includes(action)) {
+        const { assertIncomingTaskActivated } = await import('../../../../devices/task-reassignment-state');
+        assertIncomingTaskActivated(container.resolve(FileStorageManager).userDataPath, requestedTask.id, requestedTask.chatSessionId);
+      }
+      if (requestedTask?.reassignment && !['get', 'list_runs', 'get_run'].includes(action)) {
+        const transfer = requestedTask.reassignment;
+        if (!['committed', 'completed'].includes(transfer.status))
+          return this.createErrorResult('Task reassignment is pending; the original execution is fenced.');
+        if (!validateGeneratedToolInput('p1_task', args).ok)
+          return this.createErrorResult('Invalid forwarded task input.');
+        return executeEmployeeTaskOperation({ ...args, employee_id: transfer.destination.employeeId }, context);
+      }
 
       // Only the authenticated request context may provide delegation authority.
       const publicInputArgs = { ...inputArgs };

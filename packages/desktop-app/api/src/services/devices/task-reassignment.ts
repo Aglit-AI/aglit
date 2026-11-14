@@ -1,0 +1,238 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { container } from 'tsyringe';
+import { exportCodexHistory } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
+import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { EmployeeManagementService } from '../agent/employee-management-service';
+import { TaskService } from '../task/task-service';
+import { TaskSchedulerService } from '../task/task-scheduler-service';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
+import { PausedToolService } from '../../runtime/desktop-approvals';
+import { hasProviderInvocationOwnerForSession, releaseProviderInvocationsForSession } from '../chat/chat-orchestrator-service';
+import { currentModelOwner } from '../provider/user-model-connections';
+import { prepareNativeSessionHistory } from '../provider/codex-session-history';
+import { requestPrivateDevice } from '../provider/remote-model-connection-client';
+import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
+import { privateEmployeeRoster } from './private-employee-tools';
+import type { ToolExecutionContext } from '../tool/tool-provider-types';
+import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, type TaskReassignment } from './task-reassignment-state';
+
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+async function saveState(storage: FileStorageManager, value: TaskReassignment) {
+  await writeTaskReassignment(storage.userDataPath, value);
+  await container.resolve(TaskService).recordTaskReassignment(value.taskId, {
+    requestId: value.requestId, status: value.status, destination: value.destination,
+  });
+}
+const inFlight = new Map<string, Promise<void>>();
+const admissions = new Map<string, Promise<unknown>>();
+const receipt = (value: TaskReassignment) => ({
+  action: 'reassign_task', request_id: value.requestId, task_id: value.taskId, status: value.status,
+  destination: { employee_id: value.destination.employeeId, device_id: value.destination.deviceId,
+    session_id: value.destination.sessionId },
+  advisory: value.error ?? (value.status === 'completed' ? 'Task ownership and future references now follow the receiving employee.'
+    : 'Durable transfer pending. The original execution is fenced. Reuse request_id to inspect this transfer.'),
+});
+async function exchange(storage: FileStorageManager, value: TaskReassignment,
+  operation: 'preflight' | 'stage' | 'activate' | 'status', extra: Record<string, unknown> = {}) {
+  const response = await requestPrivateDevice(privateAccountDeviceChannel(storage, {
+    device_id: value.destination.deviceId, identity_fingerprint: value.fingerprint,
+  }), 'exchangeTaskReassignment', {
+    version: 1, operation, request_id: value.requestId, task_id: value.taskId,
+    employee_id: value.destination.employeeId, ...extra,
+  }, AbortSignal.timeout(90000));
+  if (!response.ok) { await response.body?.cancel(); throw Error('Destination reassignment request failed (HTTP ' + response.status + ')'); }
+  const result = await response.json() as Record<string, unknown>;
+  if (result.request_id !== value.requestId || result.task_id !== value.taskId ||
+      result.employee_id !== value.destination.employeeId || result.device_id !== value.destination.deviceId ||
+      result.session_id !== value.destination.sessionId) throw Error('Destination reassignment identity changed');
+  return result;
+}
+async function assertSource(storage: FileStorageManager, value: TaskReassignment) {
+  const owner = await currentModelOwner(storage);
+  const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
+  if (owner.ownerId !== value.ownerId || owner.sessionId !== value.ownerSessionId ||
+      employee.id !== value.sourceEmployeeId || getLocalSessionDeviceId() !== value.sourceDeviceId)
+    throw Error('Original reassignment account or device changed');
+}
+async function assertNoPendingApprovals(sessionId: string, employeeId: string) {
+  const paused = container.resolve(PausedToolService);
+  await paused.ensureStorageLoaded();
+  if ((await paused.rehydratePendingApprovalsForSession(sessionId, employeeId)).length)
+    throw Error('Resolve the original pending tool approvals before reassigning this task. Approval grants cannot move between computers.');
+}
+export async function reassignEmployeeTask(args: Record<string, unknown>, context?: ToolExecutionContext) {
+  if (!context?.employeeId || !context.sessionId || context.employeeTaskDelegation)
+    throw Error('An original employee session is required for task reassignment');
+  const storage = container.resolve(FileStorageManager), tasks = container.resolve(TaskService);
+  const task = await tasks.getTaskForExecution(args.task_id as string);
+  if (!task || getTaskDefinitionEmployeeId(task) !== context.employeeId ||
+      task.delegatedExecution?.role === 'manager') throw Error('Only the original local task owner can reassign this task');
+  const key = storage.userDataPath + ':' + task.id;
+  const pending = admissions.get(key);
+  if (pending) { await pending; return reassignEmployeeTask(args, context); }
+  const admit = async () => {
+    const previous = readTaskReassignment(storage.userDataPath, task.id);
+    if (previous) {
+      if (previous.requestId !== args.request_id || previous.destination.employeeId !== args.employee_id)
+        throw Error('This task already has a reassignment. Reuse its original request_id and destination.');
+      void advanceTaskReassignment(storage, previous).catch(() => undefined);
+      return receipt(previous);
+    }
+    if (task.kind === 'project' || task.status === 'completed' || task.isSystemTask ||
+        task.sequence?.tool?.config?.toolId !== 'p1_chat')
+      throw Error('Only unfinished employee chat tasks can be reassigned');
+    const { AideControllerService } = await import('../task/aide-controller-service');
+    if (await new AideControllerService(storage).active(task.id))
+      throw Error('An active controller and its child executions must finish or stop before this task can move');
+    if ((await tasks.getIncompleteDependencyIds(task)).length)
+      throw Error('Resolve this task’s original dependencies before moving its execution to another computer');
+    const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
+    if (employee.id !== context.employeeId) throw Error('Original installed task owner required');
+    const roster = await privateEmployeeRoster(storage, context);
+    const matches = roster.employees.filter(entry => entry.employeeId === args.employee_id && !entry.local);
+    if (matches.length !== 1 || !matches[0].fingerprint) throw Error('One available enrolled destination computer is required');
+    const runs = await tasks.listTaskRuns(task.id);
+    const runSessionId = runs[0]?.chatSessionId;
+    const sourceSessionId = typeof runSessionId === 'string' && runSessionId.trim() ? runSessionId : task.chatSessionId;
+    if (!sourceSessionId) throw Error('Persisted original task chat required');
+    assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: sourceSessionId,
+      authorizedEmployeeId: context.employeeId, requiredTaskId: task.id, requirePersistedScope: true });
+    const related = await tasks.listTasks({ includeLatestRuns: false, includeSessionMetadata: false });
+    if (related.some(candidate => candidate.id !== task.id && candidate.status !== 'completed' &&
+        candidate.chatSessionId === sourceSessionId))
+      throw Error('Another unfinished task shares this chat; preserve its owner before reassigning');
+    await assertNoPendingApprovals(sourceSessionId, context.employeeId);
+    if (!(await prepareNativeSessionHistory(storage, context.employeeId, sourceSessionId)).binding)
+      throw Error('This task needs persisted Codex history before it can be reassigned without losing its conversation.');
+    const owner = await currentModelOwner(storage);
+    const value: TaskReassignment = { version: 1, requestId: args.request_id as string, taskId: task.id,
+      sourceEmployeeId: context.employeeId, sourceDeviceId: getLocalSessionDeviceId(), sourceSessionId,
+      ownerId: owner.ownerId, ownerSessionId: owner.sessionId,
+      destination: { employeeId: matches[0].employeeId, deviceId: matches[0].deviceId, sessionId: args.request_id as string },
+      fingerprint: matches[0].fingerprint, reason: args.reason as string, status: 'pending',
+      originalStatus: task.status, updatedAt: Date.now() };
+    // Unsupported/old/offline destinations fail before touching the source.
+    const ready = await exchange(storage, value, 'preflight');
+    if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
+    await assertSource(storage, value);
+    // Persist the fence before pausing, so another direct chat or scheduler launch
+    // cannot race the transfer. A restart recovers this same durable intent.
+    await saveState(storage, value);
+    await container.resolve(TaskSchedulerService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
+    await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: 'Reassigning task: ' + value.reason });
+    await releaseProviderInvocationsForSession(sourceSessionId, {
+      reason: 'Task reassignment', pausedByUser: context.sessionId !== sourceSessionId,
+    });
+    // A self-handoff must let this exact native tool response finish before its
+    // original writer exits. Recovery observes that release; it never forks live bytes.
+    void advanceTaskReassignment(storage, value).catch(() => undefined);
+    return receipt(value);
+  };
+  const work = admit(); admissions.set(key, work);
+  try { return await work; } finally { if (admissions.get(key) === work) admissions.delete(key); }
+}
+export function advanceTaskReassignment(storage: FileStorageManager, value: TaskReassignment): Promise<void> {
+  const key = storage.userDataPath + ':' + value.taskId;
+  const pending = inFlight.get(key); if (pending) return pending;
+  const work = (async () => {
+    let current = readTaskReassignment(storage.userDataPath, value.taskId);
+    if (!current || current.status === 'completed' || (current.retryAt ?? 0) > Date.now()) return;
+    try {
+      await assertSource(storage, current);
+      await assertNoPendingApprovals(current.sourceSessionId, current.sourceEmployeeId);
+      if (hasProviderInvocationOwnerForSession(current.sourceSessionId)) {
+        if (current.status === 'pending') {
+          // Recover a crash between the durable fence and the initial release.
+          // Deferred release lets an in-flight native tool response finish safely.
+          await container.resolve(TaskSchedulerService).pauseTaskRunForProviderRelease(current.sourceSessionId, 'Task reassignment recovery');
+          await releaseProviderInvocationsForSession(current.sourceSessionId, {
+            reason: 'Task reassignment recovery', pausedByUser: false,
+          });
+        }
+        return;
+      }
+      const tasks = container.resolve(TaskService);
+      const task = await tasks.getTaskForExecution(current.taskId);
+      if (!task || getTaskDefinitionEmployeeId(task) !== current.sourceEmployeeId) throw Error('Original task ownership changed');
+      if (current.status === 'pending') {
+        const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
+        let bytes: Buffer;
+        if (fs.existsSync(snapshotFile)) {
+          const stat = fs.lstatSync(snapshotFile);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024 || fs.realpathSync(snapshotFile) !== snapshotFile)
+            throw Error('Invalid immutable task snapshot');
+          bytes = fs.readFileSync(snapshotFile);
+          if (current.snapshotSha256 && digest(bytes) !== current.snapshotSha256) throw Error('Immutable task snapshot changed');
+        } else {
+          if (current.snapshotSha256) throw Error('Persisted immutable task snapshot is unavailable');
+        const native = await prepareNativeSessionHistory(storage, current.sourceEmployeeId, current.sourceSessionId);
+        if (!native.binding) throw Error('Original persisted Codex history is unavailable; source remains preserved.');
+        const history = await exportCodexHistory(native.scope, native.binding);
+        const source = resolveSessionPath(storage, { employeeId: current.sourceEmployeeId, sessionId: current.sourceSessionId });
+        let todos: unknown = null;
+        const todoPath = path.join(source, 'todo-list.json');
+        try {
+          const stat = fs.lstatSync(todoPath);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) throw Error('Invalid task todo snapshot');
+          todos = JSON.parse(fs.readFileSync(todoPath, 'utf8'));
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
+          task: { ...task, status: current.originalStatus }, sourceEmployeeId: current.sourceEmployeeId,
+          sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos })));
+        if (bytes.length > 16 * 1024 * 1024) throw Error('Full task history exceeds the bounded transfer size; source remains fenced and preserved');
+        const descriptor = fs.openSync(snapshotFile, 'wx', 0o600);
+        try { fs.writeFileSync(descriptor, bytes); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+        }
+        current = { ...current, snapshotSha256: digest(bytes) };
+        await saveState(storage, current);
+        await assertSource(storage, current);
+        const staged = await exchange(storage, current, 'stage', { bundle: bytes.toString('base64'), sha256: digest(bytes) });
+        if (staged.status !== 'staged' && staged.status !== 'activated') throw Error('Destination did not persist the complete task snapshot');
+        current = { ...current, status: 'staged', updatedAt: Date.now(), error: undefined };
+        await saveState(storage, current);
+      }
+      if (current.status === 'staged') {
+        // This is the ownership cutover. The receiver has already verified its
+        // native fork. Old links now point there; source execution stays fenced.
+        current = { ...current, status: 'committed', updatedAt: Date.now() };
+        await saveState(storage, current);
+      }
+      if (current.status === 'committed') {
+        const activated = await exchange(storage, current, 'activate');
+        if (activated.status !== 'activated') throw Error('Destination activation is not yet confirmed');
+        current = { ...current, status: 'completed', updatedAt: Date.now(), retryAt: undefined, error: undefined };
+        await saveState(storage, current);
+        const snapshotFile = taskReassignmentPath(storage.userDataPath, current.taskId) + '.snapshot.gz';
+        if (fs.existsSync(snapshotFile) && fs.realpathSync(snapshotFile) === snapshotFile &&
+            fs.lstatSync(snapshotFile).isFile() && digest(fs.readFileSync(snapshotFile)) === current.snapshotSha256)
+          fs.unlinkSync(snapshotFile);
+      }
+    } catch (error) {
+      // Never unfreeze an uncertain transfer: the receiver may already own it.
+      if (current) await saveState(storage, { ...current, updatedAt: Date.now(),
+        retryAt: Date.now() + 30000, error: error instanceof Error ? error.message : 'Task reassignment pending recovery' });
+      throw error;
+    }
+  })().finally(() => { if (inFlight.get(key) === work) inFlight.delete(key); });
+  inFlight.set(key, work); return work;
+}
+/** Existing scheduler supervision recovers intents; no extra daemon or timer. */
+export async function recoverTaskReassignments(storage: FileStorageManager): Promise<void> {
+  const directory = path.join(storage.userDataPath, 'task-reassignments', 'outgoing');
+  let files: string[];
+  try { files = fs.readdirSync(directory); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
+  for (const file of files.slice(0, 500)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}\.json$/.test(file)) continue;
+    const value = readTaskReassignment(storage.userDataPath, file.slice(0, -5));
+    if (value && value.status !== 'completed' && (value.retryAt ?? 0) <= Date.now()) {
+      await advanceTaskReassignment(storage, value).catch(() => undefined);
+      break; // Bound recovery to one transfer per scheduler pass.
+    }
+  }
+}

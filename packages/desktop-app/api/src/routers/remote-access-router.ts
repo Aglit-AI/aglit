@@ -4,6 +4,7 @@ import { matchRoute } from '@aglit-ai/types';
 import { normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { NativeHistoryAccessError } from '../services/provider/codex-session-history';
 import { createCodexMemoryRouter } from './codex-memory-router';
+import { createTaskReassignmentRouter } from './task-reassignment-router';
 import { createModelConnectionsRouter } from './model-connections-router';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
@@ -969,6 +970,7 @@ const createSurfaceApiRouter = (): Router => {
   router.use('/agents', lazyMount(() => createRemoteAgentFolderSyncRouter(
     container.resolve<FileStorageManager>('StorageManager'))));
   router.use('/ssh', lazyMount(createSshTunnelRouter));
+  router.use('/models', lazyMount(() => createTaskReassignmentRouter(container.resolve<FileStorageManager>('StorageManager'))));
   router.use('/models', lazyMount(() => createCodexMemoryRouter(container.resolve<FileStorageManager>('StorageManager'))));
   router.use('/models', lazyMount(() => createModelConnectionsRouter()));
   router.use('/system', lazyMount(createRemoteSystemSettingsRouter));

@@ -2923,7 +2923,12 @@ export class TaskService {
     if (!local || isTaskExpired(local)) {
       return null;
     }
-    return normalizeTask(synchronizeGeneratedChatTaskObjective(local));
+    const normalized = normalizeTask(synchronizeGeneratedChatTaskObjective(local));
+    const { readTaskReassignment } = await import('../devices/task-reassignment-state');
+    const reassignment = readTaskReassignment(this.storageManager.userDataPath, normalized.id);
+    return reassignment ? { ...normalized, reassignment: {
+      requestId: reassignment.requestId, status: reassignment.status, destination: reassignment.destination,
+    } } : normalized;
   }
   async getTasksForCapacity(taskIds: string[]): Promise<Map<string, Task>> {
     if (taskIds.length > 500 || taskIds.some(id => typeof id !== 'string' || !id || id.length > 1024))
@@ -2972,9 +2977,24 @@ export class TaskService {
         );
         this.clearTaskListCache();
       }
-      return normalizeTask(ready);
+      const normalized = normalizeTask(ready);
+      const { readTaskReassignment } = await import('../devices/task-reassignment-state');
+      const reassignment = readTaskReassignment(this.storageManager.userDataPath, normalized.id);
+      return reassignment ? { ...normalized, reassignment: {
+        requestId: reassignment.requestId, status: reassignment.status, destination: reassignment.destination,
+      } } : normalized;
     }
     return null;
+  }
+
+  /** Internal reassignment projection. The transfer journal owns execution fences;
+   * this record makes every task board/list expose the same current chat owner. */
+  async recordTaskReassignment(taskId: string, reassignment: NonNullable<Task['reassignment']>): Promise<void> {
+    const task = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    if (!task) throw new Error('Original reassigned task is unavailable');
+    if (JSON.stringify(task.reassignment) === JSON.stringify(reassignment)) return;
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), { ...task, reassignment });
+    this.clearTaskListCache();
   }
 
   /**
@@ -3061,6 +3081,7 @@ export class TaskService {
       ticketId?: string;
       ticketNumber?: number;
       delegatedExecution?: NonNullable<Task['delegatedExecution']>;
+      reassignmentOrigin?: { deviceId: string; employeeId: string; taskId: string; sessionId: string };
     },
     sourceParticipants?: { requesterEmail?: string; participantEmails: string[] }
   ): Promise<Task> {
@@ -3103,7 +3124,7 @@ export class TaskService {
         await this.resolveCanonicalTaskId(parentTaskId)
       );
       participantParent = parent;
-      if (!parent && !trustedIdentity?.delegatedExecution) {
+      if (!parent && !trustedIdentity?.delegatedExecution && !trustedIdentity?.reassignmentOrigin) {
         throw new Error(`Parent task not found: ${parentTaskId}`);
       }
     }
@@ -3133,6 +3154,7 @@ export class TaskService {
       ...(trustedIdentity?.ticketId
         ? { ticketId: trustedIdentity.ticketId, ticketNumber: trustedIdentity.ticketNumber }
         : {}),
+      ...(trustedIdentity?.reassignmentOrigin ? { reassignmentOrigin: trustedIdentity.reassignmentOrigin } : {}),
       name: payload.name || 'Untitled Task',
       kind,
       ...(icon ? { icon } : {}),

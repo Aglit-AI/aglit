@@ -61,7 +61,7 @@ export async function requestPrivateDevice(deps: {
   assertDevice(deviceId: string): Promise<void>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
   routeParameters?: { employeeId: string };
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   let route: string;
   if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
     const employeeId = deps.routeParameters?.employeeId;
@@ -113,7 +113,7 @@ export async function requestPrivateDevice(deps: {
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot'].includes(operation) && !authentication && !enrollment)
+    if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment'].includes(operation) && !authentication && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && !enrollment) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;

@@ -10,6 +10,8 @@ export function resolveTaskChatTarget(
   localDeviceId: string,
   configuredEmployeeId: string | undefined
 ): TaskChatTarget | undefined {
+  if (task.reassignment && ['committed', 'completed'].includes(task.reassignment.status))
+    return task.reassignment.destination;
   const delegation = task.delegatedExecution;
   const taskSessionId = nonEmpty(task.chatSessionId);
   const config = task.sequence?.tool?.config;

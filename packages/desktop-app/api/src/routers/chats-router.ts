@@ -1420,6 +1420,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         messageOffset: parsePositiveIntQuery('messageOffset'),
         messageCursor,
       });
+      const taskId = conversation?.taskId ?? conversation?.sessionContext?.taskId;
+      if (conversation && typeof taskId === 'string') {
+        const { taskReassignmentTarget } = await import('../services/devices/task-reassignment-state');
+        const target = taskReassignmentTarget(storageManager.userDataPath, taskId);
+        if (target) conversation.sessionContext = { ...conversation.sessionContext, reassignmentTarget: target };
+      }
       return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to get chat:', error);

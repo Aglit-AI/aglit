@@ -1,0 +1,101 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const Module = require('node:module'), ts = require('typescript');
+function fixture(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-source-transfer-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'outgoing'); fs.mkdirSync(directory);
+  const source = path.join(root, 'source'); fs.mkdirSync(source);
+  let journal = { version: 1, requestId: 'transfer', taskId: 'task', sourceEmployeeId: 'source',
+    sourceDeviceId: 'source-device', sourceSessionId: 'source-chat', ownerId: 'owner', ownerSessionId: 'session',
+    destination: { employeeId: 'destination', deviceId: 'destination-device', sessionId: 'transfer' },
+    fingerprint: 'a'.repeat(64), reason: 'Required phone', status: 'pending', originalStatus: 'active', updatedAt: 1 };
+  const task = { id: 'task', name: 'Original task', description: 'Original outcome', status: 'paused',
+    sequence: { tool: { config: { employeeId: 'source', toolId: 'p1_chat' } } } };
+  let writer = false, pendingApproval = false, failStage = false, failActivate = false, missingHistory = false, nativeReads = 0;
+  const requests = [], writes = [];
+  class FileStorageManager {} class EmployeeManagementService {} class TaskService {} class TaskSchedulerService {} class PausedToolService {}
+  const filename = require.resolve('./task-reassignment.ts');
+  const loaded = new Module(filename, module); loaded.filename = filename; loaded.paths = module.paths;
+  const state = {
+    readTaskReassignment: () => journal && structuredClone(journal),
+    writeTaskReassignment: async (_root, value) => { journal = structuredClone(value); writes.push(journal.status); },
+    taskReassignmentPath: (_root, id) => path.join(directory, id + '.json'),
+  };
+  loaded.require = name => {
+    if (name === 'tsyringe') return { container: { resolve: ctor => {
+      if (ctor === EmployeeManagementService) return { getInstalledEmployee: async () => ({ id: 'source' }) };
+      if (ctor === TaskService) return { getTaskForExecution: async () => task, recordTaskReassignment: async (_id, value) => { task.reassignment = value; } };
+      if (ctor === PausedToolService) return { ensureStorageLoaded: async () => {},
+        rehydratePendingApprovalsForSession: async () => pendingApproval ? [{}] : [] };
+      if (ctor === FileStorageManager) return { userDataPath: root };
+      if (ctor === TaskSchedulerService) return { pauseTaskRunForProviderRelease: async () => {} };
+      throw Error('Unexpected dependency');
+    } } };
+    if (name === '../core/file-storage-manager') return { FileStorageManager };
+    if (name === '../agent/employee-management-service') return { EmployeeManagementService };
+    if (name === '../task/task-service') return { TaskService };
+    if (name === '../task/task-scheduler-service') return { TaskSchedulerService };
+    if (name === '../../runtime/desktop-approvals') return { PausedToolService };
+    if (name === './task-reassignment-state') return state;
+    if (name === '../task/task-definition-contract') return { getTaskDefinitionEmployeeId: task => task.sequence.tool.config.employeeId };
+    if (name.endsWith('/canonical-chat-scope')) return {};
+    if (name.endsWith('/session-config-utils')) return { getLocalSessionDeviceId: () => 'source-device' };
+    if (name.endsWith('/session-path-resolver')) return { resolveSessionPath: () => source };
+    if (name === '../chat/chat-orchestrator-service') return { hasProviderInvocationOwnerForSession: () => writer,
+      releaseProviderInvocationsForSession: async (_session, options) => { assert.equal(options.pausedByUser, false); } };
+    if (name === '../provider/user-model-connections') return { currentModelOwner: async () => ({ ownerId: 'owner', sessionId: 'session' }) };
+    if (name === '../provider/codex-session-history') return { prepareNativeSessionHistory: async () => { nativeReads++; return { binding: missingHistory ? null : { threadId: 'original-thread' } }; } };
+    if (name === '../remote/private-account-device-channel') return { privateAccountDeviceChannel: () => ({}) };
+    if (name === './private-employee-tools') return {};
+    if (name === '../provider/remote-model-connection-client') return { requestPrivateDevice: async (_channel, _operation, body) => {
+      requests.push(structuredClone(body));
+      if (body.operation === 'stage' && failStage) { failStage = false; throw Error('Lost stage acknowledgement'); }
+      if (body.operation === 'activate' && failActivate) { failActivate = false; throw Error('Lost activation acknowledgement'); }
+      return { ok: true, json: async () => ({ request_id: body.request_id, task_id: body.task_id,
+        employee_id: 'destination', device_id: 'destination-device', session_id: 'transfer',
+        status: body.operation === 'stage' ? 'staged' : 'activated' }) };
+    } };
+    if (name.includes('codex-history-transfer')) return { exportCodexHistory: async () => ({ version: 1, rollout: 'complete-native-history' }) };
+    return require(name);
+  };
+  loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText, filename);
+  const advance = () => loaded.exports.advanceTaskReassignment({ userDataPath: root }, journal);
+  return { advance, task, requests, writes, root, source,
+    get journal() { return journal; }, retry: () => { journal.retryAt = 0; },
+    liveWriter: value => { writer = value; }, approval: value => { pendingApproval = value; },
+    loseStage: () => { failStage = true; }, loseActivation: () => { failActivate = true; },
+    loseHistory: () => { missingHistory = true; },
+    get nativeReads() { return nativeReads; } };
+}
+test('a live source writer is never exported and approvals remain on the source', async t => {
+  const f = fixture(t); f.liveWriter(true); await f.advance();
+  assert.equal(f.nativeReads, 0); assert.equal(f.requests.length, 0);
+  f.liveWriter(false); f.approval(true); await assert.rejects(f.advance(), /pending tool approvals/);
+  assert.equal(f.requests.length, 0); assert.equal(f.journal.status, 'pending');
+});
+test('a lost stage response retries exactly the same snapshot despite later metadata changes', async t => {
+  const f = fixture(t); f.loseStage(); await assert.rejects(f.advance(), /Lost stage/);
+  const first = f.requests[0]; f.task.description = 'Later edit must not alter an uncertain transfer';
+  fs.writeFileSync(path.join(f.source, 'todo-list.json'), JSON.stringify({ items: [] }));
+  f.retry(); await f.advance();
+  const retry = f.requests.find((request, index) => index > 0 && request.operation === 'stage');
+  assert.equal(retry.bundle, first.bundle); assert.equal(retry.sha256, first.sha256);
+  assert.equal(f.nativeReads, 1); assert.equal(f.journal.status, 'completed');
+  assert(f.writes.indexOf('committed') > f.writes.indexOf('staged'));
+  assert(!fs.existsSync(path.join(f.root, 'outgoing', 'task.json.snapshot.gz')));
+});
+test('missing native history preserves the fenced source instead of staging an empty chat', async t => {
+  const f = fixture(t); f.loseHistory();
+  await assert.rejects(f.advance(), /persisted Codex history is unavailable/);
+  assert.equal(f.requests.length, 0); assert.equal(f.journal.status, 'pending');
+});
+test('activation failure retains committed ownership and retries activation without restaging', async t => {
+  const f = fixture(t); f.loseActivation(); await assert.rejects(f.advance(), /Lost activation/);
+  assert.equal(f.journal.status, 'committed'); f.retry(); await f.advance();
+  assert.equal(f.requests.filter(row => row.operation === 'stage').length, 1);
+  assert.equal(f.journal.status, 'completed');
+});

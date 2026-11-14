@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
+import { container } from 'tsyringe';
+import type { CreateTaskRequest, Task } from '@aglit-ai/types';
+import { importCodexHistory, type CodexHistorySnapshot } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
+import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { writeSessionConfigFile, getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { EmployeeManagementService } from '../agent/employee-management-service';
+import { TaskService } from '../task/task-service';
+import { TaskSchedulerService } from '../task/task-scheduler-service';
+import { admitNativeSessionHistory, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
+import { readLocalEmployeeCapacity } from './employee-capacity';
+import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
+import { withTaskReassignmentActivation } from './task-reassignment-state';
+
+type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status';
+  request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string };
+type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
+  employeeId: string; status: 'staging' | 'staged' | 'activated'; sha256: string;
+  originalStatus: string; reason: string };
+const flights = new Map<string, Promise<unknown>>();
+const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const fail = (message: string) => Object.assign(Error(message), { status: 409 });
+const forkId = (id: string) => {
+  const hex = createHash('sha256').update('task-reassignment-native:' + id).digest('hex');
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16) + '-8' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
+};
+function readIncoming(file: string): Incoming | null {
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384 || fs.realpathSync(file) !== file) throw fail('Invalid incoming reassignment');
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+}
+export async function receiveTaskReassignment(storage: FileStorageManager, body: ExchangeInput,
+  principal: { deviceId: string; assertCurrent(): Promise<void> }) {
+  if (!uuid(body.request_id)) throw fail('Invalid reassignment identity');
+  const key = storage.userDataPath + ':' + body.task_id;
+  const existingFlight = flights.get(key);
+  if (existingFlight) { await existingFlight; return receiveTaskReassignment(storage, body, principal); }
+  const work = async () => {
+    await principal.assertCurrent();
+    const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
+    if (employee.id !== body.employee_id || principal.deviceId === getLocalSessionDeviceId()) throw fail('Exact destination employee required');
+    const reply = (status: string) => ({ request_id: body.request_id, task_id: body.task_id,
+      employee_id: body.employee_id, device_id: getLocalSessionDeviceId(), session_id: body.request_id, status });
+    const directory = path.join(storage.userDataPath, 'task-reassignments', 'incoming');
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (fs.realpathSync(directory) !== directory) throw fail('Canonical transfer directory required');
+    const file = path.join(directory, body.request_id + '.json');
+    let saved = readIncoming(file);
+    if (saved && (saved.taskId !== body.task_id || saved.sourceDeviceId !== principal.deviceId || saved.employeeId !== employee.id))
+      throw fail('Reassignment source or destination changed');
+    if (body.operation !== 'stage' && (body.bundle !== undefined || body.sha256 !== undefined))
+      throw fail('Snapshot is accepted only during staging');
+    const tasks = container.resolve(TaskService);
+    if (body.operation === 'preflight') {
+      if (await tasks.getTaskForExecution(body.task_id)) throw fail('Destination task identity already exists');
+      const capacity = await readLocalEmployeeCapacity(employee.id);
+      if (capacity.incomplete || capacity.device.load_status !== 'nominal' ||
+          capacity.device.disk_free_bytes === null || capacity.device.disk_free_bytes < 1024 * 1024 * 1024)
+        throw fail('Destination computer resource readiness is unavailable');
+      // Provider admission remains canonical at activation; a full provider pool
+      // queues this task rather than starting a duplicate provider.
+      return reply('ready');
+    }
+    if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' : saved?.status === 'staged' ? 'staged' : 'missing');
+    if (body.operation === 'stage') {
+      if (!body.bundle || !body.sha256 || body.bundle.length > 22369624) throw fail('Full bounded task snapshot required');
+      const compressed = Buffer.from(body.bundle, 'base64');
+      if (compressed.length > 16 * 1024 * 1024 || createHash('sha256').update(compressed).digest('hex') !== body.sha256)
+        throw fail('Task snapshot integrity failure');
+      if (saved && saved.sha256 !== body.sha256) throw fail('Conflicting task snapshot');
+      if (saved?.status === 'staged' || saved?.status === 'activated') return reply(saved.status);
+      const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 96 * 1024 * 1024 }).toString('utf8')) as {
+        version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
+        reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
+      };
+      if (snapshot.version !== 1 || snapshot.requestId !== body.request_id || snapshot.task?.id !== body.task_id ||
+          snapshot.task.kind === 'project' || snapshot.task.isSystemTask || snapshot.task.status === 'completed' ||
+          snapshot.task.sequence?.tool?.config?.toolId !== 'p1_chat' ||
+          getTaskDefinitionEmployeeId(snapshot.task) !== snapshot.sourceEmployeeId ||
+          typeof snapshot.reason !== 'string' || !snapshot.reason.trim() || snapshot.reason.length > 2000 ||
+          !['draft', 'active', 'paused'].includes(snapshot.task.status) ||
+          (snapshot.todos !== null && !Array.isArray(snapshot.todos?.items))) throw fail('Invalid employee chat task snapshot');
+      if (!saved && await tasks.getTaskForExecution(body.task_id)) throw fail('Unrelated destination task identity already exists');
+      saved ??= { version: 1, requestId: body.request_id, taskId: body.task_id, sourceDeviceId: principal.deviceId,
+        employeeId: employee.id, status: 'staging', sha256: body.sha256,
+        originalStatus: snapshot.task.status, reason: snapshot.reason };
+      await principal.assertCurrent();
+      await replaceJsonFileDurably(file, JSON.stringify(saved));
+      const sourceTask = snapshot.task;
+      const sessionPath = getAgentSessionPath(storage, employee.id, body.request_id, { ensureDirectory: true });
+      await writeSessionConfigFile(path.join(sessionPath, 'session-config.json'), {
+        employeeId: employee.id, deviceId: getLocalSessionDeviceId(), sessionId: body.request_id,
+        taskId: body.task_id, title: sourceTask.name, titleSource: 'task',
+        requestedByEmail: sourceTask.requestedByEmail, participantEmails: sourceTask.allowedNotificationRecipientEmails ?? [],
+        reassignedFrom: { deviceId: principal.deviceId, employeeId: snapshot.sourceEmployeeId,
+          sessionId: snapshot.sourceSessionId, requestId: body.request_id },
+      });
+      // Only locally admitted homes can receive history. Sender paths and native
+      // account bindings are deliberately excluded from the destination binding.
+      const scope = await admitNativeSessionHistory(storage, employee.id, body.request_id);
+      if (snapshot.history) {
+        const binding = await importCodexHistory(scope, snapshot.history, forkId(body.request_id));
+        await withNativeSessionHistory(scope, async (_history, owner) => {
+          const result = await owner.request('thread/read', { threadId: binding.threadId, includeTurns: false });
+          if (result?.thread?.id !== binding.threadId || result.thread.path !== binding.rolloutPath)
+            throw fail('Destination native fork verification failed');
+        });
+        await persistNativeSessionHistory(storage, scope, binding);
+      }
+      if (snapshot.todos) await replaceJsonFileDurably(path.join(sessionPath, 'todo-list.json'), JSON.stringify(snapshot.todos));
+      let task = await tasks.getTaskForExecution(body.task_id);
+      if (!task) {
+        const sequence = structuredClone(sourceTask.sequence);
+        sequence.tool.config.employeeId = employee.id;
+        const args = sequence.tool.config.arguments ?? {};
+        for (const field of ['employee_id', 'employeeId']) if (field in args) args[field] = employee.id;
+        for (const field of ['session_id', 'sessionId']) if (field in args) args[field] = body.request_id;
+        sequence.tool.config.arguments = args;
+        const payload: CreateTaskRequest = {
+          name: sourceTask.name, description: sourceTask.description + '\n\nReassignment context: ' + snapshot.reason, categories: sourceTask.categories,
+          complexity: sourceTask.complexity, priority: sourceTask.priority, trigger: sourceTask.trigger,
+          icon: sourceTask.icon, source: sourceTask.source, cycleStartDate: sourceTask.cycleStartDate,
+          parentTaskId: sourceTask.parentTaskId,
+          sequence, status: 'paused', requestedByEmail: sourceTask.requestedByEmail,
+          allowedNotificationRecipientEmails: sourceTask.allowedNotificationRecipientEmails,
+          chatSessionId: body.request_id,
+        };
+        task = await tasks.createTask(payload, { taskId: body.task_id, ticketId: sourceTask.ticketId,
+          ticketNumber: sourceTask.ticketNumber, reassignmentOrigin: { deviceId: principal.deviceId,
+            employeeId: snapshot.sourceEmployeeId, taskId: sourceTask.id, sessionId: snapshot.sourceSessionId } });
+      }
+      if (getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id)
+        throw fail('Destination task owner changed');
+      await principal.assertCurrent();
+      await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'staged' }));
+      return reply('staged');
+    }
+    if (!saved || saved.status === 'staging') throw fail('A verified staged task is required');
+    if (saved.status === 'activated') return reply('activated');
+    await principal.assertCurrent();
+    const task = await tasks.getTaskForExecution(body.task_id);
+    if (!task || getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id)
+      throw fail('Staged task identity changed');
+    if (saved.originalStatus === 'active') {
+      // The preallocated run ID makes ambiguous activation retries resume the
+      // same durable execution. Native provider capacity/approvals stay intact.
+      const previousRun = (await tasks.listTaskRuns(task.id)).find(run => run.id === body.request_id);
+      if (previousRun && previousRun.chatSessionId !== body.request_id)
+        throw fail('Activation run identity changed');
+      if (!previousRun) await withTaskReassignmentActivation(storage.userDataPath, task.id, body.request_id, () =>
+        container.resolve(TaskSchedulerService).runTaskNow(task.id, {
+          triggerSource: 'manual', runtime: { runId: body.request_id, sessionId: body.request_id },
+        }));
+    } else if (saved.originalStatus === 'draft') await tasks.updateTask(task.id, { status: 'draft' });
+    await principal.assertCurrent();
+    await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'activated' }));
+    return reply('activated');
+  };
+  const pending = work(); flights.set(key, pending);
+  try { return await pending; } finally { if (flights.get(key) === pending) flights.delete(key); }
+}

@@ -8,6 +8,10 @@
       "types": "./provider/model-account-identity.d.cts",
       "default": "./provider/model-account-identity.cjs"
     },
+    "./provider/codex-history-transfer": {
+      "types": "./provider/codex-history-transfer.d.cts",
+      "default": "./provider/codex-history-transfer.cjs"
+    },
     "./provider/codex-scoped-history": {
       "types": "./provider/codex-scoped-history.d.cts",
       "default": "./provider/codex-scoped-history.cjs"

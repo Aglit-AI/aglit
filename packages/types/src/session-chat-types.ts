@@ -272,6 +272,8 @@ export interface SessionRecording {
  * Session-level context information
  */
 export interface SessionContext {
+  /** Authenticated routing hint; the destination must be independently authorized. */
+  reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string };
   /** Authenticated history-reader metadata; these fields grant no access or resume authority. */
   nativeHistory?: boolean;
   nativeHistoryReadOnly?: boolean;
