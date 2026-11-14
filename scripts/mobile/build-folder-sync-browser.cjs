@@ -17,6 +17,7 @@ const lines = [
   ["const os = require('node:os');", ''], ["const crypto = require('node:crypto');", ''],
   ["const {deflateRawSync,inflateRawSync}=require('node:zlib');", 'const {deflateRawSync,inflateRawSync}=zlib;'],
   ["const flags = require('node:fs').constants;", 'const flags = {O_RDONLY:0,O_NOFOLLOW:0};'],
+  ["const { O_RDONLY, O_NOFOLLOW } = require('node:fs').constants;", 'const O_RDONLY = 0, O_NOFOLLOW = 0;'],
   ["require('node:fs').watch(root,", 'unavailableWatch(root,'],
   ['module.exports={FolderSyncCore,BLOCK,hash,ignored,relative};', 'return {FolderSyncCore,BLOCK,hash,ignored,relative};'],
 ];
@@ -62,6 +63,7 @@ async function main({ quiet = false } = {}) {
   }
   const sourceHash = crypto.createHash('sha256').update(source).update(conflictSource).update(fs.readFileSync(path.join(path.dirname(core), 'folder-sync-document.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/adapters.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/crypto.cjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/globals.mjs'))).update(fs.readFileSync(path.join(__dirname, 'folder-sync-browser/entry.mjs'))).digest('hex');
   for (const [from, to] of lines) {
+    if (from.startsWith('const { O_RDONLY, O_NOFOLLOW }') && !source.includes('async function streamRegular(')) continue;
     if (!source.includes(from)) throw Error('Shared sync adapter boundary changed: ' + from);
     source = source.replace(from, to);
   }

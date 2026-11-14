@@ -56,7 +56,28 @@ export function filesystem(call) {
   };
   return {
     lstat: stat, stat, realpath: async file => { await stat(file); return file; }, access: async file => { await stat(file); }, readFile,
-    open: async file => ({ stat: () => stat(file), readFile: () => readFile(file), close: async () => {} }),
+    open: async (file, flags) => {
+      if (flags === 'wx') await io('create', { path: file, exclusive: true });
+      let writeOffset = 0;
+      return {
+        stat: () => stat(file),
+        readFile: () => readFile(file),
+        async read(buffer, offset, length, position) {
+          const { data } = await io('read', { path: file, offset: position, length: Math.min(length, CHUNK) });
+          const bytes = Buffer.from(data, 'base64');
+          bytes.copy(buffer, offset);
+          return { bytesRead: bytes.length };
+        },
+        async writeFile(bytes) {
+          for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+            const chunk = bytes.subarray(offset, offset + CHUNK);
+            await io('write', { path: file, offset: writeOffset, data: Buffer.from(chunk).toString('base64') });
+            writeOffset += chunk.length;
+          }
+        },
+        close: async () => {},
+      };
+    },
     mkdir: async file => {
       try { await stat(file); const error = Error('Sync directory exists'); error.code = 'EEXIST'; throw error; }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
