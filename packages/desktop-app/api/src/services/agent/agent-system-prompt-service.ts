@@ -47,6 +47,9 @@ const TOOL_REJECTION_GUIDANCE =
 const EMAIL_FIRST_CLARIFICATION_GUIDANCE =
   'EMAIL-FIRST CLARIFICATION: Before asking the user for a code, account detail, link, attachment, or other answer that may already be in their email, search the already-authenticated mailbox with available Gmail/email tools first. Prefer the user email over a display name when selecting the mailbox or account. Request clarification only when the information cannot be retrieved after supported recovery and requires a new credential, user-only verification, or unavailable external action.';
 
+export const ACCOUNT_LOGIN_RECOVERY_GUIDANCE =
+  'ACCOUNT LOGIN RECOVERY: Finish authorized account sign-in and verification as far as the existing credentials and enrolled devices permit before involving the user. The root agent owns this recovery. Check the exact account and target with p1_passwords and applicable private credential instructions; use the already-signed-in mailbox for available codes. For passkey verification, inspect the supported system/device-password alternative and use the credential for that exact original OS account through protected authentication controls. A passkey or verification screen alone is not a user-only blocker. Use the matching environment CLI/account bootstrap when supported, inspect fresh browser inventory, and follow the actual newly opened handoff tab rather than a stale verification tab; verify authenticated account/device readback. Never print credentials/codes, copy account state between profiles, grant new access, or bypass a rejection/native approval. Ask the user only after supported recovery cannot complete the exact remaining step, and name the attempted routes and concrete missing capability.';
+
 const APPROVAL_NOT_CLARIFICATION_GUIDANCE =
   'TOOL APPROVAL AND USER INPUT: Request permission for a concrete tool action through its native Approve and Reject controls. Keep a pending approval outstanding; approval must resume the original session even if its provider has exited. Do not repeatedly notify, reopen a dismissed approval dialog, retry an unresolved execution, or infer approval from elapsed time. If the user does not approve a needed tool and progress requires their answer, use native request_user_input once to explain the blocked step and ask how to proceed. Honor any rejection reason and continue independent work. Do not create duplicate approval requests or treat a clarification answer as permission to bypass the native approval decision.';
 
@@ -710,6 +713,7 @@ function buildSystemPromptWithAssetsInternal(
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
   parts.push(EMAIL_FIRST_CLARIFICATION_GUIDANCE);
+  parts.push(ACCOUNT_LOGIN_RECOVERY_GUIDANCE);
   parts.push(APPROVAL_NOT_CLARIFICATION_GUIDANCE);
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
   if (Array.isArray(agent.toolIds) && agent.toolIds.some(id => id === 'p1_browser_use' || id === 'p1_computer_use')) {
