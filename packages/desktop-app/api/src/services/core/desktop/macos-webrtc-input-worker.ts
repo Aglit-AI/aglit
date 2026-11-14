@@ -5,6 +5,7 @@ import * as readline from 'readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { PathManager } from '../../../utils/path-manager';
+import { verifyScreenControlExecutable } from '../screen-control-native';
 
 type MacWebRtcInputCommand = {
   type:
@@ -214,7 +215,7 @@ const startWorker = (): Promise<void> => {
     return workerStartPromise;
   }
 
-  const helperPath = resolveWorkerPath();
+  const helperPath = verifyScreenControlExecutable(resolveWorkerPath());
   const logDir = PathManager.getHelperLogDirectory();
   try {
     fs.mkdirSync(logDir, { recursive: true });
@@ -226,9 +227,7 @@ const startWorker = (): Promise<void> => {
     pid: process.pid,
     helperPath,
   });
-  const helperArgs = PathManager.isDevMode() || process.env.AGLIT_LOCAL_GUEST === '1'
-    ? []
-    : ['--capture-connect', 'input'];
+  const helperArgs = ['--capture-connect', 'input'];
   worker = spawn(helperPath, helperArgs, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {

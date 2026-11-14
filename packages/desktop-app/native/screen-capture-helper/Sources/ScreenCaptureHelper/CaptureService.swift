@@ -10,6 +10,8 @@ enum CaptureService {
         case input = 2
         case permissionStatus = 3
         case requestScreenRecording = 4
+        case requestAccessibility = 5
+        case computerUse = 6
     }
 
     private struct Failure: LocalizedError {
@@ -24,12 +26,12 @@ enum CaptureService {
         var job: String { "\(domain)/\(label)" }
 
         var directory: URL {
-            let name = lane == "production" ? "Aglit Computer Use" : "Aglit Computer Use (\(lane.capitalized))"
+            let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
             return URL(fileURLWithPath: NSHomeDirectory())
-                .appendingPathComponent("Library/Application Support/\(name)/screen-capture-service")
+                .appendingPathComponent("Library/Application Support/\(name)")
         }
 
-        var bundle: URL { directory.appendingPathComponent("screen-capture-helper.app") }
+        var bundle: URL { directory.appendingPathComponent("\(directory.lastPathComponent).app") }
         var executable: URL { bundle.appendingPathComponent("Contents/MacOS/screen-capture-helper") }
         var plist: URL { directory.appendingPathComponent("service.plist") }
 
@@ -55,7 +57,10 @@ enum CaptureService {
         }
     }
 
-    private static let helperID = "ai.aglit.desktop.screen-capture-helper"
+    // Both values are sealed by the company signature and generated from the
+    // explicit shared identity descriptor. Never read an environment override.
+    private static let helperID = Bundle.main.bundleIdentifier ?? ""
+    private static let helperLane = Bundle.main.object(forInfoDictionaryKey: "AglitScreenControlEnvironment") as? String
     private static let desktopLanes = [
         "ai.aglit.desktop": "production",
         "ai.aglit.desktop.staging": "staging",
@@ -186,12 +191,17 @@ enum CaptureService {
         return valid(ownCode, identifier: helperID)
     }
 
+    static var allowsComputerUseSession: Bool {
+        guard let lane = helperLane, desktopLanes.values.contains(lane), isSignedHelper,
+              let parentCode = runningCode([kSecGuestAttributePid: getppid()]),
+              valid(parentCode, identifier: helperID) else { return false }
+        let target = Installation(lane: lane)
+        return Bundle.main.executableURL?.resolvingSymlinksInPath() == target.executable.resolvingSymlinksInPath()
+            && signedPayload(target.bundle) != nil
+    }
+
     static var allowsLegacyStdio: Bool {
-        #if DEBUG
-        return true
-        #else
-        return !isSignedHelper || desktopLane(pid: getppid()) != nil
-        #endif
+        return !isSignedHelper
     }
 
     // Source/unsigned builds keep their existing stdio lifecycle.
@@ -199,12 +209,8 @@ enum CaptureService {
         let source = Bundle.main.bundleURL
         guard isSignedHelper else { return false }
         let parentPID = getppid()
-        guard let lane = desktopLane(pid: parentPID) else {
-            #if DEBUG
-            return false
-            #else
+        guard let lane = desktopLane(pid: parentPID), lane == helperLane else {
             throw Failure("Screen capture service requires a signed Aglit Desktop parent")
-            #endif
         }
         guard let hashes = signedPayload(source) else {
             throw Failure("Screen capture helper bundle failed signature verification")
@@ -259,12 +265,8 @@ enum CaptureService {
                     throw Failure("Screen capture service did not admit the connection")
                 }
                 if byte == 0 {
-                    // macOS may have granted access to the previous responsible app
-                    // rather than the helper. Keep using that authorized path.
                     let permission = role == .capture ? "Screen Recording" : "Accessibility"
-                    let message = "[ScreenCaptureHelper] Service requires \(permission); using the app-owned helper.\n"
-                    try? FileHandle.standardError.write(contentsOf: Data(message.utf8))
-                    return false
+                    throw Failure("Screen Control requires \(permission)")
                 }
                 guard byte == 1 else { throw Failure("Invalid screen capture service response") }
                 relay(fd)
@@ -309,7 +311,7 @@ enum CaptureService {
 
     @available(macOS 13.0, *)
     static func listen(lane: String) throws {
-        guard desktopLanes.values.contains(lane), getppid() == 1 else {
+        guard desktopLanes.values.contains(lane), lane == helperLane, getppid() == 1 else {
             throw Failure("Screen capture service requires a per-user launchd job")
         }
         let target = Installation(lane: lane)
@@ -336,6 +338,7 @@ enum CaptureService {
         // during promotion, while keeping the native keyboard and pointer state exclusive.
         let captureSlot = DispatchSemaphore(value: 4)
         let inputSlot = DispatchSemaphore(value: 1)
+        let computerUseSlot = DispatchSemaphore(value: 8)
         DispatchQueue.global(qos: .userInitiated).async {
             while true {
                 let client = accept(listener, nil, nil)
@@ -358,15 +361,24 @@ enum CaptureService {
                 }
                 // Only the explicit local setup action requests consent. Status and
                 // ordinary capture connections must never present a permission prompt.
-                if role == .permissionStatus || role == .requestScreenRecording {
+                if role == .permissionStatus || role == .requestScreenRecording || role == .requestAccessibility {
                     var admitted: UInt8 = 1
                     guard write(client, &admitted, 1) == 1 else { close(client); continue }
                     DispatchQueue.main.async {
                         if role == .requestScreenRecording && !CGPreflightScreenCaptureAccess() {
                             _ = CGRequestScreenCaptureAccess()
                         }
+                        if role == .requestAccessibility && !AXIsProcessTrusted() {
+                            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+                        }
+                        let accessibility = AXIsProcessTrusted()
+                        let capture = CGPreflightScreenCaptureAccess()
                         let response: [String: Any] = [
-                            "screenRecording": CGPreflightScreenCaptureAccess() ? "granted" : "denied",
+                            "protocolVersion": 1, "environment": lane,
+                            "bundleIdentifier": helperID, "bundlePath": target.bundle.path,
+                            "accessibilityTrusted": accessibility, "screenCaptureGranted": capture,
+                            "allGranted": accessibility && capture,
+                            "screenRecording": capture ? "granted" : "denied",
                             "servicePid": getpid()
                         ]
                         if let data = try? JSONSerialization.data(withJSONObject: response) {
@@ -374,6 +386,30 @@ enum CaptureService {
                             try? handle.write(contentsOf: data + Data([10]))
                             try? handle.close()
                         } else { close(client) }
+                    }
+                    continue
+                }
+                if role == .computerUse {
+                    // Separate sessions use the SAME installed executable/signature;
+                    // upstream process-global AX indexes/cursors never cross sessions.
+                    guard computerUseSlot.wait(timeout: .now() + 1) == .success else { close(client); continue }
+                    var admitted: UInt8 = 1
+                    guard write(client, &admitted, 1) == 1 else { close(client); computerUseSlot.signal(); continue }
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        defer { computerUseSlot.signal() }
+                        let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
+                        let process = Process()
+                        process.executableURL = target.executable
+                        process.arguments = ["--computer-use-session"]
+                        process.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin",
+                            "OPEN_COMPUTER_USE_IMAGE_FORMAT": "png", "OPEN_COMPUTER_USE_ACTION_READ_BACK": "0",
+                            "OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS": "0",
+                            "OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED": "false"]
+                        process.standardInput = handle
+                        process.standardOutput = handle
+                        process.standardError = FileHandle.standardError
+                        do { try process.run(); process.waitUntilExit() } catch { }
+                        try? handle.close()
                     }
                     continue
                 }

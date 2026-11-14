@@ -1,15 +1,19 @@
 # Screen Capture Helper
 
-Prototype macOS helper that uses ScreenCaptureKit to grab background-safe window or display frames for live streaming.
+macOS Screen Control executable for background window/display capture, input,
+guarded system prompts, and the embedded Open Computer Use MCP protocol.
 
 ## Building
 
 ```bash
-cd packages/desktop-app/native/screen-capture-helper
-swift build -c release
+AGLIT_DESKTOP_ENVIRONMENT=dev node packages/desktop-app/scripts/build-screen-capture-helper.js --dev
 ```
 
-The resulting binary is emitted to `.build/release/screen-capture-helper`. The desktop app resolves that path automatically in dev builds; packaged builds should bundle the binary under `dist-electron/desktop-app/bin/`.
+Use explicit `dev`, `staging`, or `production` identity, independently of optimization.
+The build prepares the hash-pinned Open Computer Use 1.1.3 source and statically
+links its library into this executable. It requires macOS 14 and Swift 6.2.
+Company signing is required for the persistent service and MCP transport.
+The upstream npm executable remains immutable; it is not the macOS permission owner.
 
 ## Logging
 
@@ -47,23 +51,26 @@ This is an MVP; future iterations will add persistent streaming, multi-frame sup
 
 Signed Desktop installations use a per-user LaunchAgent for the Swift capture
 and input protocol. The helper bundle lives at
-`~/Library/Application Support/<Desktop installation>/screen-capture-service/screen-capture-helper.app`.
+`~/Library/Application Support/<Screen Control name>/<Screen Control name>.app`.
 Desktop reconnects after an update. A changed signed helper payload replaces the
 bundle and restarts the agent. The service discards each client's streams and
 releases held input when that client disconnects.
 
-macOS evaluates Screen Recording and Accessibility for the service separately.
-If the service lacks a grant, Desktop uses its existing app-owned helper for
-that operation. Explicit local permission setup requests Screen Recording from
-the persistent service and checks that service's grant, rather than treating
-the Desktop app's grant as sufficient. The guide names Aglit Screen Capture
-Helper for this step. Status checks and background captures never request a
-grant; macOS still requires the user's approval. Reconnect Desktop after approval
-to leave an existing app-owned fallback. The app never transfers a grant. Chromium display capture continues
-to use Electron's permissions and capture path.
+Screen Recording and Accessibility belong to the same environment-specific
+Screen Control identity. Signed clients fail closed when its grant is missing.
+No parent/upstream app's grant substitutes for the executing process's grant.
+`--capture-connect permission-status` returns protocolVersion, environment,
+bundleIdentifier, bundlePath, servicePid, accessibilityTrusted, screenCaptureGranted,
+allGranted and the compatibility screenRecording string. Only explicit local setup
+uses `request-screen-recording` or `request-accessibility`; status/capture never prompt.
+`--capture-connect computer-use` starts an isolated MCP session using that same
+installed executable. Library permission diagnostics use process-local preflight;
+no unrelated upstream app or persisted TCC record can produce permission success.
+No Locked Use broker is launched. Chromium display capture continues to use
+Electron's permissions and capture path.
 
 For signed staging verification, call the existing authenticated loopback
 `/__aglit/runtime/desktop-capture-ready?backend=swift` probe and check that the
-LaunchAgent serves the capture. A passing probe alone can also mean the
-app-owned Swift fallback worked. Check the connection's service PID and signed
-helper hash before and after the ordinary staging update.
+LaunchAgent serves the capture. Check the connection's service PID and signed
+helper hash before and after the ordinary staging update. Source checks alone do
+not establish OS grant persistence or native capture/input acceptance.

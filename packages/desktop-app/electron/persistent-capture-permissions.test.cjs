@@ -5,16 +5,26 @@ const test = require('node:test');
 const vm = require('node:vm');
 const util = require('node:util');
 const ts = require('typescript');
+const identities = require('../shared/screen-control-identity.cjs');
 
-function load(name, modules, processState = { platform: 'darwin', env: {} }) {
-  const source = fs.readFileSync(path.join(__dirname, name), 'utf8');
+function load(modules, processState = { platform: 'darwin', env: {} }) {
+  const source = fs.readFileSync(path.join(__dirname, 'persistent-capture-permissions.ts'), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
   vm.runInNewContext(code, { exports, process: processState, console, Number, JSON, setTimeout,
     require(id) { assert.ok(id in modules, 'unexpected import ' + id); return modules[id]; } });
   return exports;
 }
-function client({ dev = false, response = { screenRecording: 'granted', servicePid: 42 }, fail = false } = {}) {
+function snapshot(environment = 'staging', values = {}) {
+  const identity = identities.descriptor(environment);
+  const result = { protocolVersion: 1, environment, bundleIdentifier: identity.appId,
+    bundlePath: '/stable/' + identity.productName + '.app', servicePid: 42,
+    screenCaptureGranted: true, accessibilityTrusted: true, ...values };
+  result.allGranted = result.screenCaptureGranted && result.accessibilityTrusted;
+  result.screenRecording = result.screenCaptureGranted ? 'granted' : 'denied';
+  return result;
+}
+function client({ environment = 'staging', response = snapshot(environment), fail = false, trusted = true, platform = 'darwin' } = {}) {
   const calls = [];
   const execFile = () => { throw Error('callback execution not used'); };
   execFile[util.promisify.custom] = async (...args) => {
@@ -22,57 +32,56 @@ function client({ dev = false, response = { screenRecording: 'granted', serviceP
     if (fail) throw Error('service unreachable');
     return { stdout: JSON.stringify(response) };
   };
-  const api = load('persistent-capture-permissions.ts', {
-    'node:child_process': { execFile }, 'node:fs': { existsSync: () => true }, 'node:util': util,
-    '../api/src/utils/path-manager': { PathManager: { isDevMode: () => dev, getScreenCaptureHelperCandidates: () => ['/signed/helper'] } },
-  });
+  const api = load({
+    'node:child_process': { execFile }, 'node:fs': { existsSync: () => true }, 'node:util': util, 'node:path': path,
+    './desktop-environment': { desktopEnvironment: environment === 'production' ? null : { environment } },
+    '../shared/screen-control-identity.cjs': identities,
+    '../api/src/services/core/screen-control-native': { verifyScreenControlExecutable: value => { if (!trusted) throw Error('signature rejected'); return value; } },
+    '../api/src/utils/path-manager': { PathManager: { isDevMode: () => environment === 'dev', getScreenCaptureHelperCandidates: () => ['/signed/helper'] } },
+  }, { platform, env: {} });
   return { ...api, calls };
 }
 
-test('status never uses the permission request mode; explicit setup does', async () => {
+test('status is silent; each explicit setup action requests only its selected grant', async () => {
   const api = client();
   assert.equal(await api.persistentCapturePermission(), 'granted');
   assert.deepEqual(Array.from(api.calls[0][1]), ['--capture-connect', 'permission-status']);
-  assert.equal(await api.persistentCapturePermission(true), 'granted');
+  await api.screenControlPermissionStatus('screen-recording');
   assert.deepEqual(Array.from(api.calls[1][1]), ['--capture-connect', 'request-screen-recording']);
+  await api.screenControlPermissionStatus('accessibility');
+  assert.deepEqual(Array.from(api.calls[2][1]), ['--capture-connect', 'request-accessibility']);
 });
-test('app-owned ready/fallback responses cannot satisfy service permission setup', async () => {
-  for (const response of [{ type: 'ready' }, { screenRecording: 'granted', servicePid: null }, { screenRecording: 'granted', servicePid: 1 }]) {
-    assert.equal(await client({ response }).persistentCapturePermission(), 'unknown');
-  }
+test('ready responses, other identities, wrong environments and malformed snapshots cannot satisfy setup', async () => {
+  for (const response of [
+    { type: 'ready' }, { screenRecording: 'granted', servicePid: 42 },
+    snapshot('production'), snapshot('dev'),
+    snapshot('staging', { bundleIdentifier: 'com.ifuryst.opencomputeruse' }),
+    snapshot('staging', { servicePid: 1 }), snapshot('staging', { bundlePath: 'relative.app' }),
+    { ...snapshot(), accessibilityTrusted: 'true' }, { ...snapshot(), allGranted: false },
+    { ...snapshot(), screenRecording: 'denied' },
+  ]) assert.equal(await client({ response }).screenControlPermissionStatus(), undefined);
 });
-test('missing grant remains denied and a failed service cannot inherit the app grant', async () => {
-  assert.equal(await client({ response: { screenRecording: 'denied', servicePid: 42 } }).persistentCapturePermission(), 'denied');
-  assert.equal(await client({ fail: true }).persistentCapturePermission(), 'unknown');
-});
-test('source Dev uses its existing app permission path without starting the service', async () => {
-  const api = client({ dev: true });
-  assert.equal(await api.persistentCapturePermission(true), 'unknown');
+test('unverified native setup executable is never launched, even with a valid-looking snapshot', async () => {
+  const api = client({ trusted: false });
+  assert.equal(await api.screenControlPermissionStatus('accessibility'), undefined);
   assert.equal(api.calls.length, 0);
 });
-test('setup requests the service grant and preserves the separate Chromium app grant', async () => {
-  for (const initialAppGrant of [true, false]) {
-  let appGranted = initialAppGrant;
-  let serviceGranted = false, requests = 0, appRequests = 0, finished = false, targetName;
-  const api = load('computer-use-permissions.ts', {
-    electron: { desktopCapturer: {}, shell: {}, systemPreferences: {} },
-    '../api/src/utils/permission-manager': { PermissionManager: {
-      getScreenRecordingStatus: () => appGranted ? 'granted' : 'denied', checkAccessibilityStatus: async () => 'granted',
-      requestScreenRecordingPermission: async () => { appRequests++; appGranted = true; return {}; },
-      openScreenRecordingSettings: async () => true, openAccessibilitySettings: async () => true,
-    } },
-    './persistent-capture-permissions': { usesPersistentCaptureService: () => true,
-      PERSISTENT_CAPTURE_PERMISSION_NAME: 'Aglit Screen Capture Helper',
-      persistentCapturePermission: async request => { if (request) { requests++; serviceGranted = true; } return serviceGranted ? 'granted' : 'denied'; } },
-    './computer-use-permission-guide': { createComputerUsePermissionGuide: (_settings, _icon, name) => {
-      targetName = name('screen-recording');
-      return { show: async () => {}, finish: async () => { finished = true; }, close() {}, cancelled: false };
-    } },
-  });
-  assert.equal((await api.getComputerUsePermissionStatus()).screenRecording, 'denied');
-  const result = await api.requestComputerUsePermissions();
-  assert.equal(result.permissions.screenRecording, 'granted');
-  assert.equal(requests, 1); assert.equal(appRequests, initialAppGrant ? 0 : 1); assert.equal(finished, true);
-  assert.equal(targetName, 'Aglit Screen Capture Helper (screen-capture-helper)');
+test('capture and input are independent grants of the same native owner', async () => {
+  const api = client({ response: snapshot('staging', { accessibilityTrusted: false }) });
+  const result = await api.screenControlPermissionStatus();
+  assert.equal(result.screenRecording, 'granted');
+  assert.equal(result.accessibilityTrusted, false);
+  assert.equal(result.allGranted, false);
+  assert.equal(await client({ response: snapshot('staging', { screenCaptureGranted: false }) }).persistentCapturePermission(), 'denied');
+  assert.equal(await client({ fail: true }).persistentCapturePermission(), 'unknown');
+});
+test('Dev and production use their own stable permission owner; unsupported platforms never start it', async () => {
+  for (const environment of ['dev', 'production']) {
+    const api = client({ environment });
+    assert.equal((await api.screenControlPermissionStatus()).environment, environment);
+    assert.equal(api.PERSISTENT_CAPTURE_PERMISSION_NAME, identities.descriptor(environment).productName);
   }
+  const api = client({ platform: 'win32' });
+  assert.equal(await api.screenControlPermissionStatus('accessibility'), undefined);
+  assert.equal(api.calls.length, 0);
 });

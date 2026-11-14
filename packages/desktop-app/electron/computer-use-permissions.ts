@@ -1,22 +1,22 @@
-import { desktopCapturer, shell, systemPreferences } from 'electron';
+import { shell } from 'electron';
 import type { NativeImage } from 'electron';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 import { createComputerUsePermissionGuide } from './computer-use-permission-guide';
-import { persistentCapturePermission, usesPersistentCaptureService, PERSISTENT_CAPTURE_PERMISSION_NAME } from './persistent-capture-permissions';
+import { screenControlPermissionStatus, SCREEN_CONTROL_IDENTITY } from './persistent-capture-permissions';
 
 let activeGuide: ReturnType<typeof createComputerUsePermissionGuide> | undefined;
 
 export async function getComputerUsePermissionStatus() {
   const supported = process.platform === 'darwin';
-  const desktopScreenRecording = supported ? PermissionManager.getScreenRecordingStatus(systemPreferences) : 'unknown';
-  const persistentScreenRecording = usesPersistentCaptureService() ? await persistentCapturePermission() : undefined;
+  const owner = supported ? await screenControlPermissionStatus() : undefined;
+  const screenRecording = owner?.screenRecording ?? 'unknown';
+  const accessibility = owner ? (owner.accessibilityTrusted ? 'granted' : 'denied') : 'unknown';
   return {
     supported,
-    desktopScreenRecording,
-    persistentScreenRecording,
-    screenRecording: desktopScreenRecording !== 'granted' ? desktopScreenRecording
-      : persistentScreenRecording ?? desktopScreenRecording,
-    accessibility: supported ? await PermissionManager.checkAccessibilityStatus() : 'unknown',
+    persistentScreenRecording: screenRecording,
+    screenRecording,
+    accessibility,
+    permissionOwner: owner ? { ...SCREEN_CONTROL_IDENTITY, bundlePath: owner.bundlePath, servicePid: owner.servicePid } : undefined,
   };
 }
 
@@ -32,40 +32,38 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     ? PermissionManager.openScreenRecordingSettings(shell)
     : PermissionManager.openAccessibilitySettings(shell);
   let guide: ReturnType<typeof createComputerUsePermissionGuide> | undefined;
-  let permissionName = options?.permissionAppName ?? 'Aglit Computer Use';
+  const permissionName = SCREEN_CONTROL_IDENTITY.productName;
+  const assertOwner = (permissions: Awaited<ReturnType<typeof status>>) => {
+    if (!permissions.permissionOwner) {
+      guide?.close();
+      throw new Error(`${permissionName} is unavailable or has an incompatible identity. Update the native Screen Control component before granting permissions.`);
+    }
+  };
 
-  for (const step of ['persistent-screen-recording', 'screen-recording', 'accessibility'] as const) {
-    const serviceStep = step === 'persistent-screen-recording';
-    if (serviceStep && !usesPersistentCaptureService()) continue;
-    const permission = serviceStep ? 'screen-recording' : step;
+  for (const permission of ['screen-recording', 'accessibility'] as const) {
     if (options?.permission && options.permission !== permission) continue;
-    const key = serviceStep ? 'persistentScreenRecording' : permission === 'screen-recording' ? 'desktopScreenRecording' : 'accessibility';
+    const key = permission === 'screen-recording' ? 'screenRecording' : 'accessibility';
     let permissions = await status();
+    assertOwner(permissions);
     if (permissions[key] === 'granted') continue;
-    permissionName = serviceStep ? `${PERSISTENT_CAPTURE_PERMISSION_NAME} (screen-capture-helper)` : options?.permissionAppName ?? 'Aglit Computer Use';
     guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, () => permissionName);
     activeGuide = guide;
     await guide.show(permission);
-    let error: string | undefined;
-    if (permission === 'screen-recording') {
-      if (serviceStep) {
-        if (await persistentCapturePermission(true) === 'unknown') error = 'The persistent screen capture service could not be reached.';
-      } else {
-        const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences, desktopCapturer);
-        error = result.error;
-      }
-    } else {
-      systemPreferences.isTrustedAccessibilityClient(true);
+    if (!await screenControlPermissionStatus(permission)) {
+      guide.close();
+      throw new Error(`${permissionName} could not request ${permission}. Setup has not advanced.`);
     }
     permissions = await status();
+    assertOwner(permissions);
     const openedSettings = permissions[key] !== 'granted' && await openSettings(permission);
-    const request = { permission: step, granted: permissions[key] === 'granted', openedSettings, ...(error ? { error } : {}) };
+    const request = { permission, granted: permissions[key] === 'granted', openedSettings };
     requests.push(request);
     // A permission prompt is a user-paced step, not a timed deployment gate.
     // Only a detected grant or explicit guide cancellation ends this wait.
     while (permissions[key] !== 'granted' && !guide.cancelled) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       permissions = await status();
+      assertOwner(permissions);
     }
     // No automatic retry, no later prompt, and no remote enable after an unapproved grant.
     if (guide.cancelled) break;

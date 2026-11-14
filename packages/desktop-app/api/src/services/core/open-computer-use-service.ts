@@ -9,6 +9,8 @@ import { OPEN_COMPUTER_WORKER_SOURCE } from './open-computer-use-worker';
 import { createOpenComputerPeer } from './open-computer-use-peer';
 import openComputerRelease from '../../../../scripts/utils/open-computer-use-release.json';
 import {openComputerAgentSocket,closeOpenComputerAgent} from './open-computer-use-native-lifecycle';
+import { PathManager } from '../../utils/path-manager';
+import { verifyScreenControlExecutable } from './screen-control-native';
 
 type Value = Record<string, any>;
 type NativeWindowFocus = {processId?:number;bounds?:{x:number;y:number;width:number;height:number}};
@@ -32,7 +34,7 @@ export function resolveOpenComputerUseAssets():{root:string;repl:string;executab
   if(createHash('sha256').update(fs.readFileSync(repl)).digest('hex')!=='c81c5a3c3cadc706b55f8b2501be9b9f7d6ddfda28f4ab8fa161406b80d9e196')
     throw Error('Open Computer Use REPL differs from the pinned published archive.');
   if(!['arm64','x64'].includes(process.arch)||!['darwin','win32','linux'].includes(process.platform))throw Error('Unsupported native Computer Use platform.');
-  const executable=process.platform==='darwin'?path.join(root,'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'):
+  let executable=process.platform==='darwin'?path.join(root,'dist/Open Computer Use.app/Contents/MacOS/OpenComputerUse'):
     path.join(root,'dist',process.platform==='win32'?'windows':'linux',process.arch==='x64'?'amd64':'arm64',process.platform==='win32'?'open-computer-use.exe':'open-computer-use');
   const nativePrefix=process.platform==='darwin'?'dist/Open Computer Use.app/':`dist/${process.platform==='win32'?'windows':'linux'}/${process.arch==='x64'?'amd64':'arm64'}/`;
   for(const [file,sha256] of Object.entries(openComputerRelease.files)){
@@ -40,6 +42,9 @@ export function resolveOpenComputerUseAssets():{root:string;repl:string;executab
     const target=path.join(root,file);
     if(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()||createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==sha256)
       throw Error('Open Computer Use runtime differs from pinned published file: '+file);
+  }
+  if(process.platform==='darwin'){
+    executable=verifyScreenControlExecutable(PathManager.getScreenCaptureHelperPath());
   }
   fs.accessSync(executable,process.platform==='win32'?fs.constants.R_OK:fs.constants.X_OK);
   return {root,repl,executable};
@@ -61,12 +66,12 @@ export class OpenComputerUseService {
     if(this.sessions.size+this.opening.size>=8)throw Error('Computer runtime capacity reached; close an idle session.');
     const assets=resolveOpenComputerUseAssets();
     const namespace=randomUUID();
-    const child=spawn(assets.executable,['mcp'],{cwd:assets.root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,
+    const child=spawn(assets.executable,process.platform==='darwin'?['--capture-connect','computer-use']:['mcp'],{cwd:assets.root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,
       OPEN_COMPUTER_USE_IMAGE_FORMAT:'png',OPEN_COMPUTER_USE_ACTION_READ_BACK:'0',
       OPEN_COMPUTER_USE_AGENT_SOCKET_NAMESPACE:namespace,OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS:'0',OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED:'false'}});
     const peer:Peer=createOpenComputerPeer(pathToFileURL(assets.repl).href,child);
     const worker=new Worker(OPEN_COMPUTER_WORKER_SOURCE,{eval:true,workerData:{replUrl:pathToFileURL(assets.repl).href}});
-    const session:Session={agentSocket:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
+    const session:Session={agentSocket:process.platform==='darwin'?undefined:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
     session.initialized.catch(()=>{});this.sessions.set(key,session);
     worker.on('message',message=>{
       if(message?.type==='result'&&session.active?.id===message.invocationId)session.active.resolve(record(message.result));

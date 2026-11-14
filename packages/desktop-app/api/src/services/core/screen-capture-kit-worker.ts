@@ -7,6 +7,7 @@ import { promisify } from 'util';
 import sharp from 'sharp';
 
 import { PathManager } from '../../utils/path-manager';
+import { verifyScreenControlExecutable } from './screen-control-native';
 
 export const SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE = 'SCREEN_CAPTURE_WINDOW_NOT_FOUND';
 export const SCREEN_CAPTURE_BLANK_FRAME_CODE = 'SCREEN_CAPTURE_BLANK_FRAME';
@@ -530,7 +531,7 @@ export class ScreenCaptureKitWorker {
       await new Promise<void>((resolve, reject) => {
         try {
           const startMs = Date.now();
-          const helperPath = this.resolveHelperPath();
+          const helperPath = verifyScreenControlExecutable(this.resolveHelperPath());
           const resolveElapsed = Date.now() - startMs;
           if (resolveElapsed > 50) {
             console.warn(`⏱️ [ScreenCaptureKitWorker] resolveHelperPath took ${resolveElapsed}ms`);
@@ -545,9 +546,7 @@ export class ScreenCaptureKitWorker {
           const helperVerbose = process.env.AGLIT_SCK_HELPER_VERBOSE ?? (isDev ? '1' : '');
           const spawnStartMs = Date.now();
           debugLog('Spawning helper', helperPath);
-          const helperArgs = isDev || process.env.AGLIT_LOCAL_GUEST === '1'
-            ? []
-            : ['--capture-connect', 'capture'];
+          const helperArgs = ['--capture-connect', 'capture'];
           const child = spawn(helperPath, helperArgs, {
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {

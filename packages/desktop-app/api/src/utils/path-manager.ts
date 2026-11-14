@@ -1772,6 +1772,11 @@ export class PathManager {
         return;
       }
       const trimmed = candidate.trim();
+      // Screen Control's sealed app bundle is the permission owner. A loose
+      // SwiftPM executable cannot substitute for its environment identity.
+      if (process.platform === 'darwin' && !/\.app\/Contents\/MacOS\/screen-capture-helper$/.test(trimmed)) {
+        return;
+      }
       if (!trimmed || candidates.includes(trimmed)) {
         return;
       }
