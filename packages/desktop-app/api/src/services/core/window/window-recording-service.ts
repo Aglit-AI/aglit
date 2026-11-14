@@ -1718,6 +1718,8 @@ export class WindowRecordingService {
       height?: number;
       allowFocus?: boolean;
       allowRetry?: boolean;
+      /** WebRTC video must remain under the stable Screen Control owner, including Dev. */
+      nativeOwnerOnly?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -1743,6 +1745,8 @@ export class WindowRecordingService {
       height?: number;
       allowFocus?: boolean;
       allowRetry?: boolean;
+      /** WebRTC video must remain under the stable Screen Control owner, including Dev. */
+      nativeOwnerOnly?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -1773,7 +1777,7 @@ export class WindowRecordingService {
       );
     }
 
-    if (process.platform === 'darwin' && (!this.isElectronContext ||
+    if (process.platform === 'darwin' && (options?.nativeOwnerOnly || !this.isElectronContext ||
         (!PathManager.isDevMode() && process.env.AGLIT_LOCAL_GUEST !== '1'))) {
       return await this.captureWindowScreenshotViaScreenCaptureKitToBuffer(
         windowInfo,
@@ -1826,6 +1830,8 @@ export class WindowRecordingService {
       width?: number;
       height?: number;
       allowRetry?: boolean;
+      /** WebRTC video must remain under the stable Screen Control owner, including Dev. */
+      nativeOwnerOnly?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -1840,6 +1846,20 @@ export class WindowRecordingService {
     }
   }
 
+  // Transport adapters share the canonical native worker and its signed owner.
+  async startWebRtcSystemAudio(input: {sessionKey: string; displayId: number}): Promise<void> {
+    if (process.platform !== 'darwin') throw Error('Native speaker audio requires macOS');
+    await this.getScreenCaptureKitWorker().startSystemAudio(input);
+  }
+
+  async readWebRtcSystemAudio(input: {sessionKey: string; maxFrames: number; timeoutMs: number}) {
+    return this.getScreenCaptureKitWorker().readSystemAudio(input);
+  }
+
+  async stopWebRtcSystemAudio(sessionKey: string): Promise<void> {
+    await this.getScreenCaptureKitWorker().stopSystemAudio(sessionKey);
+  }
+
   async captureDisplayScreenshotBuffer(
     displayId: number | string,
     options?: {
@@ -1848,6 +1868,8 @@ export class WindowRecordingService {
       width?: number;
       height?: number;
       allowRetry?: boolean;
+      /** WebRTC video must remain under the stable Screen Control owner, including Dev. */
+      nativeOwnerOnly?: boolean;
       /** Session ID that owns this capture (for cleanup when session ends) */
       sessionId?: string;
     }
@@ -1868,7 +1890,7 @@ export class WindowRecordingService {
 
     verboseLog(`📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel}`);
 
-    if (process.platform === 'darwin' && (!this.isElectronContext ||
+    if (process.platform === 'darwin' && (options?.nativeOwnerOnly || !this.isElectronContext ||
         (!PathManager.isDevMode() && process.env.AGLIT_LOCAL_GUEST !== '1'))) {
       return await this.captureDisplayScreenshotViaScreenCaptureKitToBuffer(
         displayId,

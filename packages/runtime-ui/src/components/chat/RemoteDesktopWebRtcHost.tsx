@@ -33,6 +33,7 @@ import {
 } from './live-stream/webRtcRemoteAudioPlayback';
 import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalingPollDelay';
 import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
+import { createScreenControlAudioTrack } from './nativeScreenControlAudio';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
@@ -255,7 +256,6 @@ type HostWebRtcInputPerfBucket = {
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
-let systemAudioRecoveryRequested = false;
 const DEFAULT_DESKTOP_WEBRTC_STREAM_ID = 'display-1';
 const DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID = 1;
 const WARM_DESKTOP_CAPTURE_RETRY_MS = 60_000;
@@ -304,9 +304,11 @@ const observeDesktopCapture = (path: 'display-media' | 'source-id' | 'ipc-frame'
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 
+const usesMacScreenControlCapture = (): boolean =>
+  typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '');
 const isIpcFrameWebRtcFallbackEnabled = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ === true;
+  usesMacScreenControlCapture() || (typeof window !== 'undefined' &&
+  (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ === true);
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 8;
 const WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS = 250;
@@ -458,6 +460,8 @@ const createIpcFrameWebRtcMediaStream = async (
     width?: number;
     height?: number;
     fps?: number;
+    onAudioUnavailable?: () => void;
+    includeSpeakerAudio?: boolean;
   } = {}
 ): Promise<{ mediaStream: MediaStream; cleanup: () => void }> => {
   if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId) {
@@ -485,6 +489,7 @@ const createIpcFrameWebRtcMediaStream = async (
   context.fillRect(0, 0, canvas.width, canvas.height);
 
   let stopped = false;
+  let audioCapture: {track: MediaStreamTrack; cleanup: () => void} | undefined;
   let lastFrameAt = 0;
   const fps = Math.min(
     Math.max(Math.round(options.fps || DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS), 1),
@@ -494,6 +499,12 @@ const createIpcFrameWebRtcMediaStream = async (
   const readFrame = async (): Promise<void> => {
     const result = (await invoke('remote-desktop:webrtc-capture-frame', {
       sessionId: request.webrtcSessionId,
+      chatSessionId: request.chatSessionId,
+      employeeId: request.employeeId,
+      streamId: request.streamId,
+      registeredDeviceId: request.registeredDeviceId,
+      primaryLaptopDeviceId: request.primaryLaptopDeviceId,
+      captureSpeakerAudio: request.captureSpeakerAudio === true,
       streamType: request.streamType || 'desktop',
       displayId: typeof request.displayId === 'number' ? request.displayId : 1,
       windowId: request.windowId,
@@ -543,6 +554,13 @@ const createIpcFrameWebRtcMediaStream = async (
           staleForMs: lastFrameAt > 0 ? Date.now() - lastFrameAt : undefined,
           error: error instanceof Error ? error.message : String(error),
         });
+        if (usesMacScreenControlCapture()) {
+          // A revoked signaling target or helper grant must stop publication.
+          stopped = true;
+          audioCapture?.cleanup();
+          stopMediaStreamTracks(mediaStream);
+          break;
+        }
       }
       const elapsedMs = Date.now() - startedAt;
       await new Promise(resolve =>
@@ -551,11 +569,29 @@ const createIpcFrameWebRtcMediaStream = async (
     }
   };
   void pumpFrames();
+  if (usesMacScreenControlCapture() && request.captureSpeakerAudio === true && options.includeSpeakerAudio !== false) {
+    try {
+      audioCapture = await createScreenControlAudioTrack(invoke, {
+        sessionId:request.webrtcSessionId, chatSessionId:request.chatSessionId,
+        employeeId:request.employeeId, streamId:request.streamId,
+        registeredDeviceId:request.registeredDeviceId, primaryLaptopDeviceId:request.primaryLaptopDeviceId,
+        streamType:request.streamType ?? 'desktop', displayId:request.displayId,
+        windowId:request.windowId, appId:request.appId, captureSpeakerAudio:true,
+      }, () => options.onAudioUnavailable?.());
+      if (stopped) audioCapture.cleanup();
+      else mediaStream.addTrack(audioCapture.track);
+    } catch (error) {
+      console.warn('[RemoteDesktopWebRtcHost] Screen Control speaker audio unavailable', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   return {
     mediaStream,
     cleanup: () => {
       stopped = true;
+      audioCapture?.cleanup();
       stopMediaStreamTracks(mediaStream);
     },
   };
@@ -1816,7 +1852,9 @@ export function RemoteDesktopWebRtcHostProvider({
     // uninterruptible macOS wait that wedges the whole runtime. Viewer-driven
     // acquisition below already creates and shares the capture on demand.
     // Keep the old warm path available only for explicit capture debugging.
-    if (import.meta.env.VITE_ENABLE_WARM_DESKTOP_CAPTURE !== '1') {
+    // A warm request has no admitted signaling session. Never acquire parent-owned
+    // Electron capture on macOS, even when capture debugging is enabled.
+    if (usesMacScreenControlCapture() || import.meta.env.VITE_ENABLE_WARM_DESKTOP_CAPTURE !== '1') {
       return;
     }
 
@@ -2453,6 +2491,7 @@ export function RemoteDesktopWebRtcHostProvider({
       recordFanoutHostConnectionPressure(request, currentSessionId);
       if (
         !canUseLocalMediaCapture() &&
+        !usesMacScreenControlCapture() &&
         !(
           usesRegisteredNativeCapture(request)
         )
@@ -2524,6 +2563,10 @@ export function RemoteDesktopWebRtcHostProvider({
         }
       };
 
+      const onNativeAudioUnavailable = () => {
+        void reportHostError({code:'speaker-audio-unavailable', recoverable:true,
+          message:'Screen Control speaker audio stopped. Check its recording permission and reconnect the display stream.'});
+      };
       try {
         requireDirectWebRtcMedia(normalizedRequest);
         const tryIpcFrameFallback = async (
@@ -2542,6 +2585,7 @@ export function RemoteDesktopWebRtcHostProvider({
               width: resolutionHint?.width,
               height: resolutionHint?.height,
               fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
+              onAudioUnavailable:onNativeAudioUnavailable,
             });
             displayStream = fallbackCapture.mediaStream;
             observeDesktopCapture('ipc-frame', request.captureSpeakerAudio === true, displayStream);
@@ -2608,7 +2652,10 @@ export function RemoteDesktopWebRtcHostProvider({
           hostStartDelayMs: Date.now() - hostStartRequestedAt,
         });
 
-        const captureKey = buildWebRtcCaptureTargetKey(normalizedRequest);
+        const captureKey = usesMacScreenControlCapture()
+          ? JSON.stringify([buildWebRtcCaptureTargetKey(normalizedRequest), activeEmployeeId,
+              currentSessionId, request.webrtcSessionId])
+          : buildWebRtcCaptureTargetKey(normalizedRequest);
         const captureLease = await captureRegistryRef.current.acquire(captureKey, async () => {
         try {
         if (
@@ -2638,7 +2685,16 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        if (!displayStream && canUseLocalMediaCapture()) {
+        if (!displayStream && usesMacScreenControlCapture()) {
+          const capture = await createIpcFrameWebRtcMediaStream(normalizedRequest, {
+            onAudioUnavailable:onNativeAudioUnavailable,
+          });
+          displayStream = capture.mediaStream;
+          mediaCleanup = capture.cleanup;
+          observeDesktopCapture('ipc-frame', request.captureSpeakerAudio === true, displayStream);
+        }
+
+        if (!displayStream && !usesMacScreenControlCapture() && canUseLocalMediaCapture()) {
           const sourceLookupPayload = {
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
@@ -2794,7 +2850,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        if (!displayStream && canUseLocalMediaCapture()) {
+        if (!displayStream && !usesMacScreenControlCapture() && canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
           const sourceLookupPayload = {
             webrtcSessionId: request.webrtcSessionId,
@@ -3005,21 +3061,15 @@ export function RemoteDesktopWebRtcHostProvider({
           // A concurrent viewer can keep this video-only capture alive. A sound
           // retry must acquire fresh audio while those viewers retain their leases.
           captureRegistryRef.current.retire(captureKey, displayStream);
-          let openedSettings = false;
-          if (/Mac/i.test(navigator.platform) && !systemAudioRecoveryRequested &&
-              window.electronAPI?.requestMacOSPermission) {
-            systemAudioRecoveryRequested = true;
-            try {
-              const recovery = await window.electronAPI.requestMacOSPermission('system-audio');
-              openedSettings = recovery.openedSettings === true;
-            } catch { /* Keep live video and the manual recovery instructions. */ }
-          }
+          const openedSettings = false;
           await reportHostError({
             code: 'speaker-audio-unavailable',
             permission: 'system-audio',
             openedSettings,
             recoverable: false,
-            message: 'Sound is unavailable. Enable Aglit in System Settings > Privacy & Security > Screen & System Audio Recording, then reconnect the stream.',
+            message: usesMacScreenControlCapture()
+              ? 'Sound is unavailable from Screen Control. A compatible capture service, its recording permission and a display stream are required.'
+              : 'Sound is unavailable. Enable Aglit in System Settings > Privacy & Security > Screen & System Audio Recording, then reconnect the stream.',
           });
         }
         if (normalizedRequest.fanoutOnly === true) {
@@ -3235,6 +3285,9 @@ export function RemoteDesktopWebRtcHostProvider({
               width: resolutionHint?.width,
               height: resolutionHint?.height,
               fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
+              onAudioUnavailable:onNativeAudioUnavailable,
+              // Only replace the video sender; its existing audio lease stays owned below.
+              includeSpeakerAudio:false,
             });
             let fallbackClosed = false;
             closeFallback = () => {
