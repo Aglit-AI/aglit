@@ -8,7 +8,7 @@ const { createInterface } = require('node:readline/promises');
 function parseCommandLine() {
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
-    environment: {type:'string'},
+    environment: {type:'string'}, file: {type:'string'},
     'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
@@ -41,6 +41,13 @@ const help = `Aglit Computer Use
     --build RECEIPT            Install an original signed local macOS build
   aglit ui
   aglit devices list [--json]     List enrolled computers and their employee IDs
+  aglit devices discover [--json] Discover local phones, simulators and emulators
+  aglit devices attached [--json] List this employee's registered devices
+  aglit devices register DEVICE_ID [--json]
+  aglit devices attach DEVICE_ID [--json]
+  aglit devices detach DEVICE_ID [--json]
+  aglit devices interfaces [--json]
+  aglit devices register --file JSON_FILE [--json]
   aglit ssh status|list
   aglit ssh DEVICE_ID [--command COMMAND]
   aglit capture-display         Write a JPEG from the running macOS desktop app to stdout
@@ -110,6 +117,8 @@ async function main() {
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
   const options = {
+    'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
+    'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','json'],
     codex: [],
     'capture-display': [],
     'account-server':['server','auth-provider','json'],
@@ -118,13 +127,13 @@ async function main() {
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['command', 'json'], 'devices-list': ['json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], web: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
   if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
     throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !['capture-display','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','capture-display','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -257,6 +266,10 @@ async function main() {
   if (command === 'browser') {
     ui.result(email === 'status' ? await control('browser-status') : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive));
     ui.finish('Browser extension'); return;
+  }
+  if (['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register'].includes(command)) {
+    ui.result(await require('../src/devices.cjs').deviceCommand(control,command,email,values));
+    ui.finish('Employee devices'); return;
   }
   if (command === 'devices-list') {
     ui.result(await control('devices-list'));

@@ -35,6 +35,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'projects-list': ['teamId'], 'projects-register': ['path','name','teamId'], 'projects-rename': ['path','name','teamId'], 'projects-remove': ['path','teamId'],
     'capture-display': [],
     'devices-list': [],
+    'devices-discover': [], 'devices-attached': [], 'devices-interfaces': [],
+    'devices-attach': ['device_id'], 'devices-detach': ['device_id'], 'devices-register': ['registration'],
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
@@ -47,6 +49,12 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (input.action.startsWith('devices-') && input.action !== 'devices-list') {
+    const { deviceRequest } = require('../../../../../cli/src/devices.cjs');
+    const { validateGeneratedToolInput } = require('../tool/tool-input-schema-validation');
+    if (!validateGeneratedToolInput('p1_employee', deviceRequest(input)).ok)
+      throw Error('Invalid employee device input');
+  }
   if (['projects-register','projects-rename','projects-remove'].includes(input.action) && (typeof input.path !== 'string' || !input.path || input.path.length > 4096 || /[\u0000\r\n]/.test(input.path))) throw Error('A project directory is required');
   if (input.action === 'projects-rename' && input.name === undefined || ['projects-register','projects-rename'].includes(input.action) && input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name))) throw Error('A printable project name is required');
   if (input.action === 'open-web' && !['production','dev','staging'].includes(input.environment)) throw Error('CLI environment required');
