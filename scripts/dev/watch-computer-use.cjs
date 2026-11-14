@@ -23,7 +23,8 @@ function listenerPids(port=receipt.ports[0],metadata){
 const {values}=parseArgs({options:{root:{type:'string'},'reload-native':{type:'boolean',default:false},'inspect-profile':{type:'boolean',default:false},once:{type:'boolean',default:false}}});
 if(values.once&&!values['reload-native'])throw Error('--once requires an explicit --reload-native');
 if(!values.root||!path.isAbsolute(values.root)||fs.realpathSync(values.root)!==values.root)throw Error('Canonical existing source root required');
-const root=values.root,receipt=JSON.parse(fs.readFileSync(path.join(root,'installation.json'),'utf8'));
+const nativeSelection=require('./computer-use-native-selection.cjs');
+const root=values.root,receipt=nativeSelection.withNativeSelection(root,()=>nativeSelection.readSelection(root).receipt);
 // Inspection may run a reviewed copy outside the projection, but only the
 // receipt's original source can supply dependencies. It never compiles/reloads.
 const source=values['inspect-profile']?receipt.sourceRoot:path.resolve(__dirname,'../..');
@@ -320,6 +321,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
   if(originalWindow)lastVerifiedWindowMode=originalWindow.mode;
   let requestedWindowMode=originalWindow?.mode||lastVerifiedWindowMode;
   assertCandidateCurrent();
+  nativeSelection.withNativeSelection(root,()=>nativeSelection.assertReceipt(root,receipt));
   prepared=true;await command([...args,'--prepare-only'],launchEnv);
   assertCandidateCurrent();const relaunched=await retire(async pid=>{
    // Preparation and active work can outlast a later Show/Hide request.
@@ -334,7 +336,7 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    // A bounded update must not leave its native app attached to a harness's
    // console/pipes: ending that console can otherwise terminate the app too.
    const output=values.once?fs.openSync(path.join(root,'source-native.log'),'a',0o600):undefined;
-   try{launcher=spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});}
+   try{launcher=nativeSelection.withNativeSelection(root,()=>{nativeSelection.assertReceipt(root,receipt);return spawn(process.execPath,args,{cwd:source,env:launchEnv,stdio:values.once?['ignore',output,output]:'inherit',detached:values.once,windowsHide:true});});}
    finally{if(output!==undefined)fs.closeSync(output);}
    const ownedLauncher=launcher;
    launcher.on('exit',()=>{

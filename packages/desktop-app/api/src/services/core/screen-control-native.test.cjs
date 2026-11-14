@@ -14,6 +14,32 @@ loaded._compile(transformSync(fs.readFileSync(filename,'utf8'),
   {loader:'ts',format:'cjs',target:'node20'}).code, filename);
 const {verifyScreenControlExecutable} = loaded.exports;
 
+
+test('source Dev native binding requires original executable hash and actual company host without changing ports', () => {
+  const crypto=require('node:crypto');
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aglit-signed-source-')));
+  try{
+    const host=path.join(root,'Aglit Computer Use (Dev).app/Contents/MacOS/Electron');
+    const helper=path.join(root,'Aglit Screen Control (Dev).app/Contents/MacOS/screen-capture-helper');
+    for(const file of [host,helper]){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'fixture');}
+    const receipt={executable:host,sha256:crypto.createHash('sha256').update(fs.readFileSync(host)).digest('hex')};
+    const calls=[];let rejected=false;
+    const fakeProcess={versions:{electron:'43.4.1'},defaultApp:true,execPath:host,env:{NODE_ENV:'development',AGLIT_DEV_COMPUTER_USE_ROOT:root,SERVER_PORT:'57317'}};
+    const originalEnv=JSON.stringify(fakeProcess.env);
+    const fixture={exports:{}},code=transformSync(fs.readFileSync(filename,'utf8'),{loader:'ts',format:'cjs'}).code;
+    const fakeRequire=name=>name==='../../../../shared/computer-use-development.cjs'?{readComputerUseDevelopment:()=>receipt}:
+      name==='child_process'?{execFileSync:(_command,args)=>{calls.push(args);if(rejected)throw Error('source host signature rejected');}}:loaded.require(name);
+    new Function('require','process','module','exports',code)(fakeRequire,fakeProcess,fixture,fixture.exports);
+    assert.equal(fixture.exports.verifyScreenControlExecutable(helper),helper);
+    assert.match(calls[0].join(' '),/identifier "ai.aglit.desktop.dev"/);assert.match(calls[1].join(' '),/identifier "ai.aglit.screen-control.dev"/);
+    assert.equal(JSON.stringify(fakeProcess.env),originalEnv);
+    receipt.sha256='0'.repeat(64);calls.length=0;assert.throws(()=>fixture.exports.verifyScreenControlExecutable(helper),/executable receipt/);assert.equal(calls.length,0);
+    receipt.sha256=crypto.createHash('sha256').update(fs.readFileSync(host)).digest('hex');rejected=true;
+    assert.throws(()=>fixture.exports.verifyScreenControlExecutable(helper),/source host signature rejected/);
+    fakeProcess.env.AGLIT_DESKTOP_ENVIRONMENT='unknown';calls.length=0;assert.throws(()=>fixture.exports.verifyScreenControlExecutable(helper),/Explicit production/);assert.equal(calls.length,0);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('production bootstrap verifies the host before selecting the unsuffixed helper', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-screen-control-production-'));
   try {

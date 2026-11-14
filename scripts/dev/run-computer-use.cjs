@@ -22,12 +22,15 @@ if(fs.realpathSync(path.dirname(root))!==path.dirname(root) || fs.existsSync(roo
 fs.mkdirSync(profile,{recursive:true,mode:0o700});fs.chmodSync(root,0o700);
 const receipt={kind:'aglit-computer-use-development-v1',root,profile,sourceRoot,executable,ports:Array.from({length:5},(_,i)=>port+i),sha256:crypto.createHash('sha256').update(fs.readFileSync(executable)).digest('hex')};
 const file=path.join(root,'installation.json');
+const nativeSelection=require('./computer-use-native-selection.cjs');
+nativeSelection.withNativeSelection(root,()=>{
 if(values['relocate-source-from']&&(!values['prepare-only']||!fs.existsSync(file)))throw Error('Explicit source relocation requires an existing receipt and --prepare-only after native shutdown');
 if(fs.existsSync(file)){const previous=JSON.parse(fs.readFileSync(file,'utf8'));if(JSON.stringify(previous)!==JSON.stringify(receipt)){
  if(!values['relocate-source-from'])throw Error('Development receipt differs; use explicit source relocation with the original profile');
  require('./relocate-computer-use-source.cjs').relocateSource({file,previous,receipt,from:values['relocate-source-from']});
 }}
 else fs.writeFileSync(file,JSON.stringify(receipt),{flag:'wx',mode:0o600});
+});
 const selectionOwner=require('./computer-use-source-owner.cjs').holdSourceSelectionOwner(root,sourceRoot);
 const publicOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentPublicOrigin();
 const tailscaleOrigin=require('../../packages/desktop-app/shared/computer-use-development.cjs').resolveComputerUseDevelopmentTailscaleOrigin();
@@ -74,7 +77,11 @@ if(env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE){
 }
 require('./computer-use-native-helpers.cjs').prepareNativeHelpers({env, sourceRoot, dist});
 selectionOwner.assertCurrent();
-const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
+const app=path.join(root,'source-app');
+nativeSelection.withNativeSelection(root,()=>{
+ nativeSelection.assertReceipt(root,receipt);selectionOwner.assertCurrent();
+ fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
+});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']) void (async()=>{
  const privateTransport = await require('./computer-use-private-transport.cjs').ensurePrivateDevelopmentTransport({receipt, origin:tailscaleOrigin, env});
@@ -101,9 +108,9 @@ if(!values['prepare-only']) void (async()=>{
  if(env.AGLIT_DEV_CAPTURE_STARTUP==='1')guiArgs.push('--stdout',path.join(profile,'logs','source-stdout.log'),'--stderr',path.join(profile,'logs','source-stderr.log'));
  for(const key of publicEnvironment)if(env[key]!==undefined)guiArgs.push('--env',`${key}=${env[key]}`);
  guiArgs.push('--args',app,'--computer-use');
- const child=process.platform==='darwin'
+ const child=nativeSelection.admitNativeLaunch(root,receipt,()=>process.platform==='darwin'
   ? spawn('/usr/bin/open',guiArgs,{cwd:sourceRoot,env,stdio:'inherit'})
-  : spawn(executable,[app,'--computer-use'],{cwd:sourceRoot,env,stdio:'inherit'});
+  : spawn(executable,[app,'--computer-use'],{cwd:sourceRoot,env,stdio:'inherit'}));
  // Normal source launches observe edits; native replacement is an explicit request.
  // Preserve an existing observer, including the supervisor's bounded update owner.
  // Its profile lock prevents duplicate watchers.
