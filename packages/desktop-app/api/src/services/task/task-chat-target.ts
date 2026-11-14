@@ -11,7 +11,41 @@ export function resolveTaskChatTarget(
   configuredEmployeeId: string | undefined
 ): TaskChatTarget | undefined {
   const delegation = task.delegatedExecution;
-  const sessionId = nonEmpty(delegation?.sessionId) ?? nonEmpty(task.chatSessionId);
+  const taskSessionId = nonEmpty(task.chatSessionId);
+  const config = task.sequence?.tool?.config;
+  const args = config?.arguments;
+  const configuredSessionId =
+    !delegation &&
+    config?.toolId === 'p1_chat' &&
+    args?.action === 'send_message' &&
+    args.create_session_id === undefined &&
+    args.createSessionId === undefined &&
+    nonEmpty(config.employeeId) === nonEmpty(configuredEmployeeId) &&
+    (args.employee_id === undefined ||
+      (typeof args.employee_id === 'string' &&
+        nonEmpty(args.employee_id) === nonEmpty(configuredEmployeeId))) &&
+    typeof args.session_id === 'string' &&
+    !/\$\{|\{\{/.test(args.session_id)
+      ? nonEmpty(args.session_id)
+      : undefined;
+  const persistedRunSessionId = (task as Record<string, unknown>).latestRunChatSessionId;
+  const latestRunSessionId =
+    typeof persistedRunSessionId === 'string' ? nonEmpty(persistedRunSessionId) : undefined;
+  // A generated name alone does not make a canonical chat a placeholder. Prefer
+  // the saved existing-chat selector only when the persisted run binding agrees;
+  // missing or conflicting run evidence keeps the saved canonical route intact.
+  const runPrefix = `task-${task.id}-`;
+  const generatedRunId = taskSessionId?.startsWith(runPrefix)
+    ? taskSessionId.slice(runPrefix.length)
+    : undefined;
+  const sessionId =
+    nonEmpty(delegation?.sessionId) ??
+    (configuredSessionId &&
+    latestRunSessionId === configuredSessionId &&
+    generatedRunId &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(generatedRunId)
+      ? configuredSessionId
+      : taskSessionId);
   const deviceId = nonEmpty(delegation?.employeeDeviceId) ?? nonEmpty(localDeviceId);
   const employeeId = nonEmpty(delegation?.employeeId) ?? nonEmpty(configuredEmployeeId);
   if (!sessionId || !deviceId || !employeeId) return undefined;

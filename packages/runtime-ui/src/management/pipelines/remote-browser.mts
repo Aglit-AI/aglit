@@ -7,9 +7,11 @@ import { parseSessionAssetReference } from '@aglit-ai/types';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
+import { isElectronDesktopContext } from '../../config/electron-desktop-context';
+import { getRemoteRuntime } from '../../config/remote-runtime';
 
 type Device = { deviceId: string; employeeId?: string; name: string; platform?: string };
-type Catalog = { devices: Device[] };
+type Catalog = { devices: Device[]; nativeSelf?: { deviceId: string; employeeId: string } };
 type Json = Record<string, any>;
 export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string }) {
 const host = window as unknown as { aglitPipelineBrowserStart?: () => void; aglitPipelineRemote?: unknown };
@@ -58,15 +60,26 @@ async function loadCatalog(): Promise<Catalog> {
       devices.set(entry.id, { deviceId: entry.id, name: entry.name });
     }
   }
-  const next: Catalog = { devices: [...devices.values()].sort((a, b) => a.deviceId.localeCompare(b.deviceId)) };
-  const changed = account !== identity || JSON.stringify(catalog?.devices) !== JSON.stringify(next.devices);
+  // Only the local canonical directory can identify this native bridge's owner.
+  // Hosted views and peer computers always retain explicit remote device routing.
+  const self = directory.self;
+  const nativeSelf = isElectronDesktopContext() && !getRemoteRuntime().enabled &&
+    isPipelineDeviceId(self?.device_id) && typeof self?.employee_id === 'string' && self.employee_id
+    ? { deviceId: self.device_id, employeeId: self.employee_id } : undefined;
+  const next: Catalog = { devices: [...devices.values()].sort((a, b) => a.deviceId.localeCompare(b.deviceId)),
+    ...(nativeSelf ? { nativeSelf } : {}) };
+  const changed = account !== identity || JSON.stringify(catalog) !== JSON.stringify(next);
   if (changed) { epoch++; owners.clear(); runs.clear(); attempts.clear(); views.clear(); }
   account = identity; catalog = next; return next;
 }
 async function pipeline<T>(device: Device, action: string, args: Json = {}, signal?: AbortSignal): Promise<T> {
   const expectedEpoch = epoch, identity = client.scopeIdentity(); assertScope(device.deviceId, expectedEpoch); signal?.throwIfAborted();
+  const nativeSelf = isElectronDesktopContext() && !getRemoteRuntime().enabled && account === identity &&
+    catalog?.nativeSelf?.deviceId === device.deviceId && catalog.nativeSelf.employeeId === device.employeeId;
   const result = await client.executeTool({ toolName: 'p1_pipeline', args: { action, ...args },
-    deviceId: device.deviceId, employeeId: device.employeeId, persistExecution: false,
+    // deviceId selects the remote transport. The exact native owner uses its
+    // existing authenticated tool bridge, with the employee selector preserved.
+    ...(nativeSelf ? {} : { deviceId: device.deviceId }), employeeId: device.employeeId, persistExecution: false,
     x_aglit_ai_tool_reason: 'Operate employee pipeline', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
   signal?.throwIfAborted(); assertScope(device.deviceId, expectedEpoch);
   if (identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
