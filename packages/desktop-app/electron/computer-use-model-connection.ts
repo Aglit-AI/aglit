@@ -22,7 +22,7 @@ const catalogReads = new Map<string,Promise<{id:string;name:string}[]>>();
 
 /** Read an explicitly connected private CLI home. Passive discovery never scans
  * homes or starts login. The native owner supplies and revalidates access. */
-export async function localCodexModelConnection(ownerId: string, assertOwner: () => Promise<unknown>, imported?: { home: string; id: string; name: string; accountId?: string }): Promise<LocalModelConnection | null> {
+export async function localCodexModelConnection(ownerId: string, assertOwner: () => Promise<unknown>, imported?: { home: string; id: string; name: string; accountId?: string }, accountLifetime?: AbortSignal): Promise<LocalModelConnection | null> {
   await assertOwner();
   const home = imported?.home ?? PathManager.getProviderHomes().codex.configDir;
   const file = path.join(home, 'auth.json');
@@ -30,13 +30,25 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   const readCredential = async (): Promise<Buffer> => {
     await assertOwner();
     const bytes: Buffer = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(home);
-    try { await assertOwner(); return bytes; } catch (error) { bytes.fill(0); throw error; }
+    try {
+      await assertOwner();
+      if (imported?.accountId && JSON.parse(bytes.toString('utf8'))?.tokens?.account_id !== imported.accountId)
+        throw Error('Original Codex account changed');
+      return bytes;
+    } catch (error) { bytes.fill(0); throw error; }
   };
   const freshCredential = async () => {
     await assertOwner(); const bytes = await readCredential();
     if (!imported) return bytes;
-    bytes.fill(0);
+    let originalAccountId: string;
+    try {
+      const accountId = JSON.parse(bytes.toString('utf8'))?.tokens?.account_id;
+      if (typeof accountId !== 'string' || !accountId || accountId.length > 256 || /[\x00-\x20\x7f]/.test(accountId))
+        throw Error('Original Codex account unavailable');
+      originalAccountId = accountId;
+    } finally { bytes.fill(0); }
     const { acquireCustomerCodexSession } = await import('./customer-codex-session');
+    const { acquireRetainedCustomerCodexSession } = await import('./customer-codex-session-lifetime');
     const directory = fs.lstatSync(home);
     let original = fs.lstatSync(file);
     const check = async () => {
@@ -44,19 +56,21 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       if (fs.realpathSync(home) !== home || current.dev !== directory.dev || current.ino !== directory.ino)
         throw Error('Original model account directory changed');
     };
-    const session = await acquireCustomerCodexSession({ home, binding: ownerId + ':' + imported.id, legacyRoots: [], assertOwner: check,
+    const dependencies = { home, binding: ownerId + ':' + originalAccountId, legacyRoots: [], assertOwner: check,
       credential: async () => {
         const current=fs.lstatSync(file);if(current.dev!==original.dev||current.ino!==original.ino)throw Error('Model account changed');
         const bytes=await readCredential();
         try {const latest=fs.lstatSync(file);if(latest.dev!==original.dev||latest.ino!==original.ino)throw Error('Model account changed');return bytes;}
         catch(error){bytes.fill(0);throw error;}
       },
-      rotateCredential(value) { const temporary=path.join(home,'.aglit-credential-'+randomUUID());
+      rotateCredential(value: Buffer) { const temporary=path.join(home,'.aglit-credential-'+randomUUID());
         try { fs.writeFileSync(temporary,value,{flag:'wx',mode:0o600});const current=fs.lstatSync(file);
           if(current.dev!==original.dev||current.ino!==original.ino)throw Error('Model account changed');fs.renameSync(temporary,file);original=fs.lstatSync(file);
         } finally {if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
-      } });
-    try { return await session.credential(); } finally { await session.close(); }
+      } };
+    const session = accountLifetime ? await acquireRetainedCustomerCodexSession(dependencies, accountLifetime)
+      : await acquireCustomerCodexSession(dependencies);
+    try { return await session.credential(); } finally { if (!accountLifetime) await session.close(); }
   };
   const credential = await freshCredential();
   let models: { id: string; name: string }[];
@@ -253,7 +267,7 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   },lifetime.signal);
   for (const account of imported) {
     mountLocalModelConnection(owner.ownerId,account.id,async()=>{
-      try { const connection=await localCodexModelConnection(owner.ownerId,assertOwner,account);if(connection)return connection; }
+      try { const connection=await localCodexModelConnection(owner.ownerId,assertOwner,account,lifetime.signal);if(connection)return connection; }
       catch {await assertOwner();}
       return {credentialInfo:await codexCredentialInfo(account.home,assertOwner),id:account.id,name:account.name,kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Codex account unavailable')}};
     },lifetime.signal);
