@@ -1,5 +1,6 @@
 import { AppState, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { setMobileNotificationCategoryAsync } from '../notifications/mobileNotificationCategories';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import { computerStorageBinding, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
@@ -93,7 +94,7 @@ export function createNativeTaskNotifications(computer: LocalComputerRef) {
     const permission = await Notifications.getPermissionsAsync();
     if (!owned(generation) || !(permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL)) return;
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('local-tasks', { name: 'Tasks on this phone', importance: Notifications.AndroidImportance.DEFAULT });
-    await Notifications.setNotificationCategoryAsync('local_task', [{ identifier: 'view_local_task', buttonTitle: 'View task', options: { opensAppToForeground: true } }]);
+    await setMobileNotificationCategoryAsync('local_task', [{ identifier: 'view_local_task', buttonTitle: 'View task', options: { opensAppToForeground: true } }]);
     const receiptId = Crypto.randomUUID(), identifier = `aglit-local-task-${receiptId}`;
     const receipt: Receipt = { kind: notice.kind, taskId: notice.task.id, ...(notice.run?.sessionId || notice.task.chatSessionId ? { sessionId: notice.run?.sessionId ?? notice.task.chatSessionId } : {}), expires: Math.max(Date.now(), at?.getTime() ?? 0) + 30 * 86400000 };
     const raw = await SecureStore.getItemAsync(indexKey), ids: string[] = raw ? JSON.parse(raw) : [];

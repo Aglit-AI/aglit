@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import * as Notifications from 'expo-notifications';
+import { setMobileNotificationCategoryAsync } from './mobileNotificationCategories';
 import { canPresentNativeTaskNotification, isNativeTaskNotification } from '../on-device-computer/taskNotifications';
 
 let hasConfiguredMobileNotifications = false;
@@ -49,9 +50,17 @@ export function configureMobileNotificationSetup(): void {
     });
   }
 
+  void setMobileNotificationCategoryAsync('notification_open', [
+    {
+      identifier: 'view_notification',
+      buttonTitle: 'Open Aglit',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+
   // Actions run in the authenticated app and use its verified encrypted device
   // connection. Retired background relay credentials are never reintroduced.
-  void Notifications.setNotificationCategoryAsync('tool_approval', [
+  void setMobileNotificationCategoryAsync('tool_approval', [
     {
       identifier: 'approve',
       buttonTitle: 'Approve',
@@ -69,7 +78,7 @@ export function configureMobileNotificationSetup(): void {
     },
   ]);
 
-  void Notifications.setNotificationCategoryAsync('session_reply', [
+  void setMobileNotificationCategoryAsync('session_reply', [
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
@@ -83,7 +92,7 @@ export function configureMobileNotificationSetup(): void {
     },
   ]);
 
-  void Notifications.setNotificationCategoryAsync('task_actions', [
+  void setMobileNotificationCategoryAsync('task_actions', [
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
@@ -120,7 +129,7 @@ export function configureMobileNotificationSetup(): void {
     },
   ]);
 
-  void Notifications.setNotificationCategoryAsync('todo_actions', [
+  void setMobileNotificationCategoryAsync('todo_actions', [
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
