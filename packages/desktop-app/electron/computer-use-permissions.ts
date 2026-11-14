@@ -42,7 +42,7 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     const key = serviceStep ? 'persistentScreenRecording' : permission === 'screen-recording' ? 'desktopScreenRecording' : 'accessibility';
     let permissions = await status();
     if (permissions[key] === 'granted') continue;
-    permissionName = serviceStep ? PERSISTENT_CAPTURE_PERMISSION_NAME : options?.permissionAppName ?? 'Aglit Computer Use';
+    permissionName = serviceStep ? `${PERSISTENT_CAPTURE_PERMISSION_NAME} (screen-capture-helper)` : options?.permissionAppName ?? 'Aglit Computer Use';
     guide ??= createComputerUsePermissionGuide(openSettings, options?.icon, () => permissionName);
     activeGuide = guide;
     await guide.show(permission);

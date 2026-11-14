@@ -11717,7 +11717,7 @@ if (shouldRunRuntimeSupervisor) {
           createWindow: () => createWindow({ mode: 'local' }),
           focusWindow: () => focusMainApplicationWindow({ forceReveal: true }),
         }),
-        requestPermissions: requestComputerUsePermissions,
+        requestPermissions: options => requestComputerUsePermissions({ ...options, permissionAppName: app.getName() }),
       });
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
