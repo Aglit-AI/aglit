@@ -4,7 +4,8 @@ import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { isDeviceCredentialService, readLocalSharedDeviceCredential, readTeamDeviceCredential,
-  shareKeychainDeviceCredential, shareFileCredential, exportKeychainCredentials } from '../../../../devices/team-device-credentials';
+  shareKeychainDeviceCredential, shareFileCredential, exportKeychainCredentials,
+  listLocalCredentials, deleteLocalCredential } from '../../../../devices/team-device-credentials';
 import { currentEnrollmentTeam } from '../../../../remote/team-enrollment-trust';
 import { PathManager } from '../../../../../utils/path-manager';
 import { readPrivateCredentialFile } from '../../../../devices/private-credential-file';
@@ -339,34 +340,44 @@ export class PasswordsTool extends BaseTool {
   }
 
   get isReadOnly(): string[] {
-    return ['get', 'get_shared'];
+    return ['get', 'get_shared', 'list'];
   }
 
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const permittedKeys = new Set(['action', 'website', 'username', 'keychain_item', 'keychain_account', 'team_id',
+    const permittedKeys = new Set(['action', 'website', 'username', 'keychain_item', 'keychain_account', 'team_id', 'credential_source',
       'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (!args || typeof args !== 'object' || Array.isArray(args) ||
         Object.keys(args).some(key => !permittedKeys.has(key)) ||
-        (args.action !== undefined && !['get', 'share_keychain', 'share_file', 'export_keychain', 'get_shared'].includes(args.action)) ||
+        (args.action !== undefined && !['get', 'list', 'create', 'update', 'delete', 'share_keychain', 'share_file', 'export_keychain', 'get_shared'].includes(args.action)) ||
         (args.website !== undefined && typeof args.website !== 'string') ||
         (args.username !== undefined && typeof args.username !== 'string')) {
       return this.createErrorResult('Invalid password tool input');
     }
     const website = normalizeWebsite(args.website);
     const action = args.action ?? 'get';
+    const writing = action === 'create' || action === 'update';
+    const keychainWrite = writing && args.credential_source === 'keychain';
     const item = toNonEmptyString(args.keychain_item), account = toNonEmptyString(args.keychain_account);
     const teamId = toNonEmptyString(args.team_id);
-    if ((action === 'share_keychain' && (!website || !item || !account ||
+    if ((writing && (!website || !toNonEmptyString(args.username) ||
+          !['private_file', 'keychain'].includes(args.credential_source) ||
+          (isDeviceCredentialService(website) && (website !== 'system' || keychainWrite)) ||
+          (keychainWrite && (!item || !account || account !== args.username || item.length > 300 || account.length > 300)))) ||
+        (!writing && args.credential_source !== undefined) ||
+        (action === 'delete' && (!website || (isDeviceCredentialService(website)
+          ? args.username !== undefined : !toNonEmptyString(args.username)))) ||
+        (action === 'list' && args.username !== undefined && (!website || isDeviceCredentialService(website))) ||
+        (action === 'share_keychain' && (!website || !item || !account ||
           item.length > 300 || account.length > 300 || args.username !== undefined || args.team_id !== undefined)) ||
         (action === 'share_file' && (!website || !toNonEmptyString(args.username))) ||
         (action === 'export_keychain' && (args.website !== undefined || args.username !== undefined)) ||
         (action === 'get_shared' && (!website || !teamId || teamId.length > 255 ||
           (isDeviceCredentialService(website) ? args.username !== undefined : !toNonEmptyString(args.username)))) ||
-        (action !== 'share_keychain' && (args.keychain_item !== undefined || args.keychain_account !== undefined)) ||
+        (action !== 'share_keychain' && !keychainWrite && (args.keychain_item !== undefined || args.keychain_account !== undefined)) ||
         (action !== 'get_shared' && args.team_id !== undefined)) return this.createErrorResult('Invalid password tool input');
     if (action !== 'get') {
       if (!context?.employeeId || (!context.sessionId &&
@@ -374,6 +385,30 @@ export class PasswordsTool extends BaseTool {
         return this.createErrorResult('Original employee session required');
       const storage = container.resolve(FileStorageManager);
       try {
+        if (action === 'list' || action === 'delete') {
+          const details = action === 'list'
+            ? await listLocalCredentials(storage, context, website ?? undefined, toNonEmptyString(args.username) ?? undefined)
+            : await deleteLocalCredential(storage, context, website!, toNonEmptyString(args.username) ?? undefined);
+          const result = { success: true, website: website ?? '', username: args.username ?? '', ...details };
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+            _meta: { toolName: this.name, result } };
+        }
+        if (writing) {
+          const requested = toNonEmptyString(args.username)!;
+          let details;
+          if (keychainWrite) {
+            details = await shareKeychainDeviceCredential(storage, context, website!, item!, account!, action);
+          } else {
+            const credential = website === 'system'
+              ? await readLocalManagedSystemCredential(requested, context)
+              : readManagedCredential(website!, requested);
+            if (!credential) return this.createErrorResult('No matching credential in the original private account file');
+            details = await shareFileCredential(storage, context, website!, credential.username, credential.password, action);
+          }
+          const result = { success: true, website, username: requested, ...details };
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+            _meta: { toolName: this.name, result } };
+        }
         if (action === 'export_keychain') {
           const migration = await exportKeychainCredentials(storage, context);
           const result = { success: migration.unavailable === 0, website: '', username: '', ...migration };
