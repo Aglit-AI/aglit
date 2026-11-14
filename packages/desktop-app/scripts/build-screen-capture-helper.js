@@ -63,7 +63,9 @@ function hasExpectedSignature(targetPath, identity) {
   if (!fs.existsSync(targetPath)) {
     return false;
   }
-  const verify = spawnSync('codesign', ['--verify', '--strict', '--all-architectures', '--verbose=2',
+  // The release PATH signing shim intentionally accepts only a subset of
+  // inspection flags. Read-only verification must use the system tool directly.
+  const verify = spawnSync('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '--verbose=2',
     '-R', '=identifier "' + helperBundleIdentifier + '" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"', targetPath], {
     encoding: 'utf8',
     timeout: 15000,
@@ -72,7 +74,7 @@ function hasExpectedSignature(targetPath, identity) {
   if (verify.error) {
     return false;
   }
-  const details = spawnSync('codesign', ['-dv', '--verbose=4', targetPath], {
+  const details = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', targetPath], {
     encoding: 'utf8',
     timeout: 15000,
     killSignal: 'SIGKILL',
