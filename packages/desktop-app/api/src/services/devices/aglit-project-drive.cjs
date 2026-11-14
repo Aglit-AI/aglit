@@ -319,6 +319,71 @@ class AglitProjectDrive {
   prepare(record,locations,busy,ignored) {
     const next=this.queue.catch(()=>{}).then(()=>this.prepareNow(record,locations,busy,ignored));this.queue=next;return next;
   }
+  rebind(record,locations,target,authorize) {
+    if(typeof authorize!=='function')throw Error('Current project owner authorization required');
+    const next=this.queue.catch(()=>{}).then(()=>this.rebindNow(record,locations,target,authorize));this.queue=next;return next;
+  }
+  // Owner-selected local source adoption. Account/group membership and the
+  // original peer identity stay unchanged; no remote registration is created.
+  async rebindNow(record,locations,target,authorize) {
+    await authorize();
+    const owner=record.scope.ownerId,group=record.folder.account_group_id;
+    if(!group||!record.folder.enabled)throw Error('Choose an enabled registered project');
+    if(typeof target!=='string'||!path.isAbsolute(target)||await fs.realpath(target)!==path.resolve(target))throw Error('Choose an existing canonical project directory');
+    const info=await fs.lstat(target,{bigint:true});
+    if(!info.isDirectory()||info.isSymbolicLink()||process.getuid&&info.uid!==BigInt(process.getuid()))throw Error('Original user-owned project directory required');
+    const home=path.dirname(this.root),nested=(parent,child)=>{const r=path.relative(parent,child);return !r||r!=='..'&&!r.startsWith('..'+path.sep)&&!path.isAbsolute(r);};
+    if([path.parse(target).root,home,this.root].includes(target)||['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData'].some(name=>nested(path.join(home,name),target)))throw Error('Private application and credential directories cannot be shared');
+    const file=this.groupFile(owner,group),before=await read(file);
+    if(before?.owner!==owner||before.group!==group||!before.inode)throw Error('Original registered project binding required');
+    if(before.source===target)return {source:target,recovery:before.rebindRecovery};
+    if(nested(before.source,target)||nested(target,before.source))throw Error('Project sources must not contain each other');
+    const old=await fs.stat(before.source,{bigint:true});
+    if(String(old.dev)+':'+String(old.ino)!==before.inode)throw Error('Original project directory changed');
+    const bindings=await this.ownershipBindings();
+    if((await this.sourceOwnership(owner,target,bindings)).foreign||bindings.some(b=>b.owner===owner&&b.group!==group&&(nested(b.source,target)||nested(target,b.source))))throw Error('Target belongs to another registered project');
+    const visible=before.visible;
+    if(visible!==path.join(this.root,projectFolderName(record.folder.name))||await fs.realpath(visible)!==before.source)throw Error('Original visible project changed');
+    const journal=path.join(locations.state,'local-source-rebind.json');
+    if(await stat(journal))throw Error('A previous source adoption needs recovery; preserve both directories');
+    const visibleInfo=await fs.lstat(visible,{bigint:true});
+    if(before.source!==visible&&!visibleInfo.isSymbolicLink())throw Error('Original project alias required');
+    for(const link of before.sourceAliases||[]) {
+      within(this.stateRoot,link);
+      const entry=await stat(link);
+      if(!entry?.isSymbolicLink()||await fs.realpath(link)!==before.source)throw Error('Original project source alias changed');
+    }
+    const recovery=before.source===visible?path.join(locations.recovery,'source-before-rebind'):before.source;
+    if(before.source===visible&&await stat(recovery))throw Error('A retained source already exists; preserve both directories');
+    const targetInode=String(info.dev)+':'+String(info.ino);
+    // Persist recovery intent before moving any original bytes. Never copy over
+    // target files, check out Git, or touch either repository's index/refs.
+    await directory(locations.recovery);
+    await authorize();
+    await write(journal,{owner,group,from:before.source,to:target,recovery,before,targetInode,status:'prepared'});
+    await this.claimSource(owner,target);
+    const fresh=await fs.lstat(visible,{bigint:true}),freshTarget=await fs.stat(target,{bigint:true});
+    if(fresh.dev!==visibleInfo.dev||fresh.ino!==visibleInfo.ino||fresh.ctimeNs!==visibleInfo.ctimeNs||String(freshTarget.dev)+':'+String(freshTarget.ino)!==targetInode||JSON.stringify(await read(file))!==JSON.stringify(before))throw Error('Project source changed during adoption; preserve the recovery intent');
+    await authorize();
+    if(before.source===visible)await fs.rename(visible,recovery);
+    else {if(!visibleInfo.isSymbolicLink())throw Error('Original project alias required');await fs.unlink(visible);}
+    await alias(target,visible);
+    for(const link of before.sourceAliases||[]) {
+      within(this.stateRoot,link);
+      const entry=await stat(link);
+      if(entry?.isSymbolicLink()) {
+        const destination=await fs.realpath(link).catch(()=>null);
+        if(destination===target)continue;
+        if(destination!==before.source&&destination!==recovery)throw Error('A project source alias changed; preserve both directories');
+        await fs.unlink(link);await alias(target,link);
+      } else if(entry)throw Error('A project source alias is a real directory; preserve it');
+    }
+    await authorize();
+    await write(file,{...before,source:target,inode:targetInode,rebindRecovery:recovery});
+    this.resolved.delete(owner+'\0'+record.employeeId+'\0'+record.folder.id);
+    await write(journal,{owner,group,from:before.source,to:target,recovery,targetInode,status:'completed'});
+    return {source:target,recovery};
+  }
   async prepareNow(record,locations,busy,ignored) {
     const cacheKey=record.scope.ownerId+'\0'+record.employeeId+'\0'+record.folder.id;
     const signature=JSON.stringify(record.folder),cached=this.resolved.get(cacheKey);

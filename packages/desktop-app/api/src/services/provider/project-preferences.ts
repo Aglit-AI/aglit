@@ -16,13 +16,13 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../uti
 
 export async function projectPreferences(storage: FileStorageManager, args: Record<string,any>, context?: ToolExecutionContext) {
   const {action,employee_id:employeeId,team_id:teamId = ''} = args;
-  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project','review_dev_swarm'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
+  if (!['get_project_preferences','select_project','get_team_projects','initialize_project','rename_project','remove_project','review_dev_swarm','rebind_project'].includes(action) || typeof employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(employeeId) || typeof teamId !== 'string' || teamId.length > 200 || /[\u0000\r\n]/.test(teamId) ||
     Object.keys(args).some(k => !['action','employee_id','team_id','path','name','project_id','commit_sha','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'].includes(k)) ||
-    !['select_project','initialize_project','rename_project','remove_project','review_dev_swarm'].includes(action) && args.path !== undefined ||
+    !['select_project','initialize_project','rename_project','remove_project','review_dev_swarm','rebind_project'].includes(action) && args.path !== undefined ||
     !['initialize_project','rename_project'].includes(action) && args.name !== undefined ||
     args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.length > 100 || /[\u0000-\u001f\u007f]/.test(args.name)) ||
     args.commit_sha !== undefined && (action !== 'review_dev_swarm' || typeof args.commit_sha !== 'string' || !/^[a-f0-9]{40}$/.test(args.commit_sha)) ||
-    args.project_id !== undefined && action !== 'remove_project' ||
+    args.project_id !== undefined && !['remove_project','rebind_project'].includes(action) ||
     action === 'rename_project' && args.name === undefined) throw Error('Invalid project preference input');
   const owner = await currentModelOwner(storage);
   const principal = projectPreferencePrincipal(owner,context);
@@ -40,6 +40,23 @@ export async function projectPreferences(storage: FileStorageManager, args: Reco
     syncUnavailable = !!settings.account_error || !!personal.account_error;
   }
   const teamProjects = folders.filter(folder => folder.account_group_id).map(folder => ({id:folder.account_group_id!,name:folder.name,path:folder.local_path,enabled:folder.enabled}));
+  if(action==='rebind_project'){
+    if(principal.ownerId!==owner.ownerId)throw Error('Only the computer owner can adopt a project source');
+    if(typeof args.project_id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.project_id)||typeof args.path!=='string'||!isAbsolute(args.path)||args.path.length>4096||/[\u0000\r\n]/.test(args.path))throw Error('An exact registered project and canonical target directory are required');
+    await container.resolve(SystemSettingsService).admitLocalExecution();
+    const target=await realpath(args.path);
+    const sync=folderSync(storage),scope=await sync.scope(employeeId,deviceId);
+    await assertOwner();
+    const adopted=await sync.account.rebind(scope,args.project_id,target,teamId||undefined);
+    await assertOwner();
+    const listed=await sync.list(scope,teamId||undefined);
+    const folder=listed.folders.find(value=>value.account_group_id===args.project_id&&value.local_path===adopted.source);
+    if(!folder)throw Error('Adopted project readback unavailable; preserve the source and recovery copy');
+    return {action,success:true,project_id:args.project_id,project_name:folder.name,sync_enabled:folder.enabled,
+      selected:folder.local_path,projects:listed.folders.filter(value=>value.enabled).map(value=>value.local_path),
+      team_projects:listed.folders.filter(value=>value.account_group_id).map(value=>({id:value.account_group_id!,name:value.name,path:value.local_path,enabled:value.enabled})),
+      recovery_path:adopted.recovery,sync_unavailable:!!listed.account_error};
+  }
   if (action === 'review_dev_swarm') {
     if (principal.ownerId !== owner.ownerId) throw Error('Only the computer owner can review this project.');
     const matches = folders.filter(candidate => candidate.account_group_id && candidate.local_path === args.path);

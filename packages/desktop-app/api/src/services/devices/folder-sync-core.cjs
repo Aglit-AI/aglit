@@ -97,6 +97,12 @@ async function json(file, fallback) {
   try { const {bytes} = await readRegular(file); return JSON.parse(bytes.toString('utf8')); }
   catch (error) { if(error.code === 'ENOENT') return fallback; throw error; }
 }
+// An account peer can seed a replica, but an older confirmation cannot make a
+// configured source known to be unavailable current again.
+function sourceIsPending(record, receipt) {
+  return Boolean(record.folder.source) && (receipt.source_unavailable === true ||
+    !receipt.source_confirmed_at && !(record.folder.account_group_id && receipt.peer_confirmed_at));
+}
 async function syncExcludes(root, excludes = []) {
   const result=[...excludes];
   for(const name of ['.aglitignore','.aglit-config'])try {
@@ -230,11 +236,32 @@ class FolderSyncCore {
       const location=this.locations(scope.employeeId,record.folder.id), receipt=await json(location.receipt,{});
       const stale=receipt.configuration_hash!==hash(JSON.stringify(record.folder));
       const layoutError=this.layoutErrors.get(record.employeeId+'/'+record.folder.id);
+      const sourcePending=receipt.status==='current'&&sourceIsPending(record,receipt);
       return {...record.folder,local_path:record.folder.path||location.source,
-        status:record.folder.enabled?(layoutError?'blocked':this.jobs.has(scope.employeeId+'/'+record.folder.id)?'syncing':stale?'pending':receipt.status||'pending'):'paused',
-        message:layoutError?layoutError.message:stale?'':receipt.message||'',revision:receipt.revision||'',last_synced_at:receipt.last_synced_at||'',transferred_bytes:transferred,
+        status:record.folder.enabled?(layoutError?'blocked':this.jobs.has(scope.employeeId+'/'+record.folder.id)?'syncing':stale||sourcePending?'pending':receipt.status||'pending'):'paused',
+        message:layoutError?layoutError.message:stale?'':sourcePending?'Waiting for the configured source to finish syncing.':receipt.message||'',revision:receipt.revision||'',last_synced_at:receipt.last_synced_at||'',transferred_bytes:transferred,
         ...(receipt.conflict_paths?{conflict_paths:receipt.conflict_paths}:{}),...(receipt.auth_challenge_id&&!stale?{auth_challenge_id:receipt.auth_challenge_id}:{}),...(receipt.console_url&&!stale?{console_url:receipt.console_url}:{})};
     }));
+  }
+  async rebind(scope,folderId,target) {
+    const operation=this.queue.catch(()=>{}).then(async()=>{
+      const record=await this.shared(scope,folderId);
+      if(!this.layout||!record.folder.account_group_id)throw Error('Registered project drive required');
+      return this.locked(record,async context=>{
+        await this.authorize(scope);
+        const result=await this.layout.rebind(record,context.location,target,()=>this.authorize(scope));
+        const next={...record,folder:{...record.folder,path:result.source}};
+        await atomic(context.location.config,JSON.stringify(next));
+        const key=record.employeeId+'/'+record.folder.id;
+        this.projectSources.set(key,result.source);this.layoutErrors.delete(key);
+        this.dirty.add(key);
+        return result;
+      });
+    });
+    this.queue=operation;
+    const result=await operation;
+    if(this.timer){await this.refreshWatches(await this.records());this.wake();}
+    return result;
   }
   async shared(scope,folderId) {
     await this.authorize(scope);
@@ -640,7 +667,7 @@ class FolderSyncCore {
       receipt.files[name]=entry.hash;receipt.executables[name]=entry.executable;
     }
     if(initial){delete receipt.initializing;delete receipt.seeded;delete receipt.import_local_files;}
-    const awaitingSource=Boolean(record.folder.source)&&(!receipt.source_confirmed_at||receipt.source_unavailable===true)&&!(record.folder.account_group_id&&receipt.peer_confirmed_at);
+    const awaitingSource=sourceIsPending(record,receipt);
     receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource?'pending':'current';
     receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':'';
     receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));

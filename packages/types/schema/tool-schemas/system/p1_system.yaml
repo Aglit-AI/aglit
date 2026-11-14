@@ -2,6 +2,7 @@ p1_system:
   displayName: System
   x_aglit_ai_action_display_names:
     review_dev_swarm: "Review dev swarm changes"
+    rebind_project: "Adopt local project source"
     get_account_server: "View account server"
     inspect_account_server: "Inspect account server"
     set_account_server: "Set account server"
@@ -105,6 +106,7 @@ p1_system:
         initialize_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         rename_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         remove_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
+        rebind_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         update_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         model_proxy: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
