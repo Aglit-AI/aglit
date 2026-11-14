@@ -203,6 +203,7 @@ struct ReadyResponse: Encodable {
     let type: String = "ready"
     let heldAppKeysVersion: Int = 1
     let credentialInputVersion: Int = 1
+    let systemAudioVersion: Int = 1
     let servicePid: Int32?
 }
 
@@ -2666,6 +2667,7 @@ final class ScreenCaptureHelper {
         encoder.outputFormatting = [.withoutEscapingSlashes]
     }
     private var streamSessions: [String: StreamSession] = [:]
+    private var systemAudioSession: SystemAudioCapture?
     private let streamSessionsQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-sessions", attributes: .concurrent)
     private var cachedContent: SCShareableContent?
     private var contentCacheTime: Date?
@@ -2786,6 +2788,8 @@ final class ScreenCaptureHelper {
         for session in sessions {
             await session.stop()
         }
+        await systemAudioSession?.stop()
+        systemAudioSession = nil
     }
 
     func writeReady() {
@@ -2811,7 +2815,7 @@ final class ScreenCaptureHelper {
 
             if let role = serviceRole {
                 let allowed = role == .capture
-                    ? ["capture", "release", "list_windows"]
+                    ? ["capture", "release", "list_windows", "audio_start", "audio_read", "audio_stop"]
                     : ["input", "cursor"]
                 guard allowed.contains(raw.type) else {
                     throw HelperError.invalidCommand("Command is unavailable on this connection")
@@ -2819,6 +2823,59 @@ final class ScreenCaptureHelper {
             }
 
             switch raw.type {
+            case "audio_start":
+                let command = try decoder.decode(SystemAudioCommand.self, from: data)
+                guard command.target == "display", let displayId = command.displayId, displayId > 0,
+                      !command.sessionKey.isEmpty, command.sessionKey.utf8.count <= 128 else {
+                    throw HelperError.invalidCommand("System audio requires an exact display and owned session key; window audio is unsupported")
+                }
+                guard CGPreflightScreenCaptureAccess() else {
+                    await systemAudioSession?.stop()
+                    systemAudioSession = nil
+                    throw HelperError.captureFailed("Screen Control requires Screen Recording for system audio")
+                }
+                if let existing = systemAudioSession {
+                    guard existing.sessionKey == command.sessionKey, existing.displayId == displayId else {
+                        throw HelperError.invalidCommand("Stop the owned system audio session before changing its target")
+                    }
+                } else {
+                    let content = try await getShareableContent()
+                    guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
+                        throw HelperError.missingDisplay(displayId)
+                    }
+                    let session = try SystemAudioCapture(sessionKey: command.sessionKey, display: display)
+                    do { try await startStreamCapture(session.stream, timeoutMs: 5000) }
+                    catch { await session.stop(); throw error }
+                    systemAudioSession = session
+                }
+                try writeAck(requestId: requestId)
+            case "audio_read":
+                let command = try decoder.decode(SystemAudioCommand.self, from: data)
+                guard let session = systemAudioSession, session.sessionKey == command.sessionKey,
+                      let maxFrames = command.maxFrames, (1...4800).contains(maxFrames),
+                      (0...1000).contains(command.timeoutMs ?? 0) else {
+                    throw HelperError.invalidCommand("Invalid system audio read or session")
+                }
+                do {
+                    guard CGPreflightScreenCaptureAccess() else {
+                        throw HelperError.captureFailed("Screen Control system audio permission was revoked")
+                    }
+                    try write(session.read(requestId: requestId, maxFrames: maxFrames))
+                } catch {
+                    systemAudioSession = nil
+                    await session.stop()
+                    throw error
+                }
+            case "audio_stop":
+                let command = try decoder.decode(SystemAudioCommand.self, from: data)
+                if let session = systemAudioSession {
+                    guard session.sessionKey == command.sessionKey else {
+                        throw HelperError.invalidCommand("System audio session owner differs")
+                    }
+                    systemAudioSession = nil
+                    await session.stop()
+                }
+                try writeAck(requestId: requestId)
             case "capture":
                 sckLog("Received capture request \(requestId)")
                 let command = try decoder.decode(CaptureCommand.self, from: data)
@@ -2835,6 +2892,11 @@ final class ScreenCaptureHelper {
             case "release":
                 sckLog("Received release request \(requestId)")
                 let releaseCommand = try decoder.decode(ReleaseCommand.self, from: data)
+                if let audio = systemAudioSession,
+                   releaseCommand.sessionKey == nil || releaseCommand.sessionKey == audio.sessionKey {
+                    systemAudioSession = nil
+                    await audio.stop()
+                }
                 try await releaseStream(command: releaseCommand)
                 try writeAck(requestId: requestId)
             case "list_windows":

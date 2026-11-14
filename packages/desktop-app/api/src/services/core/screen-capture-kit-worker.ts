@@ -8,6 +8,9 @@ import sharp from 'sharp';
 
 import { PathManager } from '../../utils/path-manager';
 import { verifyScreenControlExecutable } from './screen-control-native';
+import {validateSystemAudioStart,validateSystemAudioRead,validateSystemAudioResponse,
+  type SystemAudioStartRequest,type SystemAudioReadRequest,type SystemAudioReadResult} from './screen-control-audio-protocol';
+export type {SystemAudioStartRequest,SystemAudioReadRequest,SystemAudioReadResult} from './screen-control-audio-protocol';
 
 export const SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE = 'SCREEN_CAPTURE_WINDOW_NOT_FOUND';
 export const SCREEN_CAPTURE_BLANK_FRAME_CODE = 'SCREEN_CAPTURE_BLANK_FRAME';
@@ -88,6 +91,7 @@ type HelperResponse =
   | {
       type: 'ready';
       servicePid?: number;
+      systemAudioVersion?: number;
     }
   | {
       type: 'result';
@@ -108,6 +112,7 @@ type HelperResponse =
       windows: SCKWindowInfo[];
       appIcons: Record<string, string>;
     }
+  | ({type:'audio';requestId:string} & Record<string,unknown>)
   | {
       type: 'error';
       requestId: string;
@@ -124,6 +129,7 @@ export class ScreenCaptureKitWorker {
   private stderrRl: readline.Interface | null = null;
   private pendingRequests = new Map<
     string,
+    | {kind:'audio';resolve:(value:unknown)=>void;reject:(reason?:unknown)=>void;timer:NodeJS.Timeout;startMs:number}
     | {
         kind: 'capture';
         resolve: (value: ScreenCaptureKitCaptureResult) => void;
@@ -155,6 +161,79 @@ export class ScreenCaptureKitWorker {
   private captureQueue: Promise<void> = Promise.resolve();
   private restartPromise: Promise<void> | null = null;
   private consecutiveBlankFrames = 0;
+  private systemAudioVersion = 0;
+  private systemAudioSession: (SystemAudioStartRequest & {lastSequence:number;lastTimestampUs:number;lastDroppedFrames:number}) | null = null;
+  private systemAudioReadPending = false;
+  private systemAudioEpoch = 0;
+  private systemAudioLifecycle: Promise<void> = Promise.resolve();
+
+  private audioLifecycle<T>(operation:()=>Promise<T>):Promise<T> {
+    const next=this.systemAudioLifecycle.then(operation,operation);
+    this.systemAudioLifecycle=next.then(()=>{},()=>{});
+    return next;
+  }
+
+  async startSystemAudio(request:SystemAudioStartRequest):Promise<void> {
+    validateSystemAudioStart(request);
+    request={sessionKey:request.sessionKey,displayId:request.displayId};
+    const epoch=this.systemAudioEpoch;
+    return this.audioLifecycle(async()=>{
+      if(epoch!==this.systemAudioEpoch)throw Error('System audio start was revoked.');
+      await this.ensureProcess();
+      if(epoch!==this.systemAudioEpoch)throw Error('System audio start was revoked.');
+      if(this.systemAudioVersion!==1)throw Error('System audio is unavailable in this Screen Control build.');
+      if(this.systemAudioSession) {
+        if(this.systemAudioSession.sessionKey===request.sessionKey && this.systemAudioSession.displayId===request.displayId)return;
+        throw Error('Stop the owned system audio session before changing its target.');
+      }
+      try {await this.audioCommand({type:'audio_start',...request,target:'display'},25000);}
+      catch(error) {await this.dispose();throw error;}
+      if(epoch!==this.systemAudioEpoch)throw Error('System audio start was revoked.');
+      this.systemAudioSession={...request,lastSequence:0,lastTimestampUs:0,lastDroppedFrames:0};
+    });
+  }
+
+  async readSystemAudio(request:SystemAudioReadRequest):Promise<SystemAudioReadResult> {
+    const limits=validateSystemAudioRead(request);
+    const session=this.systemAudioSession,epoch=this.systemAudioEpoch;
+    if(!session || session.sessionKey!==request.sessionKey)throw Error('Owned system audio session required.');
+    if(this.systemAudioReadPending)throw Error('Only one system audio pull may be pending.');
+    this.systemAudioReadPending=true;
+    try {
+      const raw=await this.audioCommand({type:'audio_read',sessionKey:request.sessionKey,...limits},limits.timeoutMs+1500,true);
+      if(epoch!==this.systemAudioEpoch || this.systemAudioSession!==session)throw Error('System audio read was revoked.');
+      const result=validateSystemAudioResponse(raw,{...session,maxFrames:limits.maxFrames});
+      session.lastSequence=result.sequence;session.lastTimestampUs=result.timestampUs;session.lastDroppedFrames=result.droppedFrames;
+      return result;
+    } catch(error) {
+      if(this.systemAudioSession===session)await this.stopSystemAudio(session.sessionKey).catch(()=>{});
+      throw error;
+    } finally {this.systemAudioReadPending=false;}
+  }
+
+  async stopSystemAudio(sessionKey:string):Promise<void> {
+    return this.audioLifecycle(async()=>{
+      const session=this.systemAudioSession;
+      if(!session)return;
+      if(session.sessionKey!==sessionKey)throw Error('System audio session owner differs.');
+      this.systemAudioSession=null;
+      try {await this.audioCommand({type:'audio_stop',sessionKey},1500);}
+      catch(error) {await this.dispose();throw error;}
+    });
+  }
+
+  private audioCommand(command:Record<string,unknown>,timeoutMs:number,data=false):Promise<unknown> {
+    const child=this.child,requestId=randomUUID();
+    if(!child || child.killed || !this.helperReady)return Promise.reject(Error('Screen Control audio connection unavailable.'));
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>this.rejectPendingRequest(requestId,Error('Screen Control audio command timed out.')),timeoutMs);
+      timer.unref?.();
+      const common={reject,timer,startMs:Date.now()};
+      if(data)this.pendingRequests.set(requestId,{kind:'audio',resolve,...common});
+      else this.pendingRequests.set(requestId,{kind:'command',resolve:()=>resolve(undefined),...common});
+      this.writeHelperPayload(child,requestId,JSON.stringify({...command,requestId}));
+    });
+  }
 
   private resolveHelperPath(): string {
     if (this.helperPath && fs.existsSync(this.helperPath)) {
@@ -355,6 +434,7 @@ export class ScreenCaptureKitWorker {
     if (!sessionKey) {
       return;
     }
+    if(this.systemAudioSession?.sessionKey===sessionKey)await this.stopSystemAudio(sessionKey);
     await this.ensureProcess();
 
     const requestId = randomUUID();
@@ -441,6 +521,9 @@ export class ScreenCaptureKitWorker {
   }
 
   async dispose(): Promise<void> {
+    this.systemAudioEpoch++;
+    this.systemAudioSession=null;
+    this.systemAudioVersion=0;
     this.isDisposing = true;
     this.startPromise = null;
     this.helperReady = false;
@@ -673,6 +756,7 @@ export class ScreenCaptureKitWorker {
     }
 
     if (parsed.type === 'ready') {
+      this.systemAudioVersion=parsed.systemAudioVersion===1?1:0;
       this.helperServicePid = parsed.servicePid ?? null;
       if (parsed.servicePid) {
         debugLog('Connected to Swift screen capture service', { pid: parsed.servicePid });
@@ -734,6 +818,11 @@ export class ScreenCaptureKitWorker {
       }
       pending.reject(new Error('Received unexpected ack for capture request'));
       return;
+    }
+
+    if(parsed.type==='audio') {
+      if(pending.kind==='audio'){pending.resolve(parsed);return;}
+      pending.reject(Error('Unexpected system audio packet.'));return;
     }
 
     if (parsed.type === 'windows') {
@@ -942,6 +1031,9 @@ export class ScreenCaptureKitWorker {
   }
 
   private handleProcessExit(processError?: Error): void {
+    this.systemAudioEpoch++;
+    this.systemAudioSession=null;
+    this.systemAudioVersion=0;
     if (this.rl) {
       this.rl.removeAllListeners();
       this.rl.close();
