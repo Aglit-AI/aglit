@@ -25,14 +25,14 @@ inputs:
 stages:
   - parallel:
       mac:
-        - id: staging
+        - id: staging-agle
           name: Build and publish the Mac staging runtime
           command: deploy:staging
           runner:
             platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+            employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
           workflows:
-            - id: verify-staging
+            - id: verify-staging-agle
               name: Verify the Mac staging runtime
               command: deploy:staging-verify
       windows:
