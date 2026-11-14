@@ -369,7 +369,9 @@ export class PasswordsTool extends BaseTool {
         (action !== 'share_keychain' && (args.keychain_item !== undefined || args.keychain_account !== undefined)) ||
         (action !== 'get_shared' && args.team_id !== undefined)) return this.createErrorResult('Invalid password tool input');
     if (action !== 'get') {
-      if (!context?.employeeId || !context.sessionId) return this.createErrorResult('Original employee session required');
+      if (!context?.employeeId || (!context.sessionId &&
+          (action !== 'get_shared' || !context.userId)))
+        return this.createErrorResult('Original employee session required');
       const storage = container.resolve(FileStorageManager);
       try {
         if (action === 'export_keychain') {
