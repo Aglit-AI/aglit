@@ -33,8 +33,17 @@ exports.default = async function notarizing(context) {
 
   const publicDesktopRelease = process.env.AGLIT_GITHUB_RELEASE === '1' &&
     process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
+  // The admitted private signer disables identity discovery deliberately; it
+  // selects the exact company identity from its owned temporary Keychain.
+  let privateDesktopSigning = false;
+  if (publicDesktopRelease && process.env.AGLIT_MAC_SIGNING_CONTEXT &&
+      process.env.SKIP_CODE_SIGNING !== '1') {
+    require('../../../scripts/deploy/macos-signing-keychain.cjs').signingEnvironment();
+    privateDesktopSigning = true;
+  }
   if (publicDesktopRelease && (process.env.APPLE_SKIP_NOTARIZE === '1' ||
-      process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' || process.env.SKIP_CODE_SIGNING === '1')) {
+      (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' && !privateDesktopSigning) ||
+      process.env.SKIP_CODE_SIGNING === '1')) {
     throw new Error('Public Mac Desktop releases require signing and notarization');
   }
 
@@ -55,7 +64,7 @@ exports.default = async function notarizing(context) {
   }
 
   // Skip if code signing is disabled (local testing)
-  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
+  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' && !privateDesktopSigning) {
     log('⏭️  Skipping notarization (CSC_IDENTITY_AUTO_DISCOVERY=false)');
     return;
   }
