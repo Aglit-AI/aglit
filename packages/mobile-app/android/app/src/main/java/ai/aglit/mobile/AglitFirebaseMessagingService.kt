@@ -87,7 +87,20 @@ private object AglitNotificationDecryptor {
   ): Map<String, String> {
     val updated = HashMap<String, String>()
     decrypted.keys().forEach { key -> updated[key] = decrypted.get(key).toString() }
-    decrypted.optString("category").takeIf { it.isNotBlank() }?.let { updated["categoryId"] = it }
+    // Derive actions from verified content, never from provider category metadata.
+    updated.remove("category")
+    updated.remove("categoryId")
+    fun has(key: String) = decrypted.optString(key).isNotBlank()
+    val category = if (!has("employeeId")) null else when (decrypted.optString("type")) {
+      "tool_approval_required" -> if (has("id")) "tool_approval" else null
+      "task_clarification_required", "session_completed", "task_updated" ->
+        if (has("sessionId")) "session_reply" else null
+      "task_created" -> if (has("sessionId") && has("taskId")) "task_actions" else null
+      "todo_completed", "todo_cancelled" ->
+        if (has("sessionId") && has("todoId")) "todo_actions" else null
+      else -> null
+    }
+    category?.let { updated["categoryId"] = it }
 
     val decryptedTitle = decrypted.optString("title")
     if (!decryptedTitle.isNullOrEmpty()) {

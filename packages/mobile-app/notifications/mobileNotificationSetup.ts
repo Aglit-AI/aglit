@@ -49,12 +49,14 @@ export function configureMobileNotificationSetup(): void {
     });
   }
 
+  // Actions run in the authenticated app and use its verified encrypted device
+  // connection. Retired background relay credentials are never reintroduced.
   void Notifications.setNotificationCategoryAsync('tool_approval', [
     {
       identifier: 'approve',
       buttonTitle: 'Approve',
       options: {
-        opensAppToForeground: Platform.OS === 'ios',
+        opensAppToForeground: true,
       },
     },
     {
@@ -62,7 +64,7 @@ export function configureMobileNotificationSetup(): void {
       buttonTitle: 'Reject',
       options: {
         isDestructive: true,
-        opensAppToForeground: Platform.OS === 'ios',
+        opensAppToForeground: true,
       },
     },
   ]);
@@ -72,7 +74,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'reply',
       buttonTitle: 'Reply',
       options: {
-        opensAppToForeground: Platform.OS === 'ios',
+        opensAppToForeground: true,
       },
       textInput: {
         submitButtonTitle: 'Send',
@@ -86,7 +88,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'reply',
       buttonTitle: 'Reply',
       options: {
-        opensAppToForeground: false,
+        opensAppToForeground: true,
       },
       textInput: {
         submitButtonTitle: 'Send',
@@ -96,7 +98,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'add_todo',
       buttonTitle: 'Add Todo',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
       textInput: {
         submitButtonTitle: 'Add',
         placeholder: 'Add one or more todos…',
@@ -105,7 +107,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'send_clarification',
       buttonTitle: 'Send Clarification',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Clarify what the agent should do…',
@@ -123,7 +125,7 @@ export function configureMobileNotificationSetup(): void {
       identifier: 'reply',
       buttonTitle: 'Reply',
       options: {
-        opensAppToForeground: false,
+        opensAppToForeground: true,
       },
       textInput: {
         submitButtonTitle: 'Send',
@@ -133,7 +135,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'reopen_todo',
       buttonTitle: 'Reopen Todo',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
       textInput: {
         submitButtonTitle: 'Reopen',
         placeholder: 'Reason required…',
@@ -142,7 +144,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'add_todo',
       buttonTitle: 'Add Todo',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
       textInput: {
         submitButtonTitle: 'Add',
         placeholder: 'Add one or more todos…',
@@ -151,7 +153,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'send_clarification',
       buttonTitle: 'Send Clarification',
-      options: { opensAppToForeground: false },
+      options: { opensAppToForeground: true },
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Clarify what the agent should do…',

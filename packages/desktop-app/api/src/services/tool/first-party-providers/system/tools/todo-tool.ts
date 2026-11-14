@@ -4,6 +4,7 @@ import type {
   P1TodoInput,
   TodoAddInput,
   TodoMarkDoneInput,
+  TodoReopenInput,
   TodoViewInput,
   SessionTodoItem,
   SessionTodoItemStatus,
@@ -27,7 +28,7 @@ import { captureToolPreviewImage } from '../../../../agent/approval-notification
 import { resolveAuditedToolPreviewResult } from '@aglit-ai/runtime-api/provider/conversation-history';
 
 // All valid actions for p1_todo
-type TodoAction = 'add' | 'mark_done' | 'view';
+type TodoAction = 'add' | 'mark_done' | 'reopen' | 'view';
 
 type ProofResolutionResult =
   | { proof: SessionTodoProof; error?: undefined }
@@ -161,6 +162,23 @@ export class TodoTool extends BaseTool {
     switch (normalizedAction) {
       case 'add':
         return this.addTodos(employeeId, sessionId, (args as TodoAddInput).items);
+      case 'reopen': {
+        const { todoId, reason } = args as TodoReopenInput;
+        if (typeof todoId !== 'string' || !todoId.trim() || typeof reason !== 'string' || !reason.trim()) {
+          return this.createErrorResult('A todo ID and reopen reason are required', { windowId: 'system' });
+        }
+        try {
+          const item = await this.todoService.reopenTodo(employeeId, sessionId, todoId.trim(), reason);
+          if (!item) return this.createErrorResult('Todo was not found in this session', { windowId: 'system' });
+          await this.emitTodosUpdated(employeeId, sessionId);
+          return this.createSuccessResult({
+            action: 'reopen', success: true, todoId: item.id, content: item.content,
+            status: 'pending', reopenReason: item.reopenReason,
+          }, 'system', `Reopened todo: ${item.content}`);
+        } catch (error) {
+          return this.createErrorResult(error instanceof Error ? error.message : 'Unable to reopen todo', { windowId: 'system' });
+        }
+      }
       case 'mark_done':
         return this.markDone(
           employeeId,

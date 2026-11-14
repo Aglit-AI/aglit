@@ -152,9 +152,17 @@ class NotificationService: UNNotificationServiceExtension {
             switch decryptedData["type"] as? String {
             case "tool_approval_required" where nonEmptyString(decryptedData["id"]) != nil:
                 bestAttemptContent.categoryIdentifier = "tool_approval"
-            case "task_clarification_required", "session_completed":
+            case "task_clarification_required", "session_completed", "task_updated":
                 if nonEmptyString(decryptedData["sessionId"]) != nil {
                     bestAttemptContent.categoryIdentifier = "session_reply"
+                }
+            case "task_created":
+                if nonEmptyString(decryptedData["sessionId"]) != nil && nonEmptyString(decryptedData["taskId"]) != nil {
+                    bestAttemptContent.categoryIdentifier = "task_actions"
+                }
+            case "todo_completed", "todo_cancelled":
+                if nonEmptyString(decryptedData["sessionId"]) != nil && nonEmptyString(decryptedData["todoId"]) != nil {
+                    bestAttemptContent.categoryIdentifier = "todo_actions"
                 }
             default: break
             }
