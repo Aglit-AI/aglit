@@ -6,6 +6,7 @@ import path from 'path';
 import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
+import { PathManager } from '../../../utils/path-manager';
 import { ScreenCaptureKitWorker } from '../screen-capture-kit-worker';
 import { enumerateWindows } from './window-management-service';
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
