@@ -97,8 +97,13 @@ class SharedKeychainModule: NSObject {
         guard has("employeeId") else { return false }
         switch (category, payload["type"] as? String) {
         case ("tool_approval", "tool_approval_required"): return has("id")
-        case ("session_reply", "task_clarification_required"), ("session_reply", "session_completed"):
+        case ("session_reply", "task_clarification_required"), ("session_reply", "session_completed"),
+             ("session_reply", "task_updated"):
             return has("sessionId")
+        case ("task_actions", "task_created"):
+            return has("sessionId") && has("taskId")
+        case ("todo_actions", "todo_completed"), ("todo_actions", "todo_cancelled"):
+            return has("sessionId") && has("todoId")
         default: return false
         }
     }

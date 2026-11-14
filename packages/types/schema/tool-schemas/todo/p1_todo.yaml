@@ -83,6 +83,22 @@ $defs:
       - action
       - items
     additionalProperties: false
+  TodoReopenInput:
+    type: object
+    description: Reopen a resolved todo in the current session, retaining its reason history.
+    properties:
+      action:
+        type: string
+        const: reopen
+      todoId:
+        type: string
+        minLength: 1
+      reason:
+        type: string
+        minLength: 1
+        description: Explain why the completed or cancelled outcome needs more work.
+    required: [action, todoId, reason]
+    additionalProperties: false
   TodoMarkDoneInput:
     type: object
     description: 'Mark a todo as completed or cancelled. Completion requires a clear completionSummary and evidence that resolves to a notification image. Cancellation requires cancelledType + cancelledReason.'
@@ -306,6 +322,25 @@ $defs:
       - content
       - status
     additionalProperties: false
+  TodoReopenOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: reopen
+      success:
+        type: boolean
+      todoId:
+        type: string
+      content:
+        type: string
+      status:
+        type: string
+        const: pending
+      reopenReason:
+        type: string
+    required: [action, success, todoId, content, status, reopenReason]
+    additionalProperties: false
   TodoViewOutput:
     type: object
     properties:
@@ -355,18 +390,21 @@ p1_todo:
     type: object
     oneOf:
       - $ref: '#/$defs/TodoAddInput'
+      - $ref: '#/$defs/TodoReopenInput'
       - $ref: '#/$defs/TodoMarkDoneInput'
       - $ref: '#/$defs/TodoViewInput'
     discriminator:
       propertyName: action
       mapping:
         add: '#/$defs/TodoAddInput'
+        reopen: '#/$defs/TodoReopenInput'
         mark_done: '#/$defs/TodoMarkDoneInput'
         view: '#/$defs/TodoViewInput'
   outputSchema:
     type: object
     oneOf:
       - $ref: '#/$defs/TodoAddOutput'
+      - $ref: '#/$defs/TodoReopenOutput'
       - $ref: '#/$defs/TodoMarkDoneOutput'
       - $ref: '#/$defs/TodoViewOutput'
     discriminator:

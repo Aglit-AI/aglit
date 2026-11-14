@@ -2379,7 +2379,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           getCachedAesKey: () => null,
         });
         return { ...prepared, readResponse: (response: Response) =>
-          readRemoteSessionJsonResponse<{ success?: boolean; sessionId?: string }>(response, prepared.decryptResponse) };
+          readRemoteSessionJsonResponse<{
+            success?: boolean; sessionId?: string; error?: unknown;
+            result?: { isError?: boolean; success?: boolean };
+          }>(response, prepared.decryptResponse) };
 
       };
 
@@ -2449,12 +2452,59 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         return false;
       }
 
-      if (actionIdentifier === 'reply') {
+      if (actionIdentifier === 'add_todo' || actionIdentifier === 'reopen_todo') {
+        const text = (response as { userText?: unknown }).userText;
+        const content = typeof text === 'string' ? text.trim() : '';
+        const todoId = typeof notificationData.todoId === 'string' ? notificationData.todoId.trim() : '';
+        const type = notificationData.type;
+        const isTodoNotification = type === 'todo_completed' || type === 'todo_cancelled';
+        const isTaskNotification = isTodoNotification || type === 'task_created' || type === 'task_updated' ||
+          type === 'session_completed' || type === 'task_clarification_required';
+        if (!content || !notificationEmployeeId || !notificationSessionId || !notificationDeviceId ||
+            !isTaskNotification || (actionIdentifier === 'reopen_todo' && (!isTodoNotification || !todoId))) {
+          return false;
+        }
+        try {
+          const args = actionIdentifier === 'add_todo'
+            ? { action: 'add', items: content.split(/\r?\n|;/).map(item => item.trim()).filter(Boolean) }
+            : { action: 'reopen', todoId, reason: content };
+          const toolPayload = {
+            jsonrpc: '2.0', id: generateNonce(), method: 'tools/call',
+            params: { name: 'p1_todo', arguments: {
+              ...args, x_aglit_ai_tool_reason: actionIdentifier === 'add_todo'
+                ? 'Adding notification todos' : 'Reopening notification todo',
+            } },
+            context: { employeeId: notificationEmployeeId, sessionId: notificationSessionId },
+          };
+          const toolUrl = remoteRuntimeClient.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, {
+            query: { deviceId: notificationDeviceId },
+          });
+          const prepared = await prepareActionRequest(toolPayload, toolUrl);
+          const toolResponse = await fetch(toolUrl, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', ...prepared.headers },
+            body: JSON.stringify(prepared.jsonBody),
+          });
+          if (!toolResponse.ok) throw new Error(`Todo action returned ${toolResponse.status}`);
+          const result = await prepared.readResponse(toolResponse);
+          if (result.error || result.success === false || !result.result || result.result.isError || result.result.success === false) {
+            throw new Error('Runtime rejected the notification todo action');
+          }
+          if (responseKey) await SecureStore.setItemAsync(
+            'aglit_last_handled_notification_response',
+            JSON.stringify({ key: responseKey, handledAt: Date.now() })
+          );
+        } catch (error) {
+          console.warn('[Notifications] Todo action failed', { actionIdentifier, error });
+        }
+        return false;
+      }
+
+      if (actionIdentifier === 'reply' || actionIdentifier === 'send_clarification') {
         const userText = (response as { userText?: unknown }).userText;
         const replyText =
           resolveMobileNotificationReplyText(
             notificationData,
-            actionIdentifier,
+            'reply',
             typeof userText === 'string' ? userText : null
           ) ?? '';
         if (!replyText || !notificationEmployeeId || !notificationSessionId || !notificationDeviceId) {
