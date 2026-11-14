@@ -45,6 +45,9 @@ function control(configPath, action, fields = {}) {
         if (!authenticated) {
           if (response.type !== 'handshake' || response.ok !== true || response.version !== 1) return finish(Error('Native authentication rejected'));
           authenticated = true;
+          // Local permission setup is user-paced and can be cancelled in its guide.
+          // Keep the handshake bounded without timing out an authenticated grant.
+          if (action === 'permissions') clearTimeout(timeout);
           socket.write(JSON.stringify({ id, request: { method: 'POST', path: '/computer-use/control', body: { action, ...fields } } }) + '\n');
         } else {
           if (response.id !== id) return finish(Error('Native response identity differs'));

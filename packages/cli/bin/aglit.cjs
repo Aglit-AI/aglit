@@ -331,10 +331,17 @@ async function main() {
     if (process.platform === 'darwin') {
       ui.permissions();
     }
-    const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
-    if (!interactive) ui.result(permissions);
-    if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
-      throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init.');
+    if (process.platform === 'darwin' && state.permissionStepsVersion !== 1)
+      throw Error('Update the Aglit runtime before guided permission setup. No permission request was sent.');
+    for (const [permission, key, label] of [
+      ['screen-recording', 'screenRecording', 'Step 1 of 2: Allow screen capture'],
+      ['accessibility', 'accessibility', 'Step 2 of 2: Allow screen control (keyboard and mouse)'],
+    ]) {
+      const result = await ui.step(label, () => control('permissions', { permission }));
+      if (!interactive) ui.result(result);
+      if (result.permissions?.supported && result.permissions[key] !== 'granted')
+        throw Error(label + ' was not approved. Setup has not advanced. Rerun aglit init to continue.');
+    }
     state = await control('status');
     if (values['anywhere-access'] && !state.email) throw Error('Sign in to Aglit before enabling Anywhere Access. Rerun aglit init --account EMAIL --anywhere-access.');
     const useAnywhereAccess = Boolean(state.email) &&

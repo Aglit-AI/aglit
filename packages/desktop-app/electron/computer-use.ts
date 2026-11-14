@@ -47,7 +47,7 @@ export const isComputerUseHeaded = (): boolean => isComputerUse() && headed;
 
 type NativeSetup = {
   permissions: () => Promise<unknown>;
-  requestPermissions: () => Promise<unknown>;
+  requestPermissions: (options?: { permission?: 'screen-recording' | 'accessibility' }) => Promise<unknown>;
   setWindowMode: (mode: 'headless' | 'headed') => Promise<void>;
   windowVisible: () => boolean;
 };
@@ -141,7 +141,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
     let email: string | null = null;
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
-      product: 'Aglit Computer Use', setupVersion: 2, version: app.getVersion(), running: true, pid: process.pid,
+      product: 'Aglit Computer Use', setupVersion: 2, permissionStepsVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
       email, name: (await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).name, deviceId: config.remoteAccessDeviceId || null,
@@ -345,7 +345,11 @@ export function initializeComputerUse(setup: NativeSetup): void {
         if (!frame.length || frame.length > 1024 * 1024) throw Error('Invalid desktop capture size');
         return { jpeg: frame.toString('base64') };
       }
-      case 'permissions': return setup.requestPermissions();
+      case 'permissions': {
+        if (input.permission !== undefined && !['screen-recording', 'accessibility'].includes(input.permission))
+          throw Error('Unknown permission setup step');
+        return setup.requestPermissions({ permission: input.permission as 'screen-recording' | 'accessibility' | undefined });
+      }
       case 'browser-setup': {
         return setupComputerUseBrowser();
       }

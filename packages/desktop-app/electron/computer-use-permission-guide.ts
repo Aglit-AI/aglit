@@ -57,6 +57,6 @@ ${complete ? '<div class="instructions">Screen Recording and Accessibility are a
     show: (permission: ComputerUsePermission) => render(permission),
     pause: () => render(current, false, true),
     async finish() { finished = true; await render(current, true); },
-    close() { finished = true; if (!window.isDestroyed()) window.close(); },
+    close() { cancelled = true; finished = true; if (!window.isDestroyed()) window.close(); },
   };
 }

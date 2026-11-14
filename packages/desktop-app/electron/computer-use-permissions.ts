@@ -21,7 +21,7 @@ export async function getComputerUsePermissionStatus() {
 }
 
 /** Native setup only: request and observe each grant before opening the next pane. */
-export async function requestComputerUsePermissions(options?: { icon?: NativeImage; permissionAppName?: string }) {
+export async function requestComputerUsePermissions(options?: { icon?: NativeImage; permissionAppName?: string; permission?: 'screen-recording' | 'accessibility' }) {
   const supported = process.platform === 'darwin';
   const status = getComputerUsePermissionStatus;
   const requests: Array<{ permission: string; granted: boolean; openedSettings: boolean; error?: string }> = [];
@@ -38,6 +38,7 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     const serviceStep = step === 'persistent-screen-recording';
     if (serviceStep && !usesPersistentCaptureService()) continue;
     const permission = serviceStep ? 'screen-recording' : step;
+    if (options?.permission && options.permission !== permission) continue;
     const key = serviceStep ? 'persistentScreenRecording' : permission === 'screen-recording' ? 'desktopScreenRecording' : 'accessibility';
     let permissions = await status();
     if (permissions[key] === 'granted') continue;
@@ -60,14 +61,14 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     const openedSettings = permissions[key] !== 'granted' && await openSettings(permission);
     const request = { permission: step, granted: permissions[key] === 'granted', openedSettings, ...(error ? { error } : {}) };
     requests.push(request);
-    const deadline = Date.now() + 110000;
-    while (permissions[key] !== 'granted' && Date.now() < deadline && !guide.cancelled) {
+    // A permission prompt is a user-paced step, not a timed deployment gate.
+    // Only a detected grant or explicit guide cancellation ends this wait.
+    while (permissions[key] !== 'granted' && !guide.cancelled) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       permissions = await status();
     }
     // No automatic retry, no later prompt, and no remote enable after an unapproved grant.
     if (guide.cancelled) break;
-    if (permissions[key] !== 'granted') { await guide.pause(); break; }
     request.granted = true;
   }
   const permissions = await status();
