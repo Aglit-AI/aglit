@@ -1,6 +1,6 @@
 import { type KeyboardEvent } from 'react';
 
-import { CircleAlert, Maximize2, Minimize2, Settings, X } from 'lucide-react';
+import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
@@ -233,21 +233,9 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
-      {!isMinimizedBar ? (
-        <button
-          type="button"
-          onClick={() => openSettings(chat.sessionId)}
-          className={buttonClassName}
-          disabled={!chat.sessionId}
-          aria-label="Open settings"
-          title="Settings"
-          aria-haspopup="dialog"
-        >
-          <Settings className={iconClassName} aria-hidden="true" />
-        </button>
-      ) : null}
       {!isMinimizedBar && chat.sessionId ? (
         <ChatHeaderStar
+          inverted={showDarkAttention}
           title={title}
           deviceId={chat.deviceId}
           employeeId={chat.employeeId}

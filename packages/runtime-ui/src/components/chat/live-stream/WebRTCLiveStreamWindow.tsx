@@ -1,4 +1,5 @@
 import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/device-control';
+import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { isHostDesktopStream } from './hostDesktopStream';
 import { readDeviceViewLaunchIntent, updateDeviceViewSelection } from '../../../utils/deviceViewLaunchIntent';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
@@ -644,11 +645,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const isDeviceExpanded = Boolean(isFullscreenOverride) || isNativePlayerFullscreen;
   const [largeInputViewport, setLargeInputViewport] = useState(false);
   useEffect(() => {
-    const query = window.matchMedia('(min-width: 721px) and (min-height: 561px)');
-    const update = () => setLargeInputViewport(query.matches);
+    const update = () => setLargeInputViewport(isFloatingChatViewport(window));
     update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
+    window.addEventListener('resize', update);
+    window.addEventListener('aglitMobileBridgeReady', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('aglitMobileBridgeReady', update);
+    };
   }, []);
   const canUseEmbeddedDesktopInput = streamType === 'desktop' && !isPreview && largeInputViewport;
   const isInputSurfaceExpanded = isDeviceExpanded || canUseEmbeddedDesktopInput;

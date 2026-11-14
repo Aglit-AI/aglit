@@ -224,7 +224,15 @@ export function AnchoredMenu({
       onPointerDown={event => event.stopPropagation()}
       onPointerUp={event => event.stopPropagation()}
       onTouchStart={event => event.stopPropagation()}
-      onTouchEnd={event => event.stopPropagation()}
+      onTouchEnd={event => {
+        event.stopPropagation();
+        if (!isMobileSheet && event.target === event.currentTarget) {
+          // Mobile WebViews may not synthesize a click for the empty backdrop.
+          // Consume the completed tap so it cannot activate the page underneath.
+          event.preventDefault();
+          onClose();
+        }
+      }}
       onClick={event => {
         event.stopPropagation();
         // Keep the overlay mounted through pointerup/click. Closing on

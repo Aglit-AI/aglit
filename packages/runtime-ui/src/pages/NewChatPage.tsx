@@ -90,7 +90,6 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
-import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import {
@@ -102,7 +101,7 @@ import {
   PENDING_NEW_CHAT_SESSION_KEY,
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
-import { isFloatingChatViewport } from '../constants/responsiveLayout';
+import { isFloatingChatViewport, isMobileLayoutViewport } from '../constants/responsiveLayout';
 import {
   p1_livestreamTools,
 
@@ -170,7 +169,6 @@ import {
   markOptimisticRemoteSessionActive,
 } from '../utils/sessionStreaming';
 import {
-  isCompactStreamWindow,
   isSelectedStreamExpanded,
   shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
@@ -594,7 +592,7 @@ const useCompactStreamViewport = (): boolean => {
   const [isCompact, setIsCompact] = React.useState(() =>
     typeof window === 'undefined'
       ? false
-      : detectMobileEmbed() || isCompactStreamWindow(window.innerWidth)
+      : isMobileLayoutViewport(window)
   );
 
   React.useEffect(() => {
@@ -603,7 +601,7 @@ const useCompactStreamViewport = (): boolean => {
     }
     const update = () => {
       // Unfolding a phone must keep the mobile chat and desktop-only controls.
-      setIsCompact(detectMobileEmbed() || isCompactStreamWindow(window.innerWidth));
+      setIsCompact(isMobileLayoutViewport(window));
     };
     update();
     window.addEventListener('resize', update);
@@ -5375,7 +5373,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       while using the shortcut.
                     </p>
                   ) : null}
-                  <MovableNewChatGroup>
+                  <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       key={projectScopeKey}
@@ -5415,7 +5413,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       voiceAvailable={composerVoiceAvailable}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen && !projectPickerOpen}
                     />
-                  </MovableNewChatGroup>
+                  </div>
                 </div>
               ) : null}
 

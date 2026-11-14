@@ -417,7 +417,8 @@ export function MobileAuthenticatedWebViewPage({
       padding-top: var(--aglit-native-safe-area-top) !important;
     }
     .aglit-new-chat-composer-dock {
-      bottom: calc(var(--aglit-native-safe-area-bottom) + 0.75rem) !important;
+      top: 33.333333%;
+      bottom: auto !important;
     }
     .aglit-remote-chat-layout .chat-dialog-footer-theme,
     .aglit-remote-chat-layout footer,

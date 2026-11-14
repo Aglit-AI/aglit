@@ -383,10 +383,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const keepVoiceAction = isVoiceActive && !hasContent && !hasAttachment;
   const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
-  const shouldShowSpeakAction = keepVoiceAction || (!composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment }));
-  const showVoiceButton = shouldShowSpeakAction || (composerRunActive && (voiceAvailable || isVoiceActive));
+  const shouldShowSpeakAction = !composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
+  const keepVoiceAction = isVoiceActive && shouldShowSpeakAction;
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton && composerRunActive,
@@ -713,7 +712,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
-            {showVoiceButton && voiceModeButton}
+            {shouldShowSpeakAction && voiceModeButton}
 
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (

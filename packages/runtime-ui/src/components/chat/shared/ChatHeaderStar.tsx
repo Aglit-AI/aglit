@@ -12,12 +12,14 @@ export function ChatHeaderStar({
   employeeId,
   sessionId,
   defaultStarred,
+  inverted = false,
 }: {
   title: string;
   deviceId?: string | null;
   employeeId: string;
   sessionId?: string | null;
   defaultStarred?: boolean;
+  inverted?: boolean;
 }) {
   const ref = deviceId && employeeId && sessionId ? { deviceId, employeeId, sessionId } : null;
   const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId }, false);
@@ -61,6 +63,7 @@ export function ChatHeaderStar({
     >
       <ChatStarButton
         compact
+        inverted={inverted}
         title={title}
         starred={starred}
         disabled={!stars.ready || !defaultReady || stars.pending.includes(key)}

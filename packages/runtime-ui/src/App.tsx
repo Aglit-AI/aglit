@@ -11,6 +11,7 @@ import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { observeResponsiveLayout } from './constants/responsiveLayout';
 
 import {
   type RemoteRouteChangedEventDetail,
@@ -189,6 +190,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  useLayoutEffect(observeResponsiveLayout, []);
   const [continueInBrowser, setContinueInBrowser] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openInBrowser') === '1');
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('settings');
