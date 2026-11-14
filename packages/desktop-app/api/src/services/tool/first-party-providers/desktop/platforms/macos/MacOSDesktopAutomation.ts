@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import { prepareCustomerNativeAutomation } from '../../../../../core/desktop/customer-native-automation-preparation';
-import { macNativeWindowFocusScript } from '../../../../../core/desktop/macos-native-window-focus';
 import * as os from 'os';
 import * as path from 'path';
 import { exec, execFile, spawn } from 'child_process';
@@ -631,17 +630,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       const observed = await inspectMacProtectedSystemPrompt({appId,pid:processId,windowNumber:windowId,maxDepth:7},'focus');
       return observed.systemPromptReadiness?.frontmostProcessMatches === true && observed.systemPromptReadiness.focusedWindowMatches === true;
     }
-    await this.prewarm();
     const target = (await this.getWindows(appId)).find(window =>
       window.id === windowId && window.appId === appId);
     if (!target?.ownerProcessId ||
         processId !== undefined && processId !== target.ownerProcessId) return false;
-    const script = macNativeWindowFocusScript({
-      windowId, processId: target.ownerProcessId, appId,
-    }, true);
-    const result = JSON.parse(await this.executeJXA(script, 7000)) as { focused?: boolean; phase?: string };
-    if (!result.focused) console.warn('[MacOSDesktopAutomation] Native focus unavailable', { phase: result.phase });
-    return result.focused === true;
+    await dispatchMacWebRtcInput({
+      type: 'focusWindow', appId, pid: target.ownerProcessId, windowNumber: windowId,
+    });
+    return true;
   }
 
   async setWindowBounds(
