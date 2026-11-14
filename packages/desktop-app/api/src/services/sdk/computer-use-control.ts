@@ -115,6 +115,12 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
 type ControlRequest = { method: string; path: string; body?: unknown; params?: unknown; headers?: unknown };
 
 export function executeComputerUseControl(request: ControlRequest): Promise<unknown> {
+  // Permission setup can wait for System Settings while status remains available.
+  const action = (request.body as { action?: string })?.action;
+  if (action === 'status' || action === 'update-status') {
+    if (state.retiring) return Promise.reject(new Error('Computer Use is uninstalling'));
+    return dispatch(request);
+  }
   const command = state.commandTail.then(async () => {
     if (state.retiring) throw new Error('Computer Use is uninstalling');
     const result = await dispatch(request);
