@@ -61,6 +61,10 @@ export class PipelineTool extends BaseTool {
         case 'release_admission_hold': result = await service.releaseAdmissionHold(args.repositoryId,
           { expectedRevision: args.expectedRevision, expectedHold: args.expectedHold }); break;
         case 'set_gate': result = await service.setGate(args.pipelineId, args.commandId, args.enabled, args.expectedRevision); break;
+        case 'promote':
+          if (!owner.email) throw Error('Pipeline management requires the authenticated account owner.');
+          result = await service.promoteRun(args.pipeline_id, {runId:args.run_id,sourceCommit:args.source_commit,
+            environment:args.environment,expectedRevision:args.expected_revision,requestId:args.request_id,requestedBy:owner.email}); break;
         case 'retry_command': result = await service.retryCommand(args.pipelineId, args.runId, args.commandId, args.attemptId); break;
         case 'cancel_run': result = await service.cancelRun(args.pipelineId, args.runId); break;
         case 'cancel_command': result = await service.cancelCommand(args.pipelineId, args.runId, args.commandId, args.expectedAttemptId); break;

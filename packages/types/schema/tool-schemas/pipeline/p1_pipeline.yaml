@@ -14,6 +14,20 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["action","pipeline_id","run_id","source_commit","environment","expected_revision","request_id"],
+          "properties": {
+            "action": {"type":"string","const":"promote"},
+            "pipeline_id": {"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"},
+            "run_id": {"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"},
+            "source_commit": {"type":"string","pattern":"^[a-f0-9]{40}$"},
+            "environment": {"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]+(?:/[a-zA-Z0-9._:-]+)*$","description":"Exact stage ID or branch/stage path; prod selects production. An exact configured stage name also resolves. Approval is limited to this run and source; prerequisites and native admission remain enforced."},
+            "expected_revision": {"type":"integer","minimum":0},
+            "request_id": {"type":"string","format":"uuid","description":"Idempotency key for this one-time promotion."}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
             "action"
           ],
