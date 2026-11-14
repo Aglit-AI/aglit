@@ -54,7 +54,10 @@ export function createComputerUseUpdateControl(deps: {
         deps.checkpointChats();
         restartScheduled = true;
         // Let the authenticated acknowledgement reach the updater before exiting.
-        setTimeout(deps.quit, 500);
+        setTimeout(() => {
+          deps.checkpointChats?.();
+          deps.quit();
+        }, 500);
       }
       return { quitting: true, pid: deps.pid };
     }

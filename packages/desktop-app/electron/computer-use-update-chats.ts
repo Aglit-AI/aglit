@@ -9,6 +9,7 @@ import type { FileStorageManager } from '../api/src/services/core/file-storage-m
 import { readSessionConfig } from '../api/src/services/chat/chat-history-service';
 import {
   getActiveProviderInvocations, hasProviderInvocationOwnerForSession, invokeSession,
+  hasRecentCodexAuthFailure, hasRecentCodexQuotaFailure,
   isSessionProviderExplicitlyReleased, readCodexNativeSessionId,
   wasSessionClarificationRequested, wasSessionUserCancelled,
 } from '../api/src/services/chat/chat-orchestrator-service';
@@ -66,7 +67,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     if (config && !config.taskRunId && !config.pausedByUser && !config.awaitingUserMessage &&
         !pendingApproval && !terminal && !wasSessionUserCancelled(chat.sessionId) &&
         !wasSessionClarificationRequested(chat.sessionId) && !isSessionProviderExplicitlyReleased(chat.sessionId)) {
-      return readCodexNativeSessionId(sessionPath);
+      return { sessionPath, threadId: readCodexNativeSessionId(sessionPath) };
     }
     return null;
   }
@@ -86,11 +87,14 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     for (const chat of chats) {
       if (stopped) return;
       try {
-        if (inspect(chat) !== chat.threadId) {
+        const current = inspect(chat);
+        if (!current || current.threadId !== chat.threadId) {
           remove(chat);
           continue;
         }
-        if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
+        if (hasProviderInvocationOwnerForSession(chat.sessionId) ||
+            hasRecentCodexAuthFailure(chat.sessionId, current.sessionPath) ||
+            hasRecentCodexQuotaFailure(chat.sessionId, current.sessionPath)) continue;
         const started = await invokeSession({
           employeeId: chat.employeeId, sessionId: chat.sessionId, provider: 'codex',
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,
@@ -117,7 +121,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
             (turn.status !== 'active' && turn.status !== 'starting') || turn.pausedByUser ||
             turn.awaitingUserMessage || turn.hasPendingApproval || turn.prewarm) continue;
         const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
-        const threadId = inspect(chat);
+        const threadId = inspect(chat)?.threadId;
         if (threadId) chats.set(chat.sessionId, { ...chat, threadId });
       }
       write([...chats.values()]);

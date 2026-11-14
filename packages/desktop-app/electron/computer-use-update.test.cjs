@@ -44,6 +44,7 @@ test('native updater requests one restart during active work and validates candi
     }
     assert.equal(checkpoints,1);
     timers[0]();
+    assert.equal(checkpoints,2);
     assert.equal(quit,1);
     const dispatcher=esbuild.transformSync(fs.readFileSync(path.join(__dirname,'../api/src/services/sdk/computer-use-control.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;
     const dispatchModule={exports:{}};const nativeProcess={argv:['node','fixture','--computer-use'],env:{}};
