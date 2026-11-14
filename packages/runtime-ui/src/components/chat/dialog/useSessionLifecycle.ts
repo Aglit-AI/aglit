@@ -469,10 +469,22 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         recentToolHydratedSessionsRef.current.add(targetSessionId);
         recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
 
-        const baseConversation = existingConversation ?? toolChunk;
+        // A follow-up or live event may arrive while this tool-only read is in flight.
+        // Merge into the current scoped conversation, never the pre-request snapshot.
+        const latestCurrentSession = currentSessionRef.current;
+        const latestConversation = storeState.getConversation(
+          targetSessionId,
+          deviceId ? { deviceId, employeeId: targetEmployeeId } : undefined
+        ) ?? (
+          latestCurrentSession?.id === targetSessionId &&
+          matchesSessionConversationScope(latestCurrentSession, deviceId, targetEmployeeId)
+            ? latestCurrentSession
+            : null
+        );
+        const baseConversation = latestConversation ?? existingConversation ?? toolChunk;
 
         const mergedTools = dedupeToolExecutions(
-          [...(existingConversation?.toolExecutions ?? []), ...(toolChunk.toolExecutions ?? [])],
+          [...(baseConversation.toolExecutions ?? []), ...(toolChunk.toolExecutions ?? [])],
           baseConversation.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
         );
         const mergedContext = mergeSessionContext(
@@ -493,10 +505,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             ...baseConversation,
             title: baseConversation.title || toolChunk.title,
             lastActivity: mergedLastActivity,
-            messages:
-              (existingConversation?.messages?.length ?? 0) > 0
-                ? existingConversation!.messages
-                : (baseConversation.messages ?? []),
+            messages: baseConversation.messages ?? [],
             toolExecutions: mergedTools,
             // Chat history is the authoritative approval snapshot. In particular, an explicit
             // null must invalidate an older sessionStorage approval after refresh.
@@ -520,7 +529,17 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             if (!prev || prev.id !== targetSessionId) {
               return prev;
             }
-            return areConversationsEquivalent(prev, mergedConversation) ? prev : mergedConversation;
+            // React may apply this updater after another local send. A tool-only
+            // response owns tool hydration and must never replace the message list.
+            const next = {
+              ...mergedConversation,
+              messages: prev.messages,
+              toolExecutions: dedupeToolExecutions(
+                [...(prev.toolExecutions ?? []), ...(mergedConversation.toolExecutions ?? [])],
+                prev.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
+              ),
+            };
+            return areConversationsEquivalent(prev, next) ? prev : next;
           });
         }
 
