@@ -418,11 +418,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const approval = step?.manualApproval === true && !enabled;
       const label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
       const arrow = view && step && management
-        ? actionButton(enabled ? '↓' : 'Ⅱ', () => changeDevicePipeline(view, 'deviceGate',
+        ? actionButton('↓', () => changeDevicePipeline(view, 'deviceGate',
             { enabled: !enabled, expectedRevision: management.revision }, { commandId: step.id }))
         : element('span', '↓');
       arrow.className = 'step-connector' + (!enabled ? ' paused' : tone);
       if (view && step && management) {
+        append(arrow, element('small', enabled ? 'Auto' : approval ? 'Approval' : 'Paused', 'connector-label'));
         arrow.setAttribute('aria-label', label + ' progression to ' + stepName(step));
         arrow.setAttribute('aria-pressed', String(!enabled));
         arrow.title = label + ' progression to ' + stepName(step);
@@ -435,16 +436,22 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function renderLayout(view: Queue, entries: NonNullable<View['definition']['layout']>, scope = ''): HTMLElement {
     const flow = element('section', undefined, 'release-workflow');
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
       if ('parallel' in entry) {
+        const group = element('section', undefined, 'parallel-group');
+        group.setAttribute('aria-label', 'Parallel branches');
+        append(group, element('h3', 'Parallel branches', 'parallel-heading'));
         const branches = element('div', undefined, 'platform-branches');
         for (const [name, children] of Object.entries(entry.parallel)) {
-          const lane = element('section', undefined, 'platform-lane');
+          const lane = element('section', undefined, 'platform-lane branch-lane');
           lane.setAttribute('aria-label', name);
-          append(lane, element('h2', name, 'platform-name'), renderLayout(view, children, scope ? scope + '/' + name : name));
+          const direction = element('span', '↓', 'branch-direction'); direction.setAttribute('aria-hidden', 'true');
+          append(lane, element('h2', name, 'platform-name'), direction, renderLayout(view, children, scope ? scope + '/' + name : name));
           append(branches, lane);
         }
-        appendProgression(flow, branches);
+        append(group, branches);
+        if (index < entries.length - 1) append(group, element('p', 'All branches join before the next stage', 'parallel-join'));
+        appendProgression(flow, group);
       } else {
         const key = (scope ? scope + '/' : '') + entry.id;
         const command = view.definition.steps.find(step => step.id === key);
@@ -458,7 +465,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
             const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
             if (workflow) appendProgression(rows, renderStep(view, workflow, item.name ?? item.id), view, workflow);
           }
-          append(flow, box);
+          appendProgression(flow, box);
         }
       }
     }
@@ -486,7 +493,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         box.setAttribute('aria-label', stage.name + ' workflows');
         append(box, element('h3', 'Workflows'), rows);
         for (const workflow of stage.workflows) appendProgression(rows, renderStep(view, workflow), view, workflow);
-        append(flow, box);
+        appendProgression(flow, box);
       }
     }
     append(lane, flow);
@@ -600,12 +607,21 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const { views, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
     {
-      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'release-workflow');
+      const flow = element('section', undefined, 'pipeline-flow ' + (views.length > 1 ? 'platform-flow' : 'release-workflow'));
+      const caption = element('div', undefined, 'flow-caption');
+      append(caption, element('h2', 'Current pipeline'), element('p', 'Follow the arrows from source. Parallel branches are grouped together.'));
+      append(flow, caption);
       const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit).filter(Boolean))];
-      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
+      const source = stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.');
+      for (const queued of new Set(views.map(view => view.target?.queuedSourceCommit).filter(commit => commit && !commits.includes(commit)))) {
+        append(source, element('small', 'Next source ' + short(queued) + ' · queued', 'workflow-detail'));
+      }
+      append(flow, source);
       const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
       for (const view of views) append(branches, renderSteps(view));
-      appendProgression(flow, branches); append(detail, flow);
+      appendProgression(flow, branches);
+      appendProgression(flow, element('p', 'End of pipeline', 'flow-end'));
+      append(detail, flow);
     }
     for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
     const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(pageKey(selected));
