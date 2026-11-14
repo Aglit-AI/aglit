@@ -26,9 +26,27 @@ interface FollowUpDispatchDependencies {
   launch(intent: FollowUpIntent): Promise<boolean>;
 }
 
+const retryState = globalThis as typeof globalThis & {
+  __aglitFollowUpRetryTimers?: Map<string, ReturnType<typeof setTimeout>>;
+};
+const retryTimers = retryState.__aglitFollowUpRetryTimers ??= new Map();
+
 /** Wake metadata only. The existing mailbox and provider acknowledgement still own the input. */
 export class FollowUpDispatcher {
   constructor(private readonly deps: FollowUpDispatchDependencies) {}
+
+  private retry(sessionId: string): void {
+    if (retryTimers.has(sessionId)) return;
+    const timer = setTimeout(() => {
+      retryTimers.delete(sessionId);
+      void this.reconcile(sessionId).catch(error => {
+        console.warn('[FollowUpDispatcher] Pending input retry failed', error);
+        this.retry(sessionId);
+      });
+    }, 5000);
+    timer.unref?.();
+    retryTimers.set(sessionId, timer);
+  }
 
   prepare(intent: FollowUpIntent): Promise<FollowUpDispatchRecord> {
     return this.deps.storage.taskRuntime('follow-up.prepare', {
@@ -74,7 +92,16 @@ export class FollowUpDispatcher {
         if (record.ready) await storage.taskRuntime('follow-up.delete', { id: record.id });
         return false;
       }
-      return await this.deps.launch(intent);
+      try {
+        const started = await this.deps.launch(intent);
+        if (!started) this.retry(intent.sessionId);
+        return started;
+      } catch (error) {
+        // A pre-admission failure has not consumed the mailbox entry. Retry the
+        // same durable intent after rotation, including after client disconnect.
+        this.retry(intent.sessionId);
+        throw error;
+      }
     } finally {
       await storage.taskRuntime('lease.release', { resourceKey, ownerId });
     }
