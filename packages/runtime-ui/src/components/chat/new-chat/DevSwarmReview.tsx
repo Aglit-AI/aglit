@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
@@ -27,6 +27,42 @@ async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId'
 }
 
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>;
+
+// Keep lightweight file headers in the document; only mount the expensive diff
+// cells near the dialog's scroll viewport. The placeholder matches h-36 exactly.
+function VirtualizedFileDiff({ file, local = false }: { file: Review['files'][number]; local?: boolean }) {
+  const element = useRef<HTMLDetailsElement>(null);
+  const [expanded, setExpanded] = useState(true);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const target = element.current;
+    if (!target) return;
+    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
+    let root = target.parentElement;
+    while (root && !/(auto|scroll)/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {
+      root, rootMargin: '400px 0px',
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
+  return <details ref={element} open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="cursor-pointer break-all px-3 py-2 text-xs">
+      {file.path}{' '}
+      <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
+      <span className="font-mono text-rose-700">−{file.deletions}</span>
+    </summary>
+    {expanded && <div className="px-3 pb-3">
+      {file.patch
+        ? visible ? <SplitDiffPreview diffText={file.patch} /> : <div className="h-36" />
+        : <p className="text-xs text-neutral-600">{local
+          ? 'Patch preview unavailable for this file. Review it in the project folder.'
+          : 'Open GitHub to see this file.'}</p>}
+    </div>}
+  </details>;
+}
 
 export function DevSwarmReview(props: Props) {
   const { employeeId, teamId, path, onClose } = props;
@@ -95,7 +131,17 @@ export function DevSwarmReview(props: Props) {
           <p>Couldn’t load dev swarm changes. Retrying automatically.</p>
         </div>}
         {review && !pending && !error && <>
-          {!review.commits.length && <p className="text-sm text-neutral-600">No changes on dev-swarm since the default branch.</p>}
+          <section aria-label="Local changes" className="space-y-2">
+            <h3 className="text-sm font-semibold">Local changes <span className="font-normal text-neutral-500">{review.local_changes?.files.length ?? 0}</span></h3>
+            <p className="text-xs text-neutral-600">Uncommitted changes in this project, including staged, unstaged, and untracked files.</p>
+            {!review.local_changes && <p className="text-xs text-neutral-600">Local changes are unavailable on this computer’s current runtime.</p>}
+            {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-neutral-600">No local changes.</p>}
+            {review.local_changes?.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.local_changes.files.length} local files.</p>}
+            <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
+              {review.local_changes?.files.map(file => <VirtualizedFileDiff key={file.path} file={file} local />)}
+            </div>
+          </section>
+          {!review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the default branch.</p>}
           <section aria-label="Commits" className="space-y-2">
             <h3 className="text-sm font-semibold">Commits <span className="font-normal text-neutral-500">{commits.length}</span></h3>
             {commits.map(commit => <article key={commit.sha} className="space-y-2 rounded-lg border border-neutral-200 p-3 text-xs">
@@ -124,16 +170,7 @@ export function DevSwarmReview(props: Props) {
             <h3 className="text-sm font-semibold">Files changed <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
             {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
             <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
-              {review.files.map(file => <details key={file.path}>
-                <summary className="cursor-pointer break-all px-3 py-2 text-xs">
-                  {file.path}{' '}
-                  <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
-                  <span className="font-mono text-rose-700">−{file.deletions}</span>
-                </summary>
-                <div className="px-3 pb-3">
-                  {file.patch ? <SplitDiffPreview diffText={file.patch} /> : <p className="text-xs text-neutral-600">Open GitHub to see this file.</p>}
-                </div>
-              </details>)}
+              {review.files.map(file => <VirtualizedFileDiff key={file.path} file={file} />)}
             </div>
           </section>
         </>}

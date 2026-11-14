@@ -220,13 +220,14 @@ class AglitProjectDrive {
   async claimSource(owner,source) {
     if(!await stat(source))return;
     source=await fs.realpath(source);
-    if((await this.sourceOwnership(owner,source,await this.ownershipBindings())).foreign)throw Error('Project source belongs to another account');
+    // Explicit project selection may reuse a local source across accounts/profiles.
+    // Keep the first claim for conservative automatic discovery; never transfer it.
     const info=await fs.stat(source,{bigint:true}),inode=String(info.dev)+':'+String(info.ino);
     const file=path.join(this.privateRoot,'sources',hash(inode)+'.json');await directory(path.dirname(file));
     try {await fs.writeFile(file,JSON.stringify({owner,inode}),{flag:'wx',mode:0o600});}
     catch(error) {
       if(error.code!=='EEXIST')throw error;
-      const saved=await read(file);if(saved?.owner!==owner||saved.inode!==inode)throw Error('Project source belongs to another account');
+      const saved=await read(file);if(typeof saved?.owner!=='string'||!saved.owner||saved.inode!==inode)throw Error('Invalid drive source ownership claim');
     }
   }
   async groupAt(owner,source) {
@@ -411,7 +412,15 @@ class AglitProjectDrive {
     await directory(path.dirname(slot));
     const claim={owner:record.scope.ownerId,group};
     try {await fs.writeFile(slot,JSON.stringify(claim),{flag:'wx',mode:0o600});}
-    catch(e) {if(e.code!=='EEXIST')throw e;const saved=await read(slot);if(saved?.owner!==claim.owner||saved.group!==group)throw Error('Another project already uses the drive folder '+name);}
+    catch(e) {
+      if(e.code!=='EEXIST')throw e;
+      const saved=await read(slot);
+      if(saved?.owner!==claim.owner||saved.group!==group) {
+        const selected=folder.path&&await fs.realpath(folder.path);
+        const existing=await fs.realpath(visible).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+        if(!selected||selected!==existing)throw Error('Another project already uses the drive folder '+name);
+      }
+    }
 
     let source=folder.path||previous?.source||visible;
     if(folder.role==='share') {
