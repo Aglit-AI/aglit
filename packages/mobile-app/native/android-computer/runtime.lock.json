@@ -82,10 +82,10 @@
     },
     {
       "name": "nodejs-lts",
-      "version": "24.22.2-1",
-      "path": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2-1_aarch64.deb",
-      "sha256": "837bbc7e422ef44583d590b7735c8736916183a185fc6f8c547c42b44cabfd01",
-      "size": 10009100
+      "version": "24.22.3",
+      "path": "pool/main/n/nodejs-lts/nodejs-lts_24.22.3_aarch64.deb",
+      "sha256": "80edcc73db025db0baa09be27e3d65a16e6f2a72ab925f1873a1b808ab857c28",
+      "size": 10000924
     },
     {
       "name": "openssl",
