@@ -3250,6 +3250,10 @@ final class ScreenCaptureHelper {
 @main
 struct ScreenCaptureHelperMain {
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--computer-use-session" {
+            if #available(macOS 14.0, *) { ScreenControlMCP.run() }
+            exit(1)
+        }
         if #available(macOS 13.0, *) {
             if CommandLine.arguments.dropFirst().first == "--authenticate-owner" {
                 let arguments = CommandLine.arguments
@@ -3316,14 +3320,16 @@ struct ScreenCaptureHelperMain {
                 let roles: [String: CaptureService.Role] = [
                     "input": .input, "capture": .capture,
                     "permission-status": .permissionStatus,
-                    "request-screen-recording": .requestScreenRecording
+                    "request-screen-recording": .requestScreenRecording,
+                    "request-accessibility": .requestAccessibility,
+                    "computer-use": .computerUse
                 ]
                 guard let role = roles[arguments[1]] else { exit(1) }
                 do {
                     if try CaptureService.bridge(role) { return }
                     // Permission setup must report the persistent service's own grant;
                     // an app-owned fallback cannot answer on that service's behalf.
-                    if role == .permissionStatus || role == .requestScreenRecording { exit(1) }
+                    if role == .permissionStatus || role == .requestScreenRecording || role == .requestAccessibility || role == .computerUse { exit(1) }
                 } catch {
                     sckLog(error.localizedDescription, force: true)
                     exit(1)

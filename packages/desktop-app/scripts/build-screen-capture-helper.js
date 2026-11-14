@@ -10,6 +10,7 @@ const { resolveLocalMacSigningIdentity } = require('./utils/macos-signing-identi
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'screen-capture-helper');
 const helperEntitlementsPath = path.join(packageDir, 'entitlements.mac.inherit.plist');
+const helperIconPath = path.join(packageDir, 'public', 'logo-icon.png');
 const explicitDist = process.env.AGLIT_ELECTRON_DIST_DIR;
 if (explicitDist && !path.isAbsolute(explicitDist)) throw new Error('Absolute native helper output required');
 const outputDir = path.join(explicitDist || path.join(packageDir, 'dist-electron'), 'desktop-app', 'bin');
@@ -24,7 +25,15 @@ const devElectronOutputAppBinaryPath = path.join(
   'MacOS',
   'screen-capture-helper'
 );
-const helperBundleIdentifier = 'ai.aglit.desktop.screen-capture-helper';
+// Permission identity is explicit and independent of optimization/runtime version.
+const packageIdentity = require('../package.json');
+const productionProducer = process.env.AGLIT_DESKTOP_ENVIRONMENT === undefined &&
+  process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app' &&
+  packageIdentity.name === '@aglit-ai/desktop-app' && packageIdentity.build?.appId === 'ai.aglit.desktop' &&
+  !packageIdentity.aglitDesktopEnvironment;
+const screenControlIdentity = require('../shared/screen-control-identity.cjs')
+  .descriptor(productionProducer ? 'production' : process.env.AGLIT_DESKTOP_ENVIRONMENT);
+const helperBundleIdentifier = screenControlIdentity.appId;
 
 // Check if we're building for dev or prod
 const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
@@ -54,7 +63,8 @@ function hasExpectedSignature(targetPath, identity) {
   if (!fs.existsSync(targetPath)) {
     return false;
   }
-  const verify = spawnSync('codesign', ['--verify', '--strict', '--verbose=2', targetPath], {
+  const verify = spawnSync('codesign', ['--verify', '--strict', '--all-architectures', '--verbose=2',
+    '-R', '=identifier "' + helperBundleIdentifier + '" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"', targetPath], {
     encoding: 'utf8',
     timeout: 15000,
     killSignal: 'SIGKILL',
@@ -76,13 +86,9 @@ function hasExpectedSignature(targetPath, identity) {
   const identityMatches =
     output.includes(`Authority=Developer ID Application: ${normalizedIdentity}`) ||
     (expectedTeamId && output.includes(`TeamIdentifier=${expectedTeamId}`));
-  const verifyOutput = `${verify.stdout || ''}${verify.stderr || ''}`.trim();
-  const integrityAcceptable =
-    verify.status === 0 ||
-    (verify.status !== 0 &&
-      verifyOutput.includes('CSSMERR_TP_NOT_TRUSTED') &&
-      !/modified|invalid|not signed|resource envelope/i.test(verifyOutput));
-  return identityMatches && integrityAcceptable && !/Signature=adhoc/i.test(output);
+  const integrityAcceptable = verify.status === 0;
+  const identifierMatches = output.split(/\r?\n/).includes('Identifier=' + helperBundleIdentifier);
+  return identifierMatches && identityMatches && integrityAcceptable && !/Signature=adhoc/i.test(output);
 }
 
 function signIfConfigured(targetPath, label = 'helper') {
@@ -108,7 +114,7 @@ function signIfConfigured(targetPath, label = 'helper') {
     'runtime',
     '--timestamp=none',
     ...(fs.existsSync(helperEntitlementsPath) ? ['--entitlements', helperEntitlementsPath] : []),
-    ...(targetPath.endsWith('.app') ? ['--identifier', helperBundleIdentifier] : []),
+    '--identifier', helperBundleIdentifier,
     ...(keychain && fs.existsSync(keychain) ? ['--keychain', keychain] : []),
     '--sign',
     identity,
@@ -116,11 +122,8 @@ function signIfConfigured(targetPath, label = 'helper') {
   ];
   // Bound the native keychain prompt so an unattended signing request cannot
   // hold the machine-wide release lease indefinitely. Never admit an unsigned result.
-  const result = spawnSync('codesign', codesignArgs, {
-    stdio: 'inherit',
-    timeout: 300000,
-    killSignal: 'SIGKILL',
-  });
+  const result = require('../../../scripts/deploy/macos-signing-native.cjs')
+    .signMacCode(codesignArgs, { env: process.env, timeout: 300000 });
   if (result.error?.code === 'ETIMEDOUT') {
     throw new Error(
       `Signing ${label} timed out after five minutes. The unattended signing context did not complete; no interactive approval is supported.`
@@ -152,12 +155,12 @@ function filesMatch(leftPath, rightPath) {
   return digest(leftPath) === digest(rightPath);
 }
 
-function cachedAppInputsAreFresh(appPath) {
+function cachedAppInputsAreFresh(appPath, compiledBinaryPath = binaryPath) {
   if (!fs.existsSync(appPath)) {
     return false;
   }
   const cacheMtime = fs.statSync(appPath).mtimeMs;
-  return [binaryPath, __filename, helperEntitlementsPath]
+  return [compiledBinaryPath, __filename, helperEntitlementsPath, helperIconPath]
     .filter(inputPath => fs.existsSync(inputPath))
     .every(inputPath => fs.statSync(inputPath).mtimeMs <= cacheMtime);
 }
@@ -173,8 +176,11 @@ function ensureSwiftBinary() {
     return false;
   }
 
+  require('./utils/screen-control-upstream.cjs').prepare(helperSourceDir);
   // Check if rebuild is needed (skip if binary is up-to-date)
-  if (!forceRebuild() && !needsRebuild(binaryPath, helperSourceDir, 'screen-capture-helper')) {
+  const upstreamInputsFresh = fs.existsSync(binaryPath) &&
+    fs.statSync(binaryPath).mtimeMs >= fs.statSync(require.resolve('./utils/screen-control-upstream.cjs')).mtimeMs;
+  if (!forceRebuild() && upstreamInputsFresh && !needsRebuild(binaryPath, helperSourceDir, 'screen-capture-helper')) {
     return true; // Binary exists and is up-to-date
   }
 
@@ -214,10 +220,29 @@ function ensureSwiftBinary() {
   return true;
 }
 
-function writeHelperAppBundle(appPath, appBinaryPath) {
+function writeHelperIcon(resourcesDir) {
+  fs.mkdirSync(resourcesDir, { recursive: true });
+  const iconset = path.join(resourcesDir, 'ScreenControl.iconset');
+  fs.mkdirSync(iconset);
+  try {
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const scale of (size < 512 ? [1, 2] : [1])) {
+        const result = spawnSync('/usr/bin/sips', ['-z', String(size * scale), String(size * scale),
+          helperIconPath, '--out', path.join(iconset, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`)],
+          { encoding: 'utf8', timeout: 15000 });
+        if (result.error || result.status !== 0) throw Error('Could not prepare the existing Aglit app icon');
+      }
+    }
+    const result = spawnSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', path.join(resourcesDir, 'ScreenControl.icns')],
+      { encoding: 'utf8', timeout: 15000 });
+    if (result.error || result.status !== 0) throw Error('Could not package the existing Aglit app icon');
+  } finally { fs.rmSync(iconset, { recursive: true, force: true }); }
+}
+
+function writeHelperAppBundle(appPath, appBinaryPath, compiledBinaryPath = binaryPath) {
   // The launchd service owns its own grant. Give it the same distinct name
   // shown by local permission setup instead of impersonating the Desktop app.
-  const displayName = 'Aglit Screen Capture Helper';
+  const displayName = screenControlIdentity.productName;
   const infoPath = path.join(appPath, 'Contents', 'Info.plist');
   const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -229,6 +254,8 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   <string>screen-capture-helper</string>
   <key>CFBundleIdentifier</key>
   <string>${helperBundleIdentifier}</string>
+  <key>AglitScreenControlEnvironment</key>
+  <string>${screenControlIdentity.environment}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -241,6 +268,10 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   <string>1.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>CFBundleIconFile</key>
+  <string>ScreenControl.icns</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
@@ -255,10 +286,10 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   const identity = resolveSigningIdentity();
   if (
     identity &&
-    cachedAppInputsAreFresh(appPath) &&
+    cachedAppInputsAreFresh(appPath, compiledBinaryPath) &&
     fs.existsSync(infoPath) &&
     fs.readFileSync(infoPath, 'utf8') === infoPlist &&
-    filesMatch(binaryPath, appBinaryPath) &&
+    filesMatch(compiledBinaryPath, appBinaryPath) &&
     hasExpectedSignature(appPath, identity)
   ) {
     log('Cached screen-capture-helper.app is unchanged and valid; reusing it.');
@@ -268,15 +299,61 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
   const macosDir = path.join(contentsDir, 'MacOS');
   fs.rmSync(appPath, { recursive: true, force: true });
   fs.mkdirSync(macosDir, { recursive: true });
-  fs.copyFileSync(binaryPath, appBinaryPath);
+  fs.copyFileSync(compiledBinaryPath, appBinaryPath);
   fs.chmodSync(appBinaryPath, 0o755);
   fs.writeFileSync(infoPath, infoPlist);
+  writeHelperIcon(path.join(contentsDir, 'Resources'));
+  const notices = path.join(contentsDir, 'Resources', 'OpenComputerUse');
+  fs.mkdirSync(notices, { recursive: true });
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    fs.copyFileSync(path.join(helperSourceDir, '.build', 'open-computer-use', name), path.join(notices, name));
+  }
+  fs.writeFileSync(path.join(notices, 'SOURCE.txt'),
+    'Open Computer Use 1.1.3\nhttps://github.com/ifuryst/open-computer-use\nRevision: ' +
+    require('./utils/screen-control-upstream.cjs').revision +
+    '\nAglit modifications: process-local permission diagnostics, current-bundle-only permission clients, and libwebp revision pin from upstream Package.resolved.\n');
   signIfConfigured(appPath, 'screen-capture-helper.app');
 }
 
 function copyAppBundle(sourceAppPath, targetAppPath) {
   fs.rmSync(targetAppPath, { recursive: true, force: true });
   fs.cpSync(sourceAppPath, targetAppPath, { recursive: true, preserveTimestamps: true });
+}
+
+// Compile-only validation has a fixed output lane. This entrypoint never builds,
+// writes live dist directories, installs a service, or requests a permission.
+// The expected digest comes from the completed producer's audited output, not an
+// alternate publisher/sidecar manifest or a caller-selected native executable.
+function packageValidationCandidate({ compiledBinaryPath, expectedBinarySHA256 }) {
+  if (process.platform !== 'darwin' || screenControlIdentity.environment !== 'dev')
+    throw Error('Dev macOS validation candidate required');
+  const lane = path.join(helperSourceDir, '.build', 'validation', 'arm64');
+  const expectedPath = path.join(lane, 'debug', 'screen-capture-helper');
+  if (path.resolve(compiledBinaryPath) !== expectedPath || !/^[a-f0-9]{64}$/.test(expectedBinarySHA256 || ''))
+    throw Error('Exact completed validation compiler output required');
+  const compiled = fs.realpathSync(compiledBinaryPath);
+  const relative = path.relative(fs.realpathSync(lane), compiled);
+  const stat = fs.lstatSync(compiled);
+  if (!relative || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ||
+      !stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() ||
+      crypto.createHash('sha256').update(fs.readFileSync(compiled)).digest('hex') !== expectedBinarySHA256)
+    throw Error('Completed validation binary changed before packaging');
+  const identity = resolveSigningIdentity();
+  if (!identity || !identity.includes('(JXF6MR68Q8)')) throw Error('Company Developer ID signing is required');
+  const appPath = path.join(lane, screenControlIdentity.productName + '.app');
+  writeHelperAppBundle(appPath, path.join(appPath, 'Contents', 'MacOS', 'screen-capture-helper'), compiled);
+  if (!hasExpectedSignature(appPath, identity)) throw Error('Validation candidate signature rejected');
+  if (crypto.createHash('sha256').update(fs.readFileSync(compiled)).digest('hex') !== expectedBinarySHA256)
+    throw Error('Completed validation binary changed during packaging');
+  const readback = spawnSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(appPath, 'Contents', 'Info.plist')],
+    { encoding: 'utf8', timeout: 15000 });
+  if (readback.error || readback.status !== 0) throw Error('Validation candidate metadata unavailable');
+  const metadata = JSON.parse(readback.stdout);
+  if (metadata.CFBundleIdentifier !== screenControlIdentity.appId ||
+      metadata.CFBundleDisplayName !== screenControlIdentity.productName ||
+      metadata.AglitScreenControlEnvironment !== 'dev' || metadata.LSMinimumSystemVersion !== '14.0' ||
+      metadata.CFBundleIconFile !== 'ScreenControl.icns') throw Error('Validation candidate metadata differs');
+  return { appPath, compiledBinarySHA256: expectedBinarySHA256, metadata };
 }
 
 function copyBinaryToDist() {
@@ -300,7 +377,7 @@ function copyBinaryToDist() {
   copyAppBundle(cachedSignedAppPath, outputAppPath);
   log(`Helper copied to ${outputBinaryPath}`);
 
-  if (explicitDist) return;
+  if (explicitDist || screenControlIdentity.environment !== 'dev') return;
   fs.mkdirSync(devElectronOutputDir, { recursive: true });
   fs.copyFileSync(binaryPath, devElectronOutputBinaryPath);
   fs.chmodSync(devElectronOutputBinaryPath, 0o755);
@@ -325,4 +402,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { main };
+module.exports = { main, hasExpectedSignature, screenControlIdentity, packageValidationCandidate };

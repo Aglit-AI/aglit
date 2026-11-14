@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "ScreenCaptureHelper",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v14)
     ],
     products: [
         .executable(
@@ -12,9 +12,14 @@ let package = Package(
             targets: ["ScreenCaptureHelper"]
         )
     ],
+    dependencies: [
+        // Materialized only from the archive/hash pinned by screen-control-upstream.cjs.
+        .package(path: ".build/open-computer-use")
+    ],
     targets: [
         .executableTarget(
             name: "ScreenCaptureHelper",
+            dependencies: [.product(name: "OpenComputerUseKit", package: "open-computer-use")],
             path: "Sources",
             swiftSettings: [.unsafeFlags(["-parse-as-library"])]
         )

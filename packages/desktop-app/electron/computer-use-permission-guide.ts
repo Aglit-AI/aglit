@@ -7,7 +7,7 @@ export type ComputerUsePermission = 'screen-recording' | 'accessibility';
 /** A local, sandboxed guide; links can only reopen the current macOS pane. */
 export function createComputerUsePermissionGuide(openSettings: (permission: ComputerUsePermission) => Promise<unknown>,
   icon: NativeImage = nativeImage.createFromPath(path.join(process.resourcesPath, 'icon.icns')),
-  permissionAppName: string | ((permission: ComputerUsePermission) => string) = 'Aglit Computer Use') {
+  permissionAppName: string | ((permission: ComputerUsePermission) => string) = 'Aglit Screen Control') {
   const window = new BrowserWindow({
     width: 540, height: 660, resizable: false, show: false,
     icon, title: 'Set up Aglit Computer Use', backgroundColor: '#ffffff', autoHideMenuBar: true,
@@ -34,8 +34,8 @@ export function createComputerUsePermissionGuide(openSettings: (permission: Comp
     const title = complete ? 'Permissions approved' : screen ? 'Share your screen' : 'Allow clicks and typing';
     const pane = screen ? 'Screen &amp; System Audio Recording' : 'Accessibility';
     const detail = complete ? 'You can return to the terminal to finish setup.' : screen
-      ? 'Let Aglit Computer Use show your screen when you connect remotely.'
-      : 'Let Aglit Computer Use control the keyboard and mouse when you connect remotely.';
+      ? `Allow ${permissionLabel} to show your screen when you connect remotely.`
+      : `Allow ${permissionLabel} to control the keyboard and mouse when you connect remotely.`;
     const iconUrl = icon.isEmpty() ? '' : icon.resize({ width: 128, height: 128 }).toDataURL();
     const brand = iconUrl ? `<img src="${iconUrl}" alt="" width="64" height="64">` : '';
     const rowIcon = iconUrl ? `<img src="${iconUrl}" alt="" width="32" height="32">` : '';
@@ -48,7 +48,7 @@ export function createComputerUsePermissionGuide(openSettings: (permission: Comp
 ${complete ? '<div class="instructions">Screen Recording and Accessibility are approved.</div>' : `<div class="instructions"><div class="path">System Settings › Privacy &amp; Security<br><span class="pane">${pane}</span></div><div class="target"><svg class="arrow" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M4 14h19m-8-8 8 8-8 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><div><div class="app-identity">${rowIcon}<strong>${permissionLabel}</strong></div><span>Turn on the switch beside this name and icon.</span></div></div></div>`}
 <a class="button" href="aglit-permission:${complete ? 'close' : 'settings'}">${complete ? 'Done' : 'Open System Settings'}</a>
 <div class="status" role="status">${complete ? 'Both permissions approved' : paused ? 'Not approved yet. Enable the switch, then rerun aglit init.' : 'Waiting for approval · updates automatically'}</div>
-<p class="foot">${complete ? '' : 'If macOS asks you to quit and reopen Aglit Computer Use, restart it and rerun aglit init. You can leave this guide open beside System Settings.'}</p></body></html>`;
+<p class="foot">${complete ? '' : `If macOS asks you to quit and reopen ${permissionLabel}, follow that prompt. This guide advances when the permission is detected. You can leave it open beside System Settings.`}</p></body></html>`;
     await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
     if (!window.isDestroyed()) window.show();
   }

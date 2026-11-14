@@ -336,7 +336,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         if (process.platform !== 'darwin') throw Error('Native display capture requires macOS');
         await account();
         const permissions = await getComputerUsePermissionStatus();
-        const capturePermission = permissions.persistentScreenRecording ?? permissions.desktopScreenRecording;
+        const capturePermission = permissions.screenRecording;
         if (capturePermission !== 'granted')
           throw Error('Grant Screen Recording to the active screen capture service in System Settings');
         const { WindowRecordingService } = await import('../api/src/services/core/window/window-recording-service');
