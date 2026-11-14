@@ -55,6 +55,10 @@ function buildInside(packageName,platform,policy,reservation){
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
+   if(platform==='mac'&&env.AGLIT_PIPELINE_SOURCE_COMMIT){
+    try{require('../../packages/desktop-app/scripts/notarize.js').notarizationCredentials(env);}
+    catch(error){fs.writeSync(log,error.message+'\n');throw error;}
+   }
    if(platform==='mac'){
     // Prepare the full frozen graph before the SDK prebuild can replace it.
     run(['-e',"require('./scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies('packages/desktop-app')"],env,'dependencies');

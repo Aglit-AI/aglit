@@ -6,6 +6,8 @@
  */
 
 const path = require('path');
+const os = require('os');
+const { parseEnv } = require('node:util');
 
 const timerStarts = new Map();
 const ts = () => new Date().toISOString();
@@ -81,15 +83,39 @@ exports.default = async function notarizing(context) {
   }
 };
 
-async function notarizeArtifact(appPath) {
-  // Only a public profile name crosses the subprocess boundary. Credentials stay
-  // in the existing Keychain profile managed by native notarytool.
-  const keychainProfile = process.env.APPLE_NOTARY_PROFILE;
+function notarizationCredentials(env = process.env) {
+  if (env.AGLIT_PIPELINE_SOURCE_COMMIT && env.AGLIT_GITHUB_RELEASE === '1' &&
+      env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+    const { readOperatorFile } = require('../../../scripts/deploy/pipeline-operator-config.cjs');
+    const directory = path.join(os.homedir(), '.aglit-ai/pipelines/operator-credentials');
+    const file = path.join(directory, 'desktop-notarization.env');
+    const options = { bound: true, maximumBytes: 8192 };
+    const bytes = readOperatorFile(file, options);
+    if (!bytes) throw new Error('Private Desktop Pipeline notarization env file is missing');
+    const values = parseEnv(bytes.toString('utf8'));
+    const { APPLE_NOTARY_KEY_PATH: appleApiKey, APPLE_NOTARY_KEY_ID: appleApiKeyId,
+      APPLE_NOTARY_ISSUER_ID: appleApiIssuer } = values;
+    if (Object.keys(values).length !== 3 || !/^[A-Z0-9]{10}$/.test(appleApiKeyId ?? '') ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(appleApiIssuer ?? '') ||
+        !path.isAbsolute(appleApiKey ?? '') || path.normalize(appleApiKey) !== appleApiKey ||
+        !appleApiKey.startsWith(directory + path.sep) ||
+        path.basename(appleApiKey) !== 'AuthKey_' + appleApiKeyId + '.p8') {
+      throw new Error('Invalid private Desktop Pipeline notarization env file');
+    }
+    if (!readOperatorFile(appleApiKey, options)?.length) throw new Error('Private Desktop Pipeline notarization key is missing');
+    return { appleApiKey, appleApiKeyId, appleApiIssuer };
+  }
+  const keychainProfile = env.APPLE_NOTARY_PROFILE;
   if (typeof keychainProfile !== 'string' ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(keychainProfile)) {
     throw new Error('Notarization profile missing or invalid (APPLE_NOTARY_PROFILE)');
   }
+  return { keychainProfile };
+}
+exports.notarizationCredentials = notarizationCredentials;
 
+async function notarizeArtifact(appPath) {
+  const credentials = notarizationCredentials();
   let notarize;
   try {
     const importResult = await import('@electron/notarize');
@@ -136,7 +162,7 @@ async function notarizeArtifact(appPath) {
       startTimer(`notarization attempt ${attempt}`);
       await notarize({
         appPath,
-        keychainProfile,
+        ...credentials,
         tool: 'notarytool',
       });
 
@@ -184,7 +210,7 @@ async function notarizeArtifact(appPath) {
         isTimeoutError(error) ? 'timeout' :
         /Invalid|code signing/i.test(message) ? 'signing-rejected' : 'submission-failed';
       const failure = `Notarization failed (${category})` + (agreementRequired
-        ? ': Resolve the required Apple Developer agreement for the configured notary team, verify notarytool history with the same keychain profile, then retry.'
+        ? ': Resolve the required Apple Developer agreement for the configured notary team, verify notarytool history with the configured credentials, then retry.'
         : '');
       err(failure);
       throw new Error(failure);

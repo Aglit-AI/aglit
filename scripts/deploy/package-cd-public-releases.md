@@ -58,9 +58,19 @@ its existing publication acceptance. Saved receipts retain the actual policy,
 and the publisher inspects the selected bytes using that policy.
 
 Public Mac Desktop and Host installers are signed and notarized. Desktop builds
-require an existing `APPLE_NOTARY_PROFILE`, notarize the app before archiving, then
-notarize and validate the signed DMG before sealing the build receipt.
-The Mac Desktop target may set `macNotaryProfile` to an existing Keychain profile
+notarize the app before archiving, then notarize and validate the signed DMG
+before sealing the build receipt.
+
+On a device-owned Desktop Pipeline runner, configure
+`~/.aglit-ai/pipelines/operator-credentials/desktop-notarization.env` once as
+an owner-only file. Set `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`, and
+`APPLE_NOTARY_KEY_PATH` to the existing authorized Apple team API credential.
+The path is absolute and identifies its original owner-only `AuthKey_<id>.p8`
+under the same operator-credentials directory. Keep the key in its private
+location outside the source checkout. The Pipeline reads these fields at the
+build boundary and uses the same credential for app and DMG notarization.
+
+The legacy Package CD Mac Desktop target may set `macNotaryProfile` to an existing Keychain profile
 name. This closed, Mac-only setting overrides `APPLE_NOTARY_PROFILE` for that
 target's package children and participates in the frozen command signature. It
 does not import credentials, change the code signer, alter sibling targets or
