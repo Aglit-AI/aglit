@@ -1,6 +1,6 @@
 import { subscribePhoneSync } from '../../../services/mobile-folder-sync';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Folder } from 'lucide-react';
+import { ArrowUp, Check, Folder, Search } from 'lucide-react';
 import type { ToolOutput } from '@aglit-ai/types';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
@@ -8,9 +8,9 @@ import { MiddleEllipsis } from '../../ui/MiddleEllipsis';
 import { browseProject, directoryCompletionQuery, projectName, projectSeparator, type ProjectDirectory } from './projectDirectory';
 
 const button = 'rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-900 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-neutral-500';
-type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean; onSelect(path: string): void; onClose(): void };
+type Props = { employeeId: string; teamId?: string; value: string | null; projects: string[]; preferenceError?: string; supported: boolean; onSelect(path: string): void; onClose(): void; embedded?: boolean; initiallyCreating?: boolean };
 
-export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose }: Props) {
+export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, preferenceError, supported, onSelect, onClose, embedded = false, initiallyCreating = false }: Props) {
   const [teamProjects, setTeamProjects] = useState<NonNullable<Extract<ToolOutput<'p1_system'>, {action:'get_team_projects'|'get_project_preferences'|'select_project'}>['team_projects']>>([]);
   const [teamError, setTeamError] = useState('');
   useEffect(() => {
@@ -38,7 +38,9 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     void refresh();
     return () => { controller.abort(); unsubscribe(); };
   }, [employeeId, teamId]);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initiallyCreating);
+  useEffect(() => { if (embedded) setCreating(initiallyCreating); }, [embedded, initiallyCreating]);
+  const [search, setSearch] = useState('');
   const [input, setInput] = useState(value ? value + projectSeparator(value) : '');
   const [directory, setDirectory] = useState<ProjectDirectory>();
   const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
@@ -90,21 +92,36 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     try {
       const resolved = await browseProject(employeeId, path);
       if (!alive.current) return;
-      onSelect(resolved.path); onClose();
+      onSelect(resolved.path);
+      if (!embedded) onClose();
     } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this project.'); }
     finally { if (alive.current) setSaving(false); }
   };
-  return <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? "New project" : "Choose a project"} maxWidth="lg"
-    description={creating ? "Choose the folder for your new project." : "Choose a recent or shared project. New chats use your last selected project."}>
-    <div className="space-y-4 text-neutral-900">
-      {!creating && !!teamProjects.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div className="flex flex-wrap gap-2">{teamProjects.map(folder => <button key={folder.id} type="button" className={button} title={folder.path} aria-pressed={folder.path === value} disabled={saving || !supported} onClick={() => void choose(folder.path)}>{folder.name}{!folder.enabled ? ' (paused)' : ''}</button>)}</div></section>}
+  const matches = (path: string, name = projectName(path)) => `${name} ${path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
+  const recent = [...new Set([...(value ? [value] : []), ...projects])].filter(path => matches(path) && !teamProjects.some(project => project.path === path));
+  const shared = teamProjects.filter(project => matches(project.path, project.name));
+  const projectRow = (path: string, name: string, paused = false) => <button key={path} type="button" title={path}
+    aria-pressed={path === value} disabled={saving || !supported} onClick={() => void choose(path)}
+    className="flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
+    <Folder className="h-4 w-4 shrink-0 text-neutral-500" />
+    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{paused ? ' (paused)' : ''}</span><MiddleEllipsis text={path} className="block text-xs text-neutral-500" /></span>
+    {path === value && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
+  </button>;
+  const content = <div className="space-y-4 text-neutral-900">
+      {!creating && <label className="flex items-center gap-2 rounded-lg border border-neutral-300 px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-neutral-500" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
+      {!creating && !!recent.length && <section aria-label="Recent projects" className="space-y-2"><p className="text-xs font-semibold">Recent projects</p><div>{recent.map(path => projectRow(path, projectName(path)))}</div></section>}
+      {!creating && !!shared.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div>{shared.map(folder => projectRow(folder.path, folder.name, !folder.enabled))}</div></section>}
+      {!creating && !recent.length && !shared.length && <p className="text-sm text-neutral-600">{search ? 'No matching projects.' : 'Add a project to see its changes here.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-neutral-600">{preferenceError}</p>}
       {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
-      {!creating && !!projects.length && <div className="space-y-2"><p className="text-xs font-semibold">Recent projects</p><div className="flex flex-wrap gap-2">{projects.map(path => <button key={path} type="button" title={path} aria-pressed={path === value} className={button} disabled={saving || !supported} onClick={() => void choose(path)}>{projectName(path)}</button>)}</div></div>}
-      {!creating && <>
+      {!creating && !supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer with project-folder support to switch projects.</p>}
+      {!creating && saving && <p role="status" className="text-xs text-neutral-600">Opening project…</p>}
+      {!creating && error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {!creating && !embedded && <>
         <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button type="button" className={`${button} bg-black text-white`} onClick={() => setCreating(true)}>New project</button></div>
       </>}
       {creating && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void choose(); }}>
+        <p className="text-sm text-neutral-600">Choose an existing folder to add as a project.</p>
         <label htmlFor={listId + '-input'} className="block text-xs font-medium">Project directory</label>
         <input id={listId + '-input'} role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls={listId}
           aria-activedescendant={highlight >= 0 && suggestions[highlight] ? listId + '-' + highlight : undefined}
@@ -131,8 +148,9 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
           {!loading && supported && !suggestions.length && <li role="presentation" className="p-3 text-xs text-neutral-500">No matching subfolders. You can still add the directory you entered.</li>}
         </ul>
         {directory?.truncated && <p className="text-xs text-neutral-500">Some folders are omitted. Type a more specific directory path.</p>}
-        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => setCreating(false)}>Back</button><button type="submit" className={`${button} bg-black text-white`} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
+        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => embedded ? onClose() : setCreating(false)}>Back</button><button type="submit" className={`${button} bg-black text-white`} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
       </form>}
-    </div>
-  </Dialog>;
+    </div>;
+  return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'New project' : 'Choose a project'} maxWidth="lg"
+    description={creating ? 'Choose the folder for your new project.' : 'Choose a recent or shared project. New chats use your last selected project.'}>{content}</Dialog>;
 }
