@@ -66,10 +66,14 @@ export async function requestComputerUsePermissions(options?: { icon?: NativeIma
     // A disconnected terminal can leave the native guide open. Release the
     // setup command after a bounded wait so a later init can resume.
     const deadline = Date.now() + 120_000;
-    while (permissions[key] !== 'granted' && !guide?.cancelled && (!nativePanel || permissions.nativePermissionPanelVisible) && Date.now() < deadline) {
+    const originalOwnerPid = requested.servicePid;
+    while (permissions[key] !== 'granted' && !guide?.cancelled && Date.now() < deadline) {
+      if (nativePanel && permissions.permissionOwner &&
+          permissions.permissionOwner.servicePid === originalOwnerPid && !permissions.nativePermissionPanelVisible) break;
       await new Promise(resolve => setTimeout(resolve, 1000));
+      // macOS can quit and reopen the helper to apply Screen Recording.
+      // Wait for a fresh reply from the verified owner before advancing.
       permissions = await status();
-      assertOwner(permissions);
     }
     // No automatic retry, no later prompt, and no remote enable after an unapproved grant.
     if (guide?.cancelled) break;

@@ -86,6 +86,8 @@ private final class ScreenControlDragTile: NSView, NSDraggingSource {
         addCursorRect(bounds, cursor: .openHand)
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDragged(with event: NSEvent) {
         let item = NSDraggingItem(pasteboardWriter: bundleURL as NSURL)
         item.setDraggingFrame(bounds, contents: icon)

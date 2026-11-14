@@ -3422,7 +3422,8 @@ struct ScreenCaptureHelperMain {
             if let lane = serviceLane {
                 do {
                     try CaptureService.listen(lane: lane)
-                    CFRunLoopRun()
+                    NSApp.setActivationPolicy(.accessory)
+                    NSApp.run()
                 } catch {
                     sckLog(error.localizedDescription, force: true)
                     exit(1)
