@@ -34,6 +34,7 @@ import {
 import { nextWebRtcHttpSignalingPollDelayMs } from './live-stream/webRtcSignalingPollDelay';
 import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
 import { createScreenControlAudioTrack } from './nativeScreenControlAudio';
+import { createScreenControlVideoTrack } from './nativeScreenControlVideo';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
@@ -2716,7 +2717,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        if (!displayStream && canUseLocalMediaCapture()) {
+        if (!displayStream && !usesMacScreenControlCapture() && canUseLocalMediaCapture()) {
           const sourceLookupPayload = {
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
@@ -2872,7 +2873,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        if (!displayStream && canUseLocalMediaCapture()) {
+        if (!displayStream && !usesMacScreenControlCapture() && canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
           const sourceLookupPayload = {
             webrtcSessionId: request.webrtcSessionId,
@@ -3053,21 +3054,33 @@ export function RemoteDesktopWebRtcHostProvider({
         }
 
         if (!displayStream && usesMacScreenControlCapture()) {
-          const fallback = await tryIpcFrameFallback('native_capture_api_unavailable');
-          if (!fallback.ok) throw new Error(fallback.error);
+          const invoke = window.electronAPI?.invoke;
+          if (!invoke) throw new Error('Screen Control video requires the native host');
+          const capture = await createScreenControlVideoTrack(invoke, {
+            sessionId: normalizedRequest.webrtcSessionId,
+            chatSessionId: normalizedRequest.chatSessionId,
+            employeeId: normalizedRequest.employeeId,
+            streamId: normalizedRequest.streamId,
+            registeredDeviceId: normalizedRequest.registeredDeviceId,
+            primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId,
+            streamType: normalizedRequest.streamType ?? 'desktop',
+            displayId: normalizedRequest.displayId,
+            windowId: normalizedRequest.windowId,
+            appId: normalizedRequest.appId,
+            captureSpeakerAudio: request.captureSpeakerAudio === true,
+          });
+          displayStream = capture.mediaStream;
+          mediaCleanup = capture.cleanup;
+          if (request.captureSpeakerAudio === true) {
+            const audio = await createMacWebRtcSpeakerAudio(invoke, normalizedRequest, onNativeAudioUnavailable);
+            if (audio) {
+              mediaCleanup = () => { try { audio.cleanup(); } finally { capture.cleanup(); } };
+              displayStream.addTrack(audio.track);
+            }
+          }
         }
         if (!displayStream) {
           throw new Error('No native WebRTC capture path available');
-        }
-        const invoke = typeof window !== 'undefined' ? window.electronAPI?.invoke : undefined;
-        // Direct video is owned here. Registered capture and the frame fallback own their audio.
-        if (usesMacScreenControlCapture() && request.captureSpeakerAudio === true &&
-            !mediaCleanup && invoke) {
-          const audio = await createMacWebRtcSpeakerAudio(invoke, normalizedRequest, onNativeAudioUnavailable);
-          if (audio) {
-            mediaCleanup = audio.cleanup;
-            displayStream.addTrack(audio.track);
-          }
         }
         for (const track of displayStream.getAudioTracks()) {
           if (track.readyState === 'ended') displayStream.removeTrack(track);
@@ -3419,6 +3432,10 @@ export function RemoteDesktopWebRtcHostProvider({
                   height: getFiniteNumber((payload.trackSettings as MediaTrackSettings).height),
                 }
               : undefined;
+          if (usesMacScreenControlCapture()) {
+            cleanupHostConnection(request.webrtcSessionId);
+            return;
+          }
           void replaceCurrentVideoWithIpcFrameFallback(reason, resolutionHint).then(result => {
             if (!isCurrentHost()) {
               return;

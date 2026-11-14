@@ -10,7 +10,8 @@ const NATIVE_VIDEO_CAPTURE_FPS = 15;
 
 function createOutputTrack(
   width: number,
-  height: number
+  height: number,
+  fps: number
 ): {
   mediaStream: MediaStream;
   push: (frame: VideoFrame) => Promise<void>;
@@ -37,7 +38,7 @@ function createOutputTrack(
     stream = canvas.captureStream(0);
     track = (stream.getVideoTracks()[0] ?? null) as typeof track;
     if (!track?.requestFrame) {
-      stream = canvas.captureStream(NATIVE_VIDEO_CAPTURE_FPS);
+      stream = canvas.captureStream(fps);
       track = (stream.getVideoTracks()[0] ?? null) as typeof track;
     }
     if (track) track.contentHint = 'detail';
@@ -51,7 +52,7 @@ function createOutputTrack(
       // requestFrame bypasses captureStream's frame-rate limit. Bound canvas
       // copies and WebRTC encoding too, especially in the sandbox's small VM.
       const now = performance.now();
-      if (now - lastPublishedAt < 1000 / NATIVE_VIDEO_CAPTURE_FPS) return;
+      if (now - lastPublishedAt < 1000 / fps - 1) return;
       context.drawImage(frame, 0, 0, canvas.width, canvas.height);
       ensureStream();
       track?.requestFrame?.();
@@ -65,7 +66,8 @@ function createOutputTrack(
 
 export async function createRegisteredNativeVideo(
   source: ReadableStream<Uint8Array>,
-  abort: () => void
+  abort: () => void,
+  fps = NATIVE_VIDEO_CAPTURE_FPS
 ) {
   if (typeof VideoDecoder === 'undefined') {
     abort();
@@ -169,6 +171,7 @@ export async function createRegisteredNativeVideo(
         throw new Error('Invalid native video packet');
       }
       const payload = await readExact(length);
+      if (kind === 6 && length === 0) continue; // Keep a quiet native display lease alive.
       if (kind === 1) {
         const config = JSON.parse(new TextDecoder().decode(payload)) as {
           codec?: string;
@@ -192,7 +195,7 @@ export async function createRegisteredNativeVideo(
         }
         codedWidth = config.codedWidth;
         codedHeight = config.codedHeight;
-        publisher ??= createOutputTrack(codedWidth, codedHeight);
+        publisher ??= createOutputTrack(codedWidth, codedHeight, fps);
         needsKey = true;
       } else if (kind === 2 || kind === 3) {
         if (!codedWidth || !codedHeight || !length || (needsKey && kind !== 2)) {
