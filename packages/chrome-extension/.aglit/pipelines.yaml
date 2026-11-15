@@ -12,6 +12,7 @@ inputs:
   - ../../docs/chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md
   - ../../assets/icons/icon-128x128.png
   - ../store-screenshots/images/catalog.json
+  - ../store-screenshots/images/polished/mac
   - ../store-screenshots/images/apple/mac/01-multiple-chats.png
   - ../store-screenshots/images/apple/mac/02-desktop-controls.png
   - ../store-screenshots/images/apple/mac/04-computers.png
