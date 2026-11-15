@@ -193,13 +193,6 @@ with open(p,'wb') as f: plistlib.dump(info,f)
       generated = generated.replace(suffix, '').replace('react {', 'react {\n    debuggableVariants = []');
     }
     fs.writeFileSync(gradle, generated);
-    // This isolated channel lane admits one native compiler job on both channels.
-    const nativeRecipe = path.join(output, 'source/scripts/mobile/android_native_cache.py');
-    const recipe = fs.readFileSync(nativeRecipe, 'utf8');
-    const jobs = '"--target", target, "--release", "--jobs", "2"';
-    if (recipe.split(jobs).length !== 2) throw Error('Original Android native job recipe required');
-    fs.writeFileSync(nativeRecipe, recipe.replace(jobs, '"--target", target, "--release", "--jobs", "1"'));
-
     const manifest = path.join(appRoot, 'android/app/src/main/AndroidManifest.xml');
     fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8').replaceAll('console.aglit.ai', new URL(selectedSettings.appOrigin).hostname).replaceAll('android:scheme="aglit-ai"', `android:scheme="${selectedSettings.scheme}"`));
     const strings = path.join(appRoot, 'android/app/src/main/res/values/strings.xml');

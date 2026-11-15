@@ -86,8 +86,13 @@ async function build(context) {
     registration,
   }, {
     pipelineSource: true,
-    consume: () => require('./build-android-channel-client.cjs')
-      .build(output, {registration, signing, sdk, java}, {completePreparation: false}),
+    consume: async () => {
+      await require('./build-android-channel-client.cjs')
+        .build(output, {registration, signing, sdk, java}, {completePreparation: false});
+      // The builder has independently checked the signed APK and copied it out
+      // of the frozen source projection. Production uses its own checkout.
+      fs.rmSync(path.join(output, 'source'), {recursive: true});
+    },
   });
   const held = files.read(path.join(output, 'android-build-completed.json'));
   if (!held) throw Error('Original signed Android staging result required');

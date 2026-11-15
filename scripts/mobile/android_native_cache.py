@@ -82,6 +82,10 @@ def input_signature(root, build, ndk, environment, commands, *, legacy=False):
     compiler_environment = {key: value for key, value in environment.items()
                             if key.startswith(("RUST", "CARGO_", "CC_", "CXX_", "AR_")) or
                             key in go_names or key in {"CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}}
+    if not legacy:
+        # Cargo's worker cap changes scheduling, and the Go producer sets its own.
+        for name in ("CARGO_BUILD_JOBS", "GOMAXPROCS"):
+            compiler_environment.pop(name, None)
     # The two entrypoints are already bound by their tracked file digests.
     # A different frozen source directory must not invalidate native outputs
     # when the commands, compiler environment and input bytes are identical.
@@ -178,7 +182,7 @@ def native_commands(root, build, ndk, abi):
     return [
         [sys.executable, str(root / "scripts/mobile/build-codex-embed.py"),
          "--build-dir", str(build), "--android-ndk", str(ndk),
-         "--target", target, "--release", "--jobs", "2"],
+         "--target", target, "--release"],
         [sys.executable, str(root / "scripts/mobile/cli-proxy-embed/build.py"),
          "--source-archive", str(pathlib.Path.home() / ".aglit-ai/toolchains/cliproxyapi-ceb045a129d43f805e93a5e4aef3a59b108f34f7.tar.gz"),
          "--go", str(pathlib.Path.home() / ".aglit-ai/toolchains/go1.26.10/bin/go"),
