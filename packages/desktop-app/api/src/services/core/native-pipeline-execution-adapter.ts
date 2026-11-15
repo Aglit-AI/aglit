@@ -162,13 +162,12 @@ export function createNativePipelineExecutionAdapter(options: {
         scopeKind:'owner-account' as const,ownerId:grant.ownerId,targetKeyFingerprint:grant.sourceKeyFingerprint},'cli-acceptance',selector);
     },
     async requiresRemote(input:{pipelineId:string;node:Context['node'];destinationOnly?:boolean}) {
-      const employee=await selectedEmployee(input.node);
-      // Incoming frozen plans belong to the source's Pipeline catalog. Their
-      // employee constraint is checked locally without looking up that foreign ID.
       if (input.destinationOnly) {
-        if (!employee) throw Error('Explicit registered pipeline employee required');
-        return employee.primaryLaptopDeviceId !== getLocalSessionDeviceId();
+        if (!input.node.employeeId) throw Error('Explicit registered pipeline employee required');
+        const installed = await readInstalledDeviceEmployee(storage(), getLocalSessionDeviceId());
+        return installed?.employeeId !== input.node.employeeId;
       }
+      const employee=await selectedEmployee(input.node);
       const binding = input.node.platform && ['darwin','win32','linux'].includes(input.node.platform)
         ? await resolveBinding({ pipelineId: input.pipelineId, platform: input.node.platform as Platform, nodeKey: input.node.key }) : null;
       if (binding && (binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key))
