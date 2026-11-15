@@ -1,14 +1,17 @@
-# CLI update staging
+# CLI update staging and retention
 
-The CLI keeps a newly allocated runtime directory only after it has verified the
-runtime and saved the durable pending-update record. A checksum, extraction,
-signature, cancellation or record-write failure removes that attempt's private
-directory before the updater returns the original failure.
+An npm update keeps a newly allocated download directory after the CLI pointer
+or the pending Desktop update record has been saved. A download, integrity check,
+extraction, signature, cancellation or record-write failure cleans up the
+attempt's private directories once the npm process has exited. Cleanup checks
+the directory's filesystem identity and reports a recovery error if removal
+fails or the directory has changed.
 
-Removal checks the allocated directory's original filesystem identity. A replaced
-directory or failed removal stays preserved with a recovery error. This path never
-collects older generations or touches installed, rollback or pending runtimes,
-account data, device enrollment or the user's profile.
+On macOS the existing updater also checks for obsolete installs when its CLI or
+Desktop version is already current. Once the selected CLI is running and
+Desktop activation has settled, it releases the previous CLI pointer. The
+collector removes superseded installs and recognizable abandoned npm stages in
+bounded passes. It preserves current selections, pending activation and recovery
+inputs, live native readers and directories with unknown contents.
 
-The updater still needs a qualified paired CLI/Desktop release and normal native
-activation checks. Shipping the source fix does not establish installed adoption.
+A released, paired CLI/Desktop update is required for installed adoption.
