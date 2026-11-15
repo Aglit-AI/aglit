@@ -52,12 +52,11 @@ stages:
           command: build
           runner:
             platform: win32
+            employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
         # A new key prevents the retired manual gate from carrying forward.
         - id: staging-windows
           name: Staging (Windows)
           command: deploy:staging
-          runner:
-            platform: win32
           workflows:
             - id: verify-staging
               name: Verify the Windows staging runtime
