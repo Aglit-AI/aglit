@@ -45,7 +45,7 @@ function prepareNativeHelpers({env, sourceRoot, dist}) {
     env.AGLIT_SCK_HELPER_PATH = selected;
   }
   if (env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE)
-    require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE);
+    require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE, {signatureTimeoutMs:120000});
   return env;
 }
 module.exports = {prepareNativeHelpers, inspectScreenCaptureHelper};
