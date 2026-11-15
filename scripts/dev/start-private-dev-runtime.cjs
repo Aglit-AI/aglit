@@ -63,7 +63,7 @@ if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
  if(execFileSync('/bin/ps',['-ww','-axo','args='],{encoding:'utf8'}).split('\n').some(row=>row.trim()===expected))throw Error('Existing native process preserved');
  const output=fs.openSync(path.join(profileRoot,'source-native.log'),'a',0o600);
  try {
-  const child=nativeSelection.withNativeSelection(profileRoot,()=>{nativeSelection.assertReceipt(profileRoot,receipt);return spawn(process.execPath,[path.join(__dirname,'run-computer-use.cjs'),'--root',profileRoot,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])],{cwd:root,env:{...process.env,AGLIT_DEV_AUTO_WATCH:'0'},stdio:['ignore',output,output],detached:true});});
+  const child=nativeSelection.withNativeSelection(profileRoot,()=>{nativeSelection.assertReceipt(profileRoot,receipt);return spawn(process.execPath,[path.join(__dirname,'run-computer-use.cjs'),'--root',profileRoot,'--entry',entry,'--executable',receipt.executable,'--port',String(receipt.ports[0])],{cwd:root,env:{...process.env,AGLIT_DEV_RUNTIME_ROOT_BASE:path.resolve(path.dirname(entry),'../..','runtime-emulation'),AGLIT_DEV_AUTO_WATCH:'0'},stdio:['ignore',output,output],detached:true});});
   child.once('error',error=>{console.error(error.message);process.exitCode=1;});child.unref();
  } finally {fs.closeSync(output);}
  console.log('[dev] Prepared original profile launch requested');
