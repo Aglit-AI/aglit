@@ -11,6 +11,11 @@ jest.mock('./tool-previews', () => ({
   getLanguageFromPath: () => 'text',
 }));
 jest.mock('./shared/ToolExecutionPill', () => ({ isToolExecutionHiddenFromPill: () => false }));
+jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
+  ToolLiveStreamPreview: (props: any) => props.frameSrc
+    ? createElement('img', { src: props.frameSrc, 'data-browser-proof': true })
+    : props.emptyFallback ?? null,
+}));
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -31,6 +36,19 @@ const execution = (result?: unknown, isError = false) => ({
 });
 
 describe('browser execution without a captured image', () => {
+  it.each([false, true])('replaces code with captured proof (response=%s)', showResponse => {
+    const record = {
+      ...execution({ content: [{ type: 'text', text: 'Inspection completed' }] }),
+      metadata: { previewKind: 'live_stream', screenshotPath: 'https://example.com/browser-proof.png' },
+    };
+    const markup = renderToStaticMarkup(createElement(FormattedToolRequestAndResponse, {
+      execution: record as any, showResponse, showHeader: false,
+    }));
+    expect(markup).toContain('data-browser-proof');
+    expect(textContent(markup)).not.toContain('cua.getState');
+    expect(textContent(markup)).not.toContain('Inspection completed');
+  });
+
   it('shows approval code once without reporting a missing screenshot', () => {
     const markup = renderToStaticMarkup(createElement(FormattedToolRequestAndResponse, {
       execution: execution() as any, showResponse: false, showHeader: false,

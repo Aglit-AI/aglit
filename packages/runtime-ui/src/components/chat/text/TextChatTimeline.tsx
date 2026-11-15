@@ -3641,7 +3641,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           scrollSessionId,
           container.scrollTop,
           container.scrollHeight,
-          container.clientHeight
+          container.clientHeight,
+          isAtBottomRef.current
         );
       }
     };
@@ -4005,7 +4006,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             session.id || sessionId || '',
             currentScrollTop,
             node.scrollHeight,
-            node.clientHeight
+            node.clientHeight,
+            isAtBottomRef.current
           );
         }
         // The synchronous update consumes the scroll delta before the RAF may request
@@ -4186,6 +4188,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     scrollToTimelineEnd,
     streamingPreviewVisible,
   ]);
+  const hasTimelineItems = displayItems.length > 0;
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     const content = timelineContentRef.current;
@@ -4227,7 +4230,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         contentResizeFrameRef.current = null;
       }
     };
-  }, [effectiveLoadingOlderHistory, isStreaming, scrollToTimelineEnd, streamingPreviewVisible]);
+  }, [
+    session.id,
+    hasTimelineItems,
+    effectiveLoadingOlderHistory,
+    isStreaming,
+    scrollToTimelineEnd,
+    streamingPreviewVisible,
+  ]);
   const latestRenderedAssistantKey = useMemo(() => {
     if (!latestRenderedAssistantMessage) {
       return null;
