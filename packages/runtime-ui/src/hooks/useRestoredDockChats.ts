@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../api/runtime-api';
@@ -6,6 +6,8 @@ import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '.
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { hasWarmChatRead, subscribeWarmChatReads, warmChatReadRevision } from '../utils/warmChatRead';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
@@ -266,8 +268,17 @@ export function useRestoredDockChatState(
     };
   }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, deviceQueues, layoutRestoring]);
 
+  useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
+  const authorized = new Set(verified.account === accountScopeKey ? verified.keys : []);
+  for (const chat of chats) {
+    if (chat.handoffWindowKey && hasWarmChatRead(
+      accountScopeKey, chat.deviceId,
+      useSessionConversationStore.getState().getConversation(chat.sessionId, chat)
+    )) authorized.add(miniChatIdentityKey(chat));
+  }
+
   return {
-    authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
+    authorizedChatKeys: [...authorized],
     restoring: Boolean(
       authorizedScopes &&
       accountScopeKey &&

@@ -16,6 +16,7 @@ type TaskTitleLookupScope = {
   sessionId?: string | null;
   employeeId?: string | null;
   deviceId?: string | null;
+  watchReassignment?: boolean;
 };
 
 const usePersistedTaskPresentationQuery = ({
@@ -23,6 +24,7 @@ const usePersistedTaskPresentationQuery = ({
   sessionId,
   employeeId,
   deviceId,
+  watchReassignment = false,
 }: TaskTitleLookupScope) => {
   const normalizedTaskId = taskId?.trim() || '';
   const normalizedSessionId = sessionId?.trim() || '';
@@ -49,7 +51,8 @@ const usePersistedTaskPresentationQuery = ({
     queryKey,
     enabled: Boolean(lookupId) && identity.ready && isVisible,
     staleTime: 30_000,
-    refetchInterval: false,
+    // A task cutover can settle without a chat event on the original device.
+    refetchInterval: watchReassignment ? 5_000 : false,
     refetchIntervalInBackground: false,
     retry: 1,
     queryFn: async (): Promise<PersistedTaskPresentationMetadata> => {

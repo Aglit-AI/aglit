@@ -15,6 +15,7 @@ type ActivityStreamDialogProps = {
   employeeId?: string | null;
   deviceId?: string | null;
   interactionBlocked?: boolean;
+  savedAuditOnly?: boolean;
   onClose: () => void;
 };
 
@@ -35,6 +36,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   employeeId,
   deviceId,
   interactionBlocked = false,
+  savedAuditOnly = false,
   onClose,
 }: ActivityStreamDialogProps) {
   const [focusing, setFocusing] = useState(false);
@@ -77,7 +79,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
-      headerExtra={
+      headerExtra={!savedAuditOnly ? (
         <button
           type="button"
           onClick={() => void handleFocus()}
@@ -92,11 +94,13 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
           )}
           <span>Bring to front</span>
         </button>
-      }
+      ) : undefined}
     >
       <LiveStreamWindow
         event={stream}
-        interactionBlocked={interactionBlocked}
+        interactionBlocked={interactionBlocked || savedAuditOnly}
+        suppressInteractionBlockedNotice={savedAuditOnly}
+        savedAuditOnly={savedAuditOnly}
         attachmentSessionId={sessionId ?? stream.sessionId}
         signalingSessionId={sessionId ?? stream.sessionId}
         variant="full"
