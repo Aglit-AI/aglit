@@ -66,7 +66,8 @@ env.AGLIT_AI_PATH = runtime.resourcesRoot;
 if (values.helper) env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE = values.helper;
 if(env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE){
  const helper = env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE;
- require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(helper, { signatureTimeoutMs: 120000 });
+ // The final native-helper preparation below verifies the signature and pin.
+ // Do it once, immediately before selecting this candidate.
  env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE=helper;
  // Reuse the input helper paired with this installed native generation.
  // Preparing the JS runtime alone does not provision native input binaries.
