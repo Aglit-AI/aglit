@@ -39,15 +39,17 @@ def selected_version(crate: Path):
     return version
 
 
-def prepare(crate: Path, build: Path, target: str):
+def prepare(crate: Path, build: Path, target: str, manifest: str):
     version = selected_version(crate)
     package = "pagable-" + version
     cache = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/cache"
     def archives():
         return [p for p in cache.glob("*/" + package + ".crate")
                 if hashlib.sha256(p.read_bytes()).hexdigest() == CHECKSUMS[version]]
+    manifest_file = crate / "Cargo.toml"
     available = archives()
     if not available:
+        manifest_file.write_text(manifest)
         subprocess.run(["cargo", "fetch", "--target", target], cwd=crate, check=True)
         available = archives()
     if not available:
@@ -86,13 +88,12 @@ def prepare(crate: Path, build: Path, target: str):
             target_path.chmod(member.mode & 0o777)
         if not patched:
             raise SystemExit("Pinned pagable layout source unavailable")
-    manifest = crate / "Cargo.toml"
-    text = manifest.read_text()
     marker = "[patch.crates-io]\n"
-    if text.count(marker) != 1:
+    if manifest.count(marker) != 1:
         raise SystemExit("Pinned Codex dependency patch table changed")
     patch = "pagable = { path = " + json.dumps(str(destination)) + " }\n"
-    if text.count(patch) > 1:
+    if patch in manifest:
         raise SystemExit("Repeated pagable dependency patch")
-    text = text.replace(patch, "")
-    manifest.write_text(text.replace(marker, marker + patch))
+    generated = manifest.replace(marker, marker + patch)
+    if not manifest_file.is_file() or manifest_file.read_text() != generated:
+        manifest_file.write_text(generated)
