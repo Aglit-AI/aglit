@@ -1009,6 +1009,7 @@ export interface RemoteAppBootstrapState {
   remoteAuthenticated: boolean;
   remoteAuthResolved: boolean;
   remoteRuntimeAuthReady: boolean;
+  accountScopeEmail: string | null;
   remoteAccountLabel: string | null;
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
   remoteHeaderDevices: RemoteHeaderDeviceOption[];
@@ -1240,6 +1241,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [showTwoFactorPage, setShowTwoFactorPage] = useState(false);
   const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
+  // Public account identity owns the open-chat dock. Device bootstrap may clear
+  // its presentation label without logging this account out.
+  const [accountScopeEmail, setAccountScopeEmail] = useState<string | null>(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
 
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
@@ -1618,6 +1622,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       payload: RemoteSurfaceAuthPayload | null | undefined,
       preferredDeviceId: string | null | undefined
     ): Promise<void> => {
+      const accountEmail = await fetchRemoteAuthenticatedAccountEmail({
+        isCurrent: isCurrentAuthCheck,
+        onUnauthenticated: () => setAccountScopeEmail(null),
+      });
+      if (!isCurrentAuthCheck()) return;
+      if (accountEmail) setAccountScopeEmail(accountEmail);
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
       if (!isCurrentAuthCheck()) return;
       const unavailableMessage = isRemoteDeviceEnrollmentRequired(payload)
@@ -1649,6 +1659,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
       setIsInitializing(false);
+      setAccountScopeEmail(null);
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
@@ -1910,8 +1921,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // or signed device bootstrap. Device metadata is not an account authority.
         const publicAccountEmail = await fetchRemoteAuthenticatedAccountEmail({
           isCurrent: isCurrentAuthCheck,
+          onUnauthenticated: () => setAccountScopeEmail(null),
         });
         if (!isCurrentAuthCheck()) return;
+        if (publicAccountEmail) setAccountScopeEmail(publicAccountEmail);
         const authenticatedAccountEmail = publicAccountEmail ?? getRemoteUserEmail();
         if (!authenticatedAccountEmail) {
           throw new Error('Sign in to your account before verifying this device connection.');
@@ -2395,6 +2408,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       // or sign-in action and strand the employee switch on an empty shell.
       console.error('[RemoteSurface] Auth check failed:', authError);
       if (isAuthenticationRequiredError(authError)) {
+        // A selected device's denial is not a public account logout.
+        const accountEmail = await fetchRemoteAuthenticatedAccountEmail({
+          isCurrent: isCurrentAuthCheck,
+          onUnauthenticated: () => setAccountScopeEmail(null),
+        });
+        if (!isCurrentAuthCheck()) return;
+        if (accountEmail) setAccountScopeEmail(accountEmail);
         setHasAuthorizedDeviceShell(false);
         setAuthorizedRemoteScope(null);
         setAuthorizedDockScopes([]);
@@ -2475,6 +2495,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   useEffect(() => {
     if (!isMobileEmbed) return;
     const revokeAccount = () => {
+      setAccountScopeEmail(null);
       latestAuthCheckIdRef.current++;
       authCheckInFlightScopeRef.current = null;
       lastAuthenticatedScopeRef.current = null;
@@ -2679,6 +2700,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       ) {
         return;
       }
+      if (reason === 'public_session_expired') setAccountScopeEmail(null);
       void runAuthCheck();
     };
     window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
@@ -2887,6 +2909,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       sessionId: requestedSessionId,
       includeUserOauth: authenticatedAccountUsesUserOauth,
     });
+    setAccountScopeEmail(null);
     setAuthenticatedAccountLabel(null);
     setAuthenticatedAccountUsesUserOauth(false);
     setHasAuthorizedDeviceShell(false);
@@ -3153,6 +3176,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   return {
     status,
+    accountScopeEmail,
     authorizedDockScopes,
     initialView,
     remoteAuthenticated:

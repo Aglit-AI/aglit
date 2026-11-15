@@ -257,17 +257,14 @@ function PrivateEnvironmentLoginDialog({ onSuccess }: { onSuccess: () => void })
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
   const remote = useRemoteAppBootstrap();
-  const dockAccountScopeKey = remote.remoteAuthenticated
-    ? buildWebChatDockAccountScopeKey(remote.remoteAccountLabel)
-    : null;
+  // Open chats belong to the authenticated account, independently of the
+  // selected employee's connection, challenge or bootstrap status.
+  const dockAccountScopeKey = buildWebChatDockAccountScopeKey(remote.accountScopeEmail);
   useLayoutEffect(() => {
     useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
-  }, [dockAccountScopeKey, remote.remoteAuthenticated]);
+  }, [dockAccountScopeKey]);
   const retainedChatDock =
-    remote.remoteAuthenticated &&
-    (remote.status === 'authenticated' ||
-      remote.status === 'booting' ||
-      (remote.status === 'error' && isSelectedDeviceUnavailableError(remote.error))) ? (
+    dockAccountScopeKey ? (
       <UniversalChatDock
         authorizedScopes={remote.authorizedDockScopes}
         accountScopeKey={dockAccountScopeKey}
