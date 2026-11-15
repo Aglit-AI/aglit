@@ -201,7 +201,7 @@ export class ToolsProviderService extends ToolRegistry {
       const text = [
         '[RESOURCE HEALTH HINT] Device resource usage is high: ' +
           `${parts.join(', ')}${processCount}.`,
-        'Avoid adding expensive work while the device is saturated; reuse healthy services and continue lighter implementation. Concurrent verification and additional dev instances are allowed when resources recover; there is no global verification owner or permission gate. Use distinct ports for necessary additional servers and preserve shared routing. Save proof, then stop your owned idle captures, temporary tabs, and servers; preserve user and other-task resources. Retry the specific pending check without repeated metrics/chat polling or coordination messages. Do not start a separate performance investigation unless assigned.',
+        'Before starting or retrying expensive local work, check for a compatible enrolled employee on a healthy physical host with p1_employee list, list_devices and computer_load. Delegate a separate outcome there when authorized. For an existing unfinished local Codex task blocked by sustained pressure, use p1_employee reassign_task if the current tools expose it and the destination has the required devices, capacity and reservations. Move the original task once using a stable request_id; a pending transfer is a reason to stop source work and inspect the same request, never to start a duplicate. If no destination fits, reuse healthy services, continue lighter work and retry after pressure clears. Stop only your own unused resources; preserve other work, approvals and pauses. Avoid repeated polling.',
       ].join('\n');
 
       return {
