@@ -10,7 +10,7 @@ import {
 } from '@aglit-ai/crypto/device-identity';
 import { enrollmentData, verifyClientEnrollment,
   type RemoteClientEnrollment, type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
-import { readBrowserEnrollmentKeys } from './browser-enrollment-keys';
+import { readBrowserEnrollmentKeys, type BrowserEnrollmentKeys } from './browser-enrollment-keys';
 export { getOrCreateRemoteEnrollmentKeys, readBrowserEnrollmentKeys } from './browser-enrollment-keys';
 import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
@@ -58,7 +58,7 @@ async function enrollmentFingerprint(certificate: RemoteClientEnrollment, expect
 
 /** Select shared client keys only from a locally verified, signed team grant. */
 export async function getRemoteClientEnrollmentKeys(deviceId: string, account: string | null | undefined,
-  clientInstanceId: string, options?: { reuseOtherTrustedClients: boolean }) {
+  clientInstanceId: string, options?: { reuseOtherTrustedClients: boolean }): Promise<BrowserEnrollmentKeys | null> {
   if (!account) return null;
   account = account.trim().toLowerCase();
   const certificates = cachedEnrollments(account)
@@ -67,7 +67,7 @@ export async function getRemoteClientEnrollmentKeys(deviceId: string, account: s
   for (const certificate of certificates) {
     const approvedClientId = certificate.clientInstanceId;
     if (approvedClientId !== clientInstanceId && !options?.reuseOtherTrustedClients) continue;
-    const keys = await readBrowserEnrollmentKeys(account, approvedClientId).catch(() => null);
+    const keys: BrowserEnrollmentKeys | null = await readBrowserEnrollmentKeys(account, approvedClientId).catch(() => null);
     if (!keys || keys.account !== account || keys.clientInstanceId !== approvedClientId) continue;
     try {
       await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
