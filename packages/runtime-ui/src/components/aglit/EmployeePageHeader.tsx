@@ -92,7 +92,7 @@ export function EmployeePageHeader({
           Aglit
         </a>
         {selector ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
-        {selector ? <div className="aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none">
+        {selector ? <div className="aglit-remote-workspace-selector hidden min-w-0 flex-1 sm:block lg:w-[220px] lg:flex-none">
           {selector}
         </div> : null}
         <UpgradeToProButton />

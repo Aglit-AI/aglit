@@ -14,6 +14,14 @@ export const taskKeys = {
   runs: (taskId: string) => [...taskKeys.all, 'runs', taskId] as const,
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
 };
+export const shouldRetryTaskList = (failureCount: number, error: unknown): boolean => {
+  if (failureCount >= 2) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  if (/unauthorized|forbidden|authentication|permission|access denied|401|403/i.test(message))
+    return false;
+  return /timeout|timed out|network|failed to fetch|fetch failed|502|503|504|tunnel.*(?:unreachable|unavailable)/i.test(message);
+};
+
 export const toTimestamp = (value: unknown): number => {
   if (typeof value !== 'string') {
     return 0;
