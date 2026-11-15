@@ -20,7 +20,7 @@ import { getInstalledControllerCandidate, holdControllerGenerationFiles, getDeve
 type Service = ReturnType<typeof createDevicePipelineService>;
 type PipelineOptions = NonNullable<Parameters<typeof createDevicePipelineService>[0]>;
 const localNodeEnvironment: NonNullable<PipelineOptions['nodeEnvironment']> = ({ pipeline, run, node }) =>
-  readLocalPipelineExecution({ repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
+  readLocalPipelineExecution({ repositoryUrl: pipeline.repositoryUrl, packagePath: node.packageSource ?? run.packagePath,
     branch: node.branch, sourceCommit: run.sourceCommit })?.nativeEnvironment ?? {};
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
 let hostProtocol: HostProtocol | undefined;
@@ -145,7 +145,7 @@ export function getDevicePipelineRuntime(): Service {
     hostProtocol,
     admissionPolicy: qualifyNewAdmission,
     commandContext: ({ pipeline, run, node }) => readLocalPipelineExecution({
-      repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
+      repositoryUrl: pipeline.repositoryUrl, packagePath: node.packageSource ?? run.packagePath,
       branch: node.branch, sourceCommit: run.sourceCommit,
     })?.commandContext ?? null,
     executionAdapter: createNativePipelineExecutionAdapter(),

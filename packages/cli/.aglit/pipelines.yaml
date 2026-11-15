@@ -34,21 +34,27 @@ stages:
   - parallel:
       staging-mac:
         - id: build
-          name: Build Mac staging CLI
+          name: Build (Mac)
           command: build
           runner:
             platform: darwin
+        - id: ready
+          name: Wait for the qualified Mac staging runtime
+          command: deploy:staging-check
+          runner:
+            platform: darwin
         - id: publish
-          name: Deploy Mac CLI to staging
+          name: Staging (Mac)
           command: deploy:staging
           runner:
             platform: darwin
           workflows:
             - id: verify-staging
-              name: Verify the published Mac staging CLI and runtime pin
+              name: Verify CLI and runtime pin
               command: deploy:staging-verify
         - id: production
-          name: Deploy Mac CLI to production (held)
+          name: Production (Mac)
+          needs: [build]
           manualApproval: true
           enabledByDefault: false
           command: deploy
@@ -56,21 +62,27 @@ stages:
             platform: darwin
       staging-windows:
         - id: build
-          name: Build Windows staging CLI
+          name: Build (Windows)
           command: build
           runner:
             platform: darwin
+        - id: ready
+          name: Wait for the qualified Windows staging runtime
+          command: deploy:staging-check
+          runner:
+            platform: darwin
         - id: publish
-          name: Deploy Windows CLI to staging
+          name: Staging (Windows)
           command: deploy:staging
           runner:
             platform: darwin
           workflows:
             - id: verify-staging
-              name: Verify the published Windows staging CLI and runtime pin
+              name: Verify CLI and runtime pin
               command: deploy:staging-verify
         - id: production
-          name: Deploy Windows CLI to production (held)
+          name: Production (Windows)
+          needs: [build]
           manualApproval: true
           enabledByDefault: false
           command: deploy

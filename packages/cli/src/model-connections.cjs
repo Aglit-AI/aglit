@@ -21,6 +21,7 @@ async function chooseModelConnection(control, { provider, question, selectChoice
     choices = choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
       !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
     const choice = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0]?.id);
+    if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice });
     if (choice?.addLocal) {
       if (!question) throw Error('Connect a provider in Settings > AI Models, then rerun aglit models setup.');
       await control('window', { mode: 'headed' });

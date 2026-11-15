@@ -21,14 +21,16 @@ async function open(workflows: Array<{ id: string; name: string; needs?: string[
   return document.querySelector('.workflow-items')!;
 }
 
-test.each([true, false])('frozen sequential workflows keep their actual arrows (layout=%s)', async layout => {
+test.each([true, false])('frozen sequential workflows show dependencies inside the stage (layout=%s)', async layout => {
   const rows = await open([
     { id: 'android/qa-version', name: 'Version', needs: ['android/internal'] },
     { id: 'android/qa-cold-launch', name: 'Cold launch', needs: ['android/qa-version'] },
   ], layout);
   expect(rows.parentElement?.querySelector('h3')?.textContent).toBe('Workflows');
   expect(rows.querySelectorAll('.release-stage')).toHaveLength(2);
-  expect(rows.querySelectorAll('.step-connector')).toHaveLength(1);
+  expect(rows.querySelectorAll('.step-connector')).toHaveLength(0);
+  expect(rows.querySelectorAll('.release-stage')[1].textContent).toContain('After Version');
+  expect(rows.parentElement?.parentElement?.classList.contains('release-stage')).toBe(true);
   expect(rows.querySelectorAll('button.step-connector')).toHaveLength(0);
   expect(rows.parentElement?.classList.contains('parallel-workflows-group')).toBe(false);
   expect(document.querySelector('[aria-label="Pause Version"]')).not.toBeNull();

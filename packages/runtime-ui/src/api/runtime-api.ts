@@ -843,7 +843,7 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
   ) {
     return true;
   }
-  return routePath === '/chats/stream' || routePath === '/chats/init';
+  return routePath === '/chats/stream';
 };
 
 const isRemoteTunnelFailureText = (value: unknown): boolean => {
@@ -2361,6 +2361,9 @@ const makeRequest = async <T>(
     });
   } catch (fetchError) {
     throwIfRequestAborted(options?.signal);
+    if (isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init') {
+      throw new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.', { cause: fetchError });
+    }
     const message = fetchError instanceof Error ? fetchError.message : String(fetchError);
     throw new Error(`Fetch failed for ${method} ${url}: ${message}`);
   }
@@ -2426,6 +2429,10 @@ const makeRequest = async <T>(
         ? (parseError as any).code
         : null;
     void publicAuthRecoveryAttempted;
+    // Chat creation may have succeeded before we received an unreadable response.
+    if (isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init') {
+      throw new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.', { cause: parseError });
+    }
     if (
       isRemoteSessionContext &&
       (parseErrorCode === 'encrypted_response_decrypt_failed' ||
@@ -2701,6 +2708,12 @@ const makeRequest = async <T>(
       }));
     }
 
+    if (
+      isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init' &&
+      REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)
+    ) {
+      errorMessage = 'Could not confirm whether the chat was created. Check Recent Chats before sending again.';
+    }
     const error = new Error(errorMessage);
     (error as any).status = response.status;
     (error as any).body = parsedBody;

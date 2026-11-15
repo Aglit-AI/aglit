@@ -1684,6 +1684,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionContextRef.current[storeSessionKey]?.employeeId ??
       null;
     if (isRemoteScopedViewer) {
+      // Hydration can restore the same stale snapshot. Reconcile it once and let
+      // new stream activity or the normal history refresh drive further updates.
+      if (lastRecoveryAttemptAt >= streamingLastActivity) return;
       sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] = Date.now();
       console.warn('[ChatDialogController] Reconciling stale remote session stream', {
         sessionId: storeSessionKey,
@@ -6819,20 +6822,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const timelinePane = (
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
-      {linkedTaskId ? (
-        <div className="shrink-0 px-2 py-1">
-          <TaskTriggerSettingsCard
-            taskId={linkedTaskId}
-            sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-            employeeId={employeeId}
-            deviceId={effectiveRemoteDeviceId}
-          />
-        </div>
-      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
+        taskTriggerBanner={
+          linkedTaskId ? (
+            <TaskTriggerSettingsCard
+              taskId={linkedTaskId}
+              sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+              employeeId={employeeId}
+              deviceId={effectiveRemoteDeviceId}
+            />
+          ) : null
+        }
         sessionProp={sessionForTimeline}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}

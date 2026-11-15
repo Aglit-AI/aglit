@@ -69,8 +69,8 @@ function settings() {
 function migrateLegacySettings() {
   if (!fs.existsSync(settingsFile)) return;
   const policy = require('./update-channels.cjs'), environment = installation.environment?.name || 'production';
-  const before = privateJson(settingsFile); policy.readSettings(before, environment);
-  if (before.channel !== 'canary') return;
+  const before = privateJson(settingsFile);
+  if (policy.migrateSettings(before, environment) === before) return;
   const unlock = lock(path.join(installation.root, 'updater-settings.lock'));
   if (!unlock) return; // The active writer owns settings; reads still use the normalized channel.
   try { const current = privateJson(settingsFile), migrated = policy.migrateSettings(current, environment);
@@ -747,12 +747,6 @@ async function stopWorker() {
   need(!fs.existsSync(file), 'Updater is closing; installation preserved. Retry aglit uninstall.');
   if (fs.existsSync(marker)) fs.unlinkSync(marker);
 }
-async function automatic(enabled) {
-  need(typeof enabled === 'boolean', 'Automatic update setting required'); installation.readInstallation(); saveSettings({automatic: enabled});
-  if (!enabled) await stopWorker();
-  else { try { const running = await control(path.join(installation.profile, 'ipc/sdk-ipc.json'), 'status'); if (running.running) ensureWorker(running.pid); } catch { /* Next start resumes automatic updates. */ } }
-  return {automatic: enabled, channel: state().channel};
-}
 async function prepareUninstall() {
   await stopWorker(); const unlock = lock(path.join(installation.root, 'updating.lock'));
   need(unlock, 'An update is still active; installation preserved. Retry uninstall after it finishes.');
@@ -774,4 +768,4 @@ function ensureWorker(runtimePid) {
   if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
-module.exports = {localBuildBundle, updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, automatic, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};
+module.exports = {localBuildBundle, updateFromBuild, compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};

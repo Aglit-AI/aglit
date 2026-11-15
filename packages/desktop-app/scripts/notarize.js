@@ -45,10 +45,10 @@ exports.default = async function notarizing(context) {
     signingKeychain = signing.CSC_KEYCHAIN;
     privateDesktopSigning = true;
   }
-  if (publicDesktopRelease && (
+  if (publicDesktopRelease && (process.env.APPLE_SKIP_NOTARIZE === '1' ||
       (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' && !privateDesktopSigning) ||
       process.env.SKIP_CODE_SIGNING === '1')) {
-    throw new Error('Public Mac Desktop runtimes require company signing');
+    throw new Error('Public Mac Desktop releases require signing and notarization');
   }
 
   if ((process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || privateDesktopSigning) &&
@@ -60,13 +60,6 @@ exports.default = async function notarizing(context) {
     } catch {
       throw new Error('Native signing provenance failed');
     }
-  }
-
-  // The canonical Desktop package producer delivers signed npm runtimes.
-  // Host/Store and explicit installer notarization retain their own policy.
-  if (publicDesktopRelease) {
-    log('Company-signed npm Desktop runtime; notarization is outside this publisher lane');
-    return;
   }
 
   // Skip if explicitly disabled
@@ -83,6 +76,7 @@ exports.default = async function notarizing(context) {
 
   const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
   await require('../../../scripts/deploy/release-timings.cjs').measure('app-notarize', () => notarizeArtifact(appPath));
+  if (publicDesktopRelease) validateNotarizedArtifact(appPath, 'execute');
   // Notary waits can outlast the signing keychain's existing auto-lock timeout.
   // Refresh once before electron-builder proceeds to final artifact signing.
   try {

@@ -1634,11 +1634,8 @@ def inspect_mac(installer, zipped, package):
     team, name = publisher
     requirement = f'=anchor apple generic and certificate leaf[subject.OU] = "{team}" and certificate leaf[subject.CN] = "Developer ID Application: {name} ({team})"'
     measure_mac_inspection('dmg-signature', run, ['/usr/bin/codesign', '--verify', '--strict', '-R', requirement, str(installer)])
-    # Desktop's canonical publisher delivers signed npm runtimes. Host keeps
-    # its separate Apple-ticket and Gatekeeper requirements.
-    if package != 'desktop-app':
-        run(['/usr/bin/xcrun', 'stapler', 'validate', str(installer)])
-        run(['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', str(installer)])
+    run(['/usr/bin/xcrun', 'stapler', 'validate', str(installer)])
+    run(['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', str(installer)])
     with tempfile.TemporaryDirectory(prefix='aglit-release-mount-') as temporary:
         mount = pathlib.Path(temporary, 'volume')
         mount.mkdir()
@@ -1650,9 +1647,8 @@ def inspect_mac(installer, zipped, package):
             application = mount / application_name()
             need(application.is_dir() and not application.is_symlink(), 'dmg-application')
             measure_mac_inspection('mounted-app-signature', run, ['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement + (' and identifier \"' + DESKTOP_ENVIRONMENT['appId'] + '\"' if DESKTOP_ENVIRONMENT else ''), str(application)])
-            if package != 'desktop-app':
-                run(['/usr/bin/xcrun', 'stapler', 'validate', str(application)])
-                run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(application)])
+            run(['/usr/bin/xcrun', 'stapler', 'validate', str(application)])
+            run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(application)])
             measure_mac_inspection('mounted-content', lambda: need(
                 directory_inventory(application, 'Aglit AI.app/') == zipped, 'installer-zip-payload-mismatch'))
             for extra in mount.iterdir():

@@ -35,7 +35,7 @@ function producerShape(p){
  need(p&&Object.keys(p).sort().join(',')==='attemptId,configRevision,deviceId,launchSha256,pipelineId,runId,script,sourceSha,supervisorIdentity,tokenSha256');
  need(uuid.test(p.attemptId)&&uuid.test(p.runId)&&uuid.test(p.deviceId)&&hex.test(p.tokenSha256)&&
   /^pipeline-[a-f0-9]{32}$/.test(p.pipelineId)&&/^[a-f0-9]{40}$/.test(p.sourceSha)&&hex.test(p.configRevision)&&hex.test(p.launchSha256)&&
-  ['deploy','deploy:staging'].includes(p.script)&&Number.isSafeInteger(p.supervisorIdentity?.pid)&&p.supervisorIdentity.pid>1&&
+  ['deploy','deploy:staging','deploy:staging:artifact'].includes(p.script)&&Number.isSafeInteger(p.supervisorIdentity?.pid)&&p.supervisorIdentity.pid>1&&
   typeof p.supervisorIdentity.birth==='string'&&p.supervisorIdentity.birth.length>0&&p.supervisorIdentity.birth.length<100);
  return p;
 }

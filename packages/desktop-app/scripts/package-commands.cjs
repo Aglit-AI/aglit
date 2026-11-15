@@ -84,7 +84,7 @@ async function main() {
     return runStaging(action === 'staging-verify');
   }
   if (args.includes('--help') || action === '--help') {
-    console.log('build: create signed native installers once; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
+    console.log('build: create native packages for staging and production in the Desktop Pipeline; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
     return;
   }
   if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production', 'verify-staging'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable|staging.');
@@ -92,6 +92,21 @@ async function main() {
   const channel=args[1]??verificationChannel??'stable';
   if (!['canary','stable','staging'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required verification channel.');
   const source = git('rev-parse', 'HEAD');
+  if (action === 'build' && !args.length && !environment && process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined) {
+    if (process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== source)
+      throw Error('Desktop Pipeline build source changed');
+    if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID !== undefined)
+      throw Error('Paired Desktop packaging requires the device Pipeline build lane');
+    // Each environment uses its own receipt and native output allocation.
+    // Both children inherit the same compiler and dependency caches.
+    for (const command of [['build-staging'], ['build', '--channel', 'stable']]) {
+      if (receiptCustody.sourceHead(root) !== source) throw Error('Desktop Pipeline build source changed');
+      execFileSync(process.execPath, [__filename, ...command], {
+        cwd: path.dirname(__dirname), stdio: 'inherit', windowsHide: true,
+      });
+    }
+    return;
+  }
   if (action === 'build') {
     verifyWindowsStagingRevision(stagingIntent || channel === 'staging');
     let nativeAdmission;
