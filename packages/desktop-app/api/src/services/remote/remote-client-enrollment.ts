@@ -49,6 +49,24 @@ export async function issueClientEnrollment(input: {
   return certificate;
 }
 
+/** Update the peer roster after proof of the same browser key, preserving its approval window. */
+export async function refreshClientEnrollmentRoster(
+  profile: string, deviceId: string, team: EnrollmentTeam | null, original: RemoteClientEnrollment
+): Promise<RemoteClientEnrollment> {
+  if (original.teamRequestId || original.security || team?.teamId !== original.teamId ||
+      (team.account && team.account !== original.account)) return original;
+  const trusted = await trustedComputers(profile, deviceId, team);
+  if (!trusted || trusted.computers.length < 2 || (
+    original.computers.length === trusted.computers.length &&
+    trusted.computers.every(peer => original.computers.some(previous =>
+      previous.deviceId === peer.deviceId && previous.publicKey === peer.publicKey))
+  )) return original;
+  const current: RemoteClientEnrollment = { ...original, issuerDeviceId: deviceId,
+    issuerPublicKey: trusted.identity.publicKey, computers: trusted.computers, signature: 'AA==' };
+  current.signature = sign('RSA-SHA256', Buffer.from(enrollmentData(current)), trusted.identity.key).toString('base64');
+  return current;
+}
+
 export async function verifyEnrollmentRequest(input: {
   profile: string; deviceId: string; account: string; team: EnrollmentTeam | null;
   request: RemoteClientEnrollmentRequest;

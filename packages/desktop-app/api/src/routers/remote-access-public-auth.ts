@@ -3,7 +3,7 @@ import { teamEnrollmentHash, type TeamEnrollmentProposal, type RemoteClientEnrol
   type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import { rememberTeamApproval, verifyTeamActivation, activateEnrollmentTeam } from '../services/remote/team-enrollment-state';
 import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefresh } from '../services/remote/native-memory-client-enrollment';
-import { issueClientEnrollment, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
+import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
 import { Response } from 'express';
@@ -971,11 +971,14 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       if (!result.success || !result.session || !result.sessionToken) throw new Error('Enrollment session unavailable');
       if (body.teamEnrollment) await activateEnrollmentTeam(getStorageManager(), deviceId,
         body.teamEnrollment, body.teamApprovals!, certificate);
-      void rememberNativeMemoryClientEnrollment(getStorageManager(),result.session,certificate);
+      const storage = getStorageManager();
+      const currentEnrollment = body.teamEnrollment ? certificate :
+        await refreshClientEnrollmentRoster(storage.userDataPath, deviceId, team, certificate).catch(() => certificate);
+      void rememberNativeMemoryClientEnrollment(storage, result.session, currentEnrollment);
       res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken,
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
-          resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })), serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: certificate });
+          resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })), serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: currentEnrollment });
     } catch {
       res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
         message: 'Pair this computer using its local code.' });

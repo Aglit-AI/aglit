@@ -78,6 +78,15 @@ export async function getRemoteClientEnrollmentKeys(deviceId: string, account: s
   return null;
 }
 
+/** Find an existing trusted issuer to ask when its saved roster predates the target. */
+export function getRemoteEnrollmentRefreshIssuer(deviceId: string, account: string): string | null {
+  account = account.trim().toLowerCase();
+  return cachedEnrollments(account).find(certificate =>
+    !certificate.computers.some(computer => computer.deviceId === deviceId) &&
+    readVerifiedDeviceFingerprint(certificate.issuerDeviceId,
+      JSON.stringify([account, certificate.issuerDeviceId])))?.issuerDeviceId ?? null;
+}
+
 /** One proof per bootstrap, no fan-out, polling, or network key discovery. */
 export async function prepareRemoteClientEnrollment(deviceId: string, account: string | null | undefined,
   body: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string },
