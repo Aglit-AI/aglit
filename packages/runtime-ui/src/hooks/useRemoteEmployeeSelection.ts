@@ -1,16 +1,13 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { p1_systemTools } from '../generated/tool-client';
-import { runtimeAPI } from '../api/runtime-api';
-import { isElectronDesktopContext } from '../config/app-execution-context';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { customerHostConfiguredEmployeeId } from '../api/customer-host-transport';
-import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
 import { useAgentStore } from '../stores/agentStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { useRemoteEmployeeSelectionStore } from '../stores/remoteEmployeeSelectionStore';
+import { useInstalledRuntimeEmployee } from './useInstalledRuntimeEmployee';
 
 /** Presentation follows the selected device's authenticated employee; package metadata grants nothing. */
 export function useRemoteEmployeeSelection() {
@@ -23,20 +20,9 @@ export function useRemoteEmployeeSelection() {
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
-  const syncSelection = useRemoteEmployeeSelectionStore(state => state.syncSelection);
-  const [installed, setInstalled] = React.useState<{id: string; name: string} | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
   const isRemoteScopedPage = !isPrivateNativeRuntimeView() && Boolean(routeDeviceId || scopeDeviceId);
-  React.useEffect(() => {
-    if (!isElectronDesktopContext() || isRemoteScopedPage) return;
-    let active = true;
-    void runtimeAPI.listAgents().then(metadata => {
-      const employee = metadata.agents?.find(agent => agent.id === metadata.installedEmployeeId);
-      if (active && metadata.success && employee && typeof employee.id === 'string' && typeof employee.name === 'string' && employee.id !== ROOT_EMPLOYEE_ID)
-        setInstalled({id: employee.id, name: employee.name});
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [isRemoteScopedPage]);
+  const installed = useInstalledRuntimeEmployee(!isRemoteScopedPage);
   const hostEmployeeId = customerHostConfiguredEmployeeId();
   const hostDeviceId = hostEmployeeId ? `agent:${hostEmployeeId}` : null;
   const deviceId = mobileNativeRuntimeDeviceId() ?? routeDeviceId ?? headerDeviceId ?? scopeDeviceId ?? hostDeviceId;
@@ -79,9 +65,6 @@ export function useRemoteEmployeeSelection() {
     setRefreshing(true);
     try { await refreshAgents({force: true}); } finally { setRefreshing(false); }
   }, [refreshAgents]);
-  React.useEffect(() => {
-    syncSelection({deviceId, primaryEmployeeId, primaryAgentName, source: 'scope'});
-  }, [deviceId, primaryEmployeeId, primaryAgentName, syncSelection]);
   return {selectedEmployee, refreshing, refreshEmployees, isRemoteScopedPage,
     deviceId, primaryEmployeeId, primaryAgentName};
 }

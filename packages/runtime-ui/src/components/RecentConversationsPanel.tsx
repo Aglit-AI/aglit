@@ -2135,7 +2135,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       toolExecutionCount: 0,
       hasErrors: false,
       sessionContext: {
-        deviceId: employeeScope.deviceId ?? undefined,
+        deviceId: employeeScope.deviceId ??
+          (isRemoteWorkspaceContext ? effectiveRemoteDeviceId ?? undefined : undefined),
       },
     };
   const filteredSearchResults =

@@ -11,16 +11,9 @@ export const resolveAuthenticatedConversationEmployeeId = (
       employeeId: string;
       deviceId?: string | null;
     };
-  },
-  selection?: {
-    deviceId?: string | null;
-    primaryEmployeeId?: string | null;
-  } | null
+  }
 ): string | null => {
-  const hasResolvedContext = context?.deviceId === deviceId;
-  const hasAuthenticatedSelection =
-    selection?.deviceId === deviceId;
-  if (!deviceId || (!hasResolvedContext && !hasAuthenticatedSelection)) {
+  if (!deviceId || context?.deviceId !== deviceId) {
     return null;
   }
   const descriptor = existingChat?.descriptor;
@@ -35,5 +28,5 @@ export const resolveAuthenticatedConversationEmployeeId = (
   if (existingChat?.sessionId) {
     return null;
   }
-  return context?.resolvedEmployeeId?.trim() || selection?.primaryEmployeeId?.trim() || null;
+  return context.resolvedEmployeeId?.trim() || null;
 };
