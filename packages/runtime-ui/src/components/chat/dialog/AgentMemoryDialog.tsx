@@ -23,7 +23,6 @@ import {
 import type { ApiAgent } from '../../../types/api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
-import { useRemoteEmployeeSelection } from '../../../hooks/useRemoteEmployeeSelection';
 import { Dialog } from '../../Dialog';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
@@ -124,10 +123,8 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     });
     return () => { current = false; };
   }, [isOpen, employeeId]);
-  const { selectedEmployee, deviceId } = useRemoteEmployeeSelection();
-  const queryIdentity = useTaskQueryIdentity();
-  const settingsIdentity = { ...queryIdentity, ready: queryIdentity.ready && (!targetDeviceId || deviceId === targetDeviceId) };
-  const skillsScope = JSON.stringify([employeeId, targetDeviceId, deviceId, selectedEmployee.id, settingsIdentity.key, settingsIdentity.ready]);
+  const settingsIdentity = useTaskQueryIdentity(targetDeviceId);
+  const skillsScope = JSON.stringify([employeeId, targetDeviceId, settingsIdentity.key, settingsIdentity.ready]);
   const scopeGeneration = useRef({ key: skillsScope, generation: 0 });
   if (scopeGeneration.current.key !== skillsScope) {
     scopeGeneration.current = { key: skillsScope, generation: scopeGeneration.current.generation + 1 };
@@ -1039,7 +1036,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
               </>
             ) : (
               <div className="py-8 text-center text-xs text-neutral-600">
-                <p role={error ? 'alert' : 'status'}>{!settingsIdentity.ready ? targetDeviceId && deviceId !== targetDeviceId ? 'Connecting to selected employee…' : 'Sign in to load agent settings.' : loading ? 'Loading agent settings...' : error || 'Agent settings are unavailable.'}</p>
+                <p role={error ? 'alert' : 'status'}>{!settingsIdentity.ready ? 'Sign in to load agent settings.' : loading ? 'Loading agent settings...' : error || 'Agent settings are unavailable.'}</p>
                 {settingsIdentity.ready && !loading && <button type="button" className="mt-2 underline" onClick={() => setLoadAttempt(value => value + 1)}>Try again</button>}
               </div>
             )}

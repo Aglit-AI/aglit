@@ -403,7 +403,10 @@ async function requestScopedRemote<T>(
   if (response.status === 401) {
     if (sessions.get(key) === pending) {
       sessions.delete(key);
-      if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+      // An expired connection is repaired below. Only a final denial revokes
+      // this chat; invalidating before a successful repair remounts its transcript.
+      if (authRecoveryAttempted && runtimeSessionId)
+        revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
     }
     if (diskId) void deleteScopedConnectionCache(diskId);
     if (!authRecoveryAttempted) {
