@@ -2362,7 +2362,11 @@ const makeRequest = async <T>(
   } catch (fetchError) {
     throwIfRequestAborted(options?.signal);
     if (isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init') {
-      throw new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.', { cause: fetchError });
+      throw Object.defineProperty(
+        new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.'),
+        'cause',
+        { value: fetchError, writable: true, configurable: true }
+      );
     }
     const message = fetchError instanceof Error ? fetchError.message : String(fetchError);
     throw new Error(`Fetch failed for ${method} ${url}: ${message}`);
@@ -2431,7 +2435,11 @@ const makeRequest = async <T>(
     void publicAuthRecoveryAttempted;
     // Chat creation may have succeeded before we received an unreadable response.
     if (isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init') {
-      throw new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.', { cause: parseError });
+      throw Object.defineProperty(
+        new Error('Could not confirm whether the chat was created. Check Recent Chats before sending again.'),
+        'cause',
+        { value: parseError, writable: true, configurable: true }
+      );
     }
     if (
       isRemoteSessionContext &&
