@@ -245,6 +245,7 @@ async function retire(beforePrepare){
    // Preparation retires idle resident providers before checking for executing work.
    await beforePrepare(pid);
    const result=await nativeControl(endpoint,'update-prepare');if(result.pid!==pid)throw Error('Source process changed');
+   if(!result.quitting&&result.activation==='next-launch')throw Object.assign(Error('Native update prepared for next launch; running app preserved'),{code:'AGLIT_NATIVE_UPDATE_DEFERRED'});
    if(!result.quitting){log('Waiting for executing work before reload');await wait(2000);continue;}
    const deadline=Date.now()+60000;for(;;){if(closing)throw Error('Watcher closing');try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')break;throw e;}if(Date.now()>deadline)throw Error('Normal shutdown pending; preserving original process');await wait(250);}break;
   }
@@ -378,7 +379,8 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    catch(error){log('Retired generation cleanup deferred; running app preserved: '+error.message);break;}
   }
  }catch(e){log(e.message);
-  if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
+  if(e.code==='AGLIT_NATIVE_UPDATE_DEFERRED'){nativeReloadRequested=false;pending=false;}
+  else if(!values.once&&!closing){pending=true;retryDelay=Math.min(60000,Math.max(5000,retryDelay*2));log('Retrying source update in '+retryDelay+'ms');}
   // A compiler failure before preparation cannot have selected this payload.
   try{const selected=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
    if(!prepared&&directory&&fs.existsSync(directory)&&!path.resolve(selected).startsWith(directory+path.sep))reclaim(directory);
