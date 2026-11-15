@@ -36,6 +36,7 @@ import {
   peekRemoteDeviceInventory,
 } from '../stores/remoteDeviceInventory';
 import { runtimeAPI } from '../api/runtime-api';
+import { refreshRemoteEnrollmentRoster } from '../api/scoped-remote-request';
 import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
@@ -1873,12 +1874,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setRemoteHeaderSelectedDeviceId(payloadDeviceId);
       }
 
-      // Older clients can lose this device's token when another tab connects.
-      // Let the server verify its saved signed grant before asking for a code.
-      // Failed verification still follows the ordinary device-approval flow.
+      // Refresh a stale team roster through its approved issuer before asking for
+      // a new code. The target still has to accept a signed enrollment proof.
       if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId && !isNativeRemoteSessionContext()) {
         const account = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: isCurrentAuthCheck });
         if (!isCurrentAuthCheck()) return;
+        if (account && !hasRemoteClientEnrollment(effectiveDeviceId, account)) {
+          await refreshRemoteEnrollmentRoster(effectiveDeviceId, account);
+          if (!isCurrentAuthCheck() || getRemoteUserEmail()?.trim().toLowerCase() !== account) return;
+        }
         if (account && hasRemoteClientEnrollment(effectiveDeviceId, account)) {
           const restored = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
             clientInstanceId: getRemoteSessionClientId(),

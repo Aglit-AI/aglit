@@ -46,3 +46,87 @@ for (const error of [
     assert.deepEqual(await recover(error, false), []);
   });
 }
+
+let enrollmentRestore;
+function findEnrollmentRestore(node) {
+  if (ts.isIfStatement(node) && node.expression.getText(tree).startsWith(
+    'ok && payload?.requiresTwoFactor === true && effectiveDeviceId &&'
+  )) enrollmentRestore = node;
+  ts.forEachChild(node, findEnrollmentRestore);
+}
+findEnrollmentRestore(tree);
+assert.ok(enrollmentRestore, 'interactive team enrollment restore exists');
+const enrollmentRestoreCode = ts.transpileModule(
+  'async function restoreEnrollment(payload) { ' + enrollmentRestore.getText(tree) + '; return payload; }',
+  { compilerOptions: { target: ts.ScriptTarget.ES2020 } }
+).outputText;
+
+async function restoreTeamApproval({ covered, refreshed = false, switchAccount = false }) {
+  const routing = [];
+  const payload = { requiresTwoFactor: true };
+  const account = 'owner@example.invalid';
+  const context = {
+    effectiveDeviceId: 'new-teammate',
+    ok: true,
+    isNativeRemoteSessionContext: () => false,
+    isCurrentAuthCheck: () => true,
+    fetchRemoteAuthenticatedAccountEmail: async () => account,
+    getRemoteUserEmail: () => account,
+    getRemoteSessionClientId: () => 'approved-browser',
+    hasRemoteClientEnrollment: (deviceId, email) => {
+      assert.equal(deviceId, 'new-teammate');
+      assert.equal(email, account);
+      return covered;
+    },
+    refreshRemoteEnrollmentRoster: async (deviceId, email) => {
+      assert.equal(deviceId, 'new-teammate');
+      assert.equal(email, account);
+      routing.push('refresh issuer');
+      covered = refreshed;
+      if (switchAccount) context.getRemoteUserEmail = () => 'other@example.invalid';
+    },
+    authenticateRemoteSurface: async ({ deviceId, includeRemoteSessionToken, body }) => {
+      assert.equal(deviceId, 'new-teammate');
+      assert.equal(body.deviceId, deviceId);
+      assert.equal(includeRemoteSessionToken, false);
+      assert.equal(body.enrollment, 'signed approval');
+      routing.push('verify target');
+      return { ok: true, payload: { authenticated: true, requiresTwoFactor: false } };
+    },
+    runtimeAPI: {
+      authenticateAndCommitSecurityBootstrap: async options => {
+        assert.equal(options.clientInstanceId, 'approved-browser');
+        assert.equal(options.authenticatedEmail, account);
+        return { bootstrap: true, payload: await options.request(
+          { enrollment: 'signed approval' }, { requestNonce: 'fixture-nonce' }
+        ) };
+      },
+    },
+  };
+  vm.runInNewContext(enrollmentRestoreCode, context);
+  return { routing, result: await context.restoreEnrollment(payload) };
+}
+
+test('the device route refreshes a stale team approval before showing another code prompt', async () => {
+  const { routing, result } = await restoreTeamApproval({ covered: false, refreshed: true });
+  assert.deepEqual(routing, ['refresh issuer', 'verify target']);
+  assert.equal(result.requiresTwoFactor, false);
+});
+
+test('a covered team device verifies the saved approval directly', async () => {
+  const { routing, result } = await restoreTeamApproval({ covered: true });
+  assert.deepEqual(routing, ['verify target']);
+  assert.equal(result.requiresTwoFactor, false);
+});
+
+test('a target still outside the refreshed team roster requires a code', async () => {
+  const { routing, result } = await restoreTeamApproval({ covered: false });
+  assert.deepEqual(routing, ['refresh issuer']);
+  assert.equal(result.requiresTwoFactor, true);
+});
+
+test('an account change during roster refresh cannot commit a target session', async () => {
+  const { routing, result } = await restoreTeamApproval({ covered: false, refreshed: true, switchAccount: true });
+  assert.deepEqual(routing, ['refresh issuer']);
+  assert.equal(result, undefined);
+});

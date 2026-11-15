@@ -38,6 +38,7 @@ function fixture(statuses, approvedClientId) {
         return { clientInstanceId: 'fixture-client', encryption: { privateKey: {}, publicKeyBase64: 'fixture-encryption' },
           signing: { privateKey: {}, publicKeyBase64: 'fixture-signing' } };
       },
+      getRemoteEnrollmentRefreshIssuer: () => null,
       prepareRemoteClientEnrollment: async () => ({}),
       requiresRemoteDevicePairing: () => false,
     },

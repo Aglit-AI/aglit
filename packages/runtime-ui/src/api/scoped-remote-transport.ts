@@ -84,7 +84,7 @@ type Session = ScopedConnection;
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
 let sessionAccount: string | null = null;
-let rosterRefresh: { account: string; epoch: number; at: number; pending: Promise<unknown> } | undefined;
+let rosterRefresh: { account: string; issuer: string; epoch: number; at: number; pending: Promise<unknown> } | undefined;
 
 function isScopedChannelHeader(key: string): boolean {
   return key.startsWith('x-aglit-request-') || [
@@ -135,6 +135,24 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
+async function refreshRemoteEnrollmentRoster(deviceId: string, account: string): Promise<boolean> {
+  if (isNativeRemoteSessionContext() || getRemoteUserEmail()?.trim().toLowerCase() !== account) return false;
+  const issuer = getRemoteEnrollmentRefreshIssuer(deviceId, account);
+  if (!issuer) return false;
+
+  // Renew the roster with an already approved issuer. The target still verifies its own grant.
+  const epoch = getAuthorizationEpoch();
+  const at = Date.now();
+  if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.issuer !== issuer ||
+      rosterRefresh.epoch !== epoch ||
+      at - rosterRefresh.at >= 60_000) {
+    rosterRefresh = { account, issuer, epoch, at,
+      pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
+  }
+  await rosterRefresh.pending;
+  return true;
+}
+
 async function authenticate(
   scope: Scope,
   account: string,
@@ -162,17 +180,9 @@ async function authenticate(
   let approvedKeys = await readApprovedKeys();
   assertAccount();
   if (!approvedKeys && allowRosterRefresh) {
-    const issuer = getRemoteEnrollmentRefreshIssuer(scope.deviceId, account);
-    if (issuer) {
-      // A single signed bootstrap on an already approved issuer can advance a
-      // roster for all waiting peers. The target still verifies its own grant.
-      if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.epoch !== authorizationEpoch ||
-          Date.now() - rosterRefresh.at >= 60_000) {
-        rosterRefresh = { account, epoch: authorizationEpoch, at: Date.now(),
-          pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
-      }
-      await rosterRefresh.pending;
-      assertAccount();
+    const attempted = await refreshRemoteEnrollmentRoster(scope.deviceId, account);
+    assertAccount();
+    if (attempted) {
       approvedKeys = await readApprovedKeys();
       assertAccount();
     }
@@ -533,5 +543,5 @@ const requestScopedRemoteRaw = (
   });
 };
 
-return { requestScopedRemoteJson, requestScopedRemoteRaw };
+return { refreshRemoteEnrollmentRoster, requestScopedRemoteJson, requestScopedRemoteRaw };
 }
