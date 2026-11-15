@@ -4367,6 +4367,12 @@ const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
       throw new Error('Original guest publisher API port required');
     baseUrl = `http://127.0.0.1:${apiPort}`;
   }
+  if (isDev && process.env.AGLIT_LOCAL_GUEST !== '1' && process.env.VITE_DEV_SERVER_URL) {
+    const rendererUrl = new URL(process.env.VITE_DEV_SERVER_URL);
+    // Recovery callers may pass only the origin. Retain the configured SPA base
+    // so Vite cannot redirect away from the exact document capture is bound to.
+    if (rendererUrl.origin === new URL(baseUrl).origin) baseUrl = rendererUrl.href;
+  }
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
   // The dev Vite proxy reserves `/remote-desktop-host` for remote-access API routing.
   // Keep the hidden renderer on the SPA root and select its dedicated surface by query.
