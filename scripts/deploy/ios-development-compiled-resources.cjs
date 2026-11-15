@@ -52,6 +52,7 @@ function readDevelopmentCompiledResources(sourceRoot, nativeRef, developmentRoot
  if (preparation.kind !== 'aglit-isolated-ios-development-client-v1' || preparation.nativeRef !== nativeRef ||
      preparation.sourceRoot !== sourceRoot || preparation.bundleId !== 'ai.aglit.mobile.dev') throw Error('Generated Dev source binding changed');
  const recipes = ['patch-development-bundle.cjs', 'configure-development-bundle.cjs', 'templates/development-scene-lifecycle.swift', 'templates/development-bundle-connection.swift'];
+ if (fs.existsSync(path.join(sourceRoot, 'packages/mobile-app/scripts/environment-app-icon.cjs'))) recipes.push('environment-app-icon.cjs');
  if (!Array.isArray(preparation.preparationSources) || preparation.preparationSources.length !== recipes.length) throw Error('Frozen Dev preparation recipe required');
  for (const relative of recipes) {
   const file = 'packages/mobile-app/scripts/' + relative;

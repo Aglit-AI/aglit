@@ -53,7 +53,7 @@ async function prepareSignedContainer(){
    const values={CFBundleName:newName,CFBundleDisplayName:newName,CFBundleExecutable:newName,CFBundleIdentifier:identity.appId+'.helper'+(suffix?'.'+suffix.slice(2,-1):'')};
    for(const [key,value]of Object.entries(values))cp.execFileSync('/usr/bin/plutil',['-replace',key,'-string',value,path.join(helper,'Contents/Info.plist')],{stdio:'pipe',timeout:10000});
   }
-  fs.copyFileSync(path.join(sourceRoot,'assets/icons/icon.icns'),path.join(app,'Contents/Resources/icon.icns'));
+  fs.copyFileSync(path.join(sourceRoot,'assets/icons/icon-dev.icns'),path.join(app,'Contents/Resources/icon.icns'));
   cp.execFileSync('/usr/bin/plutil',['-replace','CFBundleIconFile','-string','icon.icns',info],{stdio:'pipe',timeout:10000});
   const signing=require('../deploy/macos-signing-keychain.cjs');
   signing.prepareManagedMacSigningKeychain();

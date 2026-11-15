@@ -100,7 +100,7 @@ with open(p,'wb') as f: plistlib.dump(values,f)
   }
   // A committed native baseline must also freeze every executable preparation
   // transform. Never mix a historical delegate with live, unreviewed adapters.
-  const recipeFiles = ['patch-development-bundle.cjs', 'configure-development-bundle.cjs',
+  const recipeFiles = ['patch-development-bundle.cjs', 'configure-development-bundle.cjs', 'environment-app-icon.cjs',
     'templates/development-scene-lifecycle.swift', 'templates/development-bundle-connection.swift'];
   const recipeRoot = nativeRef ? path.join(output, 'native-preparation') : __dirname;
   const preparationSources = [];
@@ -154,8 +154,9 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/AglitAIDevServer.generated.swift'), `let AglitAIDevServerURLString: String? = "${preparedSettings.metroOrigin}"\n`);
   const scheme = path.join(appRoot, 'ios/AglitAI.xcodeproj/xcshareddata/xcschemes/AglitAI.xcscheme');
   fs.writeFileSync(scheme, fs.readFileSync(scheme, 'utf8').replace(/(<ArchiveAction\s+buildConfiguration = ")Release("[\s\S]*?<\/ArchiveAction>)/, '$1Debug$2'));
-  const badge = Buffer.from('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="96" y="780" width="832" height="164" rx="50" fill="#111827"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="128" text-anchor="middle" fill="white">DEV</text></svg>');
-  const icon = await sharp(nativeBytes('packages/mobile-app/assets/icon-ios.png')).resize(1024, 1024).composite([{input: badge}]).removeAlpha().png().toBuffer();
+  const { environmentAppIcon } = require(path.join(recipeRoot, 'environment-app-icon.cjs'));
+  const brandedIcon = await environmentAppIcon(sharp, nativeBytes('packages/mobile-app/assets/icon-ios.png'), 'dev');
+  const icon = await sharp(brandedIcon).removeAlpha().png().toBuffer();
   fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), icon);
   fs.writeFileSync(path.join(output, 'development-client.json'), JSON.stringify({kind: 'aglit-isolated-ios-development-client-v1', ...preparedSettings, sourceRoot, nativeRef, nativeCompatibility, ...(registration ? {registrationSha256:registration.registrationSha256, firebaseSha256:hash(registration.firebase)} : {}), javascriptSource: 'live-checkout', javascriptHeadAtPreparation: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sourceRoot, encoding: 'utf8'}).trim(), metadataSources: ['packages/mobile-app/app.json', 'packages/mobile-app/package.json', 'packages/mobile-app/assets/icon-ios.png'].map(file => ({file, sha256: hash(nativeBytes(file))})), sources, preparationSources, sceneAdapterSha256: hash(sceneAdapter), connectionAdapterSha256: hash(fs.readFileSync(path.join(recipeRoot, 'templates/development-bundle-connection.swift'))), createdAt: new Date().toISOString()}, null, 2) + '\n', {mode: 0o600});
   const endpoints = {

@@ -26,7 +26,7 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
     },
     fileVersion: appInfo.buildVersion,
     productVersion: appInfo.version,
-    iconPath: path.resolve(__dirname, '../../assets/icons/icon.ico'),
+    iconPath: path.resolve(__dirname, '../../assets/icons', identity ? `icon-${identity.environment}.ico` : 'icon.ico'),
   });
 }
 module.exports = { brandUnsignedWindowsApp };

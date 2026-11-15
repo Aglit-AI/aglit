@@ -15,6 +15,7 @@ RESOURCE_NAMES = ('Aglit AI.app/Contents/' + RESOURCE_KEY, 'Contents/' + RESOURC
 SEAL_NAMES = ('Aglit AI.app/Contents/_CodeSignature/CodeResources',
               'Contents/_CodeSignature/CodeResources')
 _SOURCES = {
+    (854, '7ae38913faea8b131146a6ac78337d1fdf37cb23e826213efdc12e366714ea3a'),
     (779, '6c0ce9461d665fc9c721041b3af7fe0d75501f5295670d3ab3719ab1885ef30e'),
     (1183, 'b7ca282662ee5b4f205561b407550319c37e920033a228f6d4bc63e26caea3ea'),
 }
