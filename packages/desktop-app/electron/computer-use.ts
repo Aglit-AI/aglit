@@ -82,8 +82,15 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       (scope && (installation.environment !== scope.environment || installation.root !== root || installation.profile !== profile)))
     throw new Error('Computer Use installed executable differs');
   if (!development) {
-    const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
-    app.once('before-quit', releaseSchedulerOwner);
+    try {
+      const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
+      app.once('before-quit', releaseSchedulerOwner);
+    } catch (error) {
+      if (process.platform !== 'win32' || !(error instanceof Error) ||
+          error.message !== 'Native Windows build custody unavailable (EPERM)') throw error;
+      // The scheduler can only claim work after its native ownership check passes.
+      console.warn('[Computer Use] Scheduler unavailable because Windows denied native custody.');
+    }
   }
   let nativeComputerUseHelperAvailable = false;
   if (!development) {
