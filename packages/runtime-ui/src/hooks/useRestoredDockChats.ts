@@ -107,7 +107,9 @@ export function useRestoredDockChatState(
     // A selected employee's runtime is not the account's authorization boundary.
     // Even with no ready page scope, independently authenticate each saved chat.
     // Descriptors remain hidden until that exact read succeeds.
-    if (!accountScopeKey || !scopesRef.current) return;
+    // Resolve the account layout before reading individual saved chats. Otherwise
+    // the cached layout starts a batch that the server snapshot immediately aborts.
+    if (!accountScopeKey || !scopesRef.current || layoutRestoring) return;
     let cancelled = false;
     const controller = new AbortController();
     const requestGeneration = ++generation.current;
@@ -155,6 +157,9 @@ export function useRestoredDockChatState(
         account: accountScopeKey,
         keys: [...identities].filter(key => keys.has(key)),
       };
+      const previous = verifiedRef.current;
+      if (previous.account === next.account && previous.keys.length === next.keys.length &&
+          previous.keys.every((key, index) => key === next.keys[index])) return;
       verifiedRef.current = next;
       setVerified(next);
     };

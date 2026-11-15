@@ -77,6 +77,10 @@ export function useOpenedChatLayout(accountScopeKey: string | null) {
         await client.invoke('/users/me/opened-chats', { chats });
         if (active()) {
           lastSaved = snapshot;
+          // A close during this write already saved a newer local layout. Keep
+          // that receipt so a reload before the next write cannot reopen it.
+          if (JSON.stringify(openedChatLayout(useWebChatDockStore.getState().chats)) !== snapshot)
+            return;
           try {
             localStorage.setItem(
               acknowledgementKey,
