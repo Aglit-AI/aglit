@@ -57,13 +57,18 @@ async function enrollmentFingerprint(certificate: RemoteClientEnrollment, expect
 }
 
 /** Select shared client keys only from a locally verified, signed team grant. */
-export async function getRemoteClientEnrollmentKeys(deviceId: string, account: string | null | undefined, clientInstanceId: string) {
+export async function getRemoteClientEnrollmentKeys(deviceId: string, account: string | null | undefined,
+  clientInstanceId: string, options?: { reuseOtherTrustedClients: boolean }) {
   if (!account) return null;
   account = account.trim().toLowerCase();
-  const keys = await readBrowserEnrollmentKeys(account, clientInstanceId).catch(() => null);
-  if (!keys) return null;
-  for (const certificate of cachedEnrollments(account)) {
-    if (certificate.clientInstanceId !== clientInstanceId) continue;
+  const certificates = cachedEnrollments(account)
+    .filter(certificate => certificate.computers.some(computer => computer.deviceId === deviceId))
+    .sort((a, b) => Number(b.clientInstanceId === clientInstanceId) - Number(a.clientInstanceId === clientInstanceId));
+  for (const certificate of certificates) {
+    const approvedClientId = certificate.clientInstanceId;
+    if (approvedClientId !== clientInstanceId && !options?.reuseOtherTrustedClients) continue;
+    const keys = await readBrowserEnrollmentKeys(account, approvedClientId).catch(() => null);
+    if (!keys || keys.account !== account || keys.clientInstanceId !== approvedClientId) continue;
     try {
       await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
         signingPublicKey: keys.signing.publicKeyBase64, encryptionPublicKey: keys.encryption.publicKeyBase64 });

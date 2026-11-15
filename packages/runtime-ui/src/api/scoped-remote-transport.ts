@@ -152,15 +152,18 @@ async function authenticate(
   // A transport retry is still the same requesting browser. Creating an ephemeral
   // identity here produces unrelated native approval codes that the page cannot use.
   // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
-  const enrollmentKeys = enrollmentOnly
-    ? await getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId)
-    : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId);
+  // A trusted peer may be covered by another approved tab's certificate.
+  // Keep its exact stored keys and client ID confined to this connection.
+  const approvedKeys = await getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId,
+    { reuseOtherTrustedClients: true });
+  assertAccount();
+  const enrollmentKeys = approvedKeys ?? (enrollmentOnly ? null : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId));
   assertAccount();
   if (!enrollmentKeys) {
     throw Object.assign(new Error('Pair this computer before loading its preview.'), { status: 401 });
   }
   const [encryption, signing] = [enrollmentKeys.encryption, enrollmentKeys.signing] as const;
-  const clientInstanceId = sharedClientId;
+  const clientInstanceId = enrollmentKeys.clientInstanceId;
   const url = new URL(
     getApiUrl(buildRuntimeApiPath(RuntimeApiEndpoint.AUTHENTICATE, {}, 'remote')),
     window.location.origin

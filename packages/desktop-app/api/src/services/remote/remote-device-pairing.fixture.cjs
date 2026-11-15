@@ -48,7 +48,7 @@ function source(file, overrides = {}, cache = new Map()) {
     return require(name);
   };
   vm.runInNewContext(code, { module, exports: module.exports, require: requireSource,
-    console, Buffer, URL, process, setInterval, clearInterval, setTimeout, clearTimeout, setImmediate, structuredClone,
+    console, Buffer, URL, URLSearchParams, process, setInterval, clearInterval, setTimeout, clearTimeout, setImmediate, structuredClone,
     TextEncoder, TextDecoder, Request, Response, Headers, AbortController, fetch, atob, btoa, crypto: crypto.webcrypto }, { filename });
   return module.exports;
 }

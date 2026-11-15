@@ -10,12 +10,13 @@ const compiled = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
 ).outputText;
 
-function fixture(statuses) {
+function fixture(statuses, approvedClientId) {
   const api = {};
   const revoked = [];
   const receipts = [];
   let invalidation = 0;
   let handshakes = 0;
+  const bootstraps = [];
   const conversation = { id: 'agle-chat', employeeId: 'agle', sessionContext: { deviceId: 'agle-device' } };
   const session = { token: 'fixture-token', clientInstanceId: 'fixture-client', signingKey: {}, aesKey: new Uint8Array(32) };
   const mocks = {
@@ -25,7 +26,18 @@ function fixture(statuses) {
     '@aglit-ai/crypto/remote-http-channel': { decodeRemoteHttpResponse: async response => response },
     '@aglit-ai/public-api-client/browser-native-bootstrap': { isNativeRemoteSessionContext: () => false },
     '@aglit-ai/public-api-client/browser-device-identity': {
-      getOrCreateRemoteEnrollmentKeys: async () => ({ encryption: { privateKey: {}, publicKeyBase64: 'fixture-encryption' }, signing: { privateKey: {}, publicKeyBase64: 'fixture-signing' } }),
+      getRemoteClientEnrollmentKeys: async (_device, _account, _preferred, options) => {
+        assert.equal(options.reuseOtherTrustedClients, true);
+        return approvedClientId ? {
+          clientInstanceId: approvedClientId, encryption: { privateKey: {}, publicKeyBase64: 'approved-encryption' },
+          signing: { privateKey: {}, publicKeyBase64: 'approved-signing' },
+        } : null;
+      },
+      getOrCreateRemoteEnrollmentKeys: async () => {
+        assert.equal(approvedClientId, undefined, 'Do not create keys when another approved client already covers the target');
+        return { clientInstanceId: 'fixture-client', encryption: { privateKey: {}, publicKeyBase64: 'fixture-encryption' },
+          signing: { privateKey: {}, publicKeyBase64: 'fixture-signing' } };
+      },
       prepareRemoteClientEnrollment: async () => ({}),
       requiresRemoteDevicePairing: () => false,
     },
@@ -58,9 +70,10 @@ function fixture(statuses) {
     window: { location: { origin: 'https://dev.aglit.ai' } },
     URL, Headers, Response, AbortSignal, DOMException, Uint8Array,
     crypto: { randomUUID: () => 'fixture-request' },
-    fetch: async url => {
+    fetch: async (url, options) => {
       if (new URL(url, 'https://dev.aglit.ai').pathname === '/auth') {
         handshakes++;
+        bootstraps.push(JSON.parse(options.body));
         return Response.json({ authenticated: true, authenticatedEmail: 'allen@aglit.ai', sessionToken: 'repaired-token', serverEncryptionPublicKey: 'fixture-server' });
       }
       const status = statuses.shift();
@@ -78,7 +91,7 @@ function fixture(statuses) {
     revokeWarmChatRead: (...args) => { revoked.push(args); invalidation++; },
   });
   return {
-    revoked, receipts, handshakes: () => handshakes,
+    revoked, receipts, bootstraps, handshakes: () => handshakes,
     read: () => transport.requestScopedRemoteJson(
       { deviceId: 'agle-device' }, '/chats/agle-chat', 'GET', undefined,
       { sessionId: 'agle-chat', protectedChatRead: { sessionId: 'agle-chat', employeeId: 'agle' } }
@@ -111,4 +124,13 @@ test('an explicit access denial revokes without retrying', async () => {
   assert.equal(f.handshakes(), 0);
   assert.equal(f.revoked.length, 1);
   assert.equal(f.receipts.length, 0);
+});
+
+test('repairing a peer session reuses the already approved browser key and its client ID', async () => {
+  const f = fixture([401, 200], 'other-approved-tab');
+  await f.read();
+  assert.equal(f.bootstraps.length, 1);
+  assert.equal(f.bootstraps[0].clientInstanceId, 'other-approved-tab');
+  assert.equal(f.bootstraps[0].signingPublicKey, 'approved-signing');
+  assert.equal(f.bootstraps[0].encryptionPublicKey, 'approved-encryption');
 });
