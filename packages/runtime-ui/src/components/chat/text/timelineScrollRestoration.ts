@@ -10,7 +10,13 @@ export const createTimelineScrollRestoration = (limit = 128) => {
     followsEnd(sessionId: string): boolean {
       return snapshots.get(sessionId)?.followEnd ?? true;
     },
-    save(sessionId: string, scrollTop: number, scrollHeight: number, clientHeight: number) {
+    save(
+      sessionId: string,
+      scrollTop: number,
+      scrollHeight: number,
+      clientHeight: number,
+      followEnd = isTimelineNearBottom(scrollHeight, scrollTop, clientHeight)
+    ) {
       if (
         !sessionId ||
         clientHeight <= 0 ||
@@ -20,7 +26,9 @@ export const createTimelineScrollRestoration = (limit = 128) => {
       snapshots.delete(sessionId);
       snapshots.set(sessionId, {
         scrollTop: Math.max(0, scrollTop),
-        followEnd: isTimelineNearBottom(scrollHeight, scrollTop, clientHeight),
+        // Delayed task cards can move the scroll limit before the follow frame.
+        // Retain reader intent instead of saving that temporary pixel gap.
+        followEnd,
       });
       while (snapshots.size > Math.max(1, limit)) {
         const oldest = snapshots.keys().next().value;
