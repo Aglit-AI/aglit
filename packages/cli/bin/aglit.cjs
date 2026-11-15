@@ -371,8 +371,10 @@ async function main() {
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
+    // The remote catalog alone allows 10 seconds. Leave room for the native
+    // handshake and local accounts before deferring model setup.
     const setupControl = (action, fields) => action === 'models-list'
-      ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 10000))
+      ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 15_000))
       : control(action, fields);
     const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     for (const warning of selected?.view.warnings || []) ui.info(warning);
