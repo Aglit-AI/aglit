@@ -14,6 +14,8 @@
 
 import type { StateCreator } from 'zustand';
 
+import { isElectronDesktopContext } from '../config/electron-desktop-context';
+
 interface CrossWindowSyncOptions<T> {
   /** Keys to sync (defaults to all keys) */
   include?: (keyof T)[];
@@ -21,6 +23,8 @@ interface CrossWindowSyncOptions<T> {
   exclude?: (keyof T)[];
   /** Debounce delay in ms (default 50) */
   debounceMs?: number;
+  /** Sync only in native Desktop windows. */
+  desktopOnly?: boolean;
 }
 
 interface SyncMessage<T> {
@@ -40,10 +44,12 @@ export function crossWindowSync<T extends object>(
   channelName: string,
   options: CrossWindowSyncOptions<T> = {}
 ) {
-  const { include, exclude, debounceMs = 50 } = options;
+  const { include, exclude, debounceMs = 50, desktopOnly = false } = options;
 
   return (config: StateCreator<T, [], []>): StateCreator<T, [], []> => {
     return (set, get, api) => {
+      if (desktopOnly && !isElectronDesktopContext()) return config(set, get, api);
+
       // Check if BroadcastChannel is available
       if (typeof BroadcastChannel === 'undefined') {
         console.warn(`[CrossWindowSync] BroadcastChannel not available for ${channelName}`);
