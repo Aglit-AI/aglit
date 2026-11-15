@@ -4,6 +4,19 @@ const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
+function browserStatus(value) {
+  if (value.detectionAvailable === false || typeof value.installed !== 'boolean') return 'status unavailable';
+  if (!value.installed) return 'not installed';
+  if (!value.enabled) return 'installed, disabled';
+  if (value.connected === true) return 'connected';
+  return value.connected === false ? 'enabled, native connection unavailable' : 'enabled, connection not checked';
+}
+
+function browserInstructions(value) {
+  if (value.storeUrl) return 'Open ' + clean(value.storeUrl) + ' in Chrome and choose Add to Chrome.';
+  return 'Open chrome://extensions in Chrome, turn on Developer mode, and choose Load unpacked.\nSelect ' + clean(value.extensionPath) + '.';
+}
+
 async function createUi(interactive, prompts) {
   if (!interactive) return {
     interactive: false,
@@ -12,7 +25,7 @@ async function createUi(interactive, prompts) {
     info: message => process.stderr.write(message + '\n'),
     selection: (label, value) => process.stderr.write(label + ': ' + clean(value) + '\n'),
     permissions: () => process.stderr.write('In System Settings → Privacy & Security, enable the app or helper shown in each requested Screen Recording and Accessibility pane. Current helpers may appear as Open Computer Use or Aglit Screen Capture Helper; the desktop app may appear as Aglit Computer Use (with its environment suffix). Keep each pane open until its permission is granted. Previously denied permissions must be enabled there manually.\n'),
-    browserExtension: value => process.stderr.write('In Chrome, open '+value.storeUrl+' and choose Add to Chrome. If installed but disabled, enable Aglit AI in chrome://extensions.\n'),
+    browserExtension: value => process.stderr.write(browserInstructions(value) + '\n'),
     finish() {},
   };
   const p = prompts ?? await import('@clack/prompts');
@@ -34,7 +47,8 @@ async function createUi(interactive, prompts) {
       options: providers.map(value => ({ value, label: value === 'codex' ? 'Codex' : 'Claude' })) })),
     selection: (label, value) => p.log.step(clean(label) + '\n' + clean(value)),
     permissions: () => p.note('In System Settings → Privacy & Security, enable the app or helper shown in each requested pane:\n1. Screen Recording (Screen & System Audio Recording on newer macOS)\n2. Accessibility\n\nCurrent helpers may appear as Open Computer Use or Aglit Screen Capture Helper.\nThe desktop app may appear as Aglit Computer Use (with its environment suffix).\nSetup waits for each grant before opening the next pane.\nPreviously denied permissions must be enabled there manually.\nIf macOS asks you to quit and reopen the named app, do so and rerun this CLI’s init command.', 'Allow screen sharing and input'),
-    browserExtension: value => p.note('Open this listing in Chrome:\n' + clean(value.storeUrl) + '\n\nChoose Add to Chrome and approve the browser prompt.\nIf already installed but disabled, enable Aglit AI in chrome://extensions.\nSetup continues when the extension is installed and enabled.\nInstallation alone does not verify browser-control connectivity.', 'Add Aglit AI to Chrome'),
+    browserExtension: value => p.note(browserInstructions(value) +
+      '\nIf already installed but disabled, enable Aglit AI in chrome://extensions.\nSetup checks the native connection after installation.', 'Set up Aglit AI in Chrome'),
     teams(value) {
       const teams = teamsFromRoles(value);
       p.note(teams.length ? teams.map(team => `${clean(team.id)}  ${team.roles.map(clean).join(', ')}`).join('\n') : 'No team memberships.', 'Your teams');
@@ -89,8 +103,11 @@ async function createUi(interactive, prompts) {
           `Runtime   ${value.running ? 'running' : value.installed ? 'stopped' : 'not installed'}`,
           value.mode && `Window    ${value.windowVisible ? 'open' : 'hidden'}`,
           `Access    ${value.connected ? 'connected' : value.enabled ? 'connecting' : 'disabled'}`,
+          value.browser && `Browser   ${browserStatus(value.browser)}`,
           value.provider && `Provider  ${clean(value.provider)}`,
         ].filter(Boolean).join('\n'), 'This computer');
+      } else if (Object.hasOwn(value, 'extensionId') && typeof value.installed === 'boolean') {
+        p.note('Aglit AI extension: ' + browserStatus(value), 'Browser extension');
       } else p.log.info(JSON.stringify(value, null, 2));
     },
     info: message => p.log.info(clean(message)),
