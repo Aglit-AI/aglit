@@ -22,6 +22,7 @@ import { WindowRecordingService } from '../../../core/window/window-recording-se
 import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-extension-service';
 import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import { SystemPromptService } from '../../../core/system-prompt/system-prompt-service';
+import { emitEventToSession } from '../../../chat/chat-orchestrator-service';
 
 const activeProviders = new Set<OpenAutomationProvider>();
 export async function disposeAllOpenAutomationProviders(): Promise<void> {
@@ -255,6 +256,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           const target = await this.service.focusWindow(context.employeeId!, context.sessionId!, {
             appId:args.app_id, appName:args.app_id, windowName:'', windowId:args.window_id,
           }, context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
+          emitEventToSession(context.sessionId!, { type: 'live_stream_focus' });
           return {content:[{type:'text' as const,text:'Focused the verified native window.'}],
             structuredContent:{success:true,...target},_meta:{action:'focus_window',...target}};
         }
@@ -273,6 +275,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
               context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
           }
         );
+        emitEventToSession(context.sessionId!, { type: 'live_stream_focus', streamId: args.stream_id });
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
           structuredContent: focused, _meta: { ...focused, action: 'focus' } };
       }

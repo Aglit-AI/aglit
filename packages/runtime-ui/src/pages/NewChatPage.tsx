@@ -4585,12 +4585,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!activeChatSessionId) return;
     const eventName = `aglit-session-event-${activeChatSessionId}`;
     const revealLinkedDesktop = (event: Event) => {
-      if ((event as CustomEvent<{ type?: string }>).detail?.type !== 'live_stream_expand') return;
+      const type = (event as CustomEvent<{ type?: string }>).detail?.type;
+      if (type !== 'live_stream_expand' && type !== 'live_stream_focus') return;
       if (openNativeMobileDesktop(compactDesktopStream)) return;
       setParticipantDesktopOpenScope(participantDesktopScope);
       if (compactDesktopStream) {
         setFocusedLiveStreamId(compactDesktopStream.streamId);
-        if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+        if (type === 'live_stream_focus' || isCompactStreamViewport) {
+          setFullscreenLiveStreamId(compactDesktopStream.streamId);
+        }
       }
     };
     window.addEventListener(eventName, revealLinkedDesktop);

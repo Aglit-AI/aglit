@@ -75,12 +75,12 @@ export const useRemoteUiBridgeEvents = (_params?: { readonly enabled?: boolean }
         }
       }
 
-      if (event.type === 'live_stream_expand') {
+      if (event.type === 'live_stream_expand' || event.type === 'live_stream_focus') {
         const eventData = event.data ?? event;
         window.dispatchEvent(
           new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
             detail: {
-              type: 'live_stream_expand',
+              type: event.type,
               streamId: eventData.streamId,
               sessionId: trackedSessionId,
             },
