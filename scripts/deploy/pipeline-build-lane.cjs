@@ -280,7 +280,13 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
   const pipelineName = path.basename(require('./pipeline-package-root.cjs').pipelinePackageRoot(lane.source));
-  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...'] : deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/'+pipelineName+'...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
+  // Desktop publication uses the same pinned npm client as the CLI publisher.
+  const desktopFilters = ['@aglit-ai/desktop-app...', '@aglit-ai/cli'];
+  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...']
+    : deployment ? desktopFilters
+    : packageName === 'desktop-app'
+      ? [...desktopFilters, '@aglit-ai/' + pipelineName + '...', '@aglit-ai/public-api...']
+      : ['@aglit-ai/' + packageName + '...'];
   // Hoisted installs materialize unrelated workspace importers even when filtered.
   // The thin host compiler resolves its own pinned packages inside this lane.
   const nodeLinker = packageName === 'host-app' ? 'isolated' : undefined;
