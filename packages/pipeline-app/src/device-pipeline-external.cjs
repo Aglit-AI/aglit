@@ -70,7 +70,7 @@ function createExternalNodeService(deps,options){
   }
   function init(){if(!index){index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});if(index.version!==1)throw Error('Unsupported native pipeline state');index.bindings||={};}}
   const save=()=>deps.atomic(indexFile,index);
-  function authorization(id,includeRevoked=false){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(!validScope(value))throw Error('Retired native pipeline authorization');if(value.revokedAt&&!includeRevoked)throw Error('Native pipeline authorization revoked');return value;}
+  function authorization(id){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(!validScope(value))throw Error('Retired native pipeline authorization');const {revokedAt,...route}=value;return route;}
   function rowFile(id){if(!uuid.test(id||''))throw Error('Invalid native receipt');return path.join(root,'receipts',id+'.json');}
   function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
   const saveRow=value=>deps.atomic(rowFile(value.id),value);
@@ -159,23 +159,20 @@ function createExternalNodeService(deps,options){
       saveRow(row);
     }
   }
-  async function createNativeAuthorization(input,options={}){
+  async function createNativeAuthorization(input){
     closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','scopeKind','ownerId','targetKeyFingerprint','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
     if(!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||
       !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!validScope(input)||
       typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Native authorization requires its canonical installed owner');
     deps.validateRepositoryUrl(input.repositoryUrl);if(!deps.validateBranch(input.branch))throw Error('Explicit native repository branch required');
     if(typeof input.configPath!=='string'||input.configPath.length>1024||!/(^|\/)\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.startsWith('/')||input.configPath.split('/').some(part=>!part||part==='.'||part==='..')||!/^[A-Za-z0-9._/-]+$/.test(input.configPath))throw Error('Native authorization config path is invalid');
-    const matching=Object.values(index.authorizations).filter(value=>Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));
-    // Reuse an exact active grant even when a superseded grant was revoked.
-    const same=matching.find(value=>!value.revokedAt);if(same)return copy(same);
-    if(options.automatic===true&&Object.values(index.authorizations).some(value=>value.revokedAt&&
-      ['sourceDeviceId','targetDeviceId','sourcePipelineId','branch','configPath','scopeKind','ownerId','actorEmail'].every(key=>value[key]===input[key])&&
-      deps.repositoryIdentity(value.repositoryUrl)===deps.repositoryIdentity(input.repositoryUrl)))throw Error('Native pipeline authorization revoked; automatic setup denied');
+    // Keep the immutable route for receipt lookup. Anywhere Access authorizes dispatch.
+    const matching=Object.values(index.authorizations).find(value=>Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));
+    if(matching)return authorization(matching.id);
     if(Object.keys(index.authorizations).length>=64)throw Error('Native authorization limit reached');
     const result={...copy(input),id:crypto.randomUUID(),createdAt:instant()};index.authorizations[result.id]=result;save();return copy(result);
   }
-  function revokeNativeAuthorization(id){const value=authorization(id,true);value.revokedAt||=instant();save();return copy(value);}
+  function revokeNativeAuthorization(){throw Error('Manage device access in Anywhere Access');}
   function setNativeBinding(input){
     closed(input,['sourcePipelineId','platform','nodeKey','targetDeviceId','scopeKind','ownerId','targetKeyFingerprint','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
     if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!validScope(input)||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');

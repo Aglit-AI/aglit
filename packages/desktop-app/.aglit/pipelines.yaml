@@ -52,7 +52,7 @@ stages:
           command: build
           runner:
             platform: win32
-            employeeId: d942cdcb-a4d8-4ecd-bfa7-c55106a6bc18
+            employeeId: c539133b-97b3-4443-be69-dbdb77093857
         # A new key prevents the retired manual gate from carrying forward.
         - id: staging-windows
           name: Staging (Windows)

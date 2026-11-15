@@ -47,17 +47,17 @@ test('changed owner, target, source, grant or immutable tuple cannot fence',asyn
  assert.deepEqual(f.records.get(f.root+'/index.json').active,[queued.id]);
 });
 
-test('automatic setup reuses an exact active replacement for a revoked grant',async()=>{
- const {service,peer,input}=await fixture();
- const scope={...peer,actorEmail:'owner@example.com',sourcePipelineId:input.pipelineId,
-  repositoryUrl:'https://github.com/example/repo.git',branch:'master',configPath:'packages/mobile-app/.aglit/pipelines.yaml'};
- await service.revokeNativeAuthorization(input.authorizationId);
- await assert.rejects(service.createNativeAuthorization(scope,{automatic:true}),/authorization revoked/);
-
- const replacement=await service.createNativeAuthorization(scope);
- const reused=await service.createNativeAuthorization(scope,{automatic:true});
- assert.equal(reused.id,replacement.id);
- assert.notEqual(reused.id,input.authorizationId);
-
- await assert.rejects(service.createNativeAuthorization({...scope,targetKeyFingerprint:'f'.repeat(64)},{automatic:true}),/authorization revoked/);
+test('a legacy revoked route continues to bind receipts through Anywhere Access',async()=>{
+ const {records,root,peer,input,deps}=await fixture();
+ const index=records.get(root+'/index.json');
+ const old=index.authorizations[input.authorizationId];
+ old.revokedAt=new Date().toISOString();
+ const service=createExternalNodeService(deps,{});
+ const {id,createdAt,revokedAt,...scope}=old;
+ const route=await service.createNativeAuthorization(scope);
+ assert.equal(route.id,id);
+ assert.equal(route.revokedAt,undefined);
+ const receipt=await service.admitExternalNode(input,peer);
+ assert.ok(receipt.id);
+ await assert.rejects(service.admitExternalNode(input,{...peer,targetKeyFingerprint:'f'.repeat(64)}),/binding differs/);
 });

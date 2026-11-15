@@ -27,10 +27,6 @@ function createHostPipelineQueue(deps,options){
    for(const id of deps.active()){
     const row=deps.readRow(id),h=row.hostExecution;
     if(!h||!same(h.owner,verified)||row.closureConfirmed===true||h.leaseId&&h.leaseId!==input.leaseId)continue;
-    const grant=deps.authorization(row.authorizationId,true);
-    // Accepted native work must remain observable after revocation. A new
-    // occurrence can only be claimed while its original grant is current.
-    if(!h.leaseId&&grant.revokedAt)continue;
     return {...base,command:command(row)};
    }
    return {...base,command:null};
@@ -41,7 +37,7 @@ function createHostPipelineQueue(deps,options){
   if(input.action==='claim'){
    if(deps.isDraining())return {...result,accepted:false};
    if(row.closureConfirmed===true||h.leaseId&&h.leaseId!==input.leaseId)return {...result,accepted:false};
-   deps.authorization(row.authorizationId); // fresh durable revocation check after async peer validation
+   deps.authorization(row.authorizationId);
    bound(input,verified);h.leaseId=input.leaseId;h.claimedAt||=new Date().toISOString();row.reason='Original physical host retained immutable command custody';deps.saveRow(row);
    return {...result,accepted:true};
   }

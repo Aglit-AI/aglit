@@ -22,13 +22,14 @@ type Principal = NativePipelinePeer & { payload: unknown; targetOwnerEmail: stri
 const principals = new WeakMap<Request, Principal>();
 export const getAuthenticatedNativePipelineRequest = (req: Request): Principal | undefined => principals.get(req);
 
-/** Installed roster keys prove endpoints only. Target owner grants authorize
- * native application operations later; transport membership never grants execution. */
+/** Native dispatch uses the enrolled, enabled Anywhere Access endpoints of one owner. */
 export async function resolveNativePipelinePeer(storage: FileStorageManager, sourceDeviceId: string, scopeKind?: 'owner-account') {
   const targetDeviceId = getLocalSessionDeviceId();
   if (!isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) || sourceDeviceId === targetDeviceId)
     throw Error('Native pipeline endpoint scope denied');
   if (scopeKind !== 'owner-account') throw Error('Account-owned native pipeline binding required');
+  if ((await storage.get<{enableAnywhereAccess?: boolean}>('systemSettings', 'settings'))?.enableAnywhereAccess !== true)
+    throw Error('Enable Anywhere Access on the Pipeline runner');
   {
     const owner = await resolveOwnerPipelineEndpoints(storage, [sourceDeviceId, targetDeviceId]);
     const privateKey = await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'), 'utf8');
@@ -83,8 +84,7 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
 }
 
 /** Revalidate at actual admission opening, including after a durable queue wait. */
-export async function revalidateNativePipelineAuthorization(grant: NativePipelinePeer & { actorEmail: string; revokedAt?: string }): Promise<NativePipelinePeer> {
-  if (grant.revokedAt) throw Error('Native pipeline authorization revoked');
+export async function revalidateNativePipelineAuthorization(grant: NativePipelinePeer & { actorEmail: string }): Promise<NativePipelinePeer> {
   const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), grant.sourceDeviceId, grant.scopeKind);
   if (peer.sourceDeviceId !== grant.sourceDeviceId || peer.targetDeviceId !== grant.targetDeviceId ||
       ('ownerId' in peer ? peer.ownerId : undefined) !== grant.ownerId || ('targetKeyFingerprint' in peer ? peer.targetKeyFingerprint : undefined) !== grant.targetKeyFingerprint || peer.sourceKeyFingerprint !== grant.sourceKeyFingerprint ||
