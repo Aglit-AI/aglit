@@ -116,7 +116,12 @@ export class EmployeeTool extends BaseTool {
       if (!validateGeneratedToolInput('p1_employee', args).ok)
         return this.createErrorResult('Invalid task reassignment input.');
       const { reassignEmployeeTask } = await import('../../../../devices/task-reassignment');
-      return this.createSuccessResult(await reassignEmployeeTask(args, context));
+      try {
+        return this.createSuccessResult(await reassignEmployeeTask(args, context));
+      } catch (error) {
+        // A rejected handoff is a tool error, not an uncertain HTTP failure.
+        return this.createErrorResult(error instanceof Error ? error.message : String(error));
+      }
     }
     if (args.action === 'list_runs' && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid employee run list input.');
