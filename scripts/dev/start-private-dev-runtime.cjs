@@ -67,6 +67,21 @@ if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
   child.once('error',error=>{console.error(error.message);process.exitCode=1;});child.unref();
  } finally {fs.closeSync(output);}
  console.log('[dev] Prepared original profile launch requested');
+ // Keep this supervisor occurrence alive until its detached launcher has
+ // selected and started the native owner. Otherwise KeepAlive can start the
+ // normal observer during preparation and reject the child's selection.
+ void (async()=>{
+  const {control}=require('../../packages/cli/src/control.cjs');
+  const deadline=Date.now()+90000;
+  while(Date.now()<deadline){
+   let state;try{state=await control(path.join(profileRoot,'profile/ipc/sdk-ipc.json'),'update-status');}catch{}
+   if(state?.supported===true&&state.sourceEntry===entry&&Number.isSafeInteger(state.pid)){
+    console.log('[dev] Prepared original profile ready PID '+state.pid);return;
+   }
+   await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  throw Error('Prepared original profile readiness pending; inspect source startup logs');
+ })().catch(error=>{console.error(error.message);process.exitCode=1;});
 } else {
 process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',profileRoot];
 // API handlers and registered service methods own HMR. An unrelated chat must
