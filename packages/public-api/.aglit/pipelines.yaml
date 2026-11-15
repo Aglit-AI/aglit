@@ -49,6 +49,7 @@ stages:
       - id: staging-readiness
         name: Revision, health, and console alias
         command: deploy:verify-staging
+        retry: automatic
   - id: default
     enabledByDefault: false
     manualApproval: true
