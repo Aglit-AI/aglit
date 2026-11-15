@@ -65,7 +65,8 @@ async function importCodexHistory(scope, snapshot, threadId) {
   const fork = Buffer.concat([Buffer.from(JSON.stringify(metadata) + '\n'), bytes.subarray(end + 1)]);
   const date = new Date(header.payload.timestamp ?? header.timestamp);
   if (!Number.isFinite(date.getTime())) throw Error('Native history timestamp required');
-  const stamp = date.toISOString().replaceAll(':', '-');
+  // Codex's paginated history accepts a seconds-only rollout filename.
+  const stamp = date.toISOString().slice(0, 19).replaceAll(':', '-');
   const relative = path.join('sessions', stamp.slice(0, 4), stamp.slice(5, 7), stamp.slice(8, 10),
     'rollout-' + stamp + '-' + threadId + '.jsonl');
   const target = path.join(scope.originalCodexHome, relative);
