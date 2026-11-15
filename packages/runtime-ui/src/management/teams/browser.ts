@@ -33,6 +33,39 @@ export async function teamManagementBrowser(management: typeof managementCompone
   });
   const personalOpen = new Set<string>();
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
+  const paginate = (rows: HTMLElement[], controls: HTMLElement, label: string) => {
+    const pageSize = 8;
+    let page = 0;
+    const previous = el('button', 'Previous'), next = el('button', 'Next'), status = el('small');
+    previous.type = next.type = 'button';
+    controls.className = 'team-pagination';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', label);
+    status.setAttribute('aria-live', 'polite');
+    append(controls, previous, status, next);
+    const show = () => {
+      const pages = Math.ceil(rows.length / pageSize);
+      rows.forEach((row, index) => { row.hidden = Math.floor(index / pageSize) !== page; });
+      controls.hidden = pages <= 1;
+      previous.disabled = page === 0;
+      next.disabled = page + 1 >= pages;
+      status.textContent = pages > 1 ? `Page ${page + 1} of ${pages}` : '';
+    };
+    previous.onclick = () => { if (!previous.disabled) { page--; show(); } };
+    next.onclick = () => { if (!next.disabled) { page++; show(); } };
+    show();
+  };
+  const roster = (label: string, names: string[], empty: string) => {
+    const section = el('section'), list = el('ul'), controls = el('div');
+    section.className = 'team-roster';
+    append(section, el('h3', label));
+    if (!names.length) { append(section, el('p', empty)); return section; }
+    const rows = names.map(name => el('li', name));
+    append(list, ...rows);
+    append(section, list, controls);
+    paginate(rows, controls, label + ' pages');
+    return section;
+  };
   const create = (computers: Team['agents']) => action('Create a team', async () => {
     if (!navigation?.createTeam) throw Error('Open Teams in Console settings to create a team.');
     if (!computers.length) throw Error('Register a computer in Personal Team to create a team.');
@@ -100,55 +133,61 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const team of snapshot.teams) {
-        const link = el('a'); link.className = 'team-list-row'; link.href = '#team=' + encodeURIComponent(team.teamId);
-        if (navigation) link.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
+        const details = el('details'); details.open = personalOpen.has(team.teamId);
+        const summary = el('summary'); summary.className = 'team-list-row';
         const copy = el('span'); copy.className = 'team-list-copy';
-        append(copy, el('strong', team.teamName), el('small', counts(team)));
-        const arrow = el('span', '→'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
-        append(link, copy, arrow);
-        const personal = team.teamId.startsWith('personal:');
-        let node: HTMLElement = link;
-        {
-          const details = el('details'); details.open = personalOpen.has(team.teamId);
-          const summary = el('summary'); summary.className = 'team-list-row'; append(summary, copy, arrow);
-          const content = el('div'); content.className = 'team-personal-content';
-          if (personal) append(content, el('p', 'Your default Personal Team cannot be deleted.'));
-          const employees = el('ul'); for (const agent of team.agents) append(employees, el('li', agent.name));
-          if (!team.agents.length) append(content, el('p', 'No employees yet.'));
-          append(content, employees);
-          const security = el('label'); security.className = 'team-security-control';
-          const securityCopy = el('span'); append(securityCopy,el('strong','Require device 2FA'));
-          const securityStatus = el('small','Checking team devices…'); securityStatus.setAttribute('role','status'); append(securityCopy,securityStatus);
-          const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = true; toggle.disabled = true; toggle.setAttribute('role','switch');
-          append(security,securityCopy,toggle); append(content,security);
-          let snapshot:TeamSecuritySnapshot|undefined, loading=false;
-          const showSecurity = (value:TeamSecuritySnapshot) => {
-            snapshot=value; toggle.checked=value.requireTwoFactor; toggle.disabled=!team.canManage||!!value.pending||!navigation?.changeSecurity;
-            securityStatus.textContent=value.pending ? `${value.pending.acknowledged} of ${value.pending.total} devices acknowledged; change pending.`
-              : team.canManage?'Any new device will need a code from one other trusted device.':'Only team administrators can change this setting.';
-          };
-          const loadSecurity = async () => {
-            if(loading||!navigation?.securityStatus)return;
-            loading=true;
-            try {const value=await navigation.securityStatus(team);if(current()&&details.isConnected)showSecurity(value);}
-            catch(error){if(current()&&details.isConnected)securityStatus.textContent=error instanceof Error?error.message:'Connect a team device to read its security.';}
-            finally{loading=false;}
-          };
-          toggle.onchange = async () => {
-            if(!snapshot||!navigation?.changeSecurity)return;
-            const required=toggle.checked;toggle.checked=snapshot.requireTwoFactor;toggle.disabled=true;
-            try {const value=await navigation.changeSecurity(snapshot,required);if(current()&&details.isConnected)showSecurity(value);}
-            catch(error){if(current()&&details.isConnected){securityStatus.textContent=error instanceof Error?error.message:'Unable to confirm the security change.';await loadSecurity();}}
-          };
-          details.ontoggle=()=>{if(details.open){personalOpen.add(team.teamId);void loadSecurity();}else personalOpen.delete(team.teamId);};
-          const manage = el('a', 'Manage team access'); manage.href = link.href; manage.onclick = link.onclick;
-          append(content, manage); append(details, summary, content); node = details;
-        }
-        append(list, node);
-        rows.push({ node, text: (team.teamName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
+        const name = el('span'); name.className = 'team-list-name';
+        const edit = el('a', '(Edit)'); edit.className = 'team-edit'; edit.href = '#team=' + encodeURIComponent(team.teamId);
+        edit.setAttribute('aria-label', 'Edit ' + team.teamName);
+        if (navigation) edit.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
+        append(name, el('strong', team.teamName), edit);
+        append(copy, name, el('small', counts(team)));
+        const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
+        append(summary, copy, arrow);
+        const content = el('div'); content.className = 'team-personal-content';
+        append(content,
+          roster('AI Team', team.agents.map(agent => agent.name), 'No AI employees yet.'),
+          roster('Human Team', team.members.filter(member => member.status === 'accepted').map(member => member.email), 'No human members yet.'));
+        const security = el('label'); security.className = 'team-security-control';
+        const securityCopy = el('span'); append(securityCopy,el('strong','Require device 2FA'));
+        const securityStatus = el('small','Checking team devices…'); securityStatus.setAttribute('role','status'); append(securityCopy,securityStatus);
+        const toggle = el('input'); toggle.type = 'checkbox'; toggle.checked = true; toggle.disabled = true; toggle.setAttribute('role','switch');
+        append(security,securityCopy,toggle); append(content,security);
+        let snapshot:TeamSecuritySnapshot|undefined, loading=false;
+        const showSecurity = (value:TeamSecuritySnapshot) => {
+          snapshot=value; toggle.checked=value.requireTwoFactor; toggle.disabled=!team.canManage||!!value.pending||!navigation?.changeSecurity;
+          securityStatus.textContent=value.pending ? `${value.pending.acknowledged} of ${value.pending.total} devices acknowledged; change pending.`
+            : team.canManage?'Any new device will need a code from one other trusted device.':'Only team administrators can change this setting.';
+        };
+        const loadSecurity = async () => {
+          if(loading||!navigation?.securityStatus)return;
+          loading=true;
+          try {const value=await navigation.securityStatus(team);if(current()&&details.isConnected)showSecurity(value);}
+          catch(error){if(current()&&details.isConnected)securityStatus.textContent=error instanceof Error?error.message:'Connect a team device to read its security.';}
+          finally{loading=false;}
+        };
+        toggle.onchange = async () => {
+          if(!snapshot||!navigation?.changeSecurity)return;
+          const required=toggle.checked;toggle.checked=snapshot.requireTwoFactor;toggle.disabled=true;
+          try {const value=await navigation.changeSecurity(snapshot,required);if(current()&&details.isConnected)showSecurity(value);}
+          catch(error){if(current()&&details.isConnected){securityStatus.textContent=error instanceof Error?error.message:'Unable to confirm the security change.';await loadSecurity();}}
+        };
+        details.ontoggle=()=>{if(details.open){personalOpen.add(team.teamId);void loadSecurity();}else personalOpen.delete(team.teamId);};
+        append(details, summary, content);
+        append(list, details);
+        rows.push({ node: details, text: (team.teamName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
       }
-      append(root, list);
-      const filterList = () => { const term = search.value.trim().toLowerCase(); for (const row of rows) row.node.hidden = !row.text.includes(term); };
+      const controls = el('div'), noMatches = el('p', 'No matching teams.');
+      append(root, list, controls, noMatches);
+      const filterList = () => {
+        const term = search.value.trim().toLowerCase();
+        const matches = rows.filter(row => row.text.includes(term));
+        for (const row of rows) row.node.hidden = true;
+        controls.replaceChildren();
+        paginate(matches.map(row => row.node), controls, 'Team pages');
+        list.hidden = matches.length === 0;
+        noMatches.hidden = matches.length > 0 || !rows.length;
+      };
       search.oninput = filterList; filterList();
       return;
     }
@@ -158,18 +197,21 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
     if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Create your first team.'));
-    const cards: { node: HTMLElement; team: Team; rows: { node: HTMLElement; text: string }[] }[] = [];
+    const cards: { node: HTMLElement; team: Team; controls: HTMLElement; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
       const countLabel = el('small', counts(team));
       append(heading, el('h2', team.teamName), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
-      const agents = el('p', 'Team employees: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
-      append(card, heading, agents);
-      const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManageDevices)
-        .flatMap(source => source.agents.filter(agent => agent.deviceId !== source.managerDeviceId)
+      append(card, heading);
+      const people = el('section'), ai = roster('AI Team', team.agents.map(agent => agent.name), 'No AI employees yet.');
+      people.className = 'team-roster';
+      append(people, el('h3', 'Human Team'));
+      append(card, people, ai);
+      const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
+        .flatMap(source => source.agents.filter(agent => source.teamId.startsWith('personal:') || agent.deviceId !== source.managerDeviceId)
           .map(agent => ({ source, agent })));
-      if (team.canManageDevices && !snapshot.partial && team.agents.length < 50 && movable.length) {
+      if (team.canManage && team.canManageDevices && !snapshot.partial && team.agents.length < 50 && movable.length) {
         const picker = el('select');
         picker.setAttribute('aria-label', 'Computer to move');
         const placeholder = el('option', 'Choose a computer'); placeholder.value = '';
@@ -192,7 +234,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         });
         move.disabled = true;
         picker.onchange = () => { move.disabled = !picker.value; };
-        append(card, picker, move);
+        append(ai, picker, move);
       }
       if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
@@ -223,7 +265,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const accessCodeNotice = el('p', 'Invitees must accept the email invitation and enter a one-time access code displayed on one of this team’s devices before connecting. Ask someone with access to a team device for the code.');
         accessCodeNotice.className = 'muted'; accessCodeNotice.id = 'team-access-code-' + team.teamId;
         email.setAttribute('aria-describedby', accessCodeNotice.id);
-        append(form, email, save); append(card, form, accessCodeNotice);
+        append(form, email, save); append(people, form, accessCodeNotice);
         form.onsubmit = async event => {
           event.preventDefault();
           const recipient = email.value.trim().toLowerCase();
@@ -240,7 +282,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
       const table = el('table'); table.className = 'access-table'; table.setAttribute('aria-label', team.teamName + ' members');
       const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Acceptance'), el('th', 'Actions'));
-      const thead = el('thead'); append(thead, head); const tbody = el('tbody'); append(table, thead, tbody); append(tableWrap, table); append(card, tableWrap);
+      const thead = el('thead'); append(thead, head); const tbody = el('tbody'); append(table, thead, tbody); append(tableWrap, table); append(people, tableWrap);
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const member of team.members) {
         const row = el('tr'), person = el('td', member.email);
@@ -259,14 +301,18 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }));
         append(row, controls); append(tbody, row); rows.push({ node: row, text: member.email.toLowerCase() });
       }
-      append(root, card); cards.push({ node: card, team, rows });
+      const controls = el('div'); append(people, controls);
+      append(root, card); cards.push({ node: card, team, rows, controls });
     }
     const filter = () => {
       const query = search.value.trim().toLowerCase();
       for (const card of cards) {
         const matchesTeam = (card.team.companyId + ' ' + card.team.teamName + ' ' + card.team.agents.map(agent => agent.name).join(' ')).toLowerCase().includes(query);
-        for (const row of card.rows) row.node.hidden = !matchesTeam && !row.text.includes(query);
-        card.node.hidden = !matchesTeam && !card.rows.some(row => !row.node.hidden);
+        const matches = card.rows.filter(row => matchesTeam || row.text.includes(query));
+        for (const row of card.rows) row.node.hidden = true;
+        card.controls.replaceChildren();
+        paginate(matches.map(row => row.node), card.controls, 'Human Team pages');
+        card.node.hidden = !matchesTeam && matches.length === 0;
       }
     };
     search.oninput = filter; filter();
