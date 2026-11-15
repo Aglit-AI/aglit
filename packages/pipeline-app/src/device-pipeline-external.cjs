@@ -167,10 +167,11 @@ function createExternalNodeService(deps,options){
     deps.validateRepositoryUrl(input.repositoryUrl);if(!deps.validateBranch(input.branch))throw Error('Explicit native repository branch required');
     if(typeof input.configPath!=='string'||input.configPath.length>1024||!/(^|\/)\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.startsWith('/')||input.configPath.split('/').some(part=>!part||part==='.'||part==='..')||!/^[A-Za-z0-9._/-]+$/.test(input.configPath))throw Error('Native authorization config path is invalid');
     const matching=Object.values(index.authorizations).filter(value=>Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));
+    // Reuse an exact active grant even when a superseded grant was revoked.
+    const same=matching.find(value=>!value.revokedAt);if(same)return copy(same);
     if(options.automatic===true&&Object.values(index.authorizations).some(value=>value.revokedAt&&
       ['sourceDeviceId','targetDeviceId','sourcePipelineId','branch','configPath','scopeKind','ownerId','actorEmail'].every(key=>value[key]===input[key])&&
       deps.repositoryIdentity(value.repositoryUrl)===deps.repositoryIdentity(input.repositoryUrl)))throw Error('Native pipeline authorization revoked; automatic setup denied');
-    const same=matching.find(value=>!value.revokedAt);if(same)return copy(same);
     if(Object.keys(index.authorizations).length>=64)throw Error('Native authorization limit reached');
     const result={...copy(input),id:crypto.randomUUID(),createdAt:instant()};index.authorizations[result.id]=result;save();return copy(result);
   }

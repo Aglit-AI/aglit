@@ -46,3 +46,18 @@ test('changed owner, target, source, grant or immutable tuple cannot fence',asyn
  await assert.rejects(f.service.cancelExternalNode({...f.input,sourceCommit:'f'.repeat(40)},f.peer),/different plan/);
  assert.deepEqual(f.records.get(f.root+'/index.json').active,[queued.id]);
 });
+
+test('automatic setup reuses an exact active replacement for a revoked grant',async()=>{
+ const {service,peer,input}=await fixture();
+ const scope={...peer,actorEmail:'owner@example.com',sourcePipelineId:input.pipelineId,
+  repositoryUrl:'https://github.com/example/repo.git',branch:'master',configPath:'packages/mobile-app/.aglit/pipelines.yaml'};
+ await service.revokeNativeAuthorization(input.authorizationId);
+ await assert.rejects(service.createNativeAuthorization(scope,{automatic:true}),/authorization revoked/);
+
+ const replacement=await service.createNativeAuthorization(scope);
+ const reused=await service.createNativeAuthorization(scope,{automatic:true});
+ assert.equal(reused.id,replacement.id);
+ assert.notEqual(reused.id,input.authorizationId);
+
+ await assert.rejects(service.createNativeAuthorization({...scope,targetKeyFingerprint:'f'.repeat(64)},{automatic:true}),/authorization revoked/);
+});
