@@ -7,6 +7,7 @@ import {
   authenticateRemoteDevicePairing,
   getOrCreateRemoteEnrollmentKeys,
   getRemoteClientEnrollmentKeys,
+  getRemoteEnrollmentRefreshIssuer,
   prepareRemoteClientEnrollment,
   requiresRemoteDevicePairing,
 } from '@aglit-ai/public-api-client/browser-device-identity';
@@ -83,6 +84,7 @@ type Session = ScopedConnection;
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
 let sessionAccount: string | null = null;
+let rosterRefresh: { account: string; epoch: number; at: number; pending: Promise<unknown> } | undefined;
 
 function isScopedChannelHeader(key: string): boolean {
   return key.startsWith('x-aglit-request-') || [
@@ -137,7 +139,8 @@ async function authenticate(
   scope: Scope,
   account: string,
   runtimeSessionId: string | undefined,
-  enrollmentOnly: boolean
+  enrollmentOnly: boolean,
+  allowRosterRefresh = true
 ): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
   if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
@@ -154,9 +157,26 @@ async function authenticate(
   // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
   // A trusted peer may be covered by another approved tab's certificate.
   // Keep its exact stored keys and client ID confined to this connection.
-  const approvedKeys = await getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId,
+  const readApprovedKeys = () => getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId,
     { reuseOtherTrustedClients: true });
+  let approvedKeys = await readApprovedKeys();
   assertAccount();
+  if (!approvedKeys && allowRosterRefresh) {
+    const issuer = getRemoteEnrollmentRefreshIssuer(scope.deviceId, account);
+    if (issuer) {
+      // A single signed bootstrap on an already approved issuer can advance a
+      // roster for all waiting peers. The target still verifies its own grant.
+      if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.epoch !== authorizationEpoch ||
+          Date.now() - rosterRefresh.at >= 60_000) {
+        rosterRefresh = { account, epoch: authorizationEpoch, at: Date.now(),
+          pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
+      }
+      await rosterRefresh.pending;
+      assertAccount();
+      approvedKeys = await readApprovedKeys();
+      assertAccount();
+    }
+  }
   const enrollmentKeys = approvedKeys ?? (enrollmentOnly ? null : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId));
   assertAccount();
   if (!enrollmentKeys) {

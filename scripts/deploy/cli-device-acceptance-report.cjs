@@ -36,9 +36,13 @@ function validateCandidate(candidate){
  return candidate;
 }
 function candidateForNode(run,node,readResult){
- const preceding=ancestors(run,node);let predecessors=preceding.filter(value=>value.command==='deploy:staging-verify');
+ const preceding=ancestors(run,node).filter(value=>(value.packageSource||run.packagePath)==='packages/cli');let predecessors=preceding.filter(value=>value.command==='deploy:staging-verify');
  if(!predecessors.length)predecessors=preceding.filter(value=>value.command==='deploy:staging');
- if(!predecessors.length)predecessors=preceding.filter(value=>value.command==='deploy:candidate');need(predecessors.length===1);
+ if(!predecessors.length)predecessors=preceding.filter(value=>value.command==='deploy:candidate');
+ // A joined CLI QA workflow uses the paired verification in its own scope.
+ const sameBranch=predecessors.filter(value=>value.branch===node.branch);
+ if(sameBranch.length)predecessors=sameBranch;
+ need(predecessors.length===1);
  const selected=predecessors[0],command=run.commands.find(value=>value.key===selected.key),previous=command?.attempts.at(-1);need(command?.status==='succeeded'&&previous?.status==='succeeded'&&previous.closureConfirmed===true);
  need(previous.exitCode===0&&(previous.kind==='command'||previous.kind==='remote'&&previous.execution?.kind==='command'&&previous.execution.command===selected.command&&previous.execution.runId===run.id&&previous.execution.nodeKey===selected.key&&previous.execution.sourceCommit===run.sourceCommit&&previous.execution.sourceAttemptId===previous.id));
  const candidate=validateCandidate(message(readResult(previous)));need(candidate.sourceCommit===run.sourceCommit&&(selected.command==='deploy:candidate'?candidate.tag==='cli-candidate':candidate.tag==='staging'));return candidate;
@@ -53,7 +57,7 @@ function matches(candidate,options){
  if(options.version!==undefined)need(candidate.version===options.version&&candidate.integrity===options.integrity&&same(candidate.runtimePins,options.runtimePins)&& (candidate.tag!=='staging'||same(candidate.runtimeEnvironmentPins,options.runtimeEnvironmentPins)));
 }
 function resolve(run,node,attempt,receipt,readResult){
- need(run&&!run.imported&&run.packagePath==='packages/cli'&&node?.acceptance?.target==='cli');
+ need(run&&!run.imported&&(node?.packageSource||run.packagePath)==='packages/cli'&&node?.acceptance?.target==='cli');
  need(attempt?.kind==='remote'&&receipt?.status==='succeeded'&&receipt.closureConfirmed===true);
  const ref=attempt.execution;need(ref&&ref.kind==='agent'&&/^[a-f0-9]{64}$/.test(run.configRevision||'')&&ref.authorizationId===ref.binding?.authorizationId&&ref.runId===run.id&&ref.pipelineId===run.pipelineId&&ref.nodeKey===node.key&&ref.sourceCommit===run.sourceCommit&&ref.configRevision===run.configRevision&&ref.sourceAttemptId===attempt.id&&ref.receiptId&&ref.binding?.targetDeviceId&&ref.binding.nodeKey===node.key&&['darwin','win32'].includes(ref.platform)&&ref.platform===(node.platform||'win32'));
  const target=require('../../packages/pipeline-app/src/pipeline-cli-target.cjs');target.assertBinding(ref.binding);

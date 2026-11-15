@@ -52,7 +52,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
         ?Promise.resolve({success:false,error:'Key input unavailable in observation probe'})
         :desktop!.sendKeyToProcess(pid,key,options),
     });
-    const challenge=await fieldController.inspect(scope,authorize);
+    const challenge=await fieldController.inspect(scope,authorize,undefined,'com.apple.Passwords');
     if(challenge.status!=='pending'||!challenge.challenge_id||
         challenge.prompt?.app_id!=='com.apple.Passwords'||
         challenge.prompt.credential_type!=='system'||!challenge.prompt.requires_authentication||
@@ -67,7 +67,7 @@ export async function bootstrapOriginalHostPasswords(input: Record<string,string
           for(const window of windows.slice(0,4)){
             const observed=await new MacOSDesktopAutomation().getAccessibilityTree({appId:'com.apple.Passwords',processId:window.ownerProcessId,windowId:Number(window.id),windowBounds:window.bounds,systemPrompt:true,maxDepth:3});
             observationDiagnostic=observed.systemPromptObservationDiagnostic;
-            observations.push({windowId:Number(window.id),pid:window.ownerProcessId,success:observed.success,diagnostic:observed.systemPromptObservationDiagnostic,readiness:observed.systemPromptReadiness,readinessDiagnostic:observed.systemPromptReadinessDiagnostic});
+            observations.push({windowId:Number(window.id),pid:window.ownerProcessId,success:observed.success,windowState:observed.systemPromptWindowState,diagnostic:observed.systemPromptObservationDiagnostic,readiness:observed.systemPromptReadiness,readinessDiagnostic:observed.systemPromptReadinessDiagnostic});
           }
         }catch(error){observationDiagnostic=error instanceof Error&&/permission|accessibility/i.test(error.message)?'permission':'native-observation-unavailable';}
       }

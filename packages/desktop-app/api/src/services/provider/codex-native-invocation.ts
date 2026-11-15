@@ -166,8 +166,8 @@ type NativeVoicePreparation = {
 };
 const nativeVoicePreparations = new Map<string, NativeVoicePreparation>();
 
-async function waitForNativeVoiceOwner(sessionId: string, signal: AbortSignal) {
-  const deadline = Date.now() + 15_000;
+async function waitForNativeVoiceOwner(sessionId: string, signal: AbortSignal, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
   let owner = activeNativeConversations.get(sessionId);
   while (!owner && !signal.aborted && Date.now() < deadline) {
     await new Promise<void>(resolve => setTimeout(resolve, 100));
@@ -252,7 +252,9 @@ export async function answerOwnedCodexVoice(options: {
           !await options.prepareOwner(pending.abort.signal))
         throw new Error('The native chat owner is not ready for Voice');
     }
-    owner = await waitForNativeVoiceOwner(options.sessionId, pending.abort.signal);
+    // Cold Codex startup can still be opening its thread after dispatch returns.
+    // This wait remains bounded by the caller and the relay's offer deadline.
+    owner = await waitForNativeVoiceOwner(options.sessionId, pending.abort.signal, 30_000);
     if (pending.abort.signal.aborted) throw new Error('Voice start was cancelled');
     if (!owner) throw new Error('The native chat owner is not ready for Voice');
     await options.assertAuthorized();
@@ -421,22 +423,7 @@ export class CodexNativeConversation {
           developerInstructions: this.options.input.coldDeveloperInstructions ?? this.options.input.developerInstructions};
       }
       if (this.options.nativeAccount || usesCustomerDevelopmentCodexAccount()) {
-        try {
-          const tokens = this.options.nativeAccount ? await this.options.nativeAccount.tokens()
-            : await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId);
-          const login = await this.request('account/login/start', {
-            type: 'chatgptAuthTokens',
-            ...tokens,
-          });
-          if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
-          this.developmentAccountId = tokens.chatgptAccountId;
-          // Revalidate the original account before each turn and when the CLI
-          // requests refreshed tokens. A background device connection failure
-          // must not abort inference already authenticated by the provider.
-        } catch {
-          // Authentication payloads and server errors must never reach session diagnostics.
-          throw new Error('Original development Codex account login failed');
-        }
+        await this.installAccountTokens();
       }
       if (this.options.modelConnectionApiKey) {
         const login = await this.request('account/login/start', { type: 'apiKey', apiKey: this.options.modelConnectionApiKey });
@@ -499,7 +486,7 @@ export class CodexNativeConversation {
           !tool?.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)))
           throw new Error('Aglit MCP attachment failed: ' + JSON.stringify({ statusKeys: Object.keys(status ?? {}), serverKeys: Object.keys(server ?? {}), runtimeStatus: server?.runtimeStatus, toolCount: tools.length, error: server?.error, toolsError: server?.toolsError }));
       }
-      await this.startInputTurn(resumed);
+      await this.startInputTurn(resumed, Boolean(this.options.nativeAccount));
     } catch (error) {
       this.fail(error);
     }
@@ -595,14 +582,25 @@ export class CodexNativeConversation {
       this.nativeChild?.childPid === pid && this.nativeChildIsLive?.() === true;
   }
 
-  private async startInputTurn(resumed: boolean): Promise<void> {
+  private async installAccountTokens(): Promise<void> {
+    const tokens = await (this.options.nativeAccount ? this.options.nativeAccount.tokens()
+      : readCustomerDevelopmentCodexAuthTokens(this.options.sessionId)).catch(() => {
+      throw new Error('Could not read the selected Codex account token');
+    });
+    if (this.developmentAccountId && this.developmentAccountId !== tokens.chatgptAccountId)
+      throw new Error('Selected Codex account changed');
+    // Authentication payloads and raw RPC errors can contain credentials.
+    const login = await this.request('account/login/start', { type: 'chatgptAuthTokens', ...tokens })
+      .catch(() => { throw new Error('Codex app server rejected the selected account token'); });
+    if (login?.type !== 'chatgptAuthTokens')
+      throw new Error('Codex app server did not accept token authentication');
+    this.developmentAccountId = tokens.chatgptAccountId;
+  }
+
+  private async startInputTurn(resumed: boolean, accountAlreadyInstalled = false): Promise<void> {
     await import('./codex-idle-memory').then(({ cancelIdleCodexMemory }) => cancelIdleCodexMemory(this.options.historyHome));
       await this.options.beforeTurnSubmission?.();
-      if (this.options.nativeAccount) {
-        const tokens = await this.options.nativeAccount.tokens();
-        const login = await this.request('account/login/start', { type: 'chatgptAuthTokens', ...tokens });
-        if (login?.type !== 'chatgptAuthTokens') throw Error('Original native Codex account login failed');
-      }
+      if (this.options.nativeAccount && !accountAlreadyInstalled) await this.installAccountTokens();
       if (this.stopped || this.options.resident && !this.nativeChildIsLive?.()) throw new Error('Original native owner closed before turn admission');
       if (
         resumed &&

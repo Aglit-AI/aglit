@@ -2408,9 +2408,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           return false;
         }
         try {
+          const userText = (response as { userText?: unknown }).userText;
+          const rejectionReason = typeof userText === 'string' ? userText.trim() : '';
           const approvalPayload = {
             ...(notificationSessionId ? { targetSessionId: notificationSessionId } : {}),
-            reason: `${actionIdentifier === 'approve' ? 'Approved' : 'Denied'} from mobile notification`,
+            reason: actionIdentifier === 'approve'
+              ? 'Approved from mobile notification'
+              : rejectionReason || 'Denied from mobile notification',
           };
           const approvalUrl = remoteRuntimeClient.url(
             actionIdentifier === 'approve'

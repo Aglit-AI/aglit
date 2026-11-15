@@ -2,7 +2,7 @@ version: 1
 repair:
   enabled: false
 name: Chrome extension
-description: Prepare the extension automatically and promote the exact artifact to the Chrome Web Store.
+description: Upload the admitted extension, submit for Chrome review, and publish automatically when Google approves.
 selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/chrome-extension
@@ -12,22 +12,15 @@ inputs:
   - ../../docs/chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md
   - ../../assets/icons/icon-128x128.png
   - ../store-screenshots/images/catalog.json
-  - ../store-screenshots/images/polished/mac
   - ../store-screenshots/images/apple/mac/01-multiple-chats.png
   - ../store-screenshots/images/apple/mac/02-desktop-controls.png
   - ../store-screenshots/images/apple/mac/04-computers.png
   - ../store-screenshots/images/apple/mac/05-files.png
   - ../store-screenshots/images/apple/mac/09-wide-chat.png
 stages:
-  - id: build
-    name: Build
-    command: submission:prepare
-    runner:
-      platform: darwin
   - id: prepare
-    manualApproval: true
-    enabledByDefault: false
-    name: Production
+    manualApproval: false
+    name: Submit and publish on approval
     command: submission:deploy
     runner:
       platform: darwin
@@ -40,9 +33,10 @@ stages:
       - id: submit-review
         name: Verify the source-bound submission
         agent: |
-          This Production stage starts after an explicit Pipeline promotion.
-          The owning command validates the exact ZIP prepared by this run and
-          the pinned Store identity, then submits using DEFAULT_PUBLISH with
+          Allen authorized unattended future Chrome extension deployment and
+          automatic publication immediately after Google approval on November 7,
+          2026. The owning command builds the admitted source, validates the exact
+          ZIP and pinned Store identity, and submits using DEFAULT_PUBLISH with
           skipReview false and blockOnWarnings true. Google handles publication
           after approval; there is no second manual publication gate.
 

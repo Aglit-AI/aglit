@@ -48,7 +48,7 @@ export const isComputerUseHeaded = (): boolean => isComputerUse() && headed;
 
 type NativeSetup = {
   permissions: () => Promise<unknown>;
-  requestPermissions: (options?: { permission?: 'screen-recording' | 'accessibility' }) => Promise<unknown>;
+  requestPermissions: (options?: { permission?: 'screen-recording' | 'accessibility'; signal?: AbortSignal }) => Promise<unknown>;
   setWindowMode: (mode: 'headless' | 'headed') => Promise<void>;
   windowVisible: () => boolean;
 };
@@ -249,7 +249,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       app.relaunch({ args: ['--computer-use'] }); app.quit();
     }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
   });
-  registerComputerUseNativeControl(async input => {
+  registerComputerUseNativeControl(async (input, permissionSignal) => {
     switch (input.action) {
       case 'application-status':
       case 'application-accept':
@@ -390,7 +390,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       case 'permissions': {
         if (input.permission !== undefined && !['screen-recording', 'accessibility'].includes(input.permission))
           throw Error('Unknown permission setup step');
-        return setup.requestPermissions({ permission: input.permission as 'screen-recording' | 'accessibility' | undefined });
+        return setup.requestPermissions({ permission: input.permission as 'screen-recording' | 'accessibility' | undefined, signal: permissionSignal });
       }
       case 'browser-setup': {
         return setupComputerUseBrowser();

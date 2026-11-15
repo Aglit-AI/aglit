@@ -572,6 +572,7 @@ const startLocalSdkServerWithConflictRecovery = (
     let buffer = '';
     let authenticated = false;
     let handshakeComplete = false;
+    const client = new AbortController();
     const pendingBeforeHandshake: string[] = [];
     const pendingRequestLines: string[] = [];
     let inFlightRequests = 0;
@@ -653,7 +654,7 @@ const startLocalSdkServerWithConflictRecovery = (
 
       try {
         if (request.path === COMPUTER_USE_CONTROL_PATH) {
-          const result = await executeComputerUseControl(request);
+          const result = await executeComputerUseControl(request, client.signal);
           sendPayload(socket, { id: requestId, ok: true, result });
           return;
         }
@@ -734,6 +735,7 @@ const startLocalSdkServerWithConflictRecovery = (
     });
 
     socket.on('close', () => {
+      client.abort(new Error('Permission setup client disconnected'));
       clearTimeout(handshakeTimer);
     });
 

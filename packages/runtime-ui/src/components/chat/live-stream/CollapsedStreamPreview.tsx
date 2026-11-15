@@ -367,11 +367,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     });
   }, [stableCacheKey]);
 
-  const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(deviceId,
+  const devicePreviewEntry = liveEntry ?? previewEntry;
+  const streamDeviceId = devicePreviewEntry?.registeredDeviceId ?? deviceId;
+  const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(streamDeviceId,
     streamId.startsWith('participant-desktop:') ||
       (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running'));
-  const devicePreviewEntry = liveEntry ?? previewEntry;
-  const devicePreviewId = devicePreviewEntry?.registeredDeviceId ?? deviceId ?? useRemoteScopeStore.getState().deviceId;
+  const devicePreviewId = streamDeviceId ?? useRemoteScopeStore.getState().deviceId;
   const deviceDesktopPreviewSrc = deviceDesktopPreviewSource(devicePreviewId,
     devicePreviewEntry?.sessionId ?? sessionId, isDesktopLiveStream(devicePreviewEntry),
     [previewImageSrc, stablePreviewFrameSrc, previewFrameSrc]);

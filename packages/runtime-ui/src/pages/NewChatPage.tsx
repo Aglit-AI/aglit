@@ -3037,10 +3037,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       setChatsDrawerOpen(false);
-      const resolvedEmployeeId = summary.employeeId?.trim() || employeeId;
-      const context = summary.sessionContext as Record<string, unknown> | undefined;
-      const recentDeviceId =
-        typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId;
+      const resolvedEmployeeId = summary.employeeId?.trim();
+      const recentDeviceId = summary.sessionContext?.deviceId?.trim()
+        || (useLocalDesktopTransport ? effectiveRemoteDeviceId : null);
+      if (!resolvedEmployeeId || (!recentDeviceId && isRemoteScopedPage)) {
+        showError('This chat is missing its original employee or computer.');
+        return;
+      }
       if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
@@ -3070,11 +3073,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       };
       openWindowedChat(nextChat);
     },
-    [
-      employeeId,
-      effectiveRemoteDeviceId,
-      setCurrentView,
-    ]
+    [effectiveRemoteDeviceId, isRemoteScopedPage, setCurrentView, showError, useLocalDesktopTransport]
   );
 
   const ensureRemoteScopedSession = React.useCallback(async (): Promise<void> => {

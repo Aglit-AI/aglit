@@ -50,11 +50,18 @@ async function runStaging(verifyOnly) {
     if (admission.policy !== 'unsigned-build-only') throw Error('Unsigned Windows staging build inputs required');
     await admission.verify();
   }
-  const env = {...process.env, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
-  delete env.AGLIT_CLI_ENVIRONMENT;
-  const commands = verifyOnly ? [['verify-staging']] : [['deploy', '--channel', 'staging']];
-  for (const command of commands) {
+  const defaultEnvironment = {...process.env};
+  delete defaultEnvironment.AGLIT_DESKTOP_ENVIRONMENT;
+  delete defaultEnvironment.AGLIT_CLI_ENVIRONMENT;
+  const stagingEnvironment = {...defaultEnvironment, AGLIT_DESKTOP_ENVIRONMENT: 'staging'};
+  const command = verifyOnly ? ['verify-staging'] : ['deploy', '--channel', 'staging'];
+  const authority = require('../../../scripts/deploy/pipeline-publication-source-admission.cjs');
+  const paired = authority.hasPipelineContext() &&
+    authority.supervisedStaging({root,packageName:'desktop-app',platform,source}).pairedDesktop === true;
+  const environments = paired ? [defaultEnvironment, stagingEnvironment] : [stagingEnvironment];
+  for (const env of environments) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
+    // Stage both identities for the paired CLI. The staging channel never moves a production tag.
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
   }
   const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');

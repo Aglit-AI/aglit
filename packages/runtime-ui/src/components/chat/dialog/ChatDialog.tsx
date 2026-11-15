@@ -4773,6 +4773,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (entry.sessionId === sessionWithFallback.id) {
         return true;
       }
+      if (entry.message.clientMessageId?.startsWith('native-input:')) return false;
       if (hasVisibleUserMessage) {
         return false;
       }
@@ -4787,9 +4788,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       .filter(message => {
         const normalizedContent = normalizeLocalUserMessageContent(message.content);
         return !existingMessages.some(existing => {
-          if (existing.clientMessageId && existing.clientMessageId === message.clientMessageId) {
+          if (message.clientMessageId && (existing.clientMessageId === message.clientMessageId ||
+              existing.metadata?.messageId === message.clientMessageId)) {
             return true;
           }
+          // Native answers have a stable request identity. An older "yes" must
+          // not hide a new reply, and grouped answers may gain question headers.
+          if (message.clientMessageId?.startsWith('native-input:')) return false;
           const existingContent = normalizeLocalUserMessageContent(existing.content);
           return (
             existing.role === message.role &&
@@ -4879,6 +4884,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (normalizedContent) {
           confirmedMessages.add(normalizedContent);
         }
+        if (typeof message.metadata?.messageId === 'string') {
+          confirmedMessages.add(message.metadata.messageId);
+        }
       }
       confirmedUserMessagesBySession.set(sessionCandidate.id, confirmedMessages);
     }
@@ -4891,7 +4899,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (!confirmedMessages) {
           return true;
         }
-        return !confirmedMessages.has(normalizeLocalUserMessageContent(entry.message.content));
+        const identity = entry.message.clientMessageId;
+        return !confirmedMessages.has(identity?.startsWith('native-input:')
+          ? identity : normalizeLocalUserMessageContent(entry.message.content));
       });
       if (retained.length === previous.length) {
         return previous;
@@ -6371,6 +6381,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleSend = useCallback(
     async (messageOverride?: string) => {
+      if (nativeReplyInFlightRef.current) return;
       const trimmedMessage = (messageOverride ?? message).trim();
       const pendingAttachments = getPendingAttachments(attachmentKey);
       const hasPendingAttachments = pendingAttachments.length > 0;
@@ -6387,18 +6398,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
 
         nativeReplyInFlightRef.current = id;
+        const request = pendingNativeInput.userInputRequest!;
+        const optimisticReplyId = addLocalOptimisticTextMessage(replySessionId, trimmedMessage,
+          `native-input:${request.threadId}:${request.turnId}:${request.itemId}:answer`);
+        setMessage(current => current.trim() === trimmedMessage ? '' : current);
+        setLocalSendPending(true);
         try {
           await replyToNativeInput(pendingNativeInput, trimmedMessage, replyDeviceId);
-          setMessage(current => current.trim() === trimmedMessage ? '' : current);
-          // The runtime records the answer. Refresh the chat without creating a queued copy.
+          // Reconcile the display-only reply with the runtime's recorded answer.
           if (replySessionId) {
             useSessionStreamingStore.getState().clearPausedAction(replySessionId, id);
             void hydrateSession(replySessionId, { force: true });
           }
         } catch {
+          if (optimisticReplyId) {
+            clearTimeout(localOptimisticTextMessageTimersRef.current[optimisticReplyId]);
+            delete localOptimisticTextMessageTimersRef.current[optimisticReplyId];
+            setLocalOptimisticTextMessages(previous => previous.filter(entry =>
+              entry.message.clientMessageId !== optimisticReplyId));
+          }
+          if (sessionIdRef.current === replySessionId) {
+            setMessage(current => current || (messageOverride ?? message));
+          }
           showError('Unable to answer the question. Please try again.');
         } finally {
           if (nativeReplyInFlightRef.current === id) nativeReplyInFlightRef.current = null;
+          setLocalSendPending(false);
         }
         return;
       }
@@ -6823,20 +6848,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const timelinePane = (
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+      {linkedTaskId ? (
+        <div className="shrink-0 px-2 py-1">
+          <TaskTriggerSettingsCard
+            taskId={linkedTaskId}
+            sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+            employeeId={employeeId}
+            deviceId={effectiveRemoteDeviceId}
+          />
+        </div>
+      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
-        taskTriggerBanner={
-          linkedTaskId ? (
-            <TaskTriggerSettingsCard
-              taskId={linkedTaskId}
-              sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-              employeeId={employeeId}
-              deviceId={effectiveRemoteDeviceId}
-            />
-          ) : null
-        }
         sessionProp={sessionForTimeline}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
@@ -7503,8 +7528,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showFooter={isPersistentLiveStreamExpanded}
           borderless={true}
           fullBleed={avatarMonitorActive}
-          lockStreamTarget={avatarMonitorActive}
-          showDeviceSelector={!avatarMonitorActive}
+          lockStreamTarget={avatarMonitorActive || !isRemoteScopedWorkspaceStreamSurface}
+          showDeviceSelector={!avatarMonitorActive && isRemoteScopedWorkspaceStreamSurface}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
           suppressInteractionBlockedNotice={!isPersistentLiveStreamExpanded}
           suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}

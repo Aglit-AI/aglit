@@ -14,7 +14,7 @@ export async function createNativeCodexAccount(sessionId: string, connectionId: 
     const current = await currentModelOwner(storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId)
       throw Error('Original model account owner changed');
-    const credential = await (await userModelConnections(storage)).accessCredential(model, connectionId, sessionId);
+    const credential = await (await userModelConnections(storage)).accessCredential(model, connectionId, sessionId, true);
     if (credential.provider !== 'codex' || credential.baseUrl !== 'https://chatgpt.com/backend-api/codex' ||
         !valid(credential.apiKey, 65536) || !valid(credential.upstreamAccountId) || !valid(credential.accountId) ||
         !Array.isArray(credential.models) || !credential.models.some(value => value.id === model && value.gatewayModel === model) ||

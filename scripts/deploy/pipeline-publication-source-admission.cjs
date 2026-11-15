@@ -51,19 +51,19 @@ function observe(binding){
   const entries=Object.entries(state.pipelines);need(entries.length<=4096);
   const selected=entries.filter(([,value])=>value.activeRunId===runId);need(selected.length===1);
   const [pipelineId,pipeline]=selected[0];
-  need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId&&pipeline.packagePath===packagePath);
+  need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId);
   const repository=state.repositories[pipeline.repositoryId];
   need(repository&&repository.branch==='master'&&
     repositoryIdentity(repository.repositoryUrl)==='github.com/aglit-ai/monorepo');
   const run=record(path.join(stateRoot,'runs',pipelineId,runId+'.json'));
   need(run.id===runId&&run.pipelineId===pipelineId&&run.repositoryId===pipeline.repositoryId&&
-    run.sourceCommit===source&&run.configRevision===revision&&run.packagePath===packagePath&&
+    run.sourceCommit===source&&run.configRevision===revision&&run.packagePath===pipeline.packagePath&&
     run.status==='running'&&!run.imported&&!run.historicalOnly&&Array.isArray(run.commands)&&run.commands.length<=4096&&Array.isArray(run.nodes)&&run.nodes.length<=4096);
   const manifest=record(path.join(root,packagePath,'package.json'),1024*1024,false);
   for(const command of run.commands){
     const attempt=command.attempts?.at(-1),node=run.nodes.find(value=>value.key===command.id);
     if(command.status!=='running'||attempt?.status!=='running'||attempt.kind!=='command'||
-      attempt.closureConfirmed===true||!uuid(attempt.id)||!node||node.platform!==undefined&&node.platform!==process.platform||!(binding.supervisedStaging?stagingStages:stages).has(node.command))continue;
+      attempt.closureConfirmed===true||!uuid(attempt.id)||!node||(node.packageSource||run.packagePath)!==packagePath||node.platform!==undefined&&node.platform!==process.platform||!(binding.supervisedStaging?stagingStages:stages).has(node.command))continue;
     if(!node.needs.every(key=>{const previous=run.commands.find(value=>value.id===key);return previous?.status==='succeeded'&&previous.attempts.length>0&&previous.attempts.every(value=>value.closureConfirmed===true);}))continue;
     const directory=path.join(stateRoot,'commands',pipelineId,runId,attempt.id);
     const launchPath=path.join(directory,'launch.json');
@@ -88,7 +88,7 @@ function observe(binding){
       plan.runId===runId&&plan.sourceCommit===source&&plan.configRevision===revision&&plan.buildDirectory===root&&
       plan.cwd===path.join(root,packagePath)&&plan.script===node.command&&
       plan.receiptPath===path.join(directory,'receipt.json')&&plan.logPath===path.join(directory,'log.json')&&
-      typeof manifest.scripts?.[plan.script]==='string'&&manifest.scripts[plan.script]===run.scriptDefinitions?.[plan.script]);
+      typeof manifest.scripts?.[plan.script]==='string'&&manifest.scripts[plan.script]===run.scriptDefinitions?.[node.packageSource?node.packageSource+'/'+plan.script:plan.script]);
     if(!binding.supervisedStaging){const commandLine=ps(identity.pid,'command');
       need(/device-pipeline-command\.(?:cjs|js)\s/.test(commandLine)&&commandLine.endsWith(launchPath));}
     need(plan.commandContext?.kind==='local-pipeline'&&plan.commandContext.reference.sha256===configurationSha256&&
@@ -98,7 +98,7 @@ function observe(binding){
     need(fs.realpathSync(process.execPath)===resolved.executable&&
       plan.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY===(binding.supervisedStaging?binding.configuredStateDirectory:path.dirname(stateRoot)));
     files.unchanged(launchPath,launchHeld);
-    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,branch:node.branch||''};
+    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,pairedDesktop:run.packagePath==='packages/cli'&&Object.values(run.config?.sources||{}).includes('packages/desktop-app'),branch:node.branch||''};
   }
   throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE');
 }
@@ -117,7 +117,7 @@ function admitPipelinePublication(input){
   const binding={...input,supervisedStaging,registeredContext:configured.commandContext,registeredPipelineId:registered?.pipelineId,configuredStateDirectory:configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
     configurationSha256:configured.commandContext.reference.sha256,stateRoot:registered?.stateRoot??path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
   const original=observe(binding);
-  const capability=Object.freeze({branch:original.branch,assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
+  const capability=Object.freeze({branch:original.branch,pairedDesktop:original.pairedDesktop,assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
   capabilities.set(capability,binding);return capability;
 }
 function closedPublisherAttempts(binding,pipelineId,script,attempts){
@@ -170,7 +170,7 @@ function remoteStaging(input,assertSource){
   if(original){need(value.launchPath===launchPath&&JSON.stringify(value.projection)===JSON.stringify(original));files.unchanged(launchPath,heldLaunch);}else{original=value.projection;launchPath=value.launchPath;heldLaunch=held;}
   files.unchanged(config,heldConfig);files.unchanged(value.launchPath,held);return value.projection;
  };
- read();const capability=Object.freeze({branch:original.graphBranch,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
+ read();const capability=Object.freeze({branch:original.graphBranch,pairedDesktop:original.pairedDesktop===true,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
 }
 async function readNativePublication(){
  let body='';for await(const chunk of process.stdin){body+=chunk;need(body.length<=16384);}const input=JSON.parse(body);

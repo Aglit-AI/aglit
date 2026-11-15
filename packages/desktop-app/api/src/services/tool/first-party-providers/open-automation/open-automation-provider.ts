@@ -3,7 +3,7 @@ import { buildPresentationToolReason } from '../../tool-reason';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { resolveNativeWindowsApp } from '../../../core/window/windows-native-app';
-import { readManagedSystemCredential } from '../system/tools/passwords-tool';
+import { readManagedSystemCredential, resolveCredentialReference } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
 import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -23,6 +23,21 @@ import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-e
 import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import { SystemPromptService } from '../../../core/system-prompt/system-prompt-service';
 import { emitEventToSession } from '../../../chat/chat-orchestrator-service';
+
+const credentialIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function credentialFillResult(status: string) {
+  const result = { success: status === 'filled', status };
+  return { content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+    structuredContent: result, isError: false };
+}
+
+function browserCredentialOrigin(website: string): string | undefined {
+  if (website === 'google') return 'https://accounts.google.com';
+  if (website === 'github' || website === 'vercel') return 'https://' + website + '.com';
+  if (!/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(website) || !website.includes('.')) return;
+  try { return new URL('https://' + website).origin; } catch { return; }
+}
 
 const activeProviders = new Set<OpenAutomationProvider>();
 export async function disposeAllOpenAutomationProviders(): Promise<void> {
@@ -146,17 +161,21 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         throw new Error('Native computer control requires a scoped registry execution.');
       }
       const browserFields = name === 'p1_browser_use' ? browserActionFields(args.action) : undefined;
-      const allowed = browserFields ? ['action', 'tab_id', 'x_aglit_ai_tool_reason', ...browserFields]
+      const fill = args.action === 'fill_saved_password';
+      const allowed = fill ? ['action', 'credential_id', 'x_aglit_ai_tool_reason',
+        ...(name === 'p1_browser_use' ? ['tab_id', 'selector'] : ['app_id', 'window_id', 'allow_visible_input'])]
+        : browserFields ? ['action', 'tab_id', 'x_aglit_ai_tool_reason', ...browserFields]
         : args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
         : args.action === 'focus_window' ? ['action', 'app_id', 'window_id', 'x_aglit_ai_tool_reason']
-        : args.action === 'respond_system_prompt' ? ['action', 'challenge_id', 'response', 'x_aglit_ai_tool_reason']
+        : args.action === 'inspect_system_prompt' ? ['action', 'app_id', 'x_aglit_ai_tool_reason']
+        : args.action === 'respond_system_prompt' ? ['action', 'challenge_id', 'response', 'credential_id', 'x_aglit_ai_tool_reason']
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
       if (name === 'p1_computer_use' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
-      if ((!browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action)) ||
+      if ((!fill && !browserFields && !['execute', 'capture', 'focus', 'focus_window', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action)) ||
         (name !== 'p1_computer_use' && ['inspect_system_prompt', 'respond_system_prompt', 'focus_window'].includes(args.action)) ||
         Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
@@ -200,20 +219,122 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         return { content: [{ type: 'text' as const, text: 'Native control stopped.' }], structuredContent: { success: true } };
       }
       await this.authorize(name, context);
+      if (fill) {
+        if (typeof args.credential_id !== 'string' || !credentialIdPattern.test(args.credential_id))
+          throw Error('Use the credential_id from a saved credential lookup.');
+        const reference = resolveCredentialReference(args.credential_id, context);
+        if (!reference) return credentialFillResult('credential_reference_unavailable');
+        this.scopes.add(key);
+        if (name === 'p1_browser_use') {
+          const origin = browserCredentialOrigin(reference.website);
+          if (!origin) return credentialFillResult('credential_target_mismatch');
+          if (typeof args.tab_id !== 'string' || !/^[1-9][0-9]{0,15}$/.test(args.tab_id) ||
+              typeof args.selector !== 'string' || !args.selector.trim() || args.selector.length > 512)
+            throw Error('Choose the exact browser tab and a password field selector.');
+          const result = await this.browserService.fillSavedPassword(context.employeeId, context.sessionId,
+            args.tab_id, origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context));
+          return credentialFillResult(result.status);
+        }
+        if (process.platform !== 'darwin') return credentialFillResult('secure_input_unavailable');
+        if (typeof args.app_id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,254}$/.test(args.app_id) ||
+            typeof args.window_id !== 'string' || !/^[1-9][0-9]{0,15}$/.test(args.window_id) ||
+            !Number.isSafeInteger(Number(args.window_id))) throw Error('Choose the exact macOS app and window.');
+        if (args.allow_visible_input !== undefined && typeof args.allow_visible_input !== 'boolean')
+          throw Error('allow_visible_input must be a boolean.');
+        const appId = args.app_id.toLowerCase();
+        if (['com.apple.passwords', 'com.apple.securityagent'].includes(appId) || reference.website !== 'app:' + appId)
+          return credentialFillResult('credential_target_mismatch');
+        const desktop = this.desktop ??= container.resolve(DesktopService);
+        let attempted = false;
+        try {
+          await desktop.prepareSystemPromptInput();
+          const windowId = Number(args.window_id);
+          const currentWindow = async () => {
+            const matches = (await desktop.getWindows(args.app_id)).filter(window =>
+              window.appId === args.app_id && window.id === windowId);
+            return matches.length === 1 ? matches[0] : undefined;
+          };
+          const original = await currentWindow();
+          const pid = original?.ownerProcessId;
+          if (!original || typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0)
+            return credentialFillResult('target_changed');
+          const visible = args.allow_visible_input === true;
+          if (visible && !original.isFrontmost) return credentialFillResult('focused_text_field_unavailable');
+          const secret = await reference.consume().catch(() => null);
+          if (!secret?.password || secret.password.length > 8192) return credentialFillResult('credential_unavailable');
+          await this.authorize(name, context);
+          context.abortSignal?.throwIfAborted();
+          const live = await currentWindow();
+          if (!live || live.ownerProcessId !== pid) return credentialFillResult('target_changed');
+          if (visible) {
+            if (!live.isFrontmost) return credentialFillResult('focused_text_field_unavailable');
+            // Native replacement verifies the focused editable element's window and reads back its value.
+            attempted = true;
+            const typed = await desktop.replaceTextInProcess(pid, secret.password, {windowNumber: windowId});
+            context.abortSignal?.throwIfAborted();
+            return credentialFillResult(typed.success ? 'filled' : 'fill_unconfirmed');
+          }
+          if (!live.isFrontmost && !await desktop.focusWindow(live.appId, windowId, live.ownerName, pid))
+            return credentialFillResult('secure_field_unavailable');
+          await this.authorize(name, context);
+          context.abortSignal?.throwIfAborted();
+          const accessibility = await desktop.getAccessibilityTree({
+            appId: live.appId, processName: live.ownerName, processId: pid, windowId,
+            windowBounds: live.bounds, maxDepth: 7, includeAttributes: false,
+          });
+          if (!accessibility?.success || accessibility.windowId !== windowId || !accessibility.tree)
+            return credentialFillResult('secure_field_unavailable');
+          const nodes = [accessibility.tree];
+          const fields: typeof nodes = [];
+          for (let i = 0; i < nodes.length && i < 300; i++) {
+            const node = nodes[i];
+            if (node.subrole === 'AXSecureTextField' && node.enabled !== false) fields.push(node);
+            nodes.push(...(node.children ?? []));
+          }
+          const field = fields.length === 1 && nodes.length <= 300 ? fields[0].frame : undefined;
+          if (!field || field.width <= 0 || field.height <= 0) return credentialFillResult('secure_field_unavailable');
+          const x = field.x + field.width / 2, y = field.y + field.height / 2;
+          const bounds = live.bounds;
+          if (!Number.isFinite(x) || !Number.isFinite(y) || x < bounds.x || x >= bounds.x + bounds.width ||
+              y < bounds.y || y >= bounds.y + bounds.height)
+            return credentialFillResult('secure_field_unavailable');
+          await this.authorize(name, context);
+          context.abortSignal?.throwIfAborted();
+          const clicked = await desktop.clickInProcess(pid, x, y, 'left', {windowNumber: windowId});
+          if (!clicked.success) return credentialFillResult('secure_field_unavailable');
+          await this.authorize(name, context);
+          context.abortSignal?.throwIfAborted();
+          attempted = true;
+          const typed = await desktop.typeToProcess(pid, secret.password, {windowNumber: windowId, sensitive: true});
+          context.abortSignal?.throwIfAborted();
+          return credentialFillResult(typed.success ? 'filled' : 'fill_unconfirmed');
+        } catch {
+          return credentialFillResult(attempted ? 'fill_unconfirmed' : 'secure_input_unavailable');
+        }
+      }
       if (args.action === 'inspect_system_prompt' || args.action === 'respond_system_prompt') {
         if (args.action === 'respond_system_prompt' &&
           (typeof args.challenge_id !== 'string' ||
            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(args.challenge_id) ||
            !['allow_once', 'deny'].includes(args.response))) throw Error('Invalid system prompt response.');
+        if (args.app_id !== undefined && (process.platform !== 'darwin' ||
+            !['com.apple.Passwords', 'com.apple.SecurityAgent'].includes(args.app_id)))
+          throw Error('Choose Passwords or SecurityAgent for the protected macOS prompt.');
+        const reference = args.credential_id === undefined ? undefined :
+          typeof args.credential_id === 'string' && credentialIdPattern.test(args.credential_id)
+            ? resolveCredentialReference(args.credential_id, context) : undefined;
+        if (args.credential_id !== undefined && (process.platform !== 'darwin' ||
+            args.response !== 'allow_once' || reference?.website !== 'system'))
+          return credentialFillResult('credential_reference_unavailable');
         if (process.platform === 'darwin') {
           this.scopes.add(key);
           const desktop = this.desktop ??= container.resolve(DesktopService);
           const scope = { employeeId: context.employeeId, sessionId: context.sessionId };
           const authorize = () => this.authorize(name, context);
           const native = args.action === 'inspect_system_prompt'
-            ? await desktop.inspectSystemPrompt(scope, authorize, context.abortSignal)
+            ? await desktop.inspectSystemPrompt(scope, authorize, context.abortSignal, args.app_id)
             : await desktop.respondSystemPrompt(scope, args.challenge_id, args.response, authorize,
-                () => readManagedSystemCredential(null, context), context.abortSignal);
+                reference ? reference.consume : () => readManagedSystemCredential(null, context), context.abortSignal);
           const success = ['pending', 'no_prompt', 'responded'].includes(native.status);
           const result = { ...native, success, platform: 'mac',
             supported: !['unsupported_prompt', 'ambiguous_prompt', 'accessibility_unavailable', 'native_unavailable', 'native_busy'].includes(native.status),

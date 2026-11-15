@@ -371,12 +371,16 @@ async function main() {
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
-    const selected = await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
-    if(selected?.unavailable)throw Error('Model discovery is unavailable. Check aglit status and retry aglit models list, then rerun aglit init.');
+    // The remote catalog alone allows 10 seconds. Leave room for the native
+    // handshake and local accounts before deferring model setup.
+    const setupControl = (action, fields) => action === 'models-list'
+      ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 15_000))
+      : control(action, fields);
+    const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
-        ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
+        ...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {}) } : !selected.unavailable && values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
     if (process.platform === 'darwin') {
       ui.permissions();
     }
@@ -409,7 +413,12 @@ async function main() {
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     await control('window', { mode });
-    state = await require('../src/setup-readiness.cjs').verifySetup(control, {name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess});
+    state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
+      name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,
+      deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true,
+    });
+    if (state.setup.modelStatus === 'deferred')
+      ui.info('Computer setup can continue without a model. Run aglit models setup to finish choosing a model when discovery is available.');
     state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;

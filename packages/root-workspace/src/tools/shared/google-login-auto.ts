@@ -40,6 +40,7 @@ type GoogleCredentialField = 'email' | 'password';
 type AutoLoginOptions = {
   preferredEmail?: string;
   password?: string;
+  credentialId?: string;
   timeoutMs: number;
   navigateAfterAuthSuccess?: boolean;
 };
@@ -732,38 +733,47 @@ const fillGooglePassword = async (
   browserCall: BrowserCall,
   target: Target,
   toTargetArgs: (target: Target) => Record<string, unknown>,
-  password: string,
+  login: { password?: string; credentialId?: string },
   reasonPrefix: string
 ): Promise<boolean> => {
-  const probe = await browserCall(
-    'execute_javascript',
-    {
-      ...toTargetArgs(target),
-      code: String.raw`(() => {
-        const input = document.querySelector('input[type="password"], input[name="Passwd"], input#password');
-        if (!(input instanceof HTMLElement)) return { ok: false };
-        return { ok: true, selector: 'input[type="password"], input[name="Passwd"], input#password' };
-      })()`,
-    },
-    `${reasonPrefix}: focus google password`,
-    15000
-  ).catch(() => ({}) as Record<string, unknown>);
+  if (login.credentialId) {
+    if (target.tabId === undefined) return false;
+    const response = await browserCall('fill_saved_password', {
+      tab_id: String(target.tabId), selector: 'input[type="password"]', credential_id: login.credentialId,
+    }, reasonPrefix + ': fill saved Google password', 20000).catch(() => ({}));
+    const result = (response as Record<string, any>).structuredContent ?? parseScriptPayload(response);
+    if (result.status !== 'filled') return false;
+  } else {
+    const probe = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const input = document.querySelector('input[type="password"], input[name="Passwd"], input#password');
+          if (!(input instanceof HTMLElement)) return { ok: false };
+          return { ok: true, selector: 'input[type="password"], input[name="Passwd"], input#password' };
+        })()`,
+      },
+      `${reasonPrefix}: focus google password`,
+      15000
+    ).catch(() => ({}) as Record<string, unknown>);
 
-  const parsedProbe = parseScriptPayload(probe);
-  const selector = toNonEmptyString(parsedProbe.selector);
-  if (parsedProbe.ok !== true || !selector) return false;
+    const parsedProbe = parseScriptPayload(probe);
+    const selector = toNonEmptyString(parsedProbe.selector);
+    if (parsedProbe.ok !== true || !selector || !login.password) return false;
 
-  const typed = await typeGoogleCredentialField(
-    browserCall,
-    target,
-    toTargetArgs,
-    selector,
-    password,
-    'password',
-    reasonPrefix
-  );
-  if (!typed) {
-    return false;
+    const typed = await typeGoogleCredentialField(
+      browserCall,
+      target,
+      toTargetArgs,
+      selector,
+      login.password,
+      'password',
+      reasonPrefix
+    );
+    if (!typed) {
+      return false;
+    }
   }
 
   const click = await browserCall(
@@ -1006,7 +1016,7 @@ export const autoCompleteGoogleSignIn = async (options: {
     }
 
     if (probe.hasPasswordInput) {
-      if (!login.password) {
+      if (!login.password && !login.credentialId) {
         return {
           target,
           ready: false,
@@ -1015,7 +1025,9 @@ export const autoCompleteGoogleSignIn = async (options: {
           loginHostSeen,
         };
       }
-      await fillGooglePassword(browserCall, target, toTargetArgs, login.password, reasonPrefix);
+      if (!await fillGooglePassword(browserCall, target, toTargetArgs, login, reasonPrefix)) {
+        return { target, ready: false, selectedEmail, reason: 'google_password_required', loginHostSeen };
+      }
       await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
       continue;
     }

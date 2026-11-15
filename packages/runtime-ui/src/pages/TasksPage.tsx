@@ -1,4 +1,10 @@
-import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
+import {
+  isMobileNativeRuntimeView,
+  isPrivateNativeRuntimeView,
+  mobileNativeRuntimeDeviceId,
+  mobileNativeRuntimeEmployeeId,
+} from '../api/private-native-runtime';
+import { customerHostConfiguredEmployeeId } from '../api/customer-host-transport';
 /* eslint-disable max-lines */
 import React from 'react';
 
@@ -60,7 +66,7 @@ import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
-import { useRemoteEmployeeSelection } from '../hooks/useRemoteEmployeeSelection';
+import { useInstalledRuntimeEmployee } from '../hooks/useInstalledRuntimeEmployee';
 import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
 import {
   consumeTaskEmployeeVisitReset,
@@ -92,6 +98,7 @@ import {
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
@@ -2204,16 +2211,20 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const {
-    selectedEmployee,
-    refreshEmployees,
-    refreshing,
-    deviceId: routeTaskDeviceId,
-    primaryEmployeeId: routeTaskEmployeeId,
-    primaryAgentName,
-    isRemoteScopedPage,
-  } = useRemoteEmployeeSelection();
-  const employeeScopeId = selectedEmployee.id;
+  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const scopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const context = useRemoteScopeStore(state => state.activeContext);
+  const isRemoteScopedPage = !isPrivateNativeRuntimeView() && Boolean(routeDeviceId || scopeDeviceId);
+  const installed = useInstalledRuntimeEmployee(!isRemoteScopedPage);
+  const hostEmployeeId = customerHostConfiguredEmployeeId();
+  const routeTaskDeviceId = isRemoteScopedPage
+    ? routeDeviceId || scopeDeviceId
+    : mobileNativeRuntimeDeviceId() || (hostEmployeeId ? `agent:${hostEmployeeId}` : null);
+  const routeContext = context?.deviceId === routeTaskDeviceId ? context : null;
+  const routeTaskEmployeeId = isRemoteScopedPage
+    ? routeContext?.resolvedEmployeeId || ''
+    : mobileNativeRuntimeEmployeeId() || hostEmployeeId || installed?.id || '';
+  const employeeScopeId = routeTaskEmployeeId || routeTaskDeviceId || 'local';
   const employeeDirectory = useTaskEmployeeDirectory(
     {
       deviceId: routeTaskDeviceId || '',
@@ -2389,11 +2400,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.ready);
   const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
   const { success: showSuccess, error: showError } = useToast();
-  const tasksAgentName = employeeDirectory.owner?.name || primaryAgentName?.trim() || 'Aglit AI';
+  const taskWorkspace = remoteHeaderDevices.find(device => device.deviceId === taskDeviceId);
+  const taskEmployeeName = employeeDirectory.sourceEmployee?.name ||
+    routeContext?.resolvedAgentName || installed?.name || taskWorkspace?.deviceName;
+  const tasksAgentName = employeeDirectory.owner?.name || taskEmployeeName || 'Aglit AI';
 
   React.useEffect(() => {
     let cancelled = false;
-    const companyId = selectedEmployee.companyId?.trim() || '';
+    const companyId = taskWorkspace?.companyId?.trim() || '';
     const setFallbackOptions = () => {
       if (cancelled) {
         return;
@@ -2436,7 +2450,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           return;
         }
         const scopedUsers = Array.isArray(response.users)
-          ? response.users.filter(entry => companyUserMatchesScope(entry, selectedEmployee))
+          ? response.users.filter(entry => companyUserMatchesScope(entry, {
+              organizationId: taskWorkspace?.organizationId,
+              teamId: taskWorkspace?.employeeTeam?.id,
+            }))
           : [];
         const uniqueUsers = new Map<string, TaskNotificationRecipientOption>();
         for (const entry of scopedUsers) {
@@ -2473,10 +2490,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   }, [
     currentUserEmail,
     newTaskDialogOpen,
-    selectedEmployee,
-    selectedEmployee.companyId,
-    selectedEmployee.organizationId,
-    selectedEmployee.teamId,
+    taskWorkspace,
   ]);
 
   React.useEffect(() => {
@@ -2525,18 +2539,16 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return [
       {
         deviceId: fallbackHeaderDeviceId,
-        deviceName: selectedEmployee.name?.trim() || selectedEmployee.label?.trim() || 'Current computer',
+        deviceName: taskEmployeeName?.trim() || 'Current computer',
         ...(window.electronAPI?.platform === 'win32' ? {platform: 'win' as const} : window.electronAPI?.platform === 'linux' ? {platform: 'linux' as const} : window.electronAPI?.platform === 'darwin' ? {platform: 'mac' as const} : {}),
       },
     ];
   }, [
     employeeDirectory.owner,
     employeeDirectory.employees,
-    employeeScopeId,
     fallbackHeaderDeviceId,
     remoteHeaderDevices,
-    selectedEmployee.label,
-    selectedEmployee.name,
+    taskEmployeeName,
   ]);
   const headerSelectorSelectedDeviceId = resolveTaskHeaderSelectedDeviceId({
     selectedEmployeeDeviceId: selectedTaskEmployee?.deviceId,
@@ -2571,7 +2583,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             {
               deviceId: employeeDirectory.sourceScope.deviceId,
               employeeId: employeeDirectory.sourceScope.employeeId,
-              agentName: employeeDirectory.sourceEmployee?.name || primaryAgentName,
+              agentName: employeeDirectory.sourceEmployee?.name || taskEmployeeName,
             },
             ...employeeDirectory.employees.map(employee => ({
               deviceId: employee.deviceId,
@@ -2585,7 +2597,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       employeeDirectory.sourceScope.deviceId,
       employeeDirectory.sourceScope.employeeId,
       employeeDirectory.sourceEmployee?.name,
-      primaryAgentName,
+      taskEmployeeName,
       isRemoteScopedPage,
       employeeScopeId,
     ]
@@ -3186,9 +3198,14 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         });
         const sessionId = runResult.sessionId?.trim();
         if (sessionId) {
+          const employeeId = runResult.employeeId || summary.employeeId?.trim();
+          const deviceId = employeeDirectory.employees.find(employee => employee.employeeId === employeeId)?.deviceId
+            || readTrimmedString(getSummaryContext(summary)?.deviceId)
+            || taskDeviceId;
           navigateToRemoteScopedChatSession(sessionId, {
             mode: 'text',
-            employeeId: runResult.employeeId || summary.employeeId?.trim() || undefined,
+            employeeId,
+            deviceId,
           });
           setCurrentView('new-chat');
         }
@@ -3204,7 +3221,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       handleTasksChanged,
       runTaskMutation,
       runningTaskId,
-      employeeScopeId,
+      employeeDirectory.employees,
+      taskDeviceId,
       setCurrentView,
       showError,
     ]
@@ -3423,8 +3441,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
         return onDeleteRemoteHeaderDevice(deviceId);
       }}
-      onRefresh={refreshEmployees}
-      refreshing={refreshing}
       devicePreviewSrcs={devicePreviewSrcs}
       onOpenAgentSettings={target => {
         if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
@@ -3903,7 +3919,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         projects={projects}
         creating={creatingTask}
         agentName={tasksAgentName}
-        employeeName={selectedEmployee.label || 'this employee'}
+        employeeName={taskEmployeeName || 'this employee'}
         currentUserEmail={currentUserEmail}
         notificationRecipientOptions={notificationRecipientOptions}
         notificationRecipientsLoading={notificationRecipientsLoading}

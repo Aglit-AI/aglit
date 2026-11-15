@@ -249,6 +249,7 @@ export interface SystemPromptReadiness {
 
 export interface AccessibilityTreeResponse {
   systemPromptReadiness?: SystemPromptReadiness;
+  systemPromptWindowState?: 'locked' | 'unlocked';
   systemPromptReadinessDiagnostic?: 'native-focus-binding' | 'native-focus-unavailable';
   systemPromptObservationDiagnostic?: 'permission'|'script-syntax'|'bridge-type'|'native-binding'|'timeout'|'native-target-unavailable'|'native-observation-unavailable';
   localAccount?: { username: string; fullName: string };

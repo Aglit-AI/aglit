@@ -15,7 +15,8 @@ function nativeSnapshot(){
  let result=spawnSync('/bin/ps',args,options);
  // A busy runner can delay ps. Retry only the reader and parse one complete,
  // fresh result before using it to authorize any package work.
- if(['ETIMEDOUT','EINTR','EAGAIN'].includes(result.error?.code))result=spawnSync('/bin/ps',args,options);
+ if(['ETIMEDOUT','EINTR','EAGAIN'].includes(result.error?.code))
+  result=spawnSync('/bin/ps',args,{...options,timeout:15000});
  if(result.error||result.status!==0||result.signal||result.stderr){
   const category=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'spawn-error':result.signal?'signal':result.status!==0?'nonzero-exit':'unexpected-stderr';
   const status=Number.isInteger(result.status)?result.status:'unavailable';
@@ -82,8 +83,24 @@ function executionRecord(c){
 }
 function awaitRootAdmission(c=fromEnvironment()){
  if(!c)return null;
- const deadline=Date.now()+30000;let root;
- for(;;){root=executionRecord(c).value;need(root.nonce===process.env[NONCE]&&root.state!=='closed','Original package execution admission required');if(root.state==='spawned')return root;need(Date.now()<deadline,'Original native package spawn is unconfirmed');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);}
+ const deadline=Date.now()+30000;
+ const pause=new Int32Array(new SharedArrayBuffer(4));
+ for(;;){
+  let root;
+  try{root=executionRecord(c).value;}
+  catch(error){
+   // The parent atomically replaces the planned receipt at spawn. A reader
+   // holding the original inode during that replacement must read it afresh.
+   if(error.message!=='Package evidence changed')throw error;
+  }
+  if(root){
+   need(root.nonce===process.env[NONCE]&&root.state!=='closed','Original package execution admission required');
+   if(root.state==='spawned')return root;
+  }
+  const remaining=deadline-Date.now();
+  need(remaining>0,'Original native package spawn is unconfirmed');
+  Atomics.wait(pause,0,0,Math.min(20,remaining));
+ }
 }
 function groupCommand(command,args,role){
  const c=fromEnvironment();if(!c)return {command,args};

@@ -4324,8 +4324,9 @@ export class DesktopService {
     return `/session-assets/${encodeURIComponent(scope.employeeId)}/${encodeURIComponent(scope.sessionId)}/system-prompts/${filename}`;
   }
 
-  async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {
-    return this.systemPrompts.inspect(scope, authorize, signal);
+  async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>,
+    signal?: AbortSignal, targetAppId?: string) {
+    return this.systemPrompts.inspect(scope, authorize, signal, targetAppId);
   }
 
   async respondSystemPrompt(scope: SystemPromptScope, challengeId: string, response: 'allow_once' | 'deny',

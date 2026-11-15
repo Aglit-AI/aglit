@@ -102,7 +102,6 @@ import {
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { useRemoteEmployeeSelectionStore } from '../stores/remoteEmployeeSelectionStore';
 import {
   selectScopedConversation,
   useSessionConversationStore,
@@ -1399,10 +1398,6 @@ function ResolvedRemoteChatPage({
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
-  const authenticatedSelectionDeviceId = useRemoteEmployeeSelectionStore(state => state.deviceId);
-  const authenticatedSelectionEmployeeId = useRemoteEmployeeSelectionStore(
-    state => state.primaryEmployeeId
-  );
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const dockChats = useWebChatDockStore(state => state.chats);
   const remoteRouteEmployeeId = useRemoteRouteStore(state => state.employeeId);
@@ -1494,13 +1489,7 @@ function ResolvedRemoteChatPage({
                 chat.sessionId === sessionIdParam &&
                 chat.deviceId === remoteRouteDeviceId
             ),
-    },
-    isAuthenticated
-      ? {
-          deviceId: authenticatedSelectionDeviceId,
-          primaryEmployeeId: authenticatedSelectionEmployeeId,
-        }
-      : null
+    }
   );
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam && authenticatedScopeEmployeeId

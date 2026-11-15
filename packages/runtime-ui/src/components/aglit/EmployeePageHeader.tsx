@@ -12,6 +12,7 @@ import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
+import aglitWordmark from './aglit-wordmark.svg?inline';
 
 type EmployeePageHeaderProps = {
   selector: React.ReactNode;
@@ -86,10 +87,14 @@ export function EmployeePageHeader({
             event.preventDefault();
             handler();
           }}
-          className="aglit-remote-workspace-brand select-none text-[15px] font-medium uppercase tracking-[0.24em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 sm:text-[18px] sm:tracking-[0.32em]"
+          className="aglit-remote-workspace-brand inline-flex h-9 shrink-0 select-none items-center text-foreground no-underline transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Go to Aglit"
         >
-          Aglit
+          <span
+            aria-hidden="true"
+            className="aspect-[1583/152] w-[84px] bg-current sm:w-[105px]"
+            style={{ mask: `url("${aglitWordmark}") center / contain no-repeat` }}
+          />
         </a>
         {selector ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
         {selector ? <div className="aglit-remote-workspace-selector hidden min-w-0 flex-1 sm:block lg:w-[220px] lg:flex-none">

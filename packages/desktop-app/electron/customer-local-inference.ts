@@ -61,10 +61,10 @@ export async function createCustomerLocalInference(deps: {
     }
     let admittedModels:{id:string;name:string}[]=[];
     const credentialBytes=async()=>{await live();return library?library.readInferenceCredential():codexSession?codexSession.credential():deps.credential()};
-    const binding=async()=>{const cached=await credentials.read('account',async()=>{const bytes=await credentialBytes();try{const value=nativeInferenceBinding(deps,bytes,admittedModels);
+    const binding=async(models=admittedModels)=>{const cached=await credentials.read('account',async()=>{const bytes=await credentialBytes();try{const value=nativeInferenceBinding(deps,bytes,admittedModels);
       // Opaque keys get a bounded lease longer than the cache's renewal skew.
       return {value,expiresAt:value.expiresAt??Date.now()+120000}}finally{bytes.fill(0)}});
-      return {...cached,models:admittedModels.map(model=>({id:model.id,gatewayModel:model.id}))};};
+      return {...cached,models:models.map(model=>({id:model.id,gatewayModel:model.id}))};};
     const catalog=async():Promise<{models:{id:string;name:string}[];defaultModel:string|null}>=>{
       await live();
       if(library){const view=await library.models();await live();return view.status==='connected'?{models:view.models,defaultModel:view.defaultModel??accountModelDefault(deps.provider,view.models)}:{models:[],defaultModel:null}}
@@ -76,7 +76,7 @@ export async function createCustomerLocalInference(deps: {
     };
     if(deps.provider!=='antigravity')sdk=createLiteLLMAccountTransport({ownerId:deps.ownerId,accountId:deps.accountId,
       provider:({codex:'codex',grok:'xai',claude:'anthropic',muse:'meta'} as const)[deps.provider],python:getVenvPythonPath('litellm'),prepare:ensureModelPythonRuntime,signal:lifetime.signal,assertOwner:live,
-      readBinding:binding});
+      readBinding:()=>binding()});
     else throw unavailable();
     const models=async()=>admittedModels=(await catalog()).models;
     const endpoint={catalog,models,persistRefresh:async()=>{await live();if(library)await library.persistRefresh();else await codexSession?.assertCurrent()},dispose,
@@ -106,7 +106,12 @@ export async function createCustomerLocalInference(deps: {
         }catch(error){await release().catch(()=>undefined);throw error}
       }};
     const connectionId='local:'+deps.provider+':'+deps.accountId;
-    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;let email:string|null=null;let accountKey:string|undefined;
+    unmount=mountLocalModelConnection(deps.ownerId,connectionId,async(codexModel)=>{
+      await live();
+      const exactModel = deps.provider === 'codex' && !usesLibrary ? codexModel : undefined;
+      const view = exactModel ? {models:[{id:exactModel,name:exactModel}]} : await catalog();
+      if (!exactModel) admittedModels=view.models;
+      const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;let nativeVoice=false;let email:string|null=null;let accountKey:string|undefined;
       try{const auth=JSON.parse(bytes.toString('utf8'));email=modelCredentialEmail(auth);accountKey=require('@aglit-ai/runtime-api/provider/model-account-identity').modelAccountKey(deps.ownerId,deps.provider,auth);revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt;
         if(deps.provider==='codex')try{const auth=JSON.parse(bytes.toString('utf8'));
           if(!auth.OPENAI_API_KEY&&auth.tokens?.access_token){
@@ -119,7 +124,7 @@ export async function createCustomerLocalInference(deps: {
         if(deps.provider==='grok'&&sdk)nativeVoice=await grokVoiceAccess(nativeInferenceBinding(deps,bytes,view.models),revision);
       }finally{bytes.fill(0)}
       return {account_key:accountKey,credentialInfo:{email,location:deps.credentialLocation??path.join(app.getPath('userData'),'protected-local-accounts','accounts',createHash('sha256').update(deps.ownerId).digest('hex'),deps.accountId+'.json')},id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,native_voice:nativeVoice,
-        models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding();if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
+        models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding(view.models);if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
           try{const result=await endpoint.dispatch(sessionId,'/v1/responses',Buffer.from(JSON.stringify(request)),signal);return {response:result.response,release:async()=>{try{await result.release()}finally{ownerSessions.delete(sessionId)}}}}
           catch(error){ownerSessions.delete(sessionId);throw error}}};
     },lifetime.signal);

@@ -4,9 +4,10 @@ import type { Request, Response } from 'express';
 // deliberately absent from RouteRegistry, HTTP and remote/tool discovery.
 export const COMPUTER_USE_CONTROL_PATH = '/computer-use/control';
 type Handler = (request: Request, response: Response) => Promise<unknown>;
+type NativeControl = (input: Record<string, string>, permissionSignal?: AbortSignal) => Promise<unknown>;
 type State = {
   accessControl?: Handler;
-  nativeControl?: (input: Record<string, string>) => Promise<unknown>;
+  nativeControl?: NativeControl;
   miniComputerControl?: (input: Record<string, string>) => Promise<unknown>;
   commandTail: Promise<unknown>;
   retiring: boolean;
@@ -19,7 +20,7 @@ export function registerComputerUseAccessControl(handler: Handler): void {
   state.accessControl = handler;
 }
 
-export function registerComputerUseNativeControl(handler: (input: Record<string, string>) => Promise<unknown>): void {
+export function registerComputerUseNativeControl(handler: NativeControl): void {
   state.nativeControl = handler;
 }
 export function registerMiniComputerNativeControl(handler: (input: Record<string,string>)=>Promise<unknown>):void {
@@ -114,24 +115,27 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
 
 type ControlRequest = { method: string; path: string; body?: unknown; params?: unknown; headers?: unknown };
 
-export function executeComputerUseControl(request: ControlRequest): Promise<unknown> {
-  // Permission setup can wait for System Settings while status remains available.
+export function executeComputerUseControl(request: ControlRequest, clientSignal?: AbortSignal): Promise<unknown> {
+  // Status and discovery can run independently of commands that change desktop
+  // settings. Catalog discovery can wait on providers and remote devices.
   const action = (request.body as { action?: string })?.action;
-  if (action === 'status' || action === 'update-status') {
+  if (action === 'status' || action === 'update-status' || action === 'models-list') {
     if (state.retiring) return Promise.reject(new Error('Computer Use is uninstalling'));
     return dispatch(request);
   }
   const command = state.commandTail.then(async () => {
     if (state.retiring) throw new Error('Computer Use is uninstalling');
-    const result = await dispatch(request);
-    if ((request.body as { action?: string })?.action === 'uninstall') state.retiring = true;
+    const permissionSignal = action === 'permissions' ? clientSignal : undefined;
+    permissionSignal?.throwIfAborted();
+    const result = await dispatch(request, permissionSignal);
+    if (action === 'uninstall') state.retiring = true;
     return result;
   });
   state.commandTail = command.then(() => undefined, () => undefined);
   return command;
 }
 
-async function dispatch(request: ControlRequest): Promise<unknown> {
+async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal): Promise<unknown> {
   if(['owner-passwords-bootstrap','owner-passwords-bootstrap-preflight','owner-passwords-focus-probe'].includes(String((request.body as {action?:unknown}|undefined)?.action))){
     const input=request.body as Record<string,string>;
     if(request.method!=='POST'||request.path!==COMPUTER_USE_CONTROL_PATH||
@@ -173,5 +177,5 @@ async function dispatch(request: ControlRequest): Promise<unknown> {
   const input = validateComputerUseInput(request.body);
   if (input.action === 'enable' || input.action === 'disable')
     throw new Error('Change Anywhere Access in local user settings with OS authentication.');
-  return nativeControl(input);
+  return nativeControl(input, permissionSignal);
 }

@@ -49,8 +49,14 @@ stages:
       - id: staging-readiness
         name: Revision, health, and console alias
         command: deploy:verify-staging
-        retry: automatic
+      - id: staging-acceptance
+        name: Browser acceptance
+        agent: |
+          Exercise this exact Public API candidate at https://staging.aglit.ai using its real browser UI and the registered staging device pool. Use the original task ID and this run's frozen source; qualification-ref candidates cannot pass stable acceptance. Read docs/development/staging-environment.md and the relevant product acceptance runbook from this frozen source.
+          Confirm /__aglit_staging_revision matches this Pipeline source and preserve the candidate lease. Use only staging accounts and enrolled staging computer identities; this Public API workflow uses the browser and does not require installation of a new Mobile candidate; never substitute dev.aglit.ai, aglit.app, production accounts/devices, a component harness or a mock response.
+          Verify real Google and Apple web account login, authenticated computer inventory, an advancing stream, one harmless computer input effect, a real provider-backed chat reply, retained authentication after reopening the browser, and a real notification capability journey through the local sidecar. Preserve original identities, other tasks and approvals. Report observed source, original screenshots/tool results and any blocker. Missing credentials, account/provider setup, device ownership or acceptance evidence is Blocked, never a passing result. Only after every real case passes, write the source-bound acceptance.json receipt in ~/.aglit-ai/pipelines/public-api-staging using the exact format in the runbook and run pnpm run deploy:accept-staging from the admitted frozen Public API package directory to close the staging candidate lease. Never synthesize a receipt from health checks. Do not change gates, publish production or reset another environment.
   - id: default
+    needs: [build]
     enabledByDefault: false
     manualApproval: true
     name: Production

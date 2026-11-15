@@ -61,6 +61,25 @@ async function generateSurfaceIcons() {
     await png(splash, width, transparentSource);
   }
 }
+async function syncSharedBranding(notificationIcon) {
+  const branding = path.join(root, 'packages/types/assets/branding');
+  const generated = path.join(branding, 'generated');
+  await fs.copyFile(source, path.join(branding, 'icon-source.png'));
+  await fs.copyFile(transparentSource, path.join(branding, 'icon-transparent.png'));
+  for (const size of sizes) {
+    const name = `icon-${size}x${size}.png`;
+    await fs.copyFile(path.join(root, 'assets/icons', name), path.join(generated, name));
+  }
+  for (const name of ['icon-square-app.png', 'icon-square.png']) {
+    await fs.copyFile(source, path.join(generated, name));
+  }
+  for (const name of ['icon-mark.png', 'icon-trimmed.png', 'icon-square-transparent.png']) {
+    await fs.copyFile(transparentSource, path.join(generated, name));
+  }
+  await png('packages/types/assets/branding/generated/logo-512x512.png', 512, transparentSource);
+  await png('packages/types/assets/branding/generated/tray-temp.png', 22, transparentSource);
+  await fs.writeFile(path.join(generated, 'icon-mask.png'), notificationIcon);
+}
 async function main() {
   if (process.platform !== 'darwin') throw new Error('macOS iconutil is required to regenerate the complete icon set');
   for (const size of sizes) await png(`assets/icons/icon-${size}x${size}.png`, size);
@@ -86,20 +105,15 @@ async function main() {
     }).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher_foreground.webp'));
   }
   // OS status icons require a monochrome silhouette of the same artwork.
-  const { data, info } = await sharp(source).resize(96, 96).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const mask = Buffer.alloc(info.width * info.height * 4);
-  for (let pixel = 0; pixel < info.width * info.height; pixel++) {
-    const at = pixel * info.channels;
-    mask[pixel * 4 + 3] = Math.max(0, Math.min(255, (245 - Math.min(data[at], data[at + 1], data[at + 2])) * 16));
-  }
-  for (const [name, size, white] of [
-    ['packages/mobile-app/assets/notification-icon.png', 96, true],
-  ]) {
-    const pixels = Buffer.from(mask);
-    if (white) for (let at = 0; at < pixels.length; at += 4) pixels.fill(255, at, at + 3);
-    await sharp(pixels, { raw: { width: info.width, height: info.height, channels: 4 } }).resize(size, size).png().toFile(path.join(root, name));
-  }
+  const notificationIcon = await sharp(transparentSource).resize(96, 96)
+    .negate({ alpha: false }).png().toBuffer();
+  await fs.writeFile(path.join(root, 'packages/mobile-app/assets/notification-icon.png'), notificationIcon);
+  await fs.writeFile(
+    path.join(root, 'packages/mobile-app/android/app/src/main/res/drawable-nodpi/notification_icon.png'),
+    notificationIcon,
+  );
   await generateTrayIcons(root);
+  await syncSharedBranding(notificationIcon);
   console.log('Generated desktop, Host, mobile, web and browser-extension app icons.');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -403,6 +403,9 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
     const seenStreamKeys = new Set<string>();
     const dedupedStreams = liveStreams.filter(stream => {
+      // Older chats can contain peripheral snapshots from before Console owned device control.
+      if (stream.registeredDeviceId && isDesktopStream(stream) &&
+          !stream.sessionId?.startsWith('stream-only-')) return false;
       const sessionKey = stream.sessionId ?? 'unknown-session';
       const streamKey = `${sessionKey}:${stream.streamId}`;
       if (seenStreamKeys.has(streamKey)) {

@@ -26,6 +26,21 @@ test('browser key restoration requires verified identity and rejects key changes
   assert.deepEqual(wire.decryptRemoteSessionPayload(key,encrypted),{secret:'synthetic-only'});
 });
 
+test('browser Web Crypto decodes large device payloads and rejects an altered tag', async () => {
+  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+  const base64Key = wire.remoteSessionBytesToBase64(rawKey);
+  const payload = { transcript: 'Encrypted conversation 🪐\n'.repeat(22000) };
+  const envelope = wire.encryptRemoteSessionPayload(payload, rawKey, size =>
+    crypto.getRandomValues(new Uint8Array(size))
+  );
+  assert.deepEqual(await browser.decryptPayloadWithAesKeyBase64(envelope, base64Key), payload);
+  const ciphertext = wire.remoteSessionBase64ToBytes(envelope.ciphertext);
+  ciphertext[ciphertext.length - 1] ^= 1;
+  await assert.rejects(() => browser.decryptPayloadWithAesKeyBase64({
+    ...envelope, ciphertext: wire.remoteSessionBytesToBase64(ciphertext),
+  }, base64Key));
+});
+
 test('native browser adapter retains opaque handles and refuses legacy injected private keys', async () => {
   const calls=[];
   window.__AGLIT_MOBILE_CRYPTO_REQUEST__=async request=> {

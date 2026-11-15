@@ -801,6 +801,17 @@ function main() {
     console.log('Public Desktop build preserves committed branding assets.');
     return;
   }
+  if (appSourceIcon === defaultAppSourceIcon && transparentSourceIcon === defaultTransparentSourceIcon) {
+    if (process.platform === 'darwin') {
+      require('../../../assets/generate-icons.js').main().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+      });
+    } else {
+      console.log('Using the committed Aglit branding assets.');
+    }
+    return;
+  }
   const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');
   if (!hasMagick) {
     console.warn('⚠️  ImageMagick missing; using sharp fallback for mobile/android icons.');

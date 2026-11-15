@@ -2,7 +2,6 @@ import type { P1BrowserNavigateInput, P1BrowserViewInput } from '@aglit-ai/types
 import { parseGoogleBrowserNavigateResponse } from './google-browser-navigation';
 import {
   autoCompleteGoogleSignIn,
-  resolveGooglePassword,
   resolvePreferredGoogleEmail,
 } from './google-login-auto';
 import {
@@ -156,7 +155,7 @@ const resolveGoogleLoginCredential = async (params: {
   runtime: RuntimeFns;
   preferredEmail: string;
   explicitPassword?: string;
-}): Promise<{ email: string; password?: string; source?: string; passwordToolUsed: boolean }> => {
+}): Promise<{ email: string; password?: string; credentialId?: string; source?: string; passwordToolUsed: boolean }> => {
   if (params.explicitPassword) {
     return {
       email: params.preferredEmail,
@@ -178,13 +177,13 @@ const resolveGoogleLoginCredential = async (params: {
     });
     const unwrapped = params.runtime.unwrapToolResult(response);
     const result = parsePasswordToolResult(unwrapped);
-    const password = toNonEmptyString(result?.password);
+    const credentialId = toNonEmptyString(result?.credential_id);
     const username = toNonEmptyString(result?.username) || params.preferredEmail;
     const source = toNonEmptyString(result?.source);
-    if (result?.success === true && password) {
+    if (result?.success === true && credentialId) {
       return {
         email: username,
-        password,
+        credentialId,
         source,
         passwordToolUsed: true,
       };
@@ -288,7 +287,7 @@ export const recoverGoogleWorkspaceOauth = async (params: {
   const credential = await resolveGoogleLoginCredential({
     runtime: params.runtime,
     preferredEmail,
-    explicitPassword: resolveGooglePassword(params.input.googlePassword, 'GOOGLE'),
+    explicitPassword: toNonEmptyString(params.input.googlePassword),
   });
   const loginMetadata = {
     preferredEmail: credential.email,
@@ -327,6 +326,7 @@ export const recoverGoogleWorkspaceOauth = async (params: {
     login: {
       preferredEmail: credential.email,
       password: credential.password,
+      credentialId: credential.credentialId,
       timeoutMs: 90_000,
       navigateAfterAuthSuccess: false,
     },

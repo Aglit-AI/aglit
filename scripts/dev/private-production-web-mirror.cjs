@@ -67,7 +67,9 @@ function createHandler(){
   const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!callbackState.startsWith('aglit-native.')&&(callbackState.length>0||!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||''));
   // Preserve native callbacks and the original account/API boundary.
   const appDocument=(consoleHost&&(pathname==='/'||pathname==='/index.html'))||browserCallback||pathname==='/'&&url.searchParams.get('login')==='1';
-  if(!appDocument&&(pathname.startsWith('/oauth')||/^\/(?:api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname)))return false;
+  // Account endpoints are path segments. Public files such as the OAuth
+  // callback bridge must still come from the verified static manifest.
+  if(!appDocument&&/^\/(?:oauth|api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname))return false;
   if(pathname==='/'&&url.searchParams.has('settings'))return false;
   const publicPage=pathname==='/'||pathname==='/index.html'||/^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname);
   try{

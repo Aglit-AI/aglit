@@ -104,7 +104,7 @@ export class DesktopSystemPromptController {
     }
   }
 
-  private async observe(window: DesktopWindow): Promise<Snapshot | null> {
+  private async observe(window: DesktopWindow): Promise<Snapshot | 'unlocked' | null> {
     const pid = window.ownerProcessId,
       id = Number(window.id);
     if (
@@ -127,6 +127,8 @@ export class DesktopSystemPromptController {
       });
     // Do not traverse an unlocked password vault or inspect its saved entries.
     let result = await inspect(window.appId === "com.apple.Passwords" ? 3 : 7);
+    if (window.appId === "com.apple.Passwords" && result?.success &&
+        result.windowId === id && result.systemPromptWindowState === 'unlocked') return 'unlocked';
     if (
       window.appId === "com.apple.Passwords" &&
       result?.success &&
@@ -178,11 +180,10 @@ export class DesktopSystemPromptController {
       window.appId === "com.apple.Passwords" &&
       fields.length === 1 &&
       /Passwords Is Locked/i.test(text) &&
-      !!requestedUser &&
       !!result.localAccount &&
-      [result.localAccount.username, result.localAccount.fullName].includes(
-        requestedUser,
-      );
+      (result.systemPromptWindowState === "locked" ||
+        (!!requestedUser &&
+          [result.localAccount.username, result.localAccount.fullName].includes(requestedUser)));
     if (!keychain && !passwords) return null;
     if (
       fields.length > 1 ||
@@ -240,7 +241,7 @@ export class DesktopSystemPromptController {
     };
   }
 
-  private async current(original: Snapshot): Promise<Snapshot | null> {
+  private async current(original: Snapshot): Promise<Snapshot | 'unlocked' | null> {
     const matches = (
       await this.desktop.getWindows(original.window.appId)
     ).filter(
@@ -256,6 +257,7 @@ export class DesktopSystemPromptController {
     scope: SystemPromptScope,
     authorize: () => Promise<void>,
     signal?: AbortSignal,
+    targetAppId?: string,
   ): Promise<SystemPromptResult> {
     await authorize();
     signal?.throwIfAborted();
@@ -267,8 +269,8 @@ export class DesktopSystemPromptController {
     this.inspections.set(scopeKey, inspection);
     let stage: NonNullable<SystemPromptResult["native_stage"]> = "inventory";
     try {
-      const windows = (await this.desktop.getWindows()).filter((window) =>
-        supportedApps.has(window.appId),
+      const windows = (await this.desktop.getWindows(targetAppId)).filter((window) =>
+        supportedApps.has(window.appId) && (!targetAppId || window.appId === targetAppId),
       );
       if (windows.length > 8) return { status: "ambiguous_prompt" };
       stage = "observation";
@@ -276,7 +278,7 @@ export class DesktopSystemPromptController {
       for (const window of windows) {
         signal?.throwIfAborted();
         const snapshot = await this.observe(window);
-        if (snapshot) matches.push(snapshot);
+        if (snapshot && snapshot !== 'unlocked') matches.push(snapshot);
       }
       if (!matches.length)
         return {
@@ -296,13 +298,15 @@ export class DesktopSystemPromptController {
       stage = "capture";
       let screenshotPath: string | undefined;
       try {
-        screenshotPath = await this.desktop.captureSystemPromptFrame(scope, matches[0].prompt) ?? undefined;
+        if (matches[0].prompt.app_id !== "com.apple.Passwords") {
+          screenshotPath = await this.desktop.captureSystemPromptFrame(scope, matches[0].prompt) ?? undefined;
+        }
       } catch { /* Inspection remains usable when window capture is unavailable. */ }
       await authorize();
       signal?.throwIfAborted();
       stage = "recheck";
       const current = await this.current(matches[0]);
-      if (!current || current.fingerprint !== matches[0].fingerprint ||
+      if (!current || current === 'unlocked' || current.fingerprint !== matches[0].fingerprint ||
           this.inspections.get(scopeKey) !== inspection) return { status: "stale_challenge" };
       const id = randomUUID(),
         expires = Date.now() + lifetimeMs,
@@ -362,7 +366,7 @@ export class DesktopSystemPromptController {
       await authorize();
       if(entry.cancelled||Date.now()>=entry.expires)throw Error('Original challenge expired');
       const observed=await this.current(original);
-      if(!observed||observed.fingerprint!==original.fingerprint)throw Error('Original challenge changed');
+      if(!observed||observed==='unlocked'||observed.fingerprint!==original.fingerprint)throw Error('Original challenge changed');
       return observed;
     };
     try{
@@ -419,6 +423,7 @@ export class DesktopSystemPromptController {
     if (!original.prompt.allowed_responses.includes(response))
       return { status: "unsupported_response" };
     this.activeResponse = entry;
+    const passwordUnlock = original.prompt.app_id === "com.apple.Passwords" && response === "allow_once";
     let secret: SystemPromptCredential | null = null,
       inputStarted = false,
       submitted = false;
@@ -444,20 +449,21 @@ export class DesktopSystemPromptController {
       await live();
       await this.desktop.prepareSystemPromptInput();
       const before = await this.current(original);
-      if (!before || before.fingerprint !== original.fingerprint)
+      if (!before || before === 'unlocked' || before.fingerprint !== original.fingerprint)
         return outcome("stale_challenge");
       if (response === "allow_once" && original.field) {
-        if (original.prompt.credential_type !== "system")
-          return outcome("authentication_required");
-        await live();
-        responseStage = 'credential-lookup';
-        secret = await credential();
-        if (!secret?.password || secret.username !== original.localUsername)
-          return outcome("credential_not_configured");
+        if (original.prompt.credential_type !== "system") return outcome("authentication_required");
+        if (!passwordUnlock) {
+          await live();
+          responseStage = 'credential-lookup';
+          secret = await credential();
+          if (!secret?.password || secret.username !== original.localUsername)
+            return outcome("credential_not_configured");
+        }
       }
       await live();
-      const rechecked = await this.current(original);
-      if (!rechecked || rechecked.fingerprint !== original.fingerprint)
+      const rechecked = passwordUnlock ? before : await this.current(original);
+      if (!rechecked || rechecked === 'unlocked' || rechecked.fingerprint !== original.fingerprint)
         return outcome("stale_challenge");
       const w = original.window,
         pid = original.prompt.pid,
@@ -469,6 +475,8 @@ export class DesktopSystemPromptController {
       responseStage = 'window-focus';
       if (
         w.appId !== "com.apple.SecurityAgent" &&
+        (before.prompt.readiness?.frontmostProcessMatches !== true ||
+          before.prompt.readiness.focusedWindowMatches !== true) &&
         !(await this.desktop.focusWindow(
           w.appId,
           windowNumber,
@@ -478,23 +486,36 @@ export class DesktopSystemPromptController {
       )
         return outcome("native_unavailable");
       const focused = await this.current(original);
-      if (!focused || focused.fingerprint !== original.fingerprint)
+      if (!focused || focused === 'unlocked' || focused.fingerprint !== original.fingerprint)
         return outcome("stale_challenge");
-      if (response === "allow_once" && original.field && secret) {
-        const point = center(original.field);
+      if (response === "allow_once" && original.field) {
+        const focus = focused.prompt.readiness;
+        if (!passwordUnlock || focus?.secureFieldSystemFocused !== true || focus.secureFieldWindowMatches !== true) {
+          const point = center(original.field);
+          await live();
+          responseStage = 'field-click';
+          inputStarted = true;
+          const clicked = await this.desktop.clickInProcess(pid, point.x, point.y, "left", { windowNumber });
+          if (!clicked.success) return outcome("response_unconfirmed", clicked.error);
+        }
+        if (passwordUnlock) {
+          await live();
+          responseStage = 'credential-lookup';
+          const ready = await this.current(original);
+          if (!ready || ready === 'unlocked' || ready.fingerprint !== original.fingerprint ||
+              ready.prompt.readiness?.frontmostProcessMatches !== true ||
+              ready.prompt.readiness.focusedWindowMatches !== true ||
+              ready.prompt.readiness.secureFieldSystemFocused !== true ||
+              ready.prompt.readiness.secureFieldWindowMatches !== true)
+            return outcome("stale_challenge");
+          secret = await credential();
+        }
+        if (!secret?.password || secret.username !== original.localUsername)
+          return outcome("credential_not_configured");
         await live();
         inputStarted = true;
-        responseStage = 'field-click';
-        const clicked = await this.desktop.clickInProcess(
-          pid,
-          point.x,
-          point.y,
-          "left",
-          { windowNumber },
-        );
-        if (!clicked.success) return outcome("response_unconfirmed", clicked.error);
-        await live();
-        submitted = !original.allow;
+        // Use the native guard for both entry and Return on the same secure field.
+        submitted = passwordUnlock || !original.allow;
         responseStage = 'credential-input';
         credentialInputAttempted = true;
         submissionAttempted = submitted;
@@ -511,7 +532,7 @@ export class DesktopSystemPromptController {
         await live();
         responseStage = 'post-input-recheck';
         const ready = await this.current(original);
-        if (!ready || ready.fingerprint !== original.fingerprint)
+        if (!ready || ready === 'unlocked' || ready.fingerprint !== original.fingerprint)
           return outcome("response_unconfirmed");
         const button = response === "deny" ? original.deny : original.allow;
         await live();
@@ -539,13 +560,33 @@ export class DesktopSystemPromptController {
       responseStage = 'confirmation';
       for (let attempt = 0; attempt < 4; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
-        const after = await this.current(original);
-        if (!after) return {
+        let after: Awaited<ReturnType<DesktopSystemPromptController["current"]>>;
+        try {
+          after = await this.current(original);
+        } catch (error) {
+          if (!passwordUnlock) throw error;
+          // The lock window's accessibility tree can be unavailable briefly as it closes.
+          after = null;
+        }
+        if (after === 'unlocked' || (!after && !passwordUnlock)) return {
           ...outcome("responded"), response,
           ...(entry.screenshotPath ? { screenshotPath: entry.screenshotPath } : {}),
         };
-        if (after.fingerprint !== original.fingerprint)
+        if (after && after.fingerprint !== original.fingerprint)
           return outcome("authentication_failed");
+        if (!after && passwordUnlock) {
+          // Passwords can replace its lock window during authentication. Accept
+          // only a fresh native vault observation from the same Apple process.
+          const windows = (await this.desktop.getWindows(original.window.appId))
+            .filter(window => window.appId === original.window.appId &&
+              window.ownerProcessId === original.prompt.pid);
+          if (windows.length <= 4) {
+            for (const window of windows) {
+              const state = await this.observe(window).catch(() => null);
+              if (state === 'unlocked') return { ...outcome("responded"), response };
+            }
+          }
+        }
       }
       return outcome("response_unconfirmed");
     } catch (error) {

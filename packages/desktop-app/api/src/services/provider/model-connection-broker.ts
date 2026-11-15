@@ -24,8 +24,12 @@ export async function prepareSelectedUserModelConnection(storage: FileStorageMan
   }
 }
 export async function resolveUserModelConnectionId(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string) {
+  return (await resolveUserModelConnection(storage, provider, useModelProxy, endpointId)).id;
+}
+
+export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string, configuredCodexModel?: string) {
   const connectionId = endpointId && !/^(?:local|remote|account):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
-  const snapshot = await (await userModelConnections(storage)).snapshot(undefined, { connectionId, provider });
+  const snapshot = await (await userModelConnections(storage)).snapshot(configuredCodexModel, { connectionId, provider, configuredCodexModel: Boolean(configuredCodexModel) });
   // The legacy toggle remains in persisted contracts; all admitted accounts now
   // use this broker. An explicit account selection never falls back to another.
   void useModelProxy;
@@ -33,13 +37,13 @@ export async function resolveUserModelConnectionId(storage: FileStorageManager, 
   if (endpointId) {
     const selected = candidates.find(value => value.id === endpointId || value.id === 'local:custom:'+endpointId || value.connection_ids?.includes(endpointId));
     if (!selected) throw Error('Selected model account is unavailable');
-    return selected.id;
+    return selected;
   }
   const preferred = candidates.find(value => value.id === snapshot.preferred_connection_id);
   if (snapshot.preferred_connection_id && !preferred) throw Error('Preferred model account is unavailable for this provider');
   const selected = preferred ?? candidates.find(value => value.id === snapshot.selection.connection_id) ?? candidates[0];
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
-  return selected.id;
+  return selected;
 }
 /** Native-only composition. The private token is never returned by control/HTTP.
  * Codex sees the existing Aglit Responses provider; remote hops remain E2E. */

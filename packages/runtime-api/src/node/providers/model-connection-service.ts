@@ -35,7 +35,7 @@ export type ModelConnectionDependencies = {
   scopeId: string;
   assertOwner(): Promise<unknown>;
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
-  local(connectionIds?: readonly string[]): Promise<LocalModelConnection[]>;
+  local(connectionIds?: readonly string[], codexModel?: string): Promise<LocalModelConnection[]>;
   dispatchCredential?(body: ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>): Promise<ModelDispatch>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
@@ -140,17 +140,17 @@ export class ModelConnectionService {
     };
   }
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
-  private async local(connectionId?: string) {
+  private async local(connectionId?: string, codexModel?: string) {
     const state = await this.state();
     const pools = connectionId ? (state.pools ?? []).filter(pool => pool.id === connectionId) : state.pools ?? [];
     // A routed read must not refresh unrelated accounts. Pools still read every
     // configured member and retain their normal owner and membership checks.
     const connectionIds = connectionId ? pools[0]?.connection_ids ?? [connectionId] : undefined;
-    await this.deps.assertOwner(); const values = await this.deps.local(connectionIds); await this.deps.assertOwner();
+    await this.deps.assertOwner(); const values = await this.deps.local(connectionIds, codexModel); await this.deps.assertOwner();
     if (new Set(values.map(value => value.id)).size !== values.length ||
         values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
     return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools, accounts: values,
-      assertOwner: this.deps.assertOwner, readAccounts: () => this.deps.local(connectionIds),
+      assertOwner: this.deps.assertOwner, readAccounts: () => this.deps.local(connectionIds, codexModel),
       readPool: async id => (await this.state()).pools?.find(value => value.id === id),
     })];
   }
@@ -176,12 +176,17 @@ export class ModelConnectionService {
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:connection.readCredential?'provider-credential' as const:'private-endpoint' as const}))};
   }
-  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string }): Promise<ModelConnectionSnapshot> {
+  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
     const chosen = routing?.connectionId || state.preferred_connection_id;
-    const local = await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined);
+    const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
+    const local = await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel);
     const localViews = local.map(connection => this.accountView(connection));
-    const localOnly = routing && (chosen ? chosen.startsWith('local:') : localViews.some(connection =>
+    const localAccount = codexModel && chosen?.startsWith('account:') &&
+      flattenModelConnections(localViews, model).some(connection =>
+        connection.id === chosen && connection.available && connection.models.some(entry =>
+          entry.id === codexModel && entry.provider === 'codex' && entry.transport === 'provider-credential'));
+    const localOnly = routing && (chosen ? chosen.startsWith('local:') || localAccount : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
     const remote = await Promise.all((localOnly ? [] : await this.endpoints(state)).map(async endpoint => {
@@ -361,14 +366,18 @@ export class ModelConnectionService {
   }
 
   /** Native access-token handoff. Inference stays on the requesting device. */
-  async accessCredential(model: string, connectionId: string, requestId: string): Promise<ModelAccessCredential> {
+  async accessCredential(model: string, connectionId: string, requestId: string, configuredLocalCodex = false): Promise<ModelAccessCredential> {
     await this.deps.assertOwner();
     if (connectionId.startsWith('account:')) {
-      const account = (await this.snapshot(model)).connections.find(value => value.id === connectionId);
+      const routing = configuredLocalCodex
+        ? { connectionId, provider: 'codex', configuredCodexModel: true }
+        : undefined;
+      const account = (await this.snapshot(model, routing)).connections.find(value => value.id === connectionId);
       if (!account?.available || !account.routing_connection_id) throw unavailable();
-      return this.accessCredential(model,account.routing_connection_id,requestId);
+      return this.accessCredential(model, account.routing_connection_id, requestId, configuredLocalCodex);
     }
-    if (connectionId.startsWith('local:')) return this.credential(model, requestId, connectionId);
+    if (connectionId.startsWith('local:'))
+      return this.readLocalCredential(model, requestId, connectionId, configuredLocalCodex);
     const snapshot = await this.snapshot(model, { connectionId });
     const selected = snapshot.connections.find(value => (value.id === connectionId || value.connection_ids?.includes(connectionId)) && value.available &&
       value.models.some(value => value.id === model));
@@ -397,16 +406,28 @@ export class ModelConnectionService {
   }
 
   async credential(model: string, requestId?: string, connectionId?: string): Promise<ModelAccessCredential> {
-    const state = await this.assertPublished(model, connectionId);
-    const local = await this.local(connectionId);
+    return this.readLocalCredential(model, requestId, connectionId, false);
+  }
+
+  private async readLocalCredential(model: string, requestId: string | undefined, connectionId: string | undefined, configuredLocalCodex: boolean) {
+    // Only local native execution can use an exact-model read. Remote credential
+    // requests still pass through the original device's publication checks.
+    const state = configuredLocalCodex ? await this.state() : await this.assertPublished(model, connectionId);
+    const local = await this.local(connectionId, configuredLocalCodex ? model : undefined);
     const selection = selectModelConnection(local.filter(value => (value.expiresAt ?? Infinity) > Date.now()),
       connectionId ?? (state.preferred_connection_id?.startsWith('local:') ? state.preferred_connection_id : null), model);
     if (selection.status !== 'selected') throw unavailable();
     const connection = local.find(value => value.id === selection.connection_id);
     if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();
-    await this.assertPublished(model, connection.id);
+    if (!configuredLocalCodex) await this.assertPublished(model, connection.id);
     const credential = await connection.readCredential(model, requestId);
-    await this.assertPublished(model, connection.id);
+    if (configuredLocalCodex) {
+      if (credential.provider !== 'codex' || credential.baseUrl !== 'https://chatgpt.com/backend-api/codex' ||
+          !this.publications(await this.local(connectionId, model)).some(value =>
+            value.connection_id === connection.id && value.model_id === model)) throw unavailable();
+    } else {
+      await this.assertPublished(model, connection.id);
+    }
     await this.deps.assertOwner();
     if (credential.ownerId !== this.deps.ownerId || credential.expiresAt !== undefined && credential.expiresAt <= Date.now()) throw unavailable();
     return { ...credential, models: credential.models.filter(value => value.id === model) };

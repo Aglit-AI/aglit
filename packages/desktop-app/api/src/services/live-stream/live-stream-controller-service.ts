@@ -22,6 +22,7 @@ import { COMPUTER_APP_ICONS, WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTyp
 import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import {
   broadcastToSubscribers,
+  emitEventToSession,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
@@ -722,7 +723,15 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
 
       const activeSessions = getActiveProviderInvocations(true);
-      const session = activeSessions.find(s => s.sessionId === sessionId);
+      const session = activeSessions.find(
+        s => s.sessionId === sessionId && s.employeeId === employeeId
+      );
+      const eventPayload = {
+        type: 'live_stream_event' as const,
+        sessionId,
+        employeeId,
+        event: finalEvent,
+      };
 
       if (eventStreamType === 'terminal') {
         verboseLog(`[LiveStreamControllerService] Looking up session for terminal event:`, {
@@ -736,13 +745,6 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       if (session) {
         const entry = getProviderInvocationEntry(session.streamId);
-        const eventPayload = {
-          type: 'live_stream_event' as const,
-          sessionId,
-          employeeId,
-          event: finalEvent,
-        };
-
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
 
         // Debug-only: this runs on a hot path and is too expensive for default logs
@@ -770,15 +772,20 @@ export class LiveStreamControllerService implements LiveStreamController {
           if (entry?.writeEvent) {
             entry.writeEvent(eventPayload);
           }
-          if (hasSubscribers) {
-            broadcastToSubscribers(session.streamId, eventPayload);
-          }
+          // Chat subscriptions can exist independently of the provider's subscribers.
+          broadcastToSubscribers(session.streamId, eventPayload);
           if (isVisualFrameEvent) {
             this.lastFrameBroadcastTime.set(key, timestamp);
           }
         }
+      } else if (
+        canBroadcastFrame &&
+        eventStreamType === 'browser' &&
+        finalEvent.captureTransport === 'native-screenshot-frames'
+      ) {
+        // Scoped Browser Use calls can run while the chat has no active model turn.
+        emitEventToSession(sessionId, eventPayload, employeeId);
       } else {
-        // Strict routing: do not reassign to another session and do not fallback-broadcast.
         verboseLog(`[LiveStreamControllerService] No session for live_stream_event:`, {
           streamType: eventStreamType,
           appId: finalEvent.appId,

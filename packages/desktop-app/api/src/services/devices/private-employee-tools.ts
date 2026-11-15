@@ -9,6 +9,7 @@ import { requestPrivateDevice } from '../provider/remote-model-connection-client
 import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
 import { issueClientEnrollment, type EnrollmentTeam } from '../remote/remote-client-enrollment';
+import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation';
 
 export type PrivateEmployee = {
   employeeId: string; name: string; deviceId: string; fingerprint?: string; local: boolean;
@@ -84,10 +85,17 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
 export async function executePrivateEmployeeTool(storage: FileStorageManager, employee: PrivateEmployee,
   name: string, args: Record<string, unknown>, context: ToolExecutionContext, team?: EnrollmentTeam) {
   if (employee.local || !employee.fingerprint) throw Error('A remote private employee is required');
+  const delegatedCreate = name === 'p1_task' && args.action === 'create';
+  // The source runtime owns the approval prompt and its chat assets.
+  const forwarded = delegatedCreate ? omitToolExecutionEnvelope(args) : { ...args };
+  forwarded.x_aglit_ai_tool_reason = args.x_aglit_ai_tool_reason ??
+    `Run ${name} for the requested cross-employee operation`;
   const reply = await request(storage, { deviceId: employee.deviceId, publicKeyFingerprint: employee.fingerprint },
-    employee.employeeId, 'executeAgentTool', { jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
-      params: { name, arguments: { ...args, x_aglit_ai_tool_reason: args.x_aglit_ai_tool_reason ??
-        `Run ${name} for the requested cross-employee operation` } } }, context.abortSignal, team);
+    employee.employeeId, 'executeAgentTool', {
+      jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
+      ...(delegatedCreate ? { _meta: { privateEmployeeTaskCreate: true } } : {}),
+      params: { name, arguments: forwarded },
+    }, context.abortSignal, team);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
   const result = reply.result ?? reply;
   if (!Array.isArray(result.content)) throw Error('Invalid private employee tool response');

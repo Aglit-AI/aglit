@@ -367,7 +367,10 @@ const clearTaskPreviewImage = (sequence: unknown): unknown => {
   };
 };
 
-const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['sequence'] => {
+const buildDefaultChatTaskSequence = (
+  args: TaskToolArgs,
+  autoApproveTools = true
+): CreateTaskRequest['sequence'] => {
   const contextEmployeeId =
     parseOptionalNonEmptyString(args._contextEmployeeId) ??
     parseOptionalNonEmptyString((args as Record<string, unknown>).employeeId);
@@ -396,7 +399,7 @@ const buildDefaultChatTaskSequence = (args: TaskToolArgs): CreateTaskRequest['se
         },
         metadata: {
           taskExecution: {
-            autoApproveTools: true,
+            autoApproveTools,
           },
         },
       },
@@ -841,7 +844,7 @@ export class TaskTool extends BaseTool {
             'Project progress must pass the authenticated manager boundary'
           );
         case 'create':
-          return await this.createTask(scopedArgs);
+          return await this.createTask(scopedArgs, context?.metadata?.enrolledEmployeeTaskCreate === true);
         case 'create_ephemeral_browser_link_task':
           return await this.createEphemeralBrowserLinkTask(scopedArgs);
         case 'create_ephemeral_native_link_task':
@@ -1042,7 +1045,7 @@ export class TaskTool extends BaseTool {
   // CREATE
   // ─────────────────────────────────────────────────────────────
 
-  private async createTask(args: TaskToolArgs): Promise<CallToolResult> {
+  private async createTask(args: TaskToolArgs, delegatedCreate: boolean): Promise<CallToolResult> {
     const { name, description, categories, status, trigger, sequence } = args;
 
     if (!name) {
@@ -1063,7 +1066,7 @@ export class TaskTool extends BaseTool {
     });
     const imageUrl =
       imageAttachments[0]?.imageAssetUri ?? parseOptionalNonEmptyString(args.imageUrl);
-    const defaultSequence = sequence ?? buildDefaultChatTaskSequence(args);
+    const defaultSequence = sequence ?? buildDefaultChatTaskSequence(args, !delegatedCreate);
     const baseSequence = defaultSequence;
     const sequenceWithPreview =
       imageUrl && baseSequence

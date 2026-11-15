@@ -20,8 +20,14 @@ test('actual init entry revisits saved choices, grants permissions before enabli
  assert.equal(fixture.configured.name,'Changed name');assert.equal(fixture.configured.model_connection_id,'remote:pool');assert.equal(fixture.configured.provider,undefined);
  assert(fixture.actions.indexOf('permissions')<fixture.actions.indexOf('window'));assert.equal(fixture.actions.at(-1),'models-list');assert(!fixture.actions.includes('login'));
 });
-test('actual init entry stops on unavailable model discovery before saving or enabling access',async()=>{
- const fixture=initFixture(false);await assert.rejects(fixture.run(),/Model discovery is unavailable/);assert(!fixture.actions.includes('configure'));assert(!fixture.actions.includes('enable'));
+test('actual init finishes computer setup without changing the provider when discovery is unavailable',async()=>{
+ const fixture=initFixture(false);await fixture.run();
+ assert.equal(fixture.configured.name,'Changed name');
+ assert.equal(fixture.configured.model_connection_id,undefined);
+ assert.equal(fixture.configured.provider,undefined);
+ assert.deepEqual(fixture.permissionSteps,['screen-recording','accessibility']);
+ assert(fixture.actions.includes('window'));
+ assert.equal(fixture.actions.filter(action=>action==='models-list').length,1);
 });
 
 

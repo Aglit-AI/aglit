@@ -75,6 +75,10 @@ export function configureMobileNotificationSetup(): void {
         isDestructive: true,
         opensAppToForeground: true,
       },
+      textInput: {
+        submitButtonTitle: 'Reject',
+        placeholder: 'Type a rejection reason…',
+      },
     },
   ]);
 

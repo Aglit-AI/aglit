@@ -3,21 +3,23 @@ const {listModelConnections} = require('./model-connections.cjs');
 
 // Read-only completion checks shared by installed and source setup. A running
 // process is not proof of a usable model or an enrolled remote connection.
-async function verifySetup(control, {name, connectionId, anywhereAccess = false} = {}) {
+async function verifySetup(control, {name, connectionId, anywhereAccess = false, deferModelCheck = false, allowUnavailableDiscovery = false} = {}) {
   const state = await control('status');
   if (state.running !== true) throw Error('Desktop is not running. Rerun aglit init to resume.');
   if (name !== undefined && state.name !== name) throw Error('Computer name did not persist. Rerun aglit init.');
   const permissions = state.permissions?.permissions || state.permissions;
   if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
-  const models = await listModelConnections(control);
-  if (models.selection.status !== 'selected' || !models.selection.connection_id ||
-      connectionId && models.selection.connection_id !== connectionId)
-    throw Error('The saved model connection is not ready. Run aglit models list, reconnect the selected account, then rerun aglit init.');
   if (anywhereAccess && (!state.email || state.enabled !== true || state.connected !== true || !state.deviceId))
     throw Error('Anywhere Access is not connected. Complete sign-in and local OS approval, then rerun aglit init.');
+  const selection = deferModelCheck ? null : (await listModelConnections(control)).selection;
+  const modelDeferred = !selection || allowUnavailableDiscovery && selection.status === 'discovery-unavailable';
+  if (!modelDeferred && (selection.status !== 'selected' || !selection.connection_id ||
+      connectionId && selection.connection_id !== connectionId))
+    throw Error('The saved model connection is not ready. Run aglit models list, reconnect the selected account, then rerun aglit init.');
   return {...state, setup: {complete: true, scope: anywhereAccess ? 'anywhere-access' : 'local',
-    modelConnectionId: models.selection.connection_id, endToEndAcceptance: 'not-checked'}};
+    ...(modelDeferred ? {modelStatus: 'deferred', modelConnectionId: connectionId ?? null} : {modelConnectionId: selection.connection_id}),
+    endToEndAcceptance: 'not-checked'}};
 }
 
 async function completeAnywhereAccess(control, ui, state, {interactive, delay = ms => new Promise(resolve => setTimeout(resolve, ms))} = {}) {

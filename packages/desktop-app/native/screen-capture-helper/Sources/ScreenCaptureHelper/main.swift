@@ -2248,7 +2248,18 @@ private func dispatchInput(_ command: InputCommand) throws {
         if command.credentialInput == true {
             // Passwords never use background AX replacement or broad HID fallbacks.
             // Recheck the exact globally focused secure field before each key event.
+            let passwordInputGuard: (() throws -> Void)?
+            if let pid = command.pid, let windowNumber = command.windowNumber,
+                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.Passwords" {
+                passwordInputGuard = try ProtectedSystemPrompt.passwordInputGuard(pid: pid, windowNumber: windowNumber)
+            } else {
+                passwordInputGuard = nil
+            }
             func requireCredentialTarget() throws {
+                if let passwordInputGuard {
+                    try passwordInputGuard()
+                    return
+                }
                 guard command.pid != nil, command.windowNumber != nil,
                       isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber),
                       (isFrontmostExactInputWindow(pid: command.pid, windowNumber: command.windowNumber) ||

@@ -2,7 +2,7 @@
 
 // One authenticated request per connection, with no automatic mutation replay.
 // This is the existing native SDK handshake, not a new localhost HTTP API.
-function control(configPath, action, fields = {}, sdkRequest) {
+function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTimeoutMs) {
   // Host serializes this fixed client for its verified guest Node transport.
   // Keep builtins inside the function so bundling cannot leave free aliases.
   const fs = require('node:fs'),net = require('node:net'),crypto = require('node:crypto');
@@ -26,8 +26,10 @@ function control(configPath, action, fields = {}, sdkRequest) {
     const socket = net.createConnection(config.endpoint);
     let buffer = '', authenticated = false, settled = false;
     // Model discovery and saves can wait for multiple provider catalogs.
-    const timeoutMs = ['permissions','enroll-team'].includes(action) ? 5 * 60000 :
-      ['models-list','configure','models-setup','enable','models-test','models-login'].includes(action) ? 120000 : 30000;
+    const timeoutMs = action === 'models-list' && modelDiscoveryTimeoutMs !== undefined
+      ? modelDiscoveryTimeoutMs
+      : ['permissions','enroll-team'].includes(action) ? 5 * 60000
+      : ['models-list','configure','models-setup','enable','models-test','models-login'].includes(action) ? 120000 : 30000;
     const timeout = setTimeout(() => {
       const phase = authenticated ? 'waiting for the reply' : 'waiting for the Desktop handshake';
       const guidance = authenticated ? ' Its outcome may be uncertain. Check aglit status before retrying.' : '';
