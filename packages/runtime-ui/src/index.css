@@ -2627,6 +2627,19 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
   margin-bottom: 0.5rem;
 }
 
+.aglit-new-chat-composer,
+[data-testid='chat-context-controls'] button[aria-haspopup],
+button[aria-label='Select employee'] {
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2), 0 1px 3px rgb(0 0 0 / 0.14);
+}
+
+/* Leave room for chip shadows inside the horizontally scrolling context row. */
+[data-testid='chat-context-controls'] {
+  margin: -8px -8px 0;
+  padding: 8px 8px 12px;
+  max-width: calc(100% + 16px);
+}
+
 .aglit-new-chat-employee-selector button[aria-label='Select employee'] {
   height: 40px;
   min-height: 40px;
