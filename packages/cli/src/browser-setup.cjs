@@ -26,7 +26,7 @@ async function setupOptionalBrowser(control, ui, interactive) {
   catch (error) {
     if (error.cancelled) throw error;
     ui.info('Browser setup is incomplete: ' + error.message + '\nRetry with aglit browser setup.');
-    return { installed: false, enabled: false, setupRequired: true };
+    return { installed: false, enabled: false, detectionAvailable: false, setupRequired: true };
   }
 }
 module.exports = {setupBrowser, setupOptionalBrowser};

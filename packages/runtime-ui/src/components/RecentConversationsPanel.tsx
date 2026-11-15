@@ -1146,7 +1146,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [taskPresentationBySessionId, setTaskPresentationBySessionId] = React.useState<
     Record<string, PersistedTaskPresentationMetadata>
   >({});
-  const attemptedTaskPresentationIdsRef = React.useRef(new Set<string>());
+  type TaskPresentationRead = Promise<{
+    metadata: PersistedTaskPresentationMetadata;
+    filters: RecentChatTaskMetadata;
+  } | null>;
+  const taskPresentationReads = React.useRef(new Map<string, TaskPresentationRead>());
   const taskPresentationCandidates = React.useMemo(
     () => [
       ...summaries.filter(summary => matchesRecentChatScope(summary, employeeScope)),
@@ -1166,56 +1170,49 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   React.useEffect(() => {
     let cancelled = false;
-    let settled = false;
-    const pending = taskPresentationCandidates.flatMap(summary => {
+    const pending = new Map<string, {
+      sessionId: string;
+      read: TaskPresentationRead;
+    }>();
+    for (const summary of taskPresentationCandidates) {
       const taskId = resolveSessionTaskId({
         id: summary.id,
         sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
       });
-      const lookupKey = JSON.stringify([taskFilterScope, summary.id, taskId]);
-      if (!taskId || attemptedTaskPresentationIdsRef.current.has(lookupKey)) {
-        return [];
-      }
-      attemptedTaskPresentationIdsRef.current.add(lookupKey);
+      if (!taskId) continue;
+
       const context = summary.sessionContext as Record<string, unknown> | undefined;
-      return [
-        {
-          sessionId: summary.id,
-          taskId,
-          lookupKey,
-          employeeId: summary.employeeId,
-          deviceId:
-            typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
-        },
-      ];
-    });
-    if (pending.length === 0) {
-      return () => {
-        cancelled = true;
-      };
-    }
-    void Promise.all(
-      pending.map(async candidate => {
-        const result = await executeTool({
+      const deviceId =
+        typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId;
+      const lookupKey = JSON.stringify([
+        recentConversationsIdentityKey, taskFilterScope, deviceId, summary.employeeId, taskId,
+      ]);
+      let read = taskPresentationReads.current.get(lookupKey);
+      if (!read) {
+        // A refreshed list can subscribe to an existing read while the request is in flight.
+        read = executeTool({
           toolName: 'p1_task',
-          args: { action: 'get', taskId: candidate.taskId },
+          args: { action: 'get', taskId },
+          persistExecution: false,
           x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
           x_aglit_ai_risk_score: 10,
-          ...(candidate.employeeId ? { employeeId: candidate.employeeId } : {}),
-          ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
-        });
-        if (!result.success) {
-          return null;
-        }
-        return {
-          sessionId: candidate.sessionId,
+          ...(summary.employeeId ? { employeeId: summary.employeeId } : {}),
+          ...(deviceId ? { deviceId } : {}),
+        }).then(result => result.success ? {
           metadata: readPersistedTaskPresentationMetadata(result.data?.task),
           filters: recentChatTaskMetadata(result.data?.task),
-        };
-      })
-    ).then(resolved => {
+        } : null).catch(() => null);
+        taskPresentationReads.current.set(lookupKey, read);
+      }
+      pending.set(JSON.stringify([lookupKey, summary.id]), { sessionId: summary.id, read });
+    }
+    if (pending.size === 0) return;
+
+    void Promise.all(Array.from(pending.values(), async ({ sessionId, read }) => {
+      const result = await read;
+      return result ? { sessionId, ...result } : null;
+    })).then(resolved => {
       if (cancelled) return;
-      settled = true;
       setTaskFilterState(previous => {
         const next = previous.scope === taskFilterScope ? { ...previous.value } : {};
         for (const item of resolved) if (item) next[item.sessionId] = item.filters;
@@ -1233,14 +1230,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
     return () => {
       cancelled = true;
-      if (!settled)
-        for (const candidate of pending)
-          attemptedTaskPresentationIdsRef.current.delete(candidate.lookupKey);
     };
   }, [
     effectiveRemoteDeviceId,
+    recentConversationsIdentityKey,
     taskPresentationCandidates,
-    employeeScope,
     taskFilterScope,
   ]);
   const dockChats = useWebChatDockStore(state => state.chats);
