@@ -27,7 +27,7 @@ const normalizeOptionalString = (value: unknown): string | null => {
 };
 
 export async function fetchRemoteAuthenticatedAccountEmail(
-  options: { isCurrent?: () => boolean } = {}
+  options: { isCurrent?: () => boolean; onUnauthenticated?: () => void } = {}
 ): Promise<string | null> {
   if (typeof window === 'undefined') {
     return null;
@@ -48,6 +48,10 @@ export async function fetchRemoteAuthenticatedAccountEmail(
       signal: controller.signal,
     });
     if (!response.ok) {
+      if ((response.status === 401 || response.status === 403) &&
+          options.isCurrent?.() !== false && getRemoteUserEmail() === accountAtStart) {
+        options.onUnauthenticated?.();
+      }
       return null;
     }
     const payload = (await response.json()) as RemoteMeResponse;

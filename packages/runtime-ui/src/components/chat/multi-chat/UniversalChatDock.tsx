@@ -3,13 +3,10 @@ import { lazy, Suspense, useCallback, useMemo } from 'react';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 
 import { useOpenedChatLayout } from '../../../hooks/useOpenedChatLayout';
-import { useRecentChatFilters } from '../../../hooks/useRecentChatFilters';
 import { useRestoredDockChatState } from '../../../hooks/useRestoredDockChats';
-import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
   type MiniChatDescriptor,
-  filterDockChatsForEmployee,
   filterUniversalDockChats,
   miniChatIdentityKey,
   useWebChatDockStore,
@@ -33,8 +30,6 @@ export function UniversalChatDock({
   const routeView = useRemoteRouteStore(state => state.view);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeEmployeeId = useRemoteRouteStore(state => state.employeeId);
-  const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
-  const { filters } = useRecentChatFilters(account);
   const expandedChat = dockChats.filter(
     chat =>
       routeView === 'chat' &&
@@ -54,26 +49,12 @@ export function UniversalChatDock({
     layoutRestoring
   );
   const visibleDockChats = useMemo(
-    () => {
-      const authorizedChats = filterUniversalDockChats(dockChats, {
-        excludeIdentity: excludedIdentity,
-        authorizedScopes,
-        authorizedChatKeys,
-      });
-      return filters.employee === 'selected'
-        ? filterDockChatsForEmployee(authorizedChats, {
-            deviceId: routeDeviceId,
-          })
-        : authorizedChats;
-    },
-    [
+    () => filterUniversalDockChats(dockChats, {
+      excludeIdentity: excludedIdentity,
       authorizedScopes,
       authorizedChatKeys,
-      dockChats,
-      excludedIdentity,
-      filters.employee,
-      routeDeviceId,
-    ]
+    }),
+    [authorizedScopes, authorizedChatKeys, dockChats, excludedIdentity]
   );
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);
