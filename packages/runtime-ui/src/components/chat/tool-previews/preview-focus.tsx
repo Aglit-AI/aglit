@@ -83,6 +83,15 @@ export const focusLiveStreamPreviewTarget = async ({
     sessionId: stream.sessionId ?? sessionId,
     deviceId,
   });
+  const revealFocusedDevice = (): true => {
+    const targetSessionId = stream.sessionId ?? sessionId;
+    if (targetSessionId && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(`aglit-session-event-${targetSessionId}`, {
+        detail: { type: 'live_stream_focus', streamId: stream.streamId },
+      }));
+    }
+    return true;
+  };
 
   // Older publications replaced native receipt IDs with their Chrome tab ID.
   // Re-observe that exact tab through the canonical adapter to recover its binding.
@@ -109,7 +118,7 @@ export const focusLiveStreamPreviewTarget = async ({
       context
     );
     assertNativeFocusSucceeded(focused, target.streamId);
-    return true;
+    return revealFocusedDevice();
   }
   if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId &&
       !hasLegacyNativeTabAlias) {
@@ -122,7 +131,7 @@ export const focusLiveStreamPreviewTarget = async ({
       context
     );
     assertNativeFocusSucceeded(result, stream.streamId);
-    return true;
+    return revealFocusedDevice();
   }
 
   if (isExtensionBrowserStream) {
@@ -158,7 +167,7 @@ export const focusLiveStreamPreviewTarget = async ({
         // switch_tab already activated the tab; OS raise is best-effort.
       }
     }
-    return true;
+    return revealFocusedDevice();
   }
 
   const numericWindowId = extractNumericId(stream.windowId, { prefix: 'window' });
@@ -175,5 +184,5 @@ export const focusLiveStreamPreviewTarget = async ({
     context
   );
   assertToolSucceeded(result);
-  return true;
+  return revealFocusedDevice();
 };

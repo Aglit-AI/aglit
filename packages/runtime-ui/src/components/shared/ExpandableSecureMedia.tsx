@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, memo, useEffect, useState } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 
-import { Maximize2, Play } from 'lucide-react';
+import { Fullscreen, Maximize2, Play } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import {
@@ -166,15 +166,45 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
         fallback={<span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />}
         {...props}
       />
-      <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+      {!onActivate && <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
         <Maximize2 size={15} />
-      </span>
+      </span>}
     </button>
   );
   if (!onActivate) return image;
   return (
-    <span className="relative block h-full w-full [&>button:first-child]:h-full [&>button:first-child]:w-full">
+    <span className="group relative block h-full w-full [&>button:first-child]:h-full [&>button:first-child]:w-full">
       {image}
+      <span className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        <button
+          type="button"
+          data-prevent-assistant-dialog
+          className="rounded-md bg-black/65 p-1.5 text-white shadow hover:bg-black/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+          aria-label={`Expand preview: ${title}`}
+          title="Expand preview"
+          onClick={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            openExpandableMediaDialog({ src, kind: 'image', title });
+          }}
+        >
+          <Maximize2 size={15} />
+        </button>
+        <button
+          type="button"
+          data-prevent-assistant-dialog
+          className="rounded-md bg-black/65 p-1.5 text-white shadow hover:bg-black/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+          aria-label={`Focus app and fullscreen device: ${title}`}
+          title="Focus app and fullscreen device"
+          onClick={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            onActivate();
+          }}
+        >
+          <Fullscreen size={15} />
+        </button>
+      </span>
     </span>
   );
 });
