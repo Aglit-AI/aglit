@@ -2841,26 +2841,28 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock {
     position: absolute;
-    top: 33.333333%;
+    top: auto;
+    transform: none;
     inset-inline: 0;
     z-index: 20;
-    bottom: auto !important;
+    bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
     background: transparent;
     gap: 0.375rem;
     padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
     padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
   }
 
-/* Older native clients inject a bottom-docked flex layout. The shared renderer
-   owns this anchor so those clients adopt it without an app rebuild. */
+/* Keep the mobile composer at the bottom of the visible viewport. Older native
+   clients inject their own flex layout, so the shared renderer owns the anchor. */
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
   .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
   .aglit-new-chat-composer-dock {
   position: absolute !important;
-  top: 33.333333% !important;
+  top: auto !important;
+  transform: none;
   left: 0 !important;
   right: 0 !important;
-  bottom: auto !important;
+  bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
 }
 
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer {
@@ -3203,7 +3205,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 
   html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock,
   body.aglit-mobile-webview-embed .aglit-new-chat-composer-dock {
-    bottom: auto !important;
+    bottom: max(0.125rem, env(safe-area-inset-bottom)) !important;
     gap: 0.25rem;
     padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
     padding-right: max(6.25rem, env(safe-area-inset-right)) !important;
@@ -4432,11 +4434,11 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
-/* Keep the overlaid composer independent of spare space in the preview column. */
+/* Keep spare preview space above the bottom-docked mobile composer. */
 html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
   .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
   .aglit-new-chat-composer-dock {
-  margin-top: 0;
+  margin-top: auto;
 }
 
 /* The native WebView fills the screen behind the system navigation area.
@@ -4461,18 +4463,18 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-nati
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    bottom: auto !important;
+    bottom: calc(var(--aglit-native-safe-area-bottom, 0px) + 4px) !important;
   }
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    bottom: auto !important;
+    bottom: 4px !important;
   }
-/* The viewport hook resizes the frame when the keyboard opens; retain its anchor. */
+/* Align older WKWebViews to the keyboard's visible viewport as well. */
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
     .aglit-new-chat-composer-dock {
-    transform: translateY(-50%);
+    transform: translateY(var(--aglit-new-chat-composer-offset, 0px));
   }
 /* Fit the desktop preview to its video while the iOS keyboard is open. */
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed[data-aglit-native-platform='ios'][data-aglit-new-chat-keyboard-visible='true']:not(
