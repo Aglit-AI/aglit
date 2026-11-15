@@ -136,12 +136,7 @@ export const resolveTaskAdmissionBannerState = ({
     (!normalizedStatus || ['queued', 'failed', 'interrupted'].includes(normalizedStatus)) &&
     (admissionState === 'failed' || (latestRunStatus === 'failed' && !queued))
   ) {
-    return {
-      visible: true,
-      title: hasStartedRun ? 'Task attempt failed' : 'Task could not start',
-      description: 'Review the failed attempt before requesting another run.',
-      kind: 'failed',
-    };
+    return { visible: false, title: '' };
   }
   if (normalizedStatus === 'interrupted') {
     return {

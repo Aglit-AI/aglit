@@ -243,10 +243,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     Partial<Record<WebRtcAudioWarningKind, string>>
   >({});
   const handleAudioWarning = useCallback((kind: WebRtcAudioWarningKind, message: string | null) => {
-    // Older hosts send this nonfatal Screen Control capability notice. Keep
-    // its diagnostics in the viewer log without covering the live desktop.
+    // Keep nonfatal Screen Control speaker notices in the viewer log without
+    // covering the live desktop, including notices from older hosts.
     const screenControlNotice = kind === 'speaker' &&
-      message?.startsWith('Sound is unavailable from Screen Control.');
+      (message?.startsWith('Sound is unavailable from Screen Control.') ||
+        message?.startsWith('Screen Control speaker audio stopped.'));
     setWebRtcAudioWarnings(previous => ({
       ...previous,
       [kind]: screenControlNotice ? undefined : message ?? undefined,
