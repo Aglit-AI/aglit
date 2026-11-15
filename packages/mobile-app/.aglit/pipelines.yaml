@@ -49,7 +49,7 @@ inputs:
 stages:
   - parallel:
       ios:
-        - id: build-apps
+        - id: build
           name: Build (iOS)
           command: build:apps:ios
           runner:
