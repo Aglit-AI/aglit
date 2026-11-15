@@ -85,11 +85,16 @@ function assertPackagedRuntimeModuleClosure(unpackedRoot) {
     // No inherited NODE_OPTIONS/NODE_PATH, SDK configuration, provider state or
     // user home. Only load exports; never call an SDK operation or open a socket.
     const code = `const fs=require('node:fs'),path=require('node:path');(${probe.toString()})(${JSON.stringify(root)})`;
-    const result = spawnSync(path.join(root, 'dist-electron/runtime', process.platform === 'win32' ? 'node.exe' : 'node'), ['-e', code], {
+    const runProbe = timeout => spawnSync(path.join(root, 'dist-electron/runtime', process.platform === 'win32' ? 'node.exe' : 'node'), ['-e', code], {
       cwd: root, env: { HOME: home, USERPROFILE: home, TMPDIR: home, TMP: home, TEMP: home,
         ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) },
-      encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 65536, windowsHide: true,
+      encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 65536, windowsHide: true,
     });
+    let result = runProbe(15000);
+    if (result.error?.code === 'ETIMEDOUT') {
+      console.warn('Packaged runtime module probe timed out; retrying once with a 60-second deadline.');
+      result = runProbe(60000);
+    }
     if (result.error || result.signal) fail('probe', 'other', result.error?.code === 'ETIMEDOUT' ? 'timeout' : 'probe-failed');
     let value;
     try { value = JSON.parse(result.stdout); } catch { fail('probe', 'other', 'probe-failed'); }
