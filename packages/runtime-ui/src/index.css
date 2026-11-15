@@ -2617,7 +2617,14 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
 
 /* Keep the whole composer above the lower mini-chat row. */
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
+  top: max(8rem, 33.333333%);
   transform: translateY(-100%);
+}
+
+.aglit-new-chat-shortcut-hint {
+  position: absolute;
+  bottom: 100%;
+  margin-bottom: 0.5rem;
 }
 
 .aglit-new-chat-employee-selector button[aria-label='Select employee'] {
