@@ -3,6 +3,11 @@ import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
+import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
+import type { RemoteAccessRequest } from '../../middleware/remote-api-access-security-middleware';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { currentModelOwner } from '../provider/user-model-connections';
+import { personalDeviceEnrollmentTeam } from '../remote/personal-device-enrollment';
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
@@ -37,6 +42,30 @@ import type { EmployeeToolHistory } from './employee-tool-history';
 import type { EmployeeNotifications } from './employee-notifications';
 import { SystemSettingsServiceLike, verboseLog, customToolPreviewDebugLog, normalizeToolIdentifier, normalizeOptionalString, resolveWebsiteFaviconUrl, splitToolPreviewPayloadMeta, sanitizeToolReasonText, normalizeApprovalPrompt, buildApprovalRequest } from './employee-tool-support';
 
+
+async function isEnrolledEmployeeTaskSource(req: RemoteAccessRequest, storage: FileStorageManager) {
+  if (
+    getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' ||
+    !req.encryptionKey ||
+    !req.remoteSession?.signingPublicKey ||
+    !req.remoteUser?.email
+  ) return false;
+
+  const deviceId = getLocalSessionDeviceId();
+  const owner = await currentModelOwner(storage);
+  const team = await personalDeviceEnrollmentTeam(storage, deviceId);
+  if (!team ||
+      owner.email.trim().toLowerCase() !== req.remoteUser.email.trim().toLowerCase() ||
+      owner.email.trim().toLowerCase() !== team.account.trim().toLowerCase())
+    return false;
+  const signingKey = crypto.createPublicKey({
+    key: Buffer.from(req.remoteSession.signingPublicKey, 'base64'),
+    format: 'der',
+    type: 'spki',
+  }).export({ type: 'spki', format: 'pem' }).toString();
+  const peers = team.computers.filter(peer => peer.publicKey === signingKey);
+  return peers.length === 1 && peers[0].deviceId !== deviceId;
+}
 
 class DuplicateToolExecutionIdError extends Error {
   readonly code = 'DUPLICATE_TOOL_EXECUTION_ID';
@@ -697,9 +726,38 @@ export class EmployeeToolExecution {
         normalizeCustomBrowserToolInput(args);
       }
 
+      // The source owns the task-creation decision. Only a signed, enrolled
+      // peer can use that invocation, and its inputs must match p1_employee.create.
+      const delegatedCreate = _meta.privateEmployeeTaskCreate === true;
+      if (delegatedCreate) {
+        if (stableId !== 'p1_task' || args.action !== 'create' || requestSessionId || requestSessionPathHint) {
+          return res.status(400).json({ error: 'Invalid private employee task creation request' });
+        }
+        if (!(await isEnrolledEmployeeTaskSource(req as RemoteAccessRequest, this.ports.storageManager).catch(() => false))) {
+          return res.status(403).json({ error: 'Enrolled employee computer required' });
+        }
+        const employeeInput = validateGeneratedToolInput('p1_employee', { ...args, employee_id: employeeId });
+        if (!employeeInput.ok) {
+          return res.status(400).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+            error: buildGeneratedToolInputError(employeeInput) });
+        }
+        args.status ??= 'active';
+        if (args.status === 'active') {
+          // Persist a due one-shot trigger with the task so the receiver's
+          // scheduler can admit it now or when capacity becomes available.
+          args.trigger = [{
+            type: 'time',
+            frequency: 'once',
+            startDate: new Date().toISOString().slice(0, 10),
+            timeOfDay: '00:00',
+            timezone: 'UTC',
+            runOnNextAvailability: true,
+          }];
+        }
+      }
       const generatedInputValidation = stableId.startsWith('p1_')
         ? validateGeneratedToolInput(stableId, args, {
-            authenticatedEmployeeDelegation: Boolean(undefined),
+            authenticatedEmployeeDelegation: delegatedCreate,
           })
         : null;
       if (generatedInputValidation && !generatedInputValidation.ok) {
@@ -1100,10 +1158,10 @@ export class EmployeeToolExecution {
       // Delegation authenticates who may operate the employee task; it must not
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
-      const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+      const requiresRuntimeApproval = !delegatedCreate && shouldRequireRuntimeToolApproval({
         credentialConsumption,
         consumerApprovalMode: consumerMode ?? undefined,
-        authenticatedEmployeeTaskDelegation: Boolean(undefined),
+        authenticatedEmployeeTaskDelegation: false,
         requiresApproval,
         enforceActionPolicy: toolApprovalMode === 'intelligent',
         enableDesktopApprovals,
@@ -2029,6 +2087,7 @@ export class EmployeeToolExecution {
             // Sender attribution is trusted request-boundary data. Always overwrite any
             // client-supplied metadata so callers cannot impersonate another participant.
             nativeConsoleAuthority: customerGuestConsoleReceipt(req),
+            enrolledEmployeeTaskCreate: delegatedCreate,
             localSdkOperator: isAuthenticatedLocalSdkRequest(req),
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
