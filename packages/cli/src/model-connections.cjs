@@ -133,7 +133,7 @@ async function modelCommand(control, command, id, values, question, selectChoice
   if (command === 'publish' || command === 'unpublish') return control('models-publish',{connection_id:values.connection,model_id:values.model,published:String(command==='publish')});
   if (command === 'unserve') return control('models-unpublish-all');
   if (command === 'setup' || command === 'choose') { const selected=await chooseModelConnection(control,{question,selectChoice});
-    if(selected.unavailable)throw Error('Update the Aglit runtime to restore model discovery before configuring model proxying');
+    if(selected.unavailable)throw Error('Model discovery is unavailable. Check aglit status and retry aglit models list before configuring model proxying.');
     return control('models-setup',{connection_id:selected.connectionId,...(selected.modelId ? {model_id:selected.modelId,provider:selected.provider} : {})}); }
   throw Error('Use aglit models list|register|prefer|remove|publish|unpublish|unserve|choose');
 }
