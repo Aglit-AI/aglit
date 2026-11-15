@@ -24,10 +24,16 @@ parser.add_argument("--build-dir", type=pathlib.Path, required=True)
 parser.add_argument("--target", choices=["aarch64-apple-ios-sim", "aarch64-apple-ios", "aarch64-linux-android", "x86_64-linux-android", "armv7-linux-androideabi", "i686-linux-android"], default="aarch64-apple-ios-sim")
 parser.add_argument("--upstream-source", default="https://github.com/openai/codex.git")
 parser.add_argument("--android-ndk", type=pathlib.Path)
-parser.add_argument("--jobs", type=int, default=int(os.environ.get("CARGO_BUILD_JOBS", "3")))
+parser.add_argument("--jobs", type=int)
 parser.add_argument("--check", action="store_true")
 parser.add_argument("--release", action="store_true")
 args = parser.parse_args()
+android = "android" in args.target
+if args.jobs is None:
+    default_jobs = 2 if android else 3
+    args.jobs = int(os.environ.get("CARGO_BUILD_JOBS", str(default_jobs)))
+    if android:
+        args.jobs = min(args.jobs, default_jobs)
 build = args.build_dir.resolve()
 if build == ROOT or ROOT in build.parents:
     parser.error("Use an owned build directory outside the source checkout")
@@ -190,7 +196,8 @@ if "android" in args.target:
     mode_replacement = "let kind = (metadata.st_mode as libc::mode_t) & libc::S_IFMT;"
     if mode_source.count(mode_anchor) + mode_source.count(mode_replacement) != 2:
         raise SystemExit("Pinned Codex no-follow mode checks changed")
-    no_follow.write_text(mode_source.replace(mode_anchor, mode_replacement))
+    if mode_anchor in mode_source:
+        no_follow.write_text(mode_source.replace(mode_anchor, mode_replacement))
     # Rust1.95's Android std reports Unsupported for File::lock. Use bionic
     # flock with identical blocking/shared/ownership semantics; never skip locks.
     lock_files = ["core/src/installation_id.rs", "rollout/src/writer_lock.rs",
@@ -220,7 +227,15 @@ if "android" in args.target:
 crate = build / "aglit-codex-embed"
 crate.mkdir(exist_ok=True)
 source = ROOT / "packages/mobile-app/native/codex"
-shutil.copytree(source / "src", crate / "src", dirs_exist_ok=True)
+def copy_native_source(source_file, destination):
+    # A fresh frozen checkout has new timestamps even when its Rust inputs match.
+    target = pathlib.Path(destination)
+    if not android or not target.is_file() or target.read_bytes() != pathlib.Path(source_file).read_bytes():
+        shutil.copy2(source_file, destination)
+    return destination
+
+
+shutil.copytree(source / "src", crate / "src", dirs_exist_ok=True, copy_function=copy_native_source)
 manifest = (source / "Cargo.toml.in").read_text().replace("@CODEX_RS@", str(upstream / "codex-rs"))
 # Preserve the pinned upstream dependency replacements in this standalone crate.
 upstream_manifest = (upstream / "codex-rs/Cargo.toml").read_text()
@@ -228,12 +243,13 @@ workspace_version = re.search(r'\[workspace.package\]\s*version = "([^"]+)"', up
 if not workspace_version or workspace_version.group(1) != RELEASE["version"]:
     raise SystemExit("Native Codex version differs from the shared runtime catalog")
 manifest += "\n" + upstream_manifest[upstream_manifest.index("[patch.crates-io]"):]
-(crate / "Cargo.toml").write_text(manifest)
 if not (crate / "Cargo.lock").exists():
     shutil.copyfile(upstream / "codex-rs/Cargo.lock", crate / "Cargo.lock")
-if "android" in args.target:
+if android:
     import runpy
-    runpy.run_path(str(ROOT / "scripts/mobile/android-pagable.py"))["prepare"](crate, build, args.target)
+    runpy.run_path(str(ROOT / "scripts/mobile/android-pagable.py"))["prepare"](crate, build, args.target, manifest)
+else:
+    (crate / "Cargo.toml").write_text(manifest)
 
 if "android" in args.target:
     if not args.android_ndk:
