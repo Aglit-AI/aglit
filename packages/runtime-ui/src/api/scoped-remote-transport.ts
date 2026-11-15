@@ -135,22 +135,27 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
-async function refreshRemoteEnrollmentRoster(deviceId: string, account: string): Promise<boolean> {
-  if (isNativeRemoteSessionContext() || getRemoteUserEmail()?.trim().toLowerCase() !== account) return false;
-  const issuer = getRemoteEnrollmentRefreshIssuer(deviceId, account);
-  if (!issuer) return false;
-
-  // Renew the roster with an already approved issuer. The target still verifies its own grant.
+async function getTeamApprovalKeys(deviceId: string, account: string, refresh = true) {
   const epoch = getAuthorizationEpoch();
+  const current = () => getRemoteUserEmail()?.trim().toLowerCase() === account && getAuthorizationEpoch() === epoch;
+  if (isNativeRemoteSessionContext() || !current()) return null;
+  const clientId = getRemoteSessionClientId();
+  const read = () => getRemoteClientEnrollmentKeys(deviceId, account, clientId, { reuseOtherTrustedClients: true });
+  const keys = await read();
+  if (!current()) return null;
+  const issuer = !keys && refresh && getRemoteEnrollmentRefreshIssuer(deviceId, account);
+  if (!issuer) return keys;
+
+  // Only the already-approved issuer may refresh the roster. The target still verifies the grant.
   const at = Date.now();
   if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.issuer !== issuer ||
-      rosterRefresh.epoch !== epoch ||
-      at - rosterRefresh.at >= 60_000) {
+      rosterRefresh.epoch !== epoch || at - rosterRefresh.at >= 60_000) {
     rosterRefresh = { account, issuer, epoch, at,
       pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
   }
   await rosterRefresh.pending;
-  return true;
+  const refreshed = current() ? await read() : null;
+  return current() ? refreshed : null;
 }
 
 async function authenticate(
@@ -173,20 +178,8 @@ async function authenticate(
   // A transport retry is still the same requesting browser. Creating an ephemeral
   // identity here produces unrelated native approval codes that the page cannot use.
   // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
-  // A trusted peer may be covered by another approved tab's certificate.
-  // Keep its exact stored keys and client ID confined to this connection.
-  const readApprovedKeys = () => getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId,
-    { reuseOtherTrustedClients: true });
-  let approvedKeys = await readApprovedKeys();
+  const approvedKeys = await getTeamApprovalKeys(scope.deviceId, account, allowRosterRefresh);
   assertAccount();
-  if (!approvedKeys && allowRosterRefresh) {
-    const attempted = await refreshRemoteEnrollmentRoster(scope.deviceId, account);
-    assertAccount();
-    if (attempted) {
-      approvedKeys = await readApprovedKeys();
-      assertAccount();
-    }
-  }
   const enrollmentKeys = approvedKeys ?? (enrollmentOnly ? null : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId));
   assertAccount();
   if (!enrollmentKeys) {
@@ -543,5 +536,5 @@ const requestScopedRemoteRaw = (
   });
 };
 
-return { refreshRemoteEnrollmentRoster, requestScopedRemoteJson, requestScopedRemoteRaw };
+return { getTeamApprovalKeys, requestScopedRemoteJson, requestScopedRemoteRaw };
 }

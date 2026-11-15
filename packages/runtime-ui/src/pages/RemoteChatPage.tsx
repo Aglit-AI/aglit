@@ -1,10 +1,11 @@
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
+import { authenticateRemoteSurfaceSession } from '../utils/remoteSurfaceAuthApi';
 import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -3501,9 +3502,16 @@ function ResolvedRemoteChatPage({
           return;
         }
 
+        if (response.ok && payload?.requiresTwoFactor === true && !isPublicChat && !isMobileEmbed &&
+            identityDeviceId && !options?.forceChallengeReset) {
+          const restored = await authenticateRemoteSurfaceSession({
+            deviceId: identityDeviceId, isCurrent: () => getRemoteDeviceId() === identityDeviceId, teamApprovalOnly: true,
+          });
+          payload = restored?.session?.payload ?? payload;
+        }
+
         if (response.ok && ((payload?.requiresKeyEnrollment === true && !payload?.authenticated) ||
-          payload?.requiresTwoFactor === true && identityDeviceId &&
-          hasRemoteClientEnrollment(identityDeviceId, getRemoteUserEmail()) || shouldEnrollMissingRemoteIdentityProof(payload))) {
+          shouldEnrollMissingRemoteIdentityProof(payload))) {
           // Account access does not imply an encrypted runtime session. Enroll the client
           // keys and verify the returned device identity before accepting authentication.
           if (isMobileEmbed) {
@@ -3538,9 +3546,6 @@ function ResolvedRemoteChatPage({
             }
             delete enrollmentHeaders['x-aglit-request-nonce'];
             delete enrollmentHeaders['x-aglit-request-signature'];
-            if (enrollmentClientId) {
-              enrollmentHeaders['X-Aglit-Client-Instance'] = enrollmentClientId;
-            }
             const enrolled = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
               clientInstanceId: enrollmentClientId,
               logPrefix: '[RemoteChat enrollment]',
@@ -3548,18 +3553,11 @@ function ResolvedRemoteChatPage({
                 response = await fetch(remoteChatAuthPath, {
                   method: 'POST',
                   credentials: 'include',
-                  headers: { ...enrollmentHeaders,
+                  headers: { ...enrollmentHeaders, 'X-Aglit-Client-Instance': authBody.clientInstanceId,
                     'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce },
                   signal: AbortSignal.timeout(15000),
-                  body: JSON.stringify({
-                    clientInstanceId: enrollmentClientId ?? undefined,
-                    deviceLabel: resolvedLabel,
-                    signingPublicKey: authBody.signingPublicKey,
-                    signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
-                    encryptionPublicKey: authBody.encryptionPublicKey,
-                    encryptionKeyAlgorithm: authBody.encryptionKeyAlgorithm,
-                    ...(authBody.enrollment ? { enrollment: authBody.enrollment } : {}),
-                  }),
+                  body: JSON.stringify({ ...authBody, deviceLabel: resolvedLabel,
+                    signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined }),
                 });
                 payload = await response.json();
                 return response.ok ? payload : null;

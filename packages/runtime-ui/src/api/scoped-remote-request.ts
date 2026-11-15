@@ -11,7 +11,7 @@ const transport = createScopedRemoteTransport({
   rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead,
 });
 
-export const refreshRemoteEnrollmentRoster = transport.refreshRemoteEnrollmentRoster;
+export const getTeamApprovalKeys = transport.getTeamApprovalKeys;
 
 function selectedConnection(deviceId: string): (() => void) | null {
   const account = getRemoteUserEmail()?.trim().toLowerCase();

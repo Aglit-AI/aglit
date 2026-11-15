@@ -15,7 +15,7 @@ import {
   createPublicApiClient,
 } from '@aglit-ai/public-api-client';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
-import { hasRemoteClientEnrollment, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import {
   getLocalPublicApiOrigin,
@@ -36,7 +36,6 @@ import {
   peekRemoteDeviceInventory,
 } from '../stores/remoteDeviceInventory';
 import { runtimeAPI } from '../api/runtime-api';
-import { refreshRemoteEnrollmentRoster } from '../api/scoped-remote-request';
 import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { ROOT_EMPLOYEE_ID } from '../components/chat/dialog/types';
@@ -48,7 +47,6 @@ import {
   getPublicRemoteDeviceId,
   getRemotePublicApiAuthHeaders,
   getRemoteUserEmail,
-  getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
   isRemoteAccessAuthReady,
@@ -97,6 +95,7 @@ import {
 import {
   type RemoteSurfaceAuthPayload,
   authenticateRemoteSurface,
+  authenticateRemoteSurfaceSession,
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession, shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
@@ -1874,34 +1873,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setRemoteHeaderSelectedDeviceId(payloadDeviceId);
       }
 
-      // Refresh a stale team roster through its approved issuer before asking for
-      // a new code. The target still has to accept a signed enrollment proof.
-      if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId && !isNativeRemoteSessionContext()) {
-        const account = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: isCurrentAuthCheck });
+      if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId) {
+        const restored = await authenticateRemoteSurfaceSession({
+          deviceId: effectiveDeviceId, isCurrent: isCurrentAuthCheck, teamApprovalOnly: true,
+        });
         if (!isCurrentAuthCheck()) return;
-        if (account && !hasRemoteClientEnrollment(effectiveDeviceId, account)) {
-          await refreshRemoteEnrollmentRoster(effectiveDeviceId, account);
-          if (!isCurrentAuthCheck() || getRemoteUserEmail()?.trim().toLowerCase() !== account) return;
-        }
-        if (account && hasRemoteClientEnrollment(effectiveDeviceId, account)) {
-          const restored = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-            clientInstanceId: getRemoteSessionClientId(),
-            authenticatedEmail: account,
-            logPrefix: '[RemoteSurface restore]',
-            request: async (body, { requestNonce }) => {
-              if (!isCurrentAuthCheck() || !body.enrollment) return null;
-              const response = await authenticateRemoteSurface({
-                deviceId: effectiveDeviceId, includeRemoteSessionToken: false,
-                bootstrapNonce: requestNonce, body: { ...body, deviceId: effectiveDeviceId },
-              });
-              return isCurrentAuthCheck() && response.ok ? response.payload : null;
-            },
-          });
-          if (!isCurrentAuthCheck()) return;
-          if (restored?.bootstrap && restored.payload?.authenticated === true) {
-            payload = restored.payload as RemoteSurfaceAuthPayload;
-          }
-        }
+        payload = (restored?.session?.payload as RemoteSurfaceAuthPayload | undefined) ?? payload;
       }
 
       // A challenge response can be HTTP 200 and carry authenticated=true because the
@@ -2034,58 +2011,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
 
         let freshAuthenticationPayload: RemoteSurfaceAuthPayload | null = null;
-        const authenticateWithFreshKeyBinding =
-          async (): Promise<PublicApiSecurityBootstrapResult | null> => {
-            const fallbackAuthenticatedEmail = authenticatedAccountEmail;
-
-            const authenticateClientInstanceId = getRemoteSessionClientId();
-            const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-              clientInstanceId: authenticateClientInstanceId,
-              logPrefix: '[RemoteSurface]',
-              authenticatedEmail: fallbackAuthenticatedEmail,
-              request: async (authBody, { requestNonce }) => {
-                if (!isCurrentAuthCheck()) return null;
-                const authenticateResult = await authenticateRemoteSurface({
-                  deviceId: payloadDeviceId || effectiveDeviceId || undefined,
-                  bootstrapNonce: requestNonce,
-                  body: {
-                    ...authBody,
-                    ...(payloadDeviceId || effectiveDeviceId
-                      ? { deviceId: payloadDeviceId || effectiveDeviceId }
-                      : {}),
-                  },
-                });
-                if (!isCurrentAuthCheck()) return null;
-                freshAuthenticationPayload = authenticateResult.payload;
-                return authenticateResult.ok ? authenticateResult.payload : null;
-              },
-            });
-            const authenticatePayload = result?.payload ?? null;
-            if (authenticatePayload) {
-              freshAuthenticationPayload = authenticatePayload as RemoteSurfaceAuthPayload;
-            }
-
-            if (authenticatePayload?.authenticated === true && result?.bootstrap) {
-              const serverEncryptionPublicKey =
-                typeof authenticatePayload?.serverEncryptionPublicKey === 'string'
-                  ? authenticatePayload.serverEncryptionPublicKey.trim()
-                  : null;
-              const authenticatedEmail =
-                fallbackAuthenticatedEmail ??
-                (typeof authenticatePayload?.authenticatedEmail === 'string'
-                  ? authenticatePayload.authenticatedEmail.trim().toLowerCase()
-                  : null);
-
-              if (!authenticatedEmail || !serverEncryptionPublicKey) {
-                return null;
-              }
-
-              return result.bootstrap;
-            }
-
-            return null;
-          };
-
         const payloadSessionToken = readTrimmedString(payload?.sessionToken);
         const payloadSessionId =
           readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
@@ -2109,7 +2034,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             storedEncryptionMatchesServer,
           });
           try {
-            bootstrap = await authenticateWithFreshKeyBinding();
+            const result = await authenticateRemoteSurfaceSession({
+              deviceId: payloadDeviceId || effectiveDeviceId,
+              authenticatedEmail: authenticatedAccountEmail,
+              isCurrent: isCurrentAuthCheck,
+            });
+            freshAuthenticationPayload = (result?.session?.payload as RemoteSurfaceAuthPayload | undefined)
+              ?? result?.response?.payload ?? null;
+            bootstrap = result?.session?.bootstrap ?? null;
             logHydrationPhase('key-bootstrap-done', {
               success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
             });

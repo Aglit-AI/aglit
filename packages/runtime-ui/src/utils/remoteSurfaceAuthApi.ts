@@ -1,11 +1,15 @@
 import { RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types';
 import { remoteSessionBytesToBase64 } from '@aglit-ai/crypto/remote-session-crypto';
 
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
+import { getTeamApprovalKeys } from '../api/scoped-remote-request';
+import { fetchRemoteAuthenticatedAccountEmail } from './remoteAuthenticatedAccount';
 import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemotePublicApiAuthHeaders,
+  getRemoteUserEmail,
 } from '../config/api';
 import { buildRemoteDeviceAuthQuery } from './remoteWorkspaceAuthParams';
 
@@ -191,3 +195,37 @@ export const authenticateRemoteSurface = (
   options: RemoteSurfaceAuthRequestOptions = {}
 ): Promise<RemoteSurfaceAuthResult> =>
   requestRemoteSurfaceAuthEndpoint(RuntimeApiEndpoint.AUTHENTICATE, options);
+
+export async function authenticateRemoteSurfaceSession({
+  deviceId, authenticatedEmail, isCurrent, teamApprovalOnly,
+}: {
+  deviceId?: string | null;
+  authenticatedEmail?: string | null;
+  isCurrent: () => boolean;
+  teamApprovalOnly?: boolean;
+}) {
+  let clientInstanceId: string | undefined;
+  if (teamApprovalOnly) {
+    if (!deviceId || isNativeRemoteSessionContext()) return null;
+    authenticatedEmail = await fetchRemoteAuthenticatedAccountEmail({ isCurrent });
+    if (!authenticatedEmail || !isCurrent()) return null;
+    const keys = await getTeamApprovalKeys(deviceId, authenticatedEmail);
+    if (!keys || !isCurrent() || getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail) return null;
+    clientInstanceId = keys.clientInstanceId;
+  }
+
+  let response: RemoteSurfaceAuthResult | undefined;
+  const session = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+    clientInstanceId: clientInstanceId ?? getRemoteSessionClientId(), authenticatedEmail, logPrefix: '[RemoteSurface]',
+    request: async (body, { requestNonce }) => {
+      if (!isCurrent() || (teamApprovalOnly && (!body.enrollment ||
+          getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail))) return null;
+      response = await authenticateRemoteSurface({
+        deviceId, bootstrapNonce: requestNonce, headers: { 'X-Aglit-Client-Instance': body.clientInstanceId },
+        body: deviceId ? { ...body, deviceId } : body,
+      });
+      return isCurrent() && response.ok ? response.payload : null;
+    },
+  });
+  return isCurrent() ? { session: session?.payload.authenticated === true ? session : null, response } : null;
+}
