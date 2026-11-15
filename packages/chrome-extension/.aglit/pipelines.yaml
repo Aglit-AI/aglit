@@ -24,6 +24,7 @@ stages:
     command: submission:prepare
     runner:
       platform: darwin
+      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: prepare
     manualApproval: true
     enabledByDefault: false
@@ -31,6 +32,7 @@ stages:
     command: submission:deploy
     runner:
       platform: darwin
+      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
     metadata:
       - label: Chrome Web Store
         url: https://chromewebstore.google.com/detail/bbobmchijgohbkajmidhccpdgmdfinno
