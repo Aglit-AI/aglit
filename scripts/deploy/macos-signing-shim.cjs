@@ -4,10 +4,11 @@ function main(args=process.argv.slice(2)){
  try{
   if(args.includes('--sign')||args.includes('-s'))require('./macos-signing-native.cjs').signMacCode(args);
   else{
-   if(!args.some(a=>['--verify','-v','--display','-d','-dv'].includes(a)))throw Error('Unsupported signing command');
+   const shortVerify=/^-v{1,4}$/;
+   if(!args.some(a=>['--verify','--display','-d','-dv'].includes(a)||shortVerify.test(a)))throw Error('Unsupported signing command');
    for(let i=0;i<args.length;i++){
     const a=args[i];
-    if(['--verify','--deep','--strict','--verbose','--display','-d','-dv','-v'].includes(a)||/^--verbose=\d+$/.test(a)||/^--strict=[a-z,-]+$/.test(a))continue;
+    if(['--verify','--deep','--strict','--verbose','--display','-d','-dv'].includes(a)||shortVerify.test(a)||/^--verbose=\d+$/.test(a)||/^--strict=[a-z,-]+$/.test(a))continue;
     if(a==='--entitlements'){if(![':-','-'].includes(args[++i]))throw Error('Read-only signature display required');continue;}
     if(a.startsWith('-')||i!==args.length-1)throw Error('Unsupported signature inspection');
    }
