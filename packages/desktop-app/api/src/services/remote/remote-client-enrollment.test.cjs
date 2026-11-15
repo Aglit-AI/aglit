@@ -44,6 +44,52 @@ test('a fresh browser tab recovers approved team identity without changing an es
   assert.equal(browser.readRemoteEnrollmentClientId(a.binding.authenticatedEmail), null, 'cleared enrollment is not recreated');
 });
 
+test('scoped peer requests can reuse another tab’s local keys only with its verified targeting certificate', async context => {
+  const { installBrowserStorage, browser } = require('./remote-device-pairing.fixture.cjs');
+  const storage = installBrowserStorage(context), a = fixture(context), b = fixture(context);
+  a.binding.deviceId = 'peer-key-issuer'; b.binding.deviceId = 'peer-key-target';
+  const account = a.binding.authenticatedEmail, clientId = 'approved-tab';
+  const team = { teamId: 'peer-key-team', computers: [a, b].map(f => ({
+    deviceId: f.binding.deviceId, publicKey: publicKey(f.storage.userDataPath),
+  })) };
+  const cert = await enrollment.issueClientEnrollment({
+    profile: a.storage.userDataPath, deviceId: a.binding.deviceId, team, account, clientInstanceId: clientId,
+    signingPublicKey: a.binding.clientSigningPublicKey, signingKeyAlgorithm: 'Ed25519',
+    encryptionPublicKey: a.binding.clientEncryptionPublicKey,
+  });
+  const pin = browser.pinKey(a.binding.deviceId, JSON.stringify([account, a.binding.deviceId]));
+  const key = 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
+  const keys = { account, clientInstanceId: clientId,
+    signing: { publicKeyBase64: a.binding.clientSigningPublicKey }, encryption: { publicKeyBase64: a.binding.clientEncryptionPublicKey } };
+  const oldDatabase = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
+    open() {
+      const request = { result: { close() {}, transaction: () => ({ objectStore: () => ({
+        get(id) {
+          const response = { result: id === JSON.stringify([account, clientId]) ? keys : null };
+          queueMicrotask(() => response.onsuccess());
+          return response;
+        },
+      }) }) } };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  } });
+  context.after(() => oldDatabase
+    ? Object.defineProperty(globalThis, 'indexedDB', oldDatabase) : delete globalThis.indexedDB);
+  storage.set(key, JSON.stringify([cert]));
+  const read = (device = b.binding.deviceId, owner = account) => browser.getRemoteClientEnrollmentKeys(
+    device, owner, 'selected-tab', { reuseOtherTrustedClients: true });
+  assert.equal(await read(), null, 'The certificate issuer must be locally pinned');
+  storage.set(pin, crypto.createHash('sha256').update(Buffer.from(cert.issuerPublicKey, 'base64')).digest('hex'));
+  assert.equal(await read(), keys);
+  assert.equal(await browser.getRemoteClientEnrollmentKeys(b.binding.deviceId, account, 'selected-tab'), null);
+  assert.equal(await read('unknown-target'), null);
+  assert.equal(await read(b.binding.deviceId, 'different@example.com'), null);
+  storage.set(key, JSON.stringify([{ ...cert, signature: Buffer.alloc(256, 1).toString('base64') }]));
+  assert.equal(await read(), null, 'An altered certificate must not select a local key');
+});
+
 test('two local HTTP peers: one code, offline issuer, encrypted receiver, restart and revocation', async context => {
   const a = fixture(context), b = fixture(context);
   a.binding.deviceId = 'local-peer-a'; b.binding.deviceId = 'local-peer-b';
