@@ -1567,14 +1567,17 @@ async function validateImportedUnsignedArchive(input, exportPath, version, build
   return archive;
 }
 
-function signImportedArchive(archivePath, exportPath, signingConfig) {
+function signImportedArchive(archivePath, exportPath, signingConfig, options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => key !== 'iosProjectPath')) throw new Error('Explicit signing source options required');
+  const iosProjectPath = options.iosProjectPath ?? IOS_PROJECT_PATH;
+  if (typeof iosProjectPath !== 'string' || !path.isAbsolute(iosProjectPath) || fs.realpathSync(iosProjectPath) !== iosProjectPath) throw new Error('Canonical iOS entitlement source required');
   if (!signingConfig.hasDistributionProfiles || !signingConfig.distributionCertificate) throw new Error('Imported archive requires exact local signing profiles');
   const app = path.join(archivePath,'Products/Applications/AglitAI.app');
   if (!['ai.aglit.mobile', 'ai.aglit.mobile.dev', 'ai.aglit.mobile.staging'].includes(signingConfig.bundleId)) throw new Error('Explicit admitted mobile signing identity required');
   const targets = [
-    {bundle:signingConfig.bundleId + '.NotificationServiceV2',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
-    {bundle:signingConfig.bundleId + '.VoiceLiveActivityV2',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
-    {bundle:signingConfig.bundleId,app,source:path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements')},
+    {bundle:signingConfig.bundleId + '.NotificationServiceV2',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(iosProjectPath,'NotificationService/NotificationService.entitlements')},
+    {bundle:signingConfig.bundleId + '.VoiceLiveActivityV2',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(iosProjectPath,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
+    {bundle:signingConfig.bundleId,app,source:path.join(iosProjectPath,'AglitAI/AglitAI.entitlements')},
   ];
   const prefix = resolveUnsignedArchiveIdentifierPrefix(signingConfig);
   const prepare = `import sys,json,plistlib,subprocess,pathlib,fnmatch,shutil
