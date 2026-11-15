@@ -49,7 +49,16 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
    await read(route,prefix+'/'+file,file.endsWith('.css')?'text/css':'text/javascript');
   }
  }
- if(website)await read('/web-environment.js','website/web-environment.js','text/javascript');
+ if(website){
+  const source=(await read('/web-environment.js','website/web-environment.js','text/javascript')).toString('utf8').trim();
+  const prefix='window.__AGLIT_PUBLIC_WEB_ENV__=';
+  if(!source.startsWith(prefix)||!source.endsWith(';'))throw Error('Invalid staging Web environment');
+  const environment=JSON.parse(source.slice(prefix.length,-1));
+  const domainName=new URL(ORIGIN).hostname,consoleOrigin='https://console.'+domainName;
+  if(environment.VITE_DOMAIN_NAME!==domainName||environment.VITE_APP_HOST!==consoleOrigin||
+     environment.VITE_PUBLIC_CHAT_BASE_URL!==consoleOrigin||environment.VITE_PUBLIC_API_BASE_URL!=='/api'||
+     environment.VITE_OAUTH_CALLBACK_ORIGIN!==ORIGIN)throw Error('Staging Web environment does not select the configured Console host');
+ }
 }
 async function verify(){
  const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');

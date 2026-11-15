@@ -10,6 +10,8 @@ async function prepare({reuseOnly=false}={}){
  const registration=privateJson(path.join(os.homedir(),'.aglit-ai/staging/public-config.json'));
  if(Object.keys(registration).sort().join(',')!=='appleClientId,googleLoginWebClientId,googleToolsWebClientId,origin,version'||registration.version!==1||registration.origin!==ORIGIN||registration.appleClientId!=='ai.aglit.signin.staging'||
   ![registration.googleLoginWebClientId,registration.googleToolsWebClientId].every(value=>typeof value==='string'&&/^[0-9]+-[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/.test(value))||registration.googleLoginWebClientId===registration.googleToolsWebClientId)throw Error('Explicit distinct staging public OAuth registrations required');
+ const domainName=new URL(registration.origin).hostname;
+ const consoleOrigin='https://console.'+domainName;
  const output=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging');fs.mkdirSync(output,{recursive:true,mode:0o700});
  const serverBuild=privateJson(path.join(os.homedir(),'.aglit-ai/staging/server-build.json'));
  if(serverBuild.version!==1||serverBuild.qualificationOnly!==true||!path.isAbsolute(serverBuild.publisherPublicKeyFile)||!/^[a-f0-9]{64}$/.test(serverBuild.publisherKeySha256))throw Error('Explicit nonpublished server qualification authority required');
@@ -53,18 +55,21 @@ async function prepare({reuseOnly=false}={}){
   const desktop=path.join(root,'packages/desktop-app'),renderer=path.join(output,'renderer');
   for(const key of Object.keys(process.env))if(key.startsWith('VITE_'))delete process.env[key];
   Object.assign(process.env,{NODE_ENV:'production',AGLIT_VITE_MAIN_ENTRY_ONLY:'1',AGLIT_VITE_BUILD_OUT_DIR:renderer,
-   VITE_PUBLIC_API_BASE_URL:ORIGIN+'/api',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN,VITE_APP_HOST:ORIGIN,VITE_DOMAIN_NAME:'staging.aglit.ai',VITE_APP_SCHEME:'aglit-ai-staging',VITE_GOOGLE_WEB_CLIENT_ID:registration.googleLoginWebClientId,VITE_APPLE_CLIENT_ID:registration.appleClientId});
+   VITE_PUBLIC_API_BASE_URL:ORIGIN+'/api',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN,VITE_APP_HOST:ORIGIN,VITE_DOMAIN_NAME:domainName,VITE_APP_SCHEME:'aglit-ai-staging',VITE_GOOGLE_WEB_CLIENT_ID:registration.googleLoginWebClientId,VITE_APPLE_CLIENT_ID:registration.appleClientId});
   const {build,loadConfigFromFile,mergeConfig}=await import('vite');
   const loaded=await loadConfigFromFile({command:'build',mode:'production'},path.join(desktop,'vite.config.ts'),undefined,'warn');
   if(!loaded)throw Error('Canonical renderer build configuration required');
   await build(mergeConfig(loaded.config,{root:desktop,configFile:false,envDir:false,build:{outDir:renderer,emptyOutDir:true,watch:null},define:{
    __AGLIT_HOSTED_LOCAL_APP__:'true','import.meta.env.VITE_PUBLIC_API_BASE_URL':JSON.stringify(ORIGIN+'/api'),
-   'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify(ORIGIN),'import.meta.env.VITE_APP_HOST':JSON.stringify(ORIGIN),'import.meta.env.VITE_DOMAIN_NAME':JSON.stringify('staging.aglit.ai'),'import.meta.env.VITE_APP_SCHEME':JSON.stringify('aglit-ai-staging'),'import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID':JSON.stringify(registration.googleLoginWebClientId),'import.meta.env.VITE_APPLE_CLIENT_ID':JSON.stringify(registration.appleClientId)}}));
+   'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify(ORIGIN),'import.meta.env.VITE_APP_HOST':JSON.stringify(ORIGIN),'import.meta.env.VITE_DOMAIN_NAME':JSON.stringify(domainName),'import.meta.env.VITE_APP_SCHEME':JSON.stringify('aglit-ai-staging'),'import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID':JSON.stringify(registration.googleLoginWebClientId),'import.meta.env.VITE_APPLE_CLIENT_ID':JSON.stringify(registration.appleClientId)}}));
   const copy=spawnSync(process.execPath,[path.join(root,'packages/public-api/scripts/copy-chat-dist.cjs')],{cwd:root,stdio:'inherit',env:{...process.env,AGLIT_SKIP_DESKTOP_CHAT_BUILD:'1',AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR:renderer,AGLIT_REMOTE_ACCESS_DIST_DIR:path.join(artifact,'assets')}});
   if(copy.status!==0)throw Error('Staging renderer asset preparation failed');
-  // Serve the shared website at / and retain the trusted Console at /remote-access/.
+  // The shared Web app recognizes the Console host from the deployment domain.
+  // Interactive OAuth still returns to the registered account origin.
   const website=path.join(root,'packages/web-app');
-  const websiteEnv={...process.env,VITE_APP_HOST:ORIGIN+'/remote-access',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN+'/remote-access',VITE_OAUTH_CALLBACK_ORIGIN:ORIGIN,VITE_CLI_INSTALL_COMMAND:'npm install -g @aglit-ai/cli@staging'};
+  const websiteEnv={...process.env,VITE_APP_HOST:consoleOrigin,VITE_PUBLIC_CHAT_BASE_URL:consoleOrigin,
+   VITE_PUBLIC_API_BASE_URL:'/api',VITE_OAUTH_CALLBACK_ORIGIN:registration.origin,
+   VITE_CLI_INSTALL_COMMAND:'npm install -g @aglit-ai/cli@staging'};
   const previousEnv=process.env;
   try{
    process.env=websiteEnv;

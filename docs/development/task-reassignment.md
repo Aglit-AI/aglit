@@ -46,6 +46,19 @@ Credentials, provider configuration, SQLite indexes, native process leases, OS i
 
 Paused tasks stay paused; draft tasks stay drafts. Active tasks activate through the existing destination scheduler. Pending tool approvals must be resolved on their original computer before transfer.
 
+## Windowed chat and historical audits
+
+The open chat window keeps its position, ticket and title through the handoff.
+It shows Task reassigned while the browser authorizes the destination, then
+binds the composer and header to the new owner. The source composer is
+inactive once the transfer is detected.
+
+Thumbnails from the original chat open saved audits in read-only mode. The
+browser reads the original session's stream records and frame assets using the
+original device and employee scope. The source must be reachable and the viewer
+must still be authorized for its audit. Reassignment does not start a stream on
+the original device or grant any additional access to it.
+
 ## Recovery and limits
 
 The original private profile stores a small outgoing journal and a temporary immutable compressed snapshot. The destination stores a staged/activated receipt. Once cutover commits, failures never restore source execution: the destination may already own it. A lost staging response retries the identical saved bytes; a lost activation response resolves the exact preallocated run instead of launching another. Temporary transfer payloads retire after confirmed activation.

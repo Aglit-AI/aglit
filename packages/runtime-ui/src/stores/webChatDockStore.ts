@@ -43,6 +43,7 @@ export type MiniChatDescriptor = {
   returnView?: MiniChatReturnView;
   minimized?: boolean;
   examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
+  handoffWindowKey?: string;
 };
 
 const readContextRecord = (sessionContext: unknown): Record<string, unknown> | null =>
@@ -141,6 +142,7 @@ type WebChatDockState = {
     attention: { eventKey: string; occurredAt: number }
   ) => MiniChatAttentionOpenOutcome;
   updateChat: (identity: string | MiniChatIdentity, patch: Partial<MiniChatDescriptor>) => void;
+  reassignChat: (source: MiniChatDescriptor, destination: MiniChatDescriptor) => void;
   closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
 };
 
@@ -258,6 +260,7 @@ const mergeOpenedDockChat = (
         ...next,
         taskId: next.taskId || existing.taskId || null,
         ticketLabel: next.ticketLabel || existing.ticketLabel || null,
+        handoffWindowKey: existing.handoffWindowKey,
       }
     : next;
   return uniqueDockChats(
@@ -312,6 +315,8 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     minimized: candidate.minimized === true,
     openReason: candidate.openReason === 'explicit' || candidate.openReason === 'attention' ? candidate.openReason : 'restored',
     examplePhrases: normalizeExamplePhraseList(candidate.examplePhrases),
+    ...(typeof candidate.handoffWindowKey === 'string'
+      ? { handoffWindowKey: candidate.handoffWindowKey } : {}),
   };
 };
 
@@ -447,6 +452,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
               ...chat,
               taskId: chat.taskId || existing?.taskId || null,
               ticketLabel: chat.ticketLabel || existing?.ticketLabel || null,
+              handoffWindowKey: existing?.handoffWindowKey ?? chat.handoffWindowKey,
             };
           })
       );
@@ -623,6 +629,29 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const deduplicated = uniqueDockChats(chats);
       persistChats(deduplicated, state.accountScopeKey);
       return { chats: deduplicated };
+    }),
+  reassignChat: (source, destination) =>
+    set(state => {
+      const existing = state.chats.find(chat => sameChat(chat, source));
+      if (!existing || sameChat(existing, destination)) return state;
+      const moved = normalizeChat({
+        ...destination,
+        title: existing.title || destination.title,
+        ticketLabel: existing.ticketLabel || destination.ticketLabel,
+        hasExplicitTitle: existing.hasExplicitTitle || destination.hasExplicitTitle,
+        returnView: existing.returnView,
+        minimized: existing.minimized,
+        openReason: existing.openReason,
+        handoffWindowKey: existing.handoffWindowKey ?? miniChatIdentityKey(existing),
+      });
+      if (!moved) return state;
+      const chats = state.chats.flatMap(chat =>
+        sameChat(chat, existing) ? [moved] : sameDockEntry(chat, moved) ? [] : [chat]
+      );
+      persistChats(chats, state.accountScopeKey);
+      const chatRevealRequest = state.chatRevealRequest?.identityKey === miniChatIdentityKey(existing)
+        ? { identityKey: miniChatIdentityKey(moved) } : state.chatRevealRequest;
+      return { chats, chatRevealRequest };
     }),
   closeChat: async (sessionId, descriptor) => {
     const epoch = get().viewedUpdateEpoch;
