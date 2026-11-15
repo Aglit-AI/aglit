@@ -115,9 +115,15 @@ def candidates(deadline):
     found, retained = [], []
     remaining = [MAX_ENTRIES]
     groups = {}
+    # The iOS producer owns its compiler cache and preparation catalog.
+    # Keep its warm toolchains and custody records outside generic pruning.
+    producer_owned = {home / '.aglit-ai/pipelines/cache' / name
+                      for name in ('ios-native-compiler', 'mobile-preparations')}
     for pattern, keep in PATTERNS:
         for text in glob.glob(str(home / pattern))[:1000]:
             p = pathlib.Path(text)
+            if p in producer_owned:
+                continue
             if not p.is_dir() or p.is_symlink() or p.resolve() != p or p.name.lower() in PROTECTED:
                 continue
             parent = home / "Library/Developer/Xcode/Archives" if pattern.endswith("*.xcarchive") else p.parent

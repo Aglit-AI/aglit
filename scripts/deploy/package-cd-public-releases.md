@@ -106,9 +106,10 @@ are refused. A second platform may add its disjoint assets to the same version.
 Public Desktop builds explicitly enable the existing minified API/runtime
 preset, production UI minification and source-map suppression. These settings
 also apply to ordinary package CD, independently of an operator's shell flags.
-Host controller bundles already use minification without source maps. Neither
-minification nor an additional obfuscator is a substitute for the independent
-package privacy gate; no additional obfuscation layer is introduced here.
+Host controller bundles already use minification without source maps. npm CLI
+publication minifies and obfuscates its first-party CommonJS after independently
+scanning the original package, then scans the exact final tarball. It emits
+no source maps and preserves the updater's public npm publisher check.
 
 Retained Desktop builds also materialize the shared Host viewer policy source
 and Windows guest credential schema imported by Host Electron code. These two
