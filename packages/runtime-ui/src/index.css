@@ -2626,12 +2626,6 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-ope
   width: auto;
 }
 
-.aglit-new-chat-shortcut-hint {
-  position: absolute;
-  bottom: 100%;
-  margin-bottom: 0.5rem;
-}
-
 .aglit-new-chat-composer,
 [data-testid='chat-context-controls'] button[aria-haspopup],
 button[aria-label='Select employee'] {
