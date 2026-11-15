@@ -565,6 +565,28 @@ function createDevicePipelineService(options = {}) {
     else if(command.waitReason?.startsWith('Blocked: original Iris'))delete command.waitReason;
     return admitted;
   }
+  function receiveNativeReceiptReady(event, peer) {
+    const value = pipeline(event.pipelineId);
+    const run = getRunRecord(value.id, event.runId);
+    const command = run.commands.find(item => item.key === event.nodeKey);
+    const attempt = command?.attempts.find(item => item.id === event.sourceAttemptId);
+    if (attempt?.kind !== 'remote' || attempt.admissionSubmitted === false) return false;
+    const execution = attempt.execution;
+    const node = run.nodes.find(item => item.key === event.nodeKey);
+    const binding = execution?.binding ?? (node?.platform && external().getNativeBinding(value.id, node.platform, node.key));
+    if (!binding || (execution && execution.receiptId !== event.receiptId) || binding.authorizationId !== event.authorizationId ||
+        binding.targetDeviceId !== peer.sourceDeviceId || binding.sourceDeviceId !== peer.targetDeviceId ||
+        binding.targetKeyFingerprint !== peer.sourceKeyFingerprint || binding.sourceKeyFingerprint !== peer.targetKeyFingerprint ||
+        binding.ownerId !== peer.ownerId || binding.actorEmail !== peer.actorEmail) return false;
+    // Retransmitted hints for an already settled attempt cause no new observation.
+    if (attempt.closureConfirmed === true || value.activeRunId !== run.id || command.attempts.at(-1) !== attempt) return true;
+    if (!attempt.remoteReceiptReady) {
+      attempt.remoteReceiptReady = event.receiptId;
+      delete attempt.observationError;
+      saveRun(run);
+    }
+    return true;
+  }
   async function reconcile(run) {
     // Observe retained uncertain attempts for later positive closure evidence.
     // Observation never creates a new command or task admission.
@@ -599,6 +621,21 @@ function createDevicePipelineService(options = {}) {
           if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else if (attempt.kind==='remote') {
+        if (options.executionAdapter) {
+          const observedAt = Date.now();
+          const lastObservation = attempt.lastRemoteObservationAt;
+          const cancellationAt = Math.max(
+            Date.parse(command.cancelRequestedAt) || 0,
+            Date.parse(run.cancelRequestedAt) || 0,
+          );
+          // Existing attempts get one recovery read. After that, read only in
+          // response to a runner event or a newly requested cancellation.
+          if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation) {
+            if (!attempt.remoteReceiptReady) continue;
+            if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
+          }
+          attempt.lastRemoteObservationAt = observedAt;
+        }
         if(!attempt.execution&&options.executionAdapter?.recoverAdmission)try{
           const node=run.nodes.find(value=>value.key===command.key);
           if(!node)throw Error('Original native node unavailable');
@@ -612,7 +649,14 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
-          const receipt=admitWorkflowAcceptance(run,command,attempt,await options.executionAdapter.poll(clone(attempt.execution)));
+          if (attempt.remoteReceiptReady && attempt.execution.receiptId !== attempt.remoteReceiptReady)
+            throw Error('Original native receipt event identity differs');
+          const observation = await options.executionAdapter.poll(clone(attempt.execution));
+          if (attempt.remoteReceiptReady && observation?.closureConfirmed !== true)
+            throw Error('Original native receipt closure is still unconfirmed');
+          const receipt=admitWorkflowAcceptance(run,command,attempt,observation);
+          delete attempt.observationError;
+          delete attempt.remoteReceiptReady;
           retainResult(run,attempt,receipt);
           if(receipt?.task)attempt.task=receipt.task;
           if(receipt?.status==='running'&&command.status==='interrupted'){
@@ -1064,6 +1108,7 @@ function createDevicePipelineService(options = {}) {
     admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
     cancelExternalNode:(input,verified)=>readOnly(()=>external().cancelExternalNode(input,verified)),
     getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),
+    receiveNativeReceiptReady:(event,peer)=>exclusive(()=>receiveNativeReceiptReady(event,peer)),
     readCliAcceptanceProjection:(input,verified)=>readOnly(()=>readCliAcceptanceProjection(input,verified)),
     readNativeCliAcceptanceProjection:input=>readOnly(()=>external().readNativeCliAcceptanceProjection(input)),
     getExternalNodeLog:(id,verified)=>readOnly(()=>external().getExternalNodeLog(id,verified)),
@@ -1163,6 +1208,8 @@ function projectRun(run,repositoryUrl){
       delete attempt.supervisorPid;
       delete attempt.execution;
       delete attempt.notificationScope;
+      delete attempt.lastRemoteObservationAt;
+      delete attempt.remoteReceiptReady;
     }
   }
   return output;

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { container } from 'tsyringe';
-import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeCliAcceptanceRead, parsePipelineNativeReceiptReady } from '@aglit-ai/types/pipeline-native-execution';
 import { getAuthenticatedNativePipelineRequest } from '../middleware/native-pipeline-channel-auth';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -68,6 +68,19 @@ export function createNativePipelinesRouter(): Router {
       scopeKind:principal.scopeKind,ownerId:principal.ownerId,targetKeyFingerprint:principal.targetKeyFingerprint,sourceKeyFingerprint:principal.sourceKeyFingerprint,
       localKeyFingerprint:identity.keyFingerprint,actorEmail:principal.targetOwnerEmail,
     }));
+  }));
+  router.post('/receipt-ready', handle(async (req, res) => {
+    const principal = getAuthenticatedNativePipelineRequest(req);
+    if (!principal) return res.status(403).json({ error: 'Authenticated runner receipt event required' });
+    const service = getDevicePipelineRuntime();
+    const accepted = await service.receiveNativeReceiptReady(parsePipelineNativeReceiptReady(principal.payload), {
+      sourceDeviceId: principal.sourceDeviceId, targetDeviceId: principal.targetDeviceId,
+      ownerId: principal.ownerId, sourceKeyFingerprint: principal.sourceKeyFingerprint,
+      targetKeyFingerprint: principal.targetKeyFingerprint, actorEmail: principal.targetOwnerEmail,
+    });
+    if (!accepted) return res.status(409).json({ error: 'Original native receipt binding unavailable' });
+    void service.tick().catch(() => {});
+    return res.json({ accepted: true });
   }));
   for (const operation of ['admissions', 'cancellations', 'receipts', 'logs'] as const) router.post('/' + operation, handle(async (req, res) => {
     const principal = getAuthenticatedNativePipelineRequest(req);
