@@ -15,7 +15,7 @@ const resolveElectronPackagePath = () => {
 };
 const DEV_ELECTRON_DIST_DIR = path.join(PACKAGE_DIR, '.cache', 'dev-electron-dist');
 const VERSION_MARKER = path.join(DEV_ELECTRON_DIST_DIR, '.electron-version');
-const DEFAULT_ICON_SOURCE = path.resolve(PACKAGE_DIR, '..', '..', 'assets', 'icons', 'icon.icns');
+const DEFAULT_ICON_SOURCE = path.resolve(PACKAGE_DIR, '..', '..', 'assets', 'icons', 'icon-dev.icns');
 const ROOT_NODE_MODULES = path.resolve(PACKAGE_DIR, '..', '..', 'node_modules');
 
 const getAppBundleName = appName => `${appName}.app`;

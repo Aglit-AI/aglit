@@ -260,6 +260,8 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'assets/icons/icon.ico',
+ 'assets/icons/icon-dev.ico',
+ 'assets/icons/icon-staging.ico',
  // Watch all shipped icon assets; source paths are also bundled into the controller.
  'packages/desktop-app/resources/assets/icons',
  'packages/pipeline-app/scripts/package-pipeline-config.cjs',

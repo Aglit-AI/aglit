@@ -7,6 +7,7 @@ const { execFileSync } = require('node:child_process');
 const sharp = require('sharp');
 const { generateWindowsIcons } = require('./generate-windows-icons.cjs');
 const { generateTrayIcons } = require('./generate-tray-icons.cjs');
+const { environmentAppIcon } = require('../packages/mobile-app/scripts/environment-app-icon.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const glyphSource = path.join(root, 'packages/types/assets/branding/icon-transparent.png');
@@ -33,16 +34,16 @@ async function ico(file, input = source) {
   });
   await fs.writeFile(path.join(root, file), Buffer.concat([directory, ...images]));
 }
-async function icns() {
+async function icns(input = source, target = 'icon.icns') {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-icon-'));
   const iconset = path.join(temporary, 'icon.iconset');
   try {
     await fs.mkdir(iconset);
     for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2]) {
-      await sharp(source).resize(size * scale, size * scale).png()
+      await sharp(input).resize(size * scale, size * scale).png()
         .toFile(path.join(iconset, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`));
     }
-    execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', path.join(__dirname, 'icons/icon.icns')]);
+    execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', path.join(__dirname, 'icons', target)]);
   } finally {
     await fs.rm(temporary, { recursive: true, force: true });
   }
@@ -86,6 +87,11 @@ async function main() {
   await png('assets/icons/linux-icon.png', 512);
   await generateWindowsIcons(root, sharp);
   await icns();
+  for (const environment of ['dev', 'staging']) {
+    const icon = await environmentAppIcon(sharp, source, environment);
+    await icns(icon, `icon-${environment}.icns`);
+    await ico(`assets/icons/icon-${environment}.ico`, icon);
+  }
   await generateSurfaceIcons();
   for (const size of [16, 32, 48, 128]) await png(`packages/chrome-extension/icons/icon-${size}x${size}.png`, size);
   await png('packages/mobile-app/assets/icon.png', 1024);

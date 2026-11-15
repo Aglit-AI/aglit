@@ -214,6 +214,14 @@ module.exports = async function afterPack(context) {
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
   if (context.electronPlatformName === 'win32') {
+    const scoped = context.packager.config.extraMetadata?.aglitDesktopEnvironment;
+    if (scoped) {
+      const { environment } = require('../shared/desktop-environment.cjs').validate(scoped);
+      fs.copyFileSync(
+        path.resolve(__dirname, '../../../assets/icons', `icon-${environment}.ico`),
+        path.join(resourcesPath, 'assets/icons/icon.ico')
+      );
+    }
     require('./utils/windows-system-prompt-resource.cjs').prepareWindowsSystemPromptResource(resourcesPath);
     await require('../../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context, require);
     // The pinned builder otherwise copies this helper only when NSIS packages

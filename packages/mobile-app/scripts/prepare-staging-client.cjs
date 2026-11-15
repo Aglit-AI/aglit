@@ -240,19 +240,32 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   fs.writeFileSync(path.join(output, channel + '.env'), Object.entries(environment).map(([key,value])=>key + '=' + JSON.stringify(value)).join('\n') + '\n', {mode:0o600});
   const icon = path.join(appRoot, 'assets/icon-ios.png');
   const sharp = require('sharp');
-  const badge = Buffer.from(('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="32" y="780" width="960" height="164" rx="50" fill="#92400e"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="112" text-anchor="middle" fill="white">STAGING</text></svg>').replace('>STAGING<', channel === 'staging' ? '>STAGING<' : '>DEV<'));
-  const image = await sharp(icon).resize(1024,1024).composite([{input:badge}]).removeAlpha().png().toBuffer();
-  fs.writeFileSync(icon, image);
-  if (options.platform === 'ios') fs.writeFileSync(path.join(appRoot,'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), image);
-  else {
-    const resources=path.join(appRoot,'android/app/src/main/res');
-    for(const directory of fs.readdirSync(resources).filter(name=>name.startsWith('mipmap-')))
-      for(const name of ['ic_launcher.webp','ic_launcher_foreground.webp']){
-        const file=path.join(resources,directory,name);if(!fs.existsSync(file))continue;
-        const original=fs.readFileSync(file), dimensions=await sharp(original).metadata();
-        const overlay=await sharp(badge).resize(dimensions.width,dimensions.height).png().toBuffer();
-        fs.writeFileSync(file,await sharp(original).composite([{input:overlay}]).webp().toBuffer());
+  const { environmentAppIcon, adaptiveLauncherIcon } = require(path.join(appRoot, 'scripts/environment-app-icon.cjs'));
+  const iconEnvironment = channel === 'development' ? 'dev' : 'staging';
+  const brandedIcon = await environmentAppIcon(sharp, icon, iconEnvironment);
+  const opaqueIcon = await sharp(brandedIcon).removeAlpha().png().toBuffer();
+  fs.writeFileSync(icon, opaqueIcon);
+  if (options.platform === 'ios') {
+    fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), opaqueIcon);
+  } else {
+    const roundedIconPath = path.join(appRoot, 'assets/icon.png');
+    const roundedIcon = await environmentAppIcon(sharp, roundedIconPath, iconEnvironment);
+    fs.writeFileSync(roundedIconPath, roundedIcon);
+    await adaptiveLauncherIcon(sharp, opaqueIcon, 1024).png()
+      .toFile(path.join(appRoot, 'assets/adaptive-icon.png'));
+    const resources = path.join(appRoot, 'android/app/src/main/res');
+    for (const directory of fs.readdirSync(resources).filter(name => name.startsWith('mipmap-'))) {
+      const launcher = path.join(resources, directory, 'ic_launcher.webp');
+      const foreground = path.join(resources, directory, 'ic_launcher_foreground.webp');
+      if (fs.existsSync(launcher)) {
+        const { width } = await sharp(launcher).metadata();
+        fs.writeFileSync(launcher, await sharp(roundedIcon).resize(width).webp({ lossless: true }).toBuffer());
       }
+      if (fs.existsSync(foreground)) {
+        const { width } = await sharp(foreground).metadata();
+        fs.writeFileSync(foreground, await adaptiveLauncherIcon(sharp, opaqueIcon, width).webp({ lossless: true }).toBuffer());
+      }
+    }
   }
   const receipt = {kind:channel === 'staging' ? 'aglit-isolated-staging-client-v1' : 'aglit-isolated-android-development-client-v1', ...selectedSettings, platform:options.platform, build:options.build,
     sourceCommit:commit, javascriptSource:'frozen-commit', releaseConfiguration:channel === 'development' ? 'Debug' : 'Release', metroOrigin:null,
