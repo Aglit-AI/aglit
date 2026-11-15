@@ -1,12 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { container } from 'tsyringe';
-import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeAuthorizationRevokeRequest, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
-import { getAuthenticatedNativePipelineRequest, resolveNativePipelinePeer } from '../middleware/native-pipeline-channel-auth';
+import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
+import { getAuthenticatedNativePipelineRequest } from '../middleware/native-pipeline-channel-auth';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { createHash, createPublicKey } from 'node:crypto';
 import { readManagedDeviceIdentity } from '@aglit-ai/crypto/managed-device-request';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getDevicePipelineRuntime } from '../services/core/device-pipeline-runtime';
 import { resolveOwnerPipelineEndpoints } from '../services/core/native-pipeline-owner-scope';
@@ -43,23 +42,8 @@ export function createNativePipelinesRouter(): Router {
     }
     return res.status(403).json({ error: 'Account-owned native pipeline binding required' });
   }));
-  router.post('/authorizations/revoke', handle(async (req, res) => {
-    const owner = (req as RemoteAccessRequest).authorizedPipelineScope;
-    if (!owner?.canManage) return res.status(403).json({ error: 'Authenticated target-owner management permission required' });
-    const body = parsePipelineNativeAuthorizationRevokeRequest((req as Request & { decryptedBody?: unknown }).decryptedBody ?? req.body);
-    const storage = container.resolve<FileStorageManager>('StorageManager'), targetDeviceId = getLocalSessionDeviceId();
-    const actorEmail = owner.actorEmail.trim().toLowerCase();
-    const grant = await getDevicePipelineRuntime().getNativeAuthorization(body.authorizationId);
-    if (grant.scopeKind === 'owner-account') {
-      const account = await resolveOwnerPipelineEndpoints(storage, [targetDeviceId]);
-      if (owner.deviceId !== targetDeviceId || grant.targetDeviceId !== targetDeviceId || account.ownerId !== grant.ownerId || account.email !== actorEmail || grant.actorEmail !== actorEmail)
-        return res.status(403).json({ error: 'Native pipeline personal target owner mismatch' });
-      return res.json(await getDevicePipelineRuntime().revokeNativeAuthorization(body.authorizationId));
-    }
-    if (targetDeviceId !== owner.deviceId || (await resolveLocalAttentionOwner(storage, targetDeviceId))?.trim().toLowerCase() !== actorEmail)
-      return res.status(403).json({ error: 'Native pipeline target owner mismatch' });
-    return res.json(await getDevicePipelineRuntime().revokeNativeAuthorization(body.authorizationId));
-  }));
+  router.post('/authorizations/revoke', (_req, res) =>
+    res.status(410).json({ error: 'Manage device access in Anywhere Access' }));
   router.post('/authorizations', handle(async (req, res) => {
     const principal = getAuthenticatedNativePipelineRequest(req);
     if (principal) {
@@ -70,17 +54,9 @@ export function createNativePipelinesRouter(): Router {
         ...body, ownerId: principal.ownerId, targetKeyFingerprint: principal.targetKeyFingerprint,
         actorEmail: principal.targetOwnerEmail, sourceKeyFingerprint: principal.sourceKeyFingerprint,
         targetDeviceId: principal.targetDeviceId,
-      }, { automatic: true }));
+      }));
     }
-    const owner = (req as RemoteAccessRequest).authorizedPipelineScope;
-    if (!owner?.canManage) return res.status(403).json({ error: 'Authenticated target-owner management permission required' });
-    const body = parsePipelineNativeAuthorizationRequest((req as Request & { decryptedBody?: unknown }).decryptedBody ?? req.body);
-    const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), body.sourceDeviceId, body.scopeKind);
-    if (peer.targetDeviceId !== owner.deviceId || peer.targetOwnerEmail !== owner.actorEmail.trim().toLowerCase()) return res.status(403).json({ error: 'Native pipeline target owner mismatch' });
-    return res.json(await getDevicePipelineRuntime().createNativeAuthorization({
-      ...body, ownerId: peer.ownerId, targetKeyFingerprint: peer.targetKeyFingerprint, actorEmail: owner.actorEmail.trim().toLowerCase(),
-      sourceKeyFingerprint: peer.sourceKeyFingerprint, targetDeviceId: peer.targetDeviceId,
-    }));
+    return res.status(403).json({ error: 'Authenticated Anywhere Access device required' });
   }));
   router.post('/cli-acceptance', handle(async (req,res)=>{
     const principal=getAuthenticatedNativePipelineRequest(req);

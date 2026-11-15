@@ -24,7 +24,7 @@ export type NativePipelineBinding = {
 type Platform = 'darwin' | 'win32' | 'linux';
 type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platform; binding: NativePipelineBinding };
 export function createNativePipelineExecutionAdapter(options: {
-  // Only installed, target-owner-authorized bindings belong here. A platform
+  // Only bindings to enrolled account devices belong here. A platform
   // name, viewer device ID or request actor cannot create a binding.
   resolveBinding?(input: { pipelineId: string; platform: Platform; nodeKey: string }): Promise<NativePipelineBinding | null>;
 } = {}) {
@@ -108,7 +108,7 @@ export function createNativePipelineExecutionAdapter(options: {
     const selection = { sourceDeviceId, sourcePipelineId:pipeline.id, repositoryUrl:pipeline.repositoryUrl,
       branch:pipeline.branch, configPath:pipeline.configPath, scopeKind:'owner-account' as const };
     const grant = await request(binding, 'authorizations', selection);
-    if (typeof grant.id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(grant.id) || grant.revokedAt ||
+    if (typeof grant.id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(grant.id) ||
         Object.entries(selection).some(([key,value]) => grant[key] !== value) ||
         ['targetDeviceId','ownerId','actorEmail','sourceKeyFingerprint','targetKeyFingerprint'].some(key => grant[key] !== binding[key as keyof typeof binding]))
       throw Error('Native pipeline automatic binding scope differs');
@@ -155,7 +155,7 @@ export function createNativePipelineExecutionAdapter(options: {
       const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
       if(grant.scopeKind!=='owner-account')throw Error('Account-owned native pipeline grant required');
       const identity=readManagedDeviceIdentity(storage().userDataPath,getLocalSessionDeviceId());
-      if(grant.revokedAt||grant.targetDeviceId!==getLocalSessionDeviceId()||selector.authorizationId!==grant.id||selector.pipelineId!==grant.sourcePipelineId)
+      if(grant.targetDeviceId!==getLocalSessionDeviceId()||selector.authorizationId!==grant.id||selector.pipelineId!==grant.sourcePipelineId)
         throw Error('Original native acceptance grant changed');
       return request({authorizationId:grant.id,sourcePipelineId:grant.sourcePipelineId,sourceDeviceId:grant.targetDeviceId,
         targetDeviceId:grant.sourceDeviceId,sourceKeyFingerprint:identity.keyFingerprint,actorEmail:grant.actorEmail,
@@ -172,19 +172,19 @@ export function createNativePipelineExecutionAdapter(options: {
         ? await resolveBinding({ pipelineId: input.pipelineId, platform: input.node.platform as Platform, nodeKey: input.node.key }) : null;
       if (binding && (binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key))
         throw Error('Native pipeline node binding differs');
-      if (employee && binding && (binding.targetDeviceId !== employee.primaryLaptopDeviceId))
-        throw Error('Installed native authorization does not match the selected employee original laptop');
-      return Boolean(binding) || Boolean(employee && employee.primaryLaptopDeviceId!==getLocalSessionDeviceId());
+      return employee ? employee.primaryLaptopDeviceId !== getLocalSessionDeviceId() : Boolean(binding);
     },
     async start(input: Context): Promise<Reference> {
       let submitted = false;
       try {
       if ((!input.node.command && !input.node.agent) || !input.node.platform || !['win32', 'darwin', 'linux'].includes(input.node.platform)) throw Error('Native pipeline package command and platform required.');
       const platform = input.node.platform as Platform;
-      const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key }) ?? await initializeBinding(input, platform);
+      const employee = await selectedEmployee(input.node);
+      const saved = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
+      const binding = saved && (!employee || saved.targetDeviceId === employee.primaryLaptopDeviceId)
+        ? saved : await initializeBinding(input, platform);
       if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
         throw Error('Automatic native runner binding could not be confirmed');
-      const employee=await selectedEmployee(input.node);
       if(employee&&(binding.targetDeviceId!==employee.primaryLaptopDeviceId))
         throw Error('Installed native authorization does not match the selected employee original laptop');
       const packagePath = path.relative(input.buildDirectory, input.cwd).split(path.sep).join('/');
@@ -224,11 +224,11 @@ export function createNativePipelineExecutionAdapter(options: {
       if (!reference?.binding || reference.binding.authorizationId !== reference.authorizationId)
         throw Error('Native pipeline observation reference unavailable.');
       parsePipelineNativeAdmission(Object.fromEntries(['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'].filter(key => Object.hasOwn(reference, key)).map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
-      const current = await resolveBinding({ pipelineId: reference.pipelineId, platform: reference.platform, nodeKey: reference.nodeKey });
-      // Re-saving the same authorization changes its record timestamp only.
-      if (!current || Object.keys(reference.binding).some(key => key !== 'createdAt' &&
-        current[key as keyof NativePipelineBinding] !== reference.binding[key as keyof NativePipelineBinding]))
-        throw Error('Native pipeline authorization changed; inspect the original native occurrence.');
+      // A new runner assignment must never redirect an existing receipt.
+      const current = reference.binding;
+      if (current.sourcePipelineId !== reference.pipelineId || current.platform !== reference.platform ||
+          current.nodeKey !== undefined && current.nodeKey !== reference.nodeKey)
+        throw Error('Native pipeline receipt route differs.');
       const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };
       const receipt = validateReceipt(await request(current, 'receipts', selector), reference, current);
       if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
