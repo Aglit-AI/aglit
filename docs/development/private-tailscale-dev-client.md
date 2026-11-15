@@ -289,6 +289,13 @@ records pointing to the verified gateway owner. Existing public `aglit.app`
 records remain unchanged. Tailscale Serve's existing TCP 443 forwarding
 continues unchanged. No Funnel or public ingress is provisioned.
 
+The Web app uses `VITE_DOMAIN_NAME` as its base domain and serves Console at
+`https://console.<base-domain>` in production, Staging, and Dev. Private Web
+configuration derives both Console URL settings from the base domain and
+defaults the API to same-origin `/api`. Keep
+`VITE_OAUTH_CALLBACK_ORIGIN` explicit for the registered provider callbacks.
+Adding a hostname still requires its existing environment's DNS and TLS setup.
+
 Register the actual new HTTPS origin and exact callback paths with each enabled
 authentication provider before treating login as accepted. Keep existing callback
 registrations while installed legacy Dev clients still use `metro.aglit.app` and

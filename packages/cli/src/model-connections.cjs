@@ -11,22 +11,24 @@ async function listModelConnections(control) {
       warnings: ['Model endpoint discovery is unavailable. Existing provider settings are unchanged; retry aglit models list later.'] };
   }
 }
-async function chooseModelConnection(control, { provider, question, selectChoice } = {}) {
+async function chooseModelConnection(control, { provider, question, selectChoice, allowDeferred = false } = {}) {
   let view = await listModelConnections(control);
-  if (view.selection.status === 'discovery-unavailable') return { view, connectionId: null, unavailable: true };
+  const deferred = () => ({ view, connectionId: null, unavailable: true });
+  if (view.selection.status === 'discovery-unavailable') return deferred();
   if (selectChoice) {
     let choices = view.connections.filter(value => value.models.length && value.available && !value.id.startsWith('local:pool:') &&
       (!provider || ['auto','aglit'].includes(provider) || value.models.some(model=>model.provider===provider)));
     // A saved host-default alias is not an additional credential.
     choices = choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
       !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
-    const choice = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0]?.id);
-    if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice });
+    const choice = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0]?.id, allowDeferred);
+    if (allowDeferred && choice?.deferred) return deferred();
+    if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred });
     if (choice?.addLocal) {
       if (!question) throw Error('Connect a provider in Settings > AI Models, then rerun aglit models setup.');
       await control('window', { mode: 'headed' });
       await question('In Aglit, open Settings > AI Models and connect a provider (for example OpenAI).\nAfter saving your credentials, press Enter to refresh: ');
-      return chooseModelConnection(control, { provider, question, selectChoice });
+      return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred });
     }
     const id = typeof choice === 'string' ? choice : choice?.connectionId;
     const selected = choices.find(value=>value.id===id); if (!selected) throw Error('Choose a listed model connection');
@@ -38,7 +40,7 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   }
   // Init/choose is an explicit connection action. Passive models-list never
   // prompts; reconnect only the saved/chosen endpoint, never every known host.
-  if (['preferred-unavailable','setup-required'].includes(view.selection.status)) {
+  if (!allowDeferred && ['preferred-unavailable','setup-required'].includes(view.selection.status)) {
     const remote = view.connections.filter(value => value.kind === 'remote');
     let target = view.preferred_connection_id ? remote.find(value => value.id === view.preferred_connection_id) : remote.length === 1 ? remote[0] : undefined;
     let chosen = false;
@@ -56,11 +58,14 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   let selection = view.selection;
   if (provider && provider !== 'auto' && provider !== 'aglit') {
     const candidates = view.connections.filter(value => value.available && value.models.some(model => model.provider === provider));
+    if (allowDeferred && candidates.length === 1) return { view, connectionId: candidates[0].id };
+    if (allowDeferred && !candidates.length) return deferred();
     if (candidates.length === 1) {
       view = await control('models-prefer', { connection_id: candidates[0].id }); selection = view.selection;
     } else if (!candidates.length) throw Error('No connected account supplies that provider');
     else { view = { ...view, connections: candidates }; selection = { status: 'choice-required', connection_id: null }; }
   }
+  if (allowDeferred && selection.status !== 'selected' && !question) return deferred();
   if (selection.status === 'choice-required') {
     if (!question) throw Error('More than one model connection is available. Run aglit models choose or aglit models prefer CONNECTION_ID.');
     const choices = view.connections.filter(value => value.available && value.models.length);

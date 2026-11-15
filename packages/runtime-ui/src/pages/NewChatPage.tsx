@@ -2116,6 +2116,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const attachmentSessionId =
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
+  // The left composer starts a new chat even while the right pane is open.
+  const composerAttachmentSessionId = draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
+  const composerAttachmentKey = useAttachmentStorageKey(composerAttachmentSessionId, effectiveRemoteDeviceId);
   const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
   const requestedProjectEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
   // Project arguments must use the same admitted device owner as their transport,
@@ -2150,7 +2153,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     draftSessionId ? state.getActivityState(draftSessionId).isRunActive : false
   );
   const pendingAttachments = useAttachmentStore(state =>
-    normalizePendingAttachments(state.attachments[attachmentKey])
+    normalizePendingAttachments(state.attachments[composerAttachmentKey])
   );
   const pendingAttachment = pendingAttachments[0] ?? null;
   const liveStreamMap = useLiveStreamStore(state =>
@@ -4120,16 +4123,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
+      const queuedDraftMessageCount = concreteRouteSessionId ? 0 : queuedMessages.length;
       const hasLaunchContent =
         effectiveDraft.trim().length > 0 ||
         pendingAttachments.length > 0 ||
-        queuedMessages.length > 0;
+        queuedDraftMessageCount > 0;
       writeDevNewChatDebug({
         stage: 'handleSubmitStart',
         hasLaunchContent,
         draftLength: effectiveDraft.trim().length,
         attachmentCount: pendingAttachments.length,
-        queuedMessageCount: queuedMessages.length,
+        queuedMessageCount: queuedDraftMessageCount,
 
         employeeId,
         draftSessionId,
@@ -4140,7 +4144,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         hasLaunchContent,
         draftLength: effectiveDraft.trim().length,
         attachmentCount: pendingAttachments.length,
-        queuedMessageCount: queuedMessages.length,
+        queuedMessageCount: queuedDraftMessageCount,
 
         employeeId,
         draftSessionId,
@@ -4192,7 +4196,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           console.log('[NewChatPage] handleSubmit:createSession', {
             draftLength: trimmedDraft.length,
             attachmentCount: initialAttachments?.length ?? 0,
-            queuedMessageCount: queuedMessages.length,
+            queuedMessageCount: queuedDraftMessageCount,
           });
           const launchEmployeeId =
             getCreatedSessionEmployeeId(
@@ -4226,11 +4230,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
             // a retry acknowledgement may arrive after this page has unmounted.
             launchHandedOff = handoffNewChatAttachments(
               resolvedSessionId,
-              attachmentKey,
+              composerAttachmentKey,
               pendingAttachments
             );
           }
-          setQueuedMessages([]);
+          if (!concreteRouteSessionId) setQueuedMessages([]);
           setDraftSessionId(null);
           retainSubmissionHandoff(
             { ...submissionScope, sessionId: resolvedSessionId, employeeId: launchEmployeeId },
@@ -4257,7 +4261,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             employeeId: sessionLaunchEmployeeId,
             draftLength: effectiveDraft.trim().length,
             attachmentCount: pendingAttachments.length,
-            queuedMessageCount: queuedMessages.length,
+            queuedMessageCount: queuedDraftMessageCount,
 
             chatContext: runtimeAPI.getContext(),
             remoteScoped: isRemoteScopedLocation(),
@@ -4303,13 +4307,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       employeeId,
       openLaunchedTextChat,
 
-      attachmentSessionId,
-      attachmentKey,
+      composerAttachmentKey,
       submissionAccount,
       effectiveRemoteDeviceId,
       pendingAttachments,
       primaryAssistantId,
       queuePendingRemoteNewChatLaunch,
+      concreteRouteSessionId,
       queuedMessages.length,
       selectedEmployee.id,
       showError,
@@ -4716,6 +4720,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const rightChatPanelOpen = Boolean(
     activeChatSessionId || (pendingSubmission && !pendingSubmission.windowed)
   );
+  const hasVisibleStreamSurface =
+    showVmStreamStage && Boolean(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly;
+  const showNewChatComposer =
+    !isRemoteLaunchedDesktopView &&
+    !fullscreenLiveStreamId &&
+    (!pendingSubmission || pendingSubmission.windowed) &&
+    (!activeChatSessionId || (!isCompactStreamViewport && hasVisibleStreamSurface));
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -5208,11 +5219,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
               data-aglit-mobile-stream-surface="true"
               className={`aglit-new-chat-desktop-frame ${isMobileNativeRuntimeView() ? 'is-native-mini-computer' : ''} relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 rightChatPanelOpen
-                  ? `is-chat-open${showConversationTextOnly || pendingSubmission ? ' is-chat-only' : ''}`
+                  ? `is-chat-open${showConversationTextOnly || (pendingSubmission && !pendingSubmission.windowed) ? ' is-chat-only' : ''}`
                   : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
-              } ${showVmStreamStage && (hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly ? 'has-stream-surface has-mobile-stream' : ''} ${
+              } ${hasVisibleStreamSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
               } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
               style={
@@ -5358,10 +5369,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </div>}
 
-              {!activeChatSessionId &&
-              (!pendingSubmission || pendingSubmission.windowed) &&
-              !isRemoteLaunchedDesktopView &&
-              !fullscreenLiveStreamId ? (
+              {showNewChatComposer ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
                     <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
@@ -5396,8 +5404,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       employeeId={sessionLaunchEmployeeId || employeeId}
                       agentDisplayName={agentDisplayName}
                       placeholderText={composerPlaceholder}
-                      attachmentSessionId={attachmentSessionId}
-                      attachmentStorageKey={attachmentKey}
+                      attachmentSessionId={composerAttachmentSessionId}
+                      attachmentStorageKey={composerAttachmentKey}
                       draft={draft}
                       onDraftChange={setDraft}
                       onSubmit={(draftOverride?: string) => {
