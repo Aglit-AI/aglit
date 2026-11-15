@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -23,25 +24,42 @@ export async function readDevSwarmLocalChanges(projectPath: string) {
   for (const path of newPaths) changes.push({ path, additions: 0, deletions: 0 });
   const files = changes.slice(0, 300);
   let budget = 512_000;
-  for (const [index, file] of files.entries()) {
-    // Keep large repositories responsive; list every selected file even without a patch.
-    if (index >= 50 || budget <= 0) continue;
-    if (newPaths.has(file.path)) {
-      const path = join(projectPath, file.path);
-      const stat = await lstat(path).catch(() => undefined);
-      if (!stat?.isFile() || stat.size > 24_000) continue;
-      const content = await readFile(path, 'utf8').catch(() => undefined);
-      if (content === undefined || content.includes('\0')) continue;
+  const readPatch = async (file: Change, limit: number) => {
+    if (!newPaths.has(file.path)) {
+      return git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--unified=3', 'HEAD', '--', file.path]);
+    }
+    const path = join(projectPath, file.path);
+    const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      if (!(await handle.stat()).isFile()) return;
+      const buffer = Buffer.alloc(limit + 1);
+      const { bytesRead } = await handle.read(buffer);
+      const content = buffer.subarray(0, bytesRead).toString('utf8');
+      if (content.includes('\0')) return;
       const lines = content.split('\n');
       if (lines.at(-1) === '') lines.pop();
-      file.additions = lines.length;
-      file.patch = lines.length ? `--- /dev/null\n+++ b/${file.path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => '+' + line).join('\n')}\n` : undefined;
-    } else {
-      const patch = await git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--unified=3', 'HEAD', '--', file.path]).catch(() => undefined);
-      if (patch && patch.length <= 24_000) file.patch = patch;
+      if (bytesRead < buffer.length) file.additions = lines.length;
+      if (lines.length) return `--- /dev/null\n+++ b/${file.path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => '+' + line).join('\n')}\n`;
+    } finally {
+      await handle.close();
     }
-    if (file.patch && file.patch.length <= budget) budget -= file.patch.length;
-    else file.patch = undefined;
+  };
+  // Reserve part of the response for every listed file before spending extra
+  // space on early files. Bound Git process concurrency on busy projects.
+  const reserve = Math.floor(budget / Math.max(files.length, 1));
+  const notice = '\n Preview shortened. Open the file in the project to see the rest.';
+  for (let index = 0; index < files.length; index += 8) {
+    const batch = files.slice(index, index + 8);
+    const limit = Math.min(24_000, reserve + Math.floor((budget - reserve * (files.length - index)) / batch.length));
+    const patches = await Promise.all(batch.map(file => readPatch(file, limit).catch(() => undefined)));
+    for (const [offset, patch] of patches.entries()) {
+      if (!patch) continue;
+      const prefix = patch.slice(0, limit - notice.length);
+      const newline = prefix.lastIndexOf('\n');
+      batch[offset].patch = patch.length <= limit ? patch
+        : (newline > 0 && prefix.length - newline < 256 ? prefix.slice(0, newline) : prefix) + notice;
+      budget -= batch[offset].patch!.length;
+    }
   }
   return { files, files_limited: changes.length > files.length };
 }
