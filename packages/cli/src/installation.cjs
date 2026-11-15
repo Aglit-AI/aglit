@@ -28,15 +28,15 @@ function run(program, args, options = {}) {
 }
 const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
 function privateRoot(create = false) {
-  const assertEnrollment=()=>{
-    if(miniComputer&&require('./mini-computer-installation.cjs').readContext().ownerSha256!==miniComputer.ownerSha256)
-      throw Error('Mini computer enrollment changed');
-  };
-  canonical(root);
+  privateDirectory(root, {create});
+  if (miniComputer && require('./mini-computer-installation.cjs').readContext().ownerSha256 !== miniComputer.ownerSha256)
+    throw Error('Mini computer enrollment changed');
+}
+function privateDirectory(directory, {create = false, protectInherited = false} = {}) {
+  canonical(directory);
   if (process.platform !== 'win32') {
-    const stat = fs.statSync(root);
+    const stat = fs.statSync(directory);
     if (stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private installation owner required');
-    assertEnrollment();
     return;
   }
   const script = String.raw`
@@ -49,15 +49,25 @@ if($env:AGLIT_CREATE_PRIVATE_ROOT -eq '1'){
  Set-Acl -LiteralPath $target -AclObject $acl
 }
 $acl=Get-Acl -LiteralPath $target
-if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Private installation owner required'}
-foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Private installation owner required'}
+$rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+foreach($rule in $rules){
  if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,$system.Value)){throw 'Private installation ACL required'}
 }
+if($env:AGLIT_PROTECT_INHERITED_ACL -eq '1' -and !$acl.AreAccessRulesProtected){
+ # Only protect the existing CLI-created ACL. Keep both principals and their flags.
+ $fullControl=@($rules | Where-Object { $_.FileSystemRights -eq 'FullControl' -and $_.PropagationFlags -eq 'None' } | ForEach-Object { $_.IdentityReference.Value })
+ if($sid.Value -notin $fullControl -or $system.Value -notin $fullControl -or $fullControl.Count -ne $rules.Count){throw 'Private installation ACL required'}
+ $acl.SetAccessRuleProtection($true,$true)
+ Set-Acl -LiteralPath $target -AclObject $acl
+ $acl=Get-Acl -LiteralPath $target
+}
+if(!$acl.AreAccessRulesProtected){throw 'Protected installation ACL required'}
 `;
   run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
-    env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PRIVATE_ROOT: root, AGLIT_CREATE_PRIVATE_ROOT: create ? '1' : '0' },
+    env: { ...process.env, PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PRIVATE_ROOT: directory,
+      AGLIT_CREATE_PRIVATE_ROOT: create ? '1' : '0', AGLIT_PROTECT_INHERITED_ACL: protectInherited ? '1' : '0' },
   });
-  assertEnrollment();
 }
 function readInstallation(allowPartialCleanup = false) {
   privateRoot();
@@ -394,6 +404,7 @@ async function install(channel, acceptUnsignedWindows = false, confirmUnsignedWi
     try { await migration.commit(); } catch (error) { migration.rollback(); throw error; }
   } else if (!miniComputer) {
     fs.mkdirSync(profile, { mode: 0o700 });
+    if (process.platform === 'win32') privateDirectory(profile, {create: true});
     fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings: { enableAnywhereAccess: false, remoteAccessDeviceId: crypto.randomUUID() } }) + '\n', { flag: 'wx', mode: 0o600 });
   } else if (!fs.existsSync(path.join(profile,'system-settings.json'))) {
     fs.writeFileSync(path.join(profile,'system-settings.json'),JSON.stringify({settings:{enableAnywhereAccess:false}})+'\n',{flag:'wx',mode:0o600});
@@ -444,6 +455,8 @@ function start() {
     '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}']);
   const installed = readInstallation();
   verifyRuntime(installed.executable, installed, {allowLegacyInstalled: true});
+  // Desktop requires a protected profile DACL for native scheduler custody.
+  if (process.platform === 'win32' && !miniComputer) privateDirectory(profile, {protectInherited: true});
   runtimePorts();
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.
