@@ -2,8 +2,6 @@ import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settin
 import { saveModelSelection } from '../setup/model-selection-persistence';
 import { ExistingModelsLoginLink } from './ExistingModelsLoginLink';
 import { AccountApiKeySettings } from '../setup/AdvancedApiKeySettings';
-import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
-import { getRemoteRuntime } from '../../config/remote-runtime';
 import { MobileProviderAccountSettings } from './MobileProviderAccountSettings';
 import { isMobileNativeRuntimeView, mobileNativeRuntimeEmployeeId } from '../../api/private-native-runtime';
 import type { ApiAgent } from '../../types/api';
@@ -20,8 +18,6 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
   const deviceId = useAgentSettingsDeviceId();
   const agentSettingsAction = useAgentSettingsAction();
   const [accountRevision, setAccountRevision] = useState(0);
-  const [accountsOpen, setAccountsOpen] = useState(false);
-  const localDesktop = !deviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
   const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true);
   const [connectionId, setConnectionId] = useState<string | null>(providerSettings?.chatEndpointId || null);
@@ -88,11 +84,9 @@ function DesktopAgentModelsSettings({ employeeId, providerSettings }: {
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
     <div className="flex flex-wrap items-center gap-3">
-    {localDesktop && <button type="button" className="rounded-xl border border-neutral-200 px-4 py-2 text-sm" onClick={() => setAccountsOpen(true)}>Add Account</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}
       onClick={() => void save()}>{saving ? 'Saving…' : 'Save model'}</button>
     </div>
-    {localDesktop && <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} initialMode={provider === 'custom' ? 'custom' : 'builtin'} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />}
   </div>;
 }
 

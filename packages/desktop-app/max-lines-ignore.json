@@ -191,7 +191,6 @@
   "src/components/MarkdownRenderer.tsx",
   "src/components/RecentConversationsPanel.tsx",
   "src/components/settings/SettingsDialog.tsx",
-  "src/components/setup/ProviderSetupDialog.tsx",
   "src/components/setup/VoiceProviderSetupDialog.tsx",
   "src/components/shared/SecureMedia.tsx",
   "src/components/shared/SessionHistoryTab.tsx",

@@ -5,7 +5,7 @@ import { nativeAppRouteLink } from './utils/nativeAppLinks';
 import { detectMobileEmbed } from './utils/mobileEmbed';
 import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
-import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, mobileNativeRuntimeBridge } from './api/private-native-runtime';
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, privateNativeRuntimeConfiguredAgent, mobileNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
@@ -35,6 +35,7 @@ import { installEmployeeChatLinkInterceptor } from './components/employeeChatLin
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost';
+import { Dialog } from './components/Dialog';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
@@ -89,8 +90,7 @@ import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAut
 import { type SetupStepKey } from './utils/setupChecks';
 
 // Load secondary pages only when the user opens them.
-const ProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.ProviderSetupDialog })));
-const VisionProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.VisionProviderSetupDialog })));
+const AgentModelsSettings = lazy(() => import('./components/settings/AgentModelSettingsPanel').then(module => ({ default: module.AgentModelsSettings })));
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
 const resolveSkipSetupFlag = (): boolean => {
@@ -583,8 +583,7 @@ function AppShell({
   }, []);
 
   // Guided setup dialogs
-  const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
-  const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
+  const [modelSetupEmployeeId, setModelSetupEmployeeId] = useState<string | null>(null);
   const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [skipSetupFlag, setSkipSetupFlag] = useState(() =>
@@ -1748,28 +1747,22 @@ function AppShell({
     [remoteScoped, usesWindowsDragRegions]
   );
 
-  const handleCloseProviderSetup = useCallback(() => {
-    setShowProviderSetupDialog(false);
-  }, []);
-  const handleCloseVisionProviderSetup = useCallback(() => {
-    setShowVisionProviderSetupDialog(false);
-  }, []);
-
   useEffect(() => {
     if (remoteScoped) {
       return;
     }
 
-    (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
-      const target = options?.step ?? 'provider';
-      if (target === 'provider') {
-        setShowProviderSetupDialog(true);
-        setShowVisionProviderSetupDialog(false);
-      } else if (target === 'vision-provider') {
-        setShowVisionProviderSetupDialog(true);
-        setShowProviderSetupDialog(false);
+    (window as any).openSetupStepper = async (options?: { step?: SetupStepKey }) => {
+      if (options?.step && !['provider', 'vision-provider'].includes(options.step)) return;
+      try {
+        const employeeId = isPrivateNativeRuntimeView()
+          ? await privateNativeRuntimeConfiguredAgent()
+          : useAgentStore.getState().currentEmployeeId;
+        if (!employeeId) throw new Error('Select an employee to configure its models.');
+        setModelSetupEmployeeId(employeeId);
+      } catch {
+        useToastStore.getState().addToast('Select an employee to configure its models.', 'error');
       }
-      // Dependencies now install automatically in background - no dialog needed
     };
 
     return () => {
@@ -1959,14 +1952,13 @@ function AppShell({
         />
       ) : null}
 
-      {!remoteScoped && initialSetupChecked && showProviderSetupDialog && (
-        <React.Suspense fallback={null}><ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} /></React.Suspense>
-      )}
-      {!remoteScoped && initialSetupChecked && showVisionProviderSetupDialog && (
-        <React.Suspense fallback={null}><VisionProviderSetupDialog
-          isOpen={showVisionProviderSetupDialog}
-          onClose={handleCloseVisionProviderSetup}
-        /></React.Suspense>
+      {!remoteScoped && initialSetupChecked && modelSetupEmployeeId && (
+        <Dialog isOpen onClose={() => setModelSetupEmployeeId(null)} title="Models" showHeaderIcon={false}
+          maxWidth="lg" zIndex={100016} className="bg-white text-neutral-950" contentClassName="bg-white text-neutral-950">
+          <div className="p-5"><React.Suspense fallback={<p role="status">Loading model settings…</p>}>
+            <AgentModelsSettings employeeId={modelSetupEmployeeId} />
+          </React.Suspense></div>
+        </Dialog>
       )}
 
       <RemoteSecurityCodeDialog

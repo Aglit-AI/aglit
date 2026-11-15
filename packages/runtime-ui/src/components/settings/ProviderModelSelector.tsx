@@ -2,13 +2,11 @@ import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settin
 import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { customerOAuthUnsupportedProviders } from '../../../../host-setup-shared/src/contracts/customer-oauth-account';
 import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
-import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
 import { useEffect, useState, type ReactNode } from 'react';
 import { providerDisplayLabel, type Provider, type RuntimeApi } from '@aglit-ai/types';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { customerProviderLabels } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 import { useSettingsStore } from '../../stores/settingsStore';
-import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { useAuth } from '../../hooks/useAuth';
 import { AccountApiKeySettings } from '../setup/AdvancedApiKeySettings';
@@ -29,10 +27,8 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const settingsDeviceId = useAgentSettingsDeviceId();
   const agentSettingsAction = useAgentSettingsAction();
   const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,settingsDeviceId,employeeId);
-  const [accountsOpen, setAccountsOpen] = useState(false);
   const [addingApiKey, setAddingApiKey] = useState(false);
   const canAddApiKey = Boolean(apiKeyControls || showAccountControls && !isMobileNativeRuntimeView());
-  const localDesktop = !settingsDeviceId && !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const settingsOpen = useSettingsStore(state => state.isOpen);
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const deviceId = settingsDeviceId ?? routeDeviceId;
@@ -142,10 +138,6 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         onCancel={() => setAddingApiKey(false)} onSaved={() => { setAddingApiKey(false); setAttempt(value => value + 1); }} />)}
     </div>
     </CustomerProviderModelSelection>
-    {showAccountControls && (localDesktop ? <div className="space-y-1.5">
-      <button type="button" className="text-sm underline underline-offset-2" onClick={() => setAccountsOpen(true)}>Add Account</button>
-      <ProviderSetupDialog accountSetupOnly initialProvider={provider === 'custom' ? undefined : provider ?? undefined} initialMode={provider === 'custom' ? 'custom' : 'builtin'} zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />
-    </div> : <p className="text-xs text-neutral-500">Add provider accounts in the desktop or mobile app on this mini computer.</p>)}
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
     {failure === scope && <p role="alert" className="text-xs text-red-700">Couldn’t load models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
     {loaded && !modelOptions.length && <p role="status" className="text-xs text-neutral-500">Choose a connected provider account to see its models.</p>}

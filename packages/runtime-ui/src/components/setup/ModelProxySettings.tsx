@@ -3,7 +3,7 @@ import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { readVerifiedDeviceFingerprint } from '../../api/verified-device-identity';
 import { getRemoteUserEmail } from '../../config/api-auth-storage';
-import { ProviderSetupDialog } from './ProviderSetupDialog';
+import { LocalModelEndpointDialog } from './LocalModelEndpointDialog';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useCallback, useEffect, useState } from 'react';
 import { type RuntimeApi } from '@aglit-ai/types';
@@ -26,7 +26,7 @@ export function ModelProxySettings({ dialogZIndex, onSettingsChange }: { standal
   const [access,setAccess] = useState<Access>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
-  const [connectAccount,setConnectAccount]=useState<false | 'builtin' | 'custom'>(false);
+  const [endpointOpen,setEndpointOpen]=useState(false);
   const load = useCallback(async (signal?: AbortSignal) => {
     setBusy(true);setError('');setSnapshot(undefined);
     try {
@@ -131,7 +131,7 @@ export function ModelProxySettings({ dialogZIndex, onSettingsChange }: { standal
     <div className="space-y-3 border-t border-neutral-200 pt-4">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium">Custom models</h4>
-        {host === 'local' && <button type="button" disabled={busy || !proxySettingsSupported} onClick={() => setConnectAccount('custom')} className="rounded-lg bg-black px-3 py-2 text-xs font-medium text-white disabled:opacity-40">Add endpoint</button>}
+        {host === 'local' && <button type="button" disabled={busy || !proxySettingsSupported} onClick={() => setEndpointOpen(true)} className="rounded-lg bg-black px-3 py-2 text-xs font-medium text-white disabled:opacity-40">Add endpoint</button>}
       </div>
       {hostLoading && <p role="status" className="text-sm text-neutral-500">Loading models…</p>}
       {hostError && <p role="alert" className="text-sm">{hostError}</p>}
@@ -144,7 +144,7 @@ export function ModelProxySettings({ dialogZIndex, onSettingsChange }: { standal
         </div>)}
       </div>)}
     </div>
-    <ProviderSetupDialog accountSetupOnly zIndex={dialogZIndex} initialMode={connectAccount || 'builtin'} isOpen={Boolean(connectAccount)} onClose={() => { setConnectAccount(false); void load(); onSettingsChange?.(); }} />
+    <LocalModelEndpointDialog zIndex={dialogZIndex} isOpen={endpointOpen} onClose={() => { setEndpointOpen(false); void load(); onSettingsChange?.(); }} />
     {error && <p role="alert" className="text-sm text-black">{error}</p>}
     {access && <p className="text-xs text-neutral-500">{access.connected ? 'Anywhere Access connected.' : access.enabled ? 'Remote sharing is waiting for Anywhere Access to connect.' : 'Enable Anywhere Access to share models with your other devices.'}</p>}
     {connections.length > 0 && <details className="border-t border-neutral-200 pt-3">
