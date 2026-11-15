@@ -376,7 +376,7 @@ async function main() {
     const setupControl = (action, fields) => action === 'models-list'
       ? ui.step('Look for connected model accounts', () => require('../src/control.cjs').control(configPath, action, fields, undefined, 15_000))
       : control(action, fields);
-    const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
+    const selected = await require('../src/model-connections.cjs').chooseModelConnection(setupControl, { provider: values.provider, question: modelQuestion, allowDeferred: true, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
@@ -418,7 +418,7 @@ async function main() {
       deferModelCheck: selected.unavailable === true, allowUnavailableDiscovery: true,
     });
     if (state.setup.modelStatus === 'deferred')
-      ui.info('Computer setup can continue without a model. Run aglit models setup to finish choosing a model when discovery is available.');
+      ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
     state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
