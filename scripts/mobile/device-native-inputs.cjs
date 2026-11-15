@@ -10,7 +10,9 @@ function prepareDeviceNativeInputs(root, options = {}) {
     '--consumer-pid', String(process.pid),
   ];
   if (options.reuseCompletedComponents) args.push('--reuse-completed-components', options.reuseCompletedComponents);
-  const output = execFileSync('/usr/bin/python3', args, { cwd: root, encoding: 'utf8', timeout: 60 * 60 * 1000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
+  if (options.reuseClosedCodexBuild) args.push('--reuse-closed-codex-build', options.reuseClosedCodexBuild);
+  // Match the producer's bounded three-hour component limit for cold builds.
+  const output = execFileSync('/usr/bin/python3', args, { cwd: root, encoding: 'utf8', timeout: 3 * 60 * 60 * 1000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
   const manifest = JSON.parse(output);
   const names = new Set(['AGLIT_MOBILE_CODEX_LDFLAGS', 'AGLIT_MOBILE_CODEX_SWIFT_FLAGS',
     'AGLIT_MOBILE_VITRE_LDFLAGS', 'AGLIT_MOBILE_VITRE_SWIFT_FLAGS',
