@@ -38,16 +38,19 @@ stages:
           command: build
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: ready
           name: Wait for the qualified Mac staging runtime
           command: deploy:staging-check
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: publish
           name: Staging (Mac)
           command: deploy:staging
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
             - id: verify-staging
               name: Verify CLI and runtime pin
@@ -59,22 +62,26 @@ stages:
           command: deploy
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       staging-windows:
         - id: build
           name: Build (Windows)
           command: build
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: ready
           name: Wait for the qualified Windows staging runtime
           command: deploy:staging-check
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: publish
           name: Staging (Windows)
           command: deploy:staging
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
             - id: verify-staging
               name: Verify CLI and runtime pin
@@ -86,3 +93,4 @@ stages:
           command: deploy
           runner:
             platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
