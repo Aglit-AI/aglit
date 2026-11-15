@@ -589,7 +589,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 );
 
 // Listen for provider setup updates from UI dialogs
-// This handles local changes made via ProviderSetupDialog
+// This handles local changes made through model settings.
 if (typeof window !== 'undefined') {
   window.addEventListener('aglit-provider-setup-updated', () => {
     useProviderSettingsStore.getState().refresh();
