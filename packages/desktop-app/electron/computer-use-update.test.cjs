@@ -61,3 +61,44 @@ test('native updater requests one restart during active work and validates candi
     }
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('stalled model discovery does not block setup or interleave desktop mutations', {timeout: 3000}, async () => {
+  const dispatcher = esbuild.transformSync(
+    fs.readFileSync(path.join(__dirname, '../api/src/services/sdk/computer-use-control.ts'), 'utf8'),
+    { loader: 'ts', format: 'cjs' },
+  ).code;
+  const dispatchModule = { exports: {} };
+  vm.runInNewContext(dispatcher, {
+    module: dispatchModule,
+    exports: dispatchModule.exports,
+    require,
+    process: { argv: ['node', 'fixture', '--computer-use'], env: {} },
+  });
+  const { executeComputerUseControl, registerComputerUseNativeControl, registerComputerUseAccessControl } = dispatchModule.exports;
+  const calls = [];
+  let finishDiscovery, finishPermissions;
+  const discovery = new Promise(resolve => { finishDiscovery = resolve; });
+  const permissions = new Promise(resolve => { finishPermissions = resolve; });
+  registerComputerUseAccessControl(async () => {});
+  registerComputerUseNativeControl(async ({ action }) => {
+    calls.push(action);
+    if (action === 'models-list') return discovery;
+    if (action === 'permissions') return permissions;
+    return action;
+  });
+  const control = (action, fields = {}) => executeComputerUseControl({
+    method: 'POST', path: '/computer-use/control', body: { action, ...fields },
+  });
+
+  const listing = control('models-list');
+  assert.equal(await control('configure', { name: 'Fixture' }), 'configure');
+  const granting = control('permissions');
+  const opening = control('window', { mode: 'headed' });
+  await Promise.resolve();
+  assert.deepEqual(calls, ['models-list', 'configure', 'permissions']);
+  finishPermissions('granted');
+  assert.equal(await granting, 'granted');
+  assert.equal(await opening, 'window');
+  finishDiscovery('catalog');
+  assert.equal(await listing, 'catalog');
+});
