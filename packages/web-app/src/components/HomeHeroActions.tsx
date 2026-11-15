@@ -1,11 +1,11 @@
 import { useState } from 'react';
+import { Apple, Bot, Box, Check, Copy, PanelsTopLeft, Terminal } from 'lucide-react';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, useCustomerDownload } from '../hooks/useCustomerDownload';
 
 import { CLI_INSTALL_COMMAND as INSTALL_COMMAND } from '../publicWebEnvironment';
 
-export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void }) {
-  const download = useCustomerDownload();
+export function HomeHeroInstallCommand() {
   const [copyStatus, setCopyStatus] = useState('Copy install command');
   const copyCommand = async () => {
     try {
@@ -15,33 +15,42 @@ export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void
       setCopyStatus('Could not copy. Select the command to copy it.');
     }
   };
-  return <div className="home-hero-actions">
-    <div className="home-hero-action-row">
-      <div className="home-hero-command">
-        <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
-          <code><span className="home-hero-command-prompt" aria-hidden="true">$ </span>{INSTALL_COMMAND}</code>
-        </div>
-        <button type="button" onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="14" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/></svg>
+  return (
+    <div className="home-hero-command">
+      <Terminal size={21} aria-hidden="true" />
+      <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
+        <code>{INSTALL_COMMAND}</code>
+      </div>
+      <button type="button" onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
+        {copyStatus === 'Copied' ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+      </button>
+      <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>
+    </div>
+  );
+}
+
+export function HomeHeroNavigation({ onConsoleClick }: { onConsoleClick: () => void }) {
+  const download = useCustomerDownload();
+  return (
+    <div className="home-hero-navigation">
+      <div className="home-hero-action-row">
+        <button type="button" className="home-hero-action-button" onClick={onConsoleClick} data-analytics-skip="true">
+          <Terminal size={21} aria-hidden="true" />
+          Console
         </button>
-        <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>
+        <CustomerDownloadButton
+          state={download}
+          className="home-hero-action-button home-hero-download-button"
+          label={download.kind === 'store' ? 'Download Aglit' : 'Download Sandbox'}
+          leadingIcon={<Box size={21} aria-hidden="true" />}
+        />
       </div>
+      <nav className="home-hero-store-links" aria-label="Download for your platform">
+        <a href={CUSTOMER_STORE_LINKS.mac}><Apple size={14} aria-hidden="true" />macOS</a>
+        <a href={CUSTOMER_STORE_LINKS.windows}><PanelsTopLeft size={14} aria-hidden="true" />Windows</a>
+        <a href={CUSTOMER_STORE_LINKS.android}><Bot size={14} aria-hidden="true" />Android</a>
+        <a href={CUSTOMER_STORE_LINKS.ios}><Apple size={14} aria-hidden="true" />iOS</a>
+      </nav>
     </div>
-    <div className="home-hero-action-row">
-      <span>Give your AI its own mini computer</span>
-      <div className="home-hero-download">
-        <CustomerDownloadButton state={download} className="home-hero-action-button home-hero-download-button" />
-        <nav className="home-hero-store-links" aria-label="Download for your platform">
-          <a href={CUSTOMER_STORE_LINKS.mac}>macOS</a><span aria-hidden="true">·</span>
-          <a href={CUSTOMER_STORE_LINKS.windows}>Windows</a><span aria-hidden="true">·</span>
-          <a href={CUSTOMER_STORE_LINKS.ios}>iOS</a><span aria-hidden="true">·</span>
-          <a href={CUSTOMER_STORE_LINKS.android}>Android</a>
-        </nav>
-      </div>
-    </div>
-    <div className="home-hero-action-row">
-      <span>View &amp; control your devices</span>
-      <button type="button" className="home-hero-action-button" onClick={onConsoleClick} data-analytics-skip="true">Console</button>
-    </div>
-  </div>;
+  );
 }

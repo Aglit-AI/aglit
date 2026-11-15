@@ -30,12 +30,12 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
-import { ProductIntroduction } from '../../../host-setup-shared/src/ui/ProductIntroduction';
-import '../../../host-setup-shared/src/ui/product-introduction.css';
+import './HomeLandingHero.css';
+import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
-import { HomeHeroActions } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   APP_ORIGIN,
@@ -1876,7 +1876,28 @@ function MarketingHomePage() {
           </section>
         ) : null}
 
-        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<HomeHeroActions onConsoleClick={() => { void handleConsoleClick(); }} />} />
+        <section className="home-landing-hero" aria-labelledby="home-hero-title">
+          <div className="home-hero-layout">
+            <div className="home-hero-content">
+              <div className="home-landing-brand">
+                <a href="/" aria-label="Aglit home">
+                  <img src={aglitWordmark} alt="Aglit" width={1583} height={152} />
+                </a>
+              </div>
+              <div className="home-hero-copy">
+                <p className="home-hero-kicker">AGENTIC DEVICE CONTROL</p>
+                <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
+                <p className="home-hero-description">Connect your devices so agentic swarms can build, test, and run work where it belongs.</p>
+                <HomeHeroInstallCommand />
+              </div>
+              <HomeHeroNavigation onConsoleClick={() => { void handleConsoleClick(); }} />
+              <div className="home-hero-horizon" aria-hidden="true" />
+            </div>
+            <div className="home-hero-scene">
+              <HomeHeroDepth />
+            </div>
+          </div>
+        </section>
 
         <section
           id="product-showcase"
