@@ -51,8 +51,8 @@ test('team creation explicitly targets an owned Personal Team computer', async t
 });
 
 test('moving a computer uses its displayed source and refreshes the destination after confirmation', async t => {
-  const source = { teamId: 'personal:own', teamName: 'Personal Team', canManageDevices: true, agents: [{ deviceId: 'demo-windows', name: 'Demo Windows' }], members: [] };
-  const target = { teamId: 'demo', teamName: 'Demo Team', canManageDevices: true, agents: [] as typeof source.agents, members: [] };
+  const source = { teamId: 'personal:own', teamName: 'Personal Team', canManage: true, canManageDevices: true, agents: [{ deviceId: 'demo-windows', name: 'Demo Windows' }], members: [] };
+  const target = { teamId: 'demo', teamName: 'Demo Team', canManage: true, canManageDevices: true, agents: [] as typeof source.agents, members: [] };
   const requests: unknown[] = [];
   const dom = browserFixture(t, async (_url, options) => {
     if (options?.method === 'POST') {
@@ -84,6 +84,42 @@ test('moving a computer uses its displayed source and refreshes the destination 
   confirmed = true;
   await click();
   assert.deepEqual(requests, [{ action: 'move_device', sourceTeamId: 'personal:own', teamId: 'demo', deviceId: 'demo-windows' }]);
-  assert.match(document.querySelector('#teams')!.textContent ?? '', /Team employees: Demo Windows/);
+  assert.match(document.querySelector('#teams')!.textContent ?? '', /AI TeamDemo Windows/);
   assert.equal(document.querySelector('select[aria-label="Computer to move"]'), null);
+});
+
+test('team pages stay separate from expanded rosters and the edit link', async t => {
+  const teams = Array.from({ length: 9 }, (_, index) => ({
+    teamId: 'team-' + index, teamName: 'Team ' + index,
+    agents: [{ deviceId: 'computer', name: 'Demo AI' }],
+    members: [{ email: 'member@example.com', status: 'accepted' }, { email: 'pending@example.com', status: 'pending' }],
+  }));
+  const dom = browserFixture(t, async () => Response.json({ partial: false, teams }));
+  const { document } = dom.window;
+  let selected: string | null = null;
+  await teamManagementBrowser(managementComponents, document, () => ({}), '/api/team/access',
+    () => true, undefined, { selected, select: id => { selected = id; } }, createTeamAccessClient);
+  assert.equal(document.querySelectorAll('.team-list details:not([hidden])').length, 8);
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="Team pages"] button:last-child')!;
+  next.click();
+  const details = document.querySelector<HTMLDetailsElement>('.team-list details:not([hidden])')!;
+  assert.match(details.querySelector('summary')!.textContent ?? '', /Team 8\(Edit\)/);
+  details.open = true;
+  assert.deepEqual([...details.querySelectorAll('h3')].map(heading => heading.textContent), ['AI Team', 'Human Team']);
+  assert.deepEqual([...details.querySelectorAll('li')].map(item => item.textContent), ['Demo AI', 'member@example.com']);
+  assert.ok(details.querySelector('[role=switch]'));
+  assert.doesNotMatch(details.textContent ?? '', /Manage team access/);
+  details.querySelector<HTMLAnchorElement>('summary a')!.click();
+  assert.equal(selected, 'team-8');
+});
+
+test('members cannot move AI employees even when device permission is present', async t => {
+  const teams = [
+    { teamId: 'source', teamName: 'Source', canManage: true, canManageDevices: true, agents: [{ deviceId: 'computer', name: 'Demo AI' }], members: [] },
+    { teamId: 'target', teamName: 'Target', canManage: false, canManageDevices: true, agents: [], members: [] },
+  ];
+  const dom = browserFixture(t, async () => Response.json({ partial: false, teams }));
+  await teamManagementBrowser(managementComponents, dom.window.document, () => ({}), '/api/team/access',
+    () => true, undefined, { selected: 'target', select() {} }, createTeamAccessClient);
+  assert.equal(dom.window.document.querySelector('[aria-label="Computer to move"]'), null);
 });

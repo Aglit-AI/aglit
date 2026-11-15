@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronRight,
+  Bot,
   Mail,
   MonitorSmartphone,
   RefreshCw,
@@ -419,6 +420,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <span className="block h-full w-1/2 animate-[employee-selector-progress_1.1s_ease-in-out_infinite] bg-neutral-900" />
             </span>
           ) : null}
+          <Bot className="h-3.5 w-3.5 shrink-0 text-neutral-700" aria-hidden="true" />
           <span className="min-w-0 flex-1" aria-live="polite">
             <span className="block text-[10px] font-medium leading-none text-neutral-500">
               Employee
@@ -430,7 +432,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <span className="relative mt-1 block h-4 min-w-0 flex-1 overflow-hidden">
                 <span
                   key={visibleSelectedLabel}
-                  className="block truncate text-[13px] font-semibold leading-4 animate-[employee-selector-label-in_180ms_ease-out]"
+                  className="block truncate text-xs font-medium leading-4 animate-[employee-selector-label-in_180ms_ease-out]"
                 >
                   {visibleSelectedLabel}
                 </span>

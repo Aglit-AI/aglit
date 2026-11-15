@@ -224,6 +224,9 @@ export const useSessionHistory = ({
     const requestEpoch = useRemoteScopeStore.getState().cacheEpoch;
     const requestInvalidation = warmChatReadInvalidation(accountScopeKey, deviceId, targetSessionId);
     const publicAuthSessionId = getPublicChatAuthSessionId();
+    // Account-backed device reads own their chat scope. The selected page's
+    // transport can change while this open chat is still loading history.
+    const ownsDeviceReadScope = Boolean(deviceId) && !publicAuthSessionId;
     const runtimeScope = JSON.stringify(getRemoteRuntime());
     const mountedGeneration = mounted.current.generation;
     let responseCurrent: (() => boolean) | null = null;
@@ -239,8 +242,10 @@ export const useSessionHistory = ({
       latestHistoryIdentity.current.key === requestIdentity &&
       latestHistoryIdentity.current.generation === requestGeneration;
     const isCurrentRequest = () => isCurrentOwner() &&
-      getPublicChatAuthSessionId() === publicAuthSessionId &&
-      JSON.stringify(getRemoteRuntime()) === runtimeScope &&
+      (ownsDeviceReadScope || (
+        getPublicChatAuthSessionId() === publicAuthSessionId &&
+        JSON.stringify(getRemoteRuntime()) === runtimeScope
+      )) &&
       (!responseCurrent || responseCurrent());
     if (!isCurrentRequest() || inFlightOlder.current?.identity === requestIdentity) return;
 

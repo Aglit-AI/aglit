@@ -4,12 +4,14 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 
 /** Cache partition only; the runtime still authorizes every task/directory request. */
-export function useTaskQueryIdentity() {
+export function useTaskQueryIdentity(targetDeviceId?: string | null) {
   const email = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const accountEmail = useRemoteBootstrapStore(state =>
     state.remoteAuthenticated ? state.remoteAccountLabel : null);
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
-  const authReady = useRemoteScopeStore(state => state.authReady);
+  // An explicit target authenticates through its own scoped transport. The
+  // selected page's readiness must not suspend another chat's settings.
+  const authReady = useRemoteScopeStore(state => targetDeviceId ? true : state.authReady);
   const runtime = getRemoteRuntime();
   const mobile = isMobileNativeRuntimeView();
   const remote = !mobile && hasRemoteWorkspaceContext(runtime);

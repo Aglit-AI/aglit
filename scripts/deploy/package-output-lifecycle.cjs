@@ -10,8 +10,18 @@ const NONCE='AGLIT_PACKAGE_OUTPUT_EXECUTION_NONCE';
 const GROUP='AGLIT_PACKAGE_OUTPUT_GROUP';
 function nativeSnapshot(){
  need(process.platform==='darwin'&&typeof process.getuid==='function','Native original Mac package custody required');
- const result=spawnSync('/bin/ps',['-axo','pid=,ppid=,pgid=,uid=,comm='],{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,env:{...process.env,LC_ALL:'C'},stdio:['ignore','pipe','pipe']});
- need(!result.error&&result.status===0&&!result.signal&&!result.stderr,'Complete native package process inventory required');
+ const args=['-axo','pid=,ppid=,pgid=,uid=,comm='];
+ const options={encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,env:{...process.env,LC_ALL:'C'},stdio:['ignore','pipe','pipe']};
+ let result=spawnSync('/bin/ps',args,options);
+ // A busy runner can delay ps. Retry only the reader and parse one complete,
+ // fresh result before using it to authorize any package work.
+ if(['ETIMEDOUT','EINTR','EAGAIN'].includes(result.error?.code))result=spawnSync('/bin/ps',args,options);
+ if(result.error||result.status!==0||result.signal||result.stderr){
+  const category=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'spawn-error':result.signal?'signal':result.status!==0?'nonzero-exit':'unexpected-stderr';
+  const status=Number.isInteger(result.status)?result.status:'unavailable';
+  const signal=typeof result.signal==='string'&&/^SIG[A-Z0-9]{1,16}$/.test(result.signal)?result.signal:'none';
+  throw Error(`Complete native package process inventory required (${category}; status=${status}; signal=${signal})`);
+ }
  const rows=[];
  for(const line of result.stdout.split(/\r?\n/)){
   if(!line.trim())continue;
@@ -27,8 +37,13 @@ function nativeSnapshot(){
 function occurrence(pid,snapshot=nativeSnapshot()){
  const row=snapshot.rows.find(value=>value.pid===pid);
  need(row&&row.uid===process.getuid(),'Original package process occurrence required');
- const result=spawnSync('/usr/bin/python3',[path.join(__dirname,'package-output-native-occurrence.py'),String(pid)],{encoding:'utf8',timeout:5000,maxBuffer:4096,stdio:['ignore','pipe','pipe']});
- need(!result.error&&result.status===0&&!result.signal&&!result.stderr,'High-precision native package occurrence required');
+ const result=spawnSync('/usr/bin/python3',[path.join(__dirname,'package-output-native-occurrence.py'),String(pid)],{encoding:'utf8',timeout:30000,maxBuffer:4096,stdio:['ignore','pipe','pipe']});
+ if(result.error||result.status!==0||result.signal||result.stderr){
+  const category=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'spawn-error':result.signal?'signal':result.status!==0?'nonzero-exit':'unexpected-stderr';
+  const status=Number.isInteger(result.status)?result.status:'unavailable';
+  const signal=typeof result.signal==='string'&&/^SIG[A-Z0-9]{1,16}$/.test(result.signal)?result.signal:'none';
+  throw Error(`High-precision native package occurrence required (${category}; status=${status}; signal=${signal})`);
+ }
  const native=JSON.parse(result.stdout);
  need(native&&Object.keys(native).sort().join(',')==='pgid,pid,ppid,startMicroseconds,startSeconds,uid'&&['pid','ppid','pgid','uid'].every(key=>native[key]===row[key])&&/^[1-9]\d{0,19}$/.test(native.startSeconds)&&/^\d{1,6}$/.test(native.startMicroseconds)&&Number(native.startMicroseconds)<1000000,'Native package occurrence changed during inspection');
  return native;

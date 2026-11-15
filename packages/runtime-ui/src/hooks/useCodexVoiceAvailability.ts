@@ -5,8 +5,9 @@ import { selectedCatalogVoiceAvailable } from '../utils/selectedCatalogVoiceAvai
 
 /** Only the selected employee account may advertise voice, never a global default. */
 export function useCodexVoiceAvailability(provider: string | null | undefined, nativeAvailable: boolean | undefined,
-  employeeId: string | null | undefined, connectionId?: string | null) {
-  const deviceId = useRemoteScopeStore(state => state.deviceId);
+  employeeId: string | null | undefined, connectionId?: string | null, targetDeviceId?: string | null) {
+  // Existing chats keep their device even when the new-chat recipient changes.
+  const deviceId = useRemoteScopeStore(state => targetDeviceId === undefined ? state.deviceId : targetDeviceId);
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const scope = JSON.stringify([employeeId,deviceId,epoch,provider,connectionId]);
   const [capability, setCapability] = useState<{scope:string;available:boolean}>();

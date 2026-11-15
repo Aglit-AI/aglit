@@ -3089,7 +3089,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     mobileNativeRuntimeVoiceAvailable(),
     employeeId,
     currentSession?.sessionContext?.providerSettings?.chatEndpointId ??
-      resolvedApiAgent?.providerSettings?.chatEndpointId ?? agent?.providerSettings?.chatEndpointId
+      resolvedApiAgent?.providerSettings?.chatEndpointId ?? agent?.providerSettings?.chatEndpointId,
+    effectiveRemoteDeviceId ?? null
   );
   const launchScope = getMobileVoiceLaunchScope(employeeId);
   const launchDeviceId = launchScope?.deviceId;

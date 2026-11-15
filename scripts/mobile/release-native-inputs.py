@@ -232,12 +232,100 @@ MXC_REUSE_PATCHES = {
     'codex-rs/core/src/tools/mod.rs': '69ed942cc44f94e330125b72bd97b9d6e83cb8faf9b5342d73377a460ab6af6a',
     'codex-rs/core/src/tools/spec_plan.rs': 'c947350699b33a7a3012be0da09a3fa981e5e1f0de50a888eea308df203b4ad6'}
 
+# One-time recovery of the source-identical Dev43 compiler workspace whose
+# outer one-hour wait expired. This does not admit another source or toolchain.
+TIMEOUT_REUSE_COHORT = '5dc9f34545fed9a1c03d9c06567dc62b821e6e17d3edfa05d1a0335de9b2efb1'
+TIMEOUT_REUSE_HELPER = 'e64fc157ae50791dd4b540f9e83ff130b30b4103ad05cb31b02f88a20eca9c2d'
+TIMEOUT_REUSE_UPSTREAM = 'e82a89ba1d6a912ba1cc0c28ba67203a792b1f129b20e0b08e5fd53e8300f06b'
+
+
+def closed_timeout_codex_reuse(previous, identity):
+    baseline = {**identity, 'inputs': {**identity['inputs'],
+        'scripts/mobile/release-native-inputs.py': TIMEOUT_REUSE_HELPER}}
+    if hashlib.sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest() != previous.name:
+        raise RuntimeError('Timed-out cache requires unchanged native source, SDK and toolchains')
+    file = previous / 'codex-build.process.json'
+    if file.is_symlink() or not file.is_file() or file.stat().st_uid != os.getuid() or not 0 < file.stat().st_size <= 8192:
+        raise RuntimeError('Original bounded native builder receipt required')
+    original_receipt = file.read_bytes()
+    saved = json.loads(original_receipt)
+    native, group = saved.get('startedOccurrence'), saved.get('pgid')
+    if saved.get('owner') != OWNER or saved.get('returncode') != -15 or saved.get('observedGroupAbsent') is not True or not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(v) is not int or v < 0 for v in native.values()) or type(group) is not int or group < 1 or native['pid'] != group or saved.get('pid') != group:
+        raise RuntimeError('Original terminated native occurrence required')
+    if occurrence(native['pid']) == native:
+        raise RuntimeError('Original timed-out builder is still live')
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise RuntimeError('Original timed-out native group is live or unknown')
+
+    # Inspect current processes and handles as well as the historical receipt.
+    # The admitted producer and its ancestors may name the selected cache in argv.
+    ps = subprocess.run(['/bin/ps', '-ww', '-axo', 'pid=,ppid=,args='], capture_output=True, text=True, timeout=15)
+    if ps.returncode or ps.stderr.strip() or len(ps.stdout) > 16 * 1024**2:
+        raise RuntimeError('Native process inventory unavailable')
+    rows = [row.strip().split(None, 2) for row in ps.stdout.splitlines()]
+    rows = [row for row in rows if len(row) == 3]
+    parents = {int(row[0]): int(row[1]) for row in rows}
+    admitted, cursor = set(), os.getpid()
+    for _ in range(64):
+        if cursor <= 1:
+            break
+        if cursor in admitted or cursor not in parents:
+            raise RuntimeError('Original producer ancestry unavailable')
+        admitted.add(cursor)
+        cursor = parents[cursor]
+    else:
+        raise RuntimeError('Native producer ancestry exceeded bound')
+    matches = [int(row[0]) for row in rows if previous.name in row[2] and int(row[0]) not in admitted]
+    opened = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fpn'], capture_output=True, text=True, timeout=60)
+    if opened.returncode or opened.stderr.strip() or len(opened.stdout) > 16 * 1024**2:
+        raise RuntimeError('Native open-file inventory unavailable')
+    handles = [line[1:] for line in opened.stdout.splitlines() if line.startswith('n') and previous.name in Path(line[1:]).parts]
+    if matches or handles:
+        raise RuntimeError('Timed-out native workspace still has a process or open handle')
+
+    upstream = previous / 'codex/codex-upstream'
+    git = lambda args: output(['git', '-C', str(upstream), *args])
+    revision = git(['rev-parse', 'HEAD'])
+    modified = sorted(git(['diff', '--no-ext-diff', '--name-only']).splitlines())
+    untracked = sorted(git(['ls-files', '--others', '--exclude-standard']).splitlines())
+    if revision != '6ff1e1ca3b30fc8b914720681fcf5fe62e95f856' or len(modified) + len(untracked) > 64:
+        raise RuntimeError('Pinned timed-out upstream changed')
+    hashes = {}
+    for name in modified + untracked:
+        source = upstream / name
+        if source.is_symlink() or not source.is_file() or source.resolve() != source or source.stat().st_uid != os.getuid() or source.stat().st_size > 8 * 1024**2:
+            raise RuntimeError('Original bounded upstream source required')
+        hashes[name] = digest(source)
+    snapshot = {'upstreamRevision': revision, 'modified': modified,
+                'untracked': untracked, 'upstreamFileHashes': hashes}
+    source_sha = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+    if source_sha != TIMEOUT_REUSE_UPSTREAM:
+        raise RuntimeError('Reviewed timed-out upstream transforms changed')
+    for name in ['codex', 'cargo-cache', 'rust-target']:
+        directory = previous / name
+        if directory.is_symlink() or not directory.is_dir() or directory.stat().st_uid != os.getuid():
+            raise RuntimeError('Original owned compiler directories required')
+    if file.is_symlink() or file.read_bytes() != original_receipt:
+        raise RuntimeError('Original terminated receipt changed during admission')
+    return {'cohort': str(previous), 'baselineRef': '7ada25d0c0d538c16819b93de19335f62f15c1b3',
+            'originalFingerprint': previous.name, 'originalProcessReceiptSha256': hashlib.sha256(original_receipt).hexdigest(),
+            'upstreamSnapshotSha256': source_sha,
+            'closedNativeInventory': {'originalGroup': group,
+                'cohortProcesses': matches, 'cohortOpenHandles': handles}}
+
+
 def closed_codex_reuse(previous, cohorts, identity):
     previous = previous.absolute()
     if previous != previous.resolve() or previous.parent != cohorts or not owned_cohort(previous):
         raise RuntimeError('Exact owned sibling Codex cohort required')
     if previous.stat().st_uid != os.getuid() or (previous / 'manifest.json').exists() or pinned(previous):
         raise RuntimeError('Only an unpinned failed native cohort may supply a compiler cache')
+    if previous.name == TIMEOUT_REUSE_COHORT:
+        return closed_timeout_codex_reuse(previous, identity)
     mxc_recovery = previous.name == 'f9385e2252f323f133447ea41c8011dc06a62183205492d3fc338a6831770cfd'
     baseline_inputs = MXC_REUSE_INPUTS if mxc_recovery else REUSE_BASELINE_INPUTS
     baseline_ref = MXC_REUSE_REF if mxc_recovery else REUSE_BASELINE_REF

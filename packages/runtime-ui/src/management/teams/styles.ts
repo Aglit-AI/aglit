@@ -4,7 +4,7 @@ export const navigationStyle = `
 .team-list{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:20px}
 .team-list-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;min-height:64px;padding:20px 24px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
 .team-list-row:last-child{border-bottom:0}.team-list-row:hover{background:#f5f5f5;text-decoration:none}.team-list-row[hidden]{display:none}
-.team-list-copy{min-width:0}.team-list-copy strong{display:block;font-size:14px;overflow-wrap:anywhere}.team-list-copy small{display:block;margin-top:6px;font-size:12px;color:var(--muted)}.team-list-arrow{font-size:20px;color:var(--muted)}
+.team-list-copy{min-width:0}.team-list-copy strong{font-size:14px;overflow-wrap:anywhere}.team-list-copy small{display:block;margin-top:6px;font-size:12px;color:var(--muted)}.team-list-arrow{font-size:20px;color:var(--muted)}
 @media(max-width:560px){.team-list-row{padding:18px 16px}}
 `;
 
@@ -12,7 +12,13 @@ export const navigationStyle = `
 
 export const teamLayoutStyle = `
 main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}main header>div:first-child{min-width:0}main header .refresh-tools{padding-top:3px}
-.team-list details>summary{list-style:none}.team-list details>summary::-webkit-details-marker{display:none}
+.team-list details+details{border-top:1px solid var(--line)}
+.team-list details>summary{list-style:none;cursor:pointer}
+.team-list-name{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px}
+.team-edit{color:#1756b6;font-size:12px;text-decoration:none}.team-edit:hover{text-decoration:underline}
+.team-roster h3{font-size:13px;margin:16px 0 8px}.team-roster ul{padding-left:20px;overflow-wrap:anywhere}
+.team-pagination{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:8px 0}
+.team-pagination[hidden],.team-list[hidden],.access-table tr[hidden]{display:none}.team-list details>summary::-webkit-details-marker{display:none}
 .team-list details[open]>summary{border-bottom:1px solid var(--line)}.team-list details[open] .team-list-arrow{transform:rotate(90deg)}
 .team-personal-content{padding:16px 24px}.team-personal-content ul{padding-left:20px}.team-personal-content p:first-child{margin-top:0}
 .team-security-control{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0}.team-security-control strong,.team-security-control small{display:block}.team-security-control small{margin-top:6px;max-width:60ch;line-height:1.6}.team-security-control input[type=checkbox]{width:auto;min-height:0;padding:0;margin:0;accent-color:#000}

@@ -6,6 +6,7 @@ import { memo, useMemo } from 'react';
 interface SplitDiffPreviewProps {
   diffText: string;
   className?: string;
+  wrap?: boolean;
 }
 
 export type DiffStats = {
@@ -123,15 +124,17 @@ const DiffCell = ({
   text,
   type,
   marker,
+  wrap,
 }: {
   text: string;
   type: DiffVisualType;
   marker?: string;
+  wrap: boolean;
 }) => {
   const content = normalizeLine(text);
   return (
     <div
-      className={`grid grid-cols-[1rem_minmax(0,1fr)] whitespace-pre border px-1.5 py-0 font-mono text-[10px] leading-[14px] ${typeClasses[type]}`}
+      className={`grid grid-cols-[1rem_minmax(0,1fr)] ${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'} border px-1.5 py-0 font-mono text-[10px] leading-[14px] ${typeClasses[type]}`}
     >
       <span className="select-none text-center font-semibold opacity-55" aria-hidden="true">
         {marker ?? ''}
@@ -141,7 +144,7 @@ const DiffCell = ({
   );
 };
 
-function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProps) {
+function SplitDiffPreviewComponent({ diffText, className, wrap = false }: SplitDiffPreviewProps) {
   const { t } = useTypedTranslation();
   const rows = useMemo(() => parseDiffRows(diffText), [diffText]);
 
@@ -155,14 +158,15 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
 
   return (
     <div
-      className={`h-36 min-h-0 min-w-0 max-w-full overflow-auto rounded-xl border border-border/70 bg-card/40 ${className ?? ''}`}
+      className={`${wrap ? 'min-w-0' : 'h-36 min-h-0 min-w-0 max-w-full overflow-auto'} rounded-xl border border-border/70 bg-card/40 ${className ?? ''}`}
     >
-      <div className="flex w-max min-w-full flex-col gap-px">
+      <div className={`flex flex-col gap-px ${wrap ? 'min-w-0' : 'w-max min-w-full'}`}>
         {rows.map(row => (
           <DiffCell
             key={row.key}
             text={row.text}
             type={row.type}
+            wrap={wrap}
             marker={row.type === 'removed' ? '−' : row.type === 'added' ? '+' : ''}
           />
         ))}

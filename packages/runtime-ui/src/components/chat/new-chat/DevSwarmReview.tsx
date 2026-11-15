@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUpRight, GitPullRequest, Play } from 'lucide-react';
 import { p1_systemTools } from '../../../generated/tool-client';
 import { Dialog } from '../../Dialog';
@@ -29,39 +29,20 @@ async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId'
 
 type Review = NonNullable<Awaited<ReturnType<typeof loadReview>>>;
 
-// Keep lightweight file headers in the document; only mount the expensive diff
-// cells near the dialog's scroll viewport. The placeholder matches h-36 exactly.
-function VirtualizedFileDiff({ file, local = false }: { file: Review['files'][number]; local?: boolean }) {
-  const element = useRef<HTMLDetailsElement>(null);
-  const [expanded, setExpanded] = useState(true);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const target = element.current;
-    if (!target) return;
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
-    let root = target.parentElement;
-    while (root && !/(auto|scroll)/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {
-      root, rootMargin: '400px 0px',
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
-
-  return <details ref={element} open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+function FileDiff({ file, local = false }: { file: Review['files'][number]; local?: boolean }) {
+  return <details open>
     <summary className="cursor-pointer break-all px-3 py-2 text-xs">
       {file.path}{' '}
       <span className="font-mono text-emerald-700">+{file.additions}</span>{' '}
       <span className="font-mono text-rose-700">−{file.deletions}</span>
     </summary>
-    {expanded && <div className="px-3 pb-3">
+    <div className="px-3 pb-3 [content-visibility:auto] [contain-intrinsic-size:auto_144px]">
       {file.patch
-        ? visible ? <SplitDiffPreview diffText={file.patch} /> : <div className="h-36" />
+        ? <SplitDiffPreview diffText={file.patch} wrap />
         : <p className="text-xs text-neutral-600">{local
-          ? 'Patch preview unavailable for this file. Review it in the project folder.'
+          ? 'No text diff to display.'
           : 'Open GitHub to see this file.'}</p>}
-    </div>}
+    </div>
   </details>;
 }
 
@@ -137,7 +118,7 @@ export function DevSwarmReview(props: Props) {
             {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-neutral-600">No local changes.</p>}
             {review.local_changes?.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.local_changes.files.length} local files.</p>}
             <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
-              {review.local_changes?.files.map(file => <VirtualizedFileDiff key={file.path} file={file} local />)}
+              {review.local_changes?.files.map(file => <FileDiff key={file.path} file={file} local />)}
             </div>
           </section>
           {!review.commits.length && <p className="text-sm text-neutral-600">No published changes on dev-swarm since the default branch.</p>}
@@ -145,7 +126,7 @@ export function DevSwarmReview(props: Props) {
             <h3 className="text-sm font-semibold">Published changes <span className="font-normal text-neutral-500">{review.files.length}</span></h3>
             {review.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.files.length} files. Open GitHub to review the rest.</p>}
             <div key={revision} className="divide-y divide-neutral-200 rounded-lg border border-neutral-200">
-              {review.files.map(file => <VirtualizedFileDiff key={file.path} file={file} />)}
+              {review.files.map(file => <FileDiff key={file.path} file={file} />)}
             </div>
           </section>
           <section aria-label="Commits" className="space-y-2">
