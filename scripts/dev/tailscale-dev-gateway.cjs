@@ -17,6 +17,7 @@ const deviceConsolePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{1
 const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*\/?$/i;
 
 function browserConsoleRoute(request, host) {
+  if (!/^(?:console\.)?(?:dev|staging)\.aglit\.ai$/.test(host)) return null;
   if (!['GET', 'HEAD'].includes(request.method) || !/^\/(?![/\\])/.test(request.url)) return null;
   if (request.headers.upgrade || request.headers['x-aglit-mobile-client'] === '1') return null;
 
@@ -31,7 +32,7 @@ function browserConsoleRoute(request, host) {
 
   const hostname = url.hostname;
   const pathname = url.pathname;
-  if (hostname === 'console.staging.aglit.ai' && ['/', '/index.html'].includes(pathname)) {
+  if (hostname.startsWith('console.') && ['/', '/index.html'].includes(pathname)) {
     return {upstreamPath: '/remote-access/' + url.search};
   }
   if (!['dev.aglit.ai', 'staging.aglit.ai'].includes(hostname)) return null;
@@ -98,13 +99,13 @@ function start(filename) {
   const isDevHost = host => /^(?:[a-z0-9-]+\.)?dev\.aglit\.ai$/.test(host);
   const isConsoleHost = host => ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(host);
   const isMetroHost = host => ['metro.aglit.app', 'metro.dev.aglit.ai'].includes(host);
-  function target(request) {
+  function target(request, requestUrl = request.url) {
     const host = request.headers.host || request.headers[':authority'];
     if (typeof host === 'string' && host.replace(/:443$/, '') === 'console.aglit.app') return null;
     if (typeof host !== 'string' || !/^(?:(?:[a-z0-9-]+\.)?aglit\.app|(?:[a-z0-9-]+\.)?(?:dev|staging)\.aglit\.ai)(?::443)?$/.test(host) || isDevHost(host.replace(/:443$/, '')) && (!devContext || !coversDev(host.replace(/:443$/, '')))) return null;
     if (stagingOnly && !isStagingHost(host.replace(/:443$/, ''))) return null;
     let url;
-    try {url = new URL(request.url, 'https://aglit.app');} catch {return null;}
+    try {url = new URL(requestUrl, 'https://aglit.app');} catch {return null;}
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
@@ -158,16 +159,16 @@ function start(filename) {
     // a browser Origin matching its exact requested alias; never other origins.
     if (browserAlias && forwardedHeaders.origin === 'https://'+forwardedHost)
       forwardedHeaders.origin='https://'+upstreamHost;
-    const destination = target(request);
-    if (!destination) {response.writeHead(421).end(); return;}
     const browserRoute = browserConsoleRoute(request, String(forwardedHost).replace(/:443$/, ''));
+    const destination = target(request, browserRoute?.upstreamPath);
+    if (!destination) {response.writeHead(421).end(); return;}
     if (browserRoute?.redirect) {
       response.writeHead(307, {location: browserRoute.redirect, 'cache-control': 'no-store'}).end();
       return;
     }
     // Staging serves every route from its activated, source-bound artifact.
     // The shared Dev mirror and environment file are independent of that release.
-    if (!isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
+    if (!browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
         (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response))) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
