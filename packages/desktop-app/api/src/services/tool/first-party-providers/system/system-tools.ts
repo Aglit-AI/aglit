@@ -3019,8 +3019,12 @@ export class SystemToolsProvider {
       ...(pending ? { nextStepHint: 'The original tool call is still pending. Do not start a duplicate action.' }
         : { response: this.sanitizeToolResultPayloadForModel(responseObject) ?? undefined }),
     });
+    const viewedToolAction = entry.arguments?.action;
     return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false,
-      _meta: { result: buildDeferredActionAudit(payload) } };
+      _meta: { result: {
+        ...buildDeferredActionAudit(payload),
+        ...(typeof viewedToolAction === 'string' ? { viewedToolAction } : {}),
+      } } };
   }
 
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
