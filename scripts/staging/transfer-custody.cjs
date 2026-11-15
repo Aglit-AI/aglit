@@ -132,18 +132,18 @@ function createCustody({hardwareUuid,processIdentity}={}){
   // Exclusive durable decision fences duplicate/late installer admission.
   exclusive(path.join(state,'transfer.lock/decision.json'),{version:1,bindingSha256:hash,receiver:processIdentity(),phase:'install-started'});
  }
- function candidate(state,owner,hash){
+ function assertNoLegacyCandidate(state,owner,hash){
   load(state,owner,hash);const root=path.join(state,'transfer.lock'),decision=read(path.join(root,'decision.json'));
   need(decision.value.phase==='install-started'&&decision.value.bindingSha256===hash&&same(decision.value.receiver,processIdentity()));
-  try{fs.mkdirSync(path.join(state,'candidate.lock'),{mode:0o700});}
-  catch(error){
-   if(error.code==='EEXIST'&&error.path===path.join(state,'candidate.lock')){
-    try{const candidateOwner=read(path.join(state,'candidate.lock/owner.json'));
-     exclusive(path.join(root,'receiver-exit.json'),{version:1,bindingSha256:hash,decisionSha256:decision.sha256,
-      phase:'failed-before-slot-write',errorCode:'EEXIST',candidateOwnerSha256:candidateOwner.sha256,exitCode:1,receiver:decision.value.receiver});
-    }catch{error.message+='; receiver custody evidence unavailable; recovery remains fenced';}
-   }throw error;
-  }
+  const candidate=path.join(state,'candidate.lock');
+  try{fs.lstatSync(candidate);}catch(error){if(error.code==='ENOENT')return;throw error;}
+  const error=Object.assign(Error('An earlier staging acceptance lease is still held'),{code:'EEXIST',path:candidate});
+  try{
+   const candidateOwner=read(path.join(candidate,'owner.json'));
+   exclusive(path.join(root,'receiver-exit.json'),{version:1,bindingSha256:hash,decisionSha256:decision.sha256,
+    phase:'failed-before-slot-write',errorCode:'EEXIST',candidateOwnerSha256:candidateOwner.sha256,exitCode:1,receiver:decision.value.receiver});
+  }catch{error.message+='; receiver custody evidence unavailable; recovery remains fenced';}
+  throw error;
  }
  function candidateHash(state){const p=path.join(state,'candidate.lock');return fs.existsSync(p)?read(path.join(p,'owner.json')).sha256:null;}
  function abortUpload(state,owner,hash){
@@ -153,13 +153,19 @@ function createCustody({hardwareUuid,processIdentity}={}){
   // this decision only prevents a late installer from starting.
 
  }
- function complete(state,owner,hash,sourceSha,artifactSha256){
+ function closeInstall(state,owner,hash,sourceSha,artifactSha256,status){
   const saved=load(state,owner,hash),root=path.join(state,'transfer.lock'),decision=read(path.join(root,'decision.json'));
   need(saved.value.sourceSha===sourceSha&&saved.value.artifactSha256===artifactSha256&&decision.value.phase==='install-started'&&
-   same(decision.value.receiver,processIdentity()));
+   decision.value.bindingSha256===hash&&same(decision.value.receiver,processIdentity()));
   const archive=path.join(state,'closed-transfers');directory(archive,true);
-  exclusive(path.join(root,'recovery.json'),{version:1,owner,bindingSha256:hash,status:'installed-transfer-closed',sourceSha,artifactSha256});
+  exclusive(path.join(root,'recovery.json'),{version:1,owner,bindingSha256:hash,status,sourceSha,artifactSha256});
   fs.renameSync(root,path.join(archive,owner));syncDirectory(archive);syncDirectory(state);
+ }
+ function complete(state,owner,hash,sourceSha,artifactSha256){
+  closeInstall(state,owner,hash,sourceSha,artifactSha256,'installed-transfer-closed');
+ }
+ function failInstall(state,owner,hash,sourceSha,artifactSha256){
+  closeInstall(state,owner,hash,sourceSha,artifactSha256,'failed-install-closed');
  }
  function publicResult(value){return {version:value.version,owner:value.owner,bindingSha256:value.bindingSha256,status:value.status,receiptSha256:value.proof?.receiptSha256};}
  function recover(state,owner,hash,proof){
@@ -183,6 +189,6 @@ function createCustody({hardwareUuid,processIdentity}={}){
   fs.renameSync(root,closed);syncDirectory(archive);syncDirectory(state);
   return publicResult(result);
  }
- return {identity,inspect,reserve,claim,candidate,abortUpload,complete,recover};
+ return {identity,inspect,reserve,claim,assertNoLegacyCandidate,abortUpload,complete,failInstall,recover};
 }
 module.exports={createCustody,currentProducer,nativeProducer,sha};

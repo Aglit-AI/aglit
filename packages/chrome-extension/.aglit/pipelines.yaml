@@ -2,7 +2,7 @@ version: 1
 repair:
   enabled: false
 name: Chrome extension
-description: Upload the admitted extension, submit for Chrome review, and publish automatically when Google approves.
+description: Prepare the extension automatically and promote the exact artifact to the Chrome Web Store.
 selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/chrome-extension
@@ -18,9 +18,15 @@ inputs:
   - ../store-screenshots/images/apple/mac/05-files.png
   - ../store-screenshots/images/apple/mac/09-wide-chat.png
 stages:
+  - id: build
+    name: Build
+    command: submission:prepare
+    runner:
+      platform: darwin
   - id: prepare
-    manualApproval: false
-    name: Submit and publish on approval
+    manualApproval: true
+    enabledByDefault: false
+    name: Production
     command: submission:deploy
     runner:
       platform: darwin
@@ -33,10 +39,9 @@ stages:
       - id: submit-review
         name: Verify the source-bound submission
         agent: |
-          Allen authorized unattended future Chrome extension deployment and
-          automatic publication immediately after Google approval on November 7,
-          2026. The owning command builds the admitted source, validates the exact
-          ZIP and pinned Store identity, and submits using DEFAULT_PUBLISH with
+          This Production stage starts after an explicit Pipeline promotion.
+          The owning command validates the exact ZIP prepared by this run and
+          the pinned Store identity, then submits using DEFAULT_PUBLISH with
           skipReview false and blockOnWarnings true. Google handles publication
           after approval; there is no second manual publication gate.
 

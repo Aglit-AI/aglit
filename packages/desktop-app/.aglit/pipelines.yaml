@@ -44,7 +44,6 @@ stages:
         - id: production
           name: Production (Mac)
           command: deploy
-          needs: [build]
           enabledByDefault: false
           manualApproval: true
       windows:
@@ -66,6 +65,5 @@ stages:
         - id: production
           name: Production (Windows)
           command: deploy
-          needs: [build]
           enabledByDefault: false
           manualApproval: true

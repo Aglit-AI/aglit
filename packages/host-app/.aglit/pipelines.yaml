@@ -323,7 +323,7 @@ stages:
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
         - id: review
           manualApproval: true
-          name: Submit Mac app for review
+          name: Production (Mac)
           command: review:mac-app-store
           runner:
             platform: darwin
@@ -405,7 +405,6 @@ stages:
                 Stop with the actual blocker if validation or readback fails.
                 Never click Submit for certification or Publish now here.
         - id: review
-          manualApproval: true
           name: Submit Windows candidate for certification
           command: prepare:windows-store-submission
           enabledByDefault: true
@@ -448,9 +447,9 @@ stages:
                 retry. Never click Publish now in this certification workflow.
         - id: publish
           manualApproval: true
-          name: Publish approved Windows candidate
+          name: Production (Windows)
           command: prepare:windows-store-submission
-          enabledByDefault: true
+          enabledByDefault: false
           runner:
             platform: win32
           workflows:

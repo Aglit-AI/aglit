@@ -311,11 +311,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     const settings = element('details'); append(settings, element('summary', 'Progression settings'));
     for (const step of view.definition.steps) {
+      if (step.manualApproval === true) continue;
       const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
-      const approval = step.manualApproval === true && !enabled, label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
+      const label = enabled ? 'Pause' : 'Enable';
       const toggle = actionButton(label, () => changeDevicePipeline(view, 'deviceGate',
         { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
-      toggle.disabled = disabled || approval && !management.activeRunId; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
+      toggle.disabled = disabled; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
       append(row, element('span', stepName(step)), toggle); append(settings, row);
     }
     append(controls, settings); return controls;
@@ -333,26 +334,22 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderStep(view: Queue, step: Step, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
     const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
-    const awaitingApproval = step.manualApproval === true && view.management?.gates[step.id] === false &&
+    const awaitingPromotion = step.manualApproval === true &&
       view.run?.id === view.management?.activeRunId && Boolean(view.run) && !view.run?.historicalOnly && !view.run?.cancelRequestedAt && !step.cancellationRequested && step.commandState !== 'skipped' && !attempt;
     const status = !current ? 'Unknown' : step.cancellationRequested
       ? step.commandState === 'skipped' ? 'Cancelled' : 'Cancelling'
       : step.commandState === 'skipped' ? 'Cancelled'
       : attempt && ['succeeded', 'blocked', 'cancelled'].includes(attempt.status) ? attemptStatus(attempt)
       : step.commandState === 'succeeded' ? 'Success' : step.commandState === 'failed' ? 'Failed'
-      : awaitingApproval ? 'Awaiting approval' : waiting || step.commandState === 'pending' ? 'Queued'
+      : awaitingPromotion ? 'Awaiting promotion' : waiting || step.commandState === 'pending' ? 'Queued'
       : attemptStatus(attempt);
     const text = attempt ? 'Attempt ' + attempt.attempt : '';
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     const runner = renderRunner(step, attempt);
     if (runner) append(card, runner);
     append(card, renderTargetMetadata(view, step.id));
-    if (awaitingApproval && view.management?.canManage) {
-      append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
-      const approve = actionButton('Approve ' + stepName(step), () => changeDevicePipeline(view, 'deviceGate',
-        { enabled: true, expectedRevision: view.management!.revision }, { commandId: step.id }));
-      approve.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
-      append(card, approve);
+    if (awaitingPromotion && view.management?.canManage) {
+      append(card, element('code', 'aglit pipelines promote ' + view.definition.id + ' --to ' + step.id));
     }
     if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
@@ -437,21 +434,23 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         : states.some(status => ['Failed', 'Cancelled', 'Skipped'].includes(status ?? '')) ? ' stopped' : '';
       const management = view?.management;
       const enabled = step ? management?.gates[step.id] !== false : true;
-      const approval = step?.manualApproval === true && !enabled;
-      const label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
-      const arrow = view && step && management
+      const promotion = step?.manualApproval === true;
+      const label = enabled ? 'Pause' : 'Enable';
+      const canToggle = view && step && management && !promotion;
+      const arrow = canToggle
         ? actionButton('↓', () => changeDevicePipeline(view, 'deviceGate',
             { enabled: !enabled, expectedRevision: management.revision }, { commandId: step.id }))
         : element('span', '↓');
-      arrow.className = 'step-connector' + (!enabled ? ' paused' : tone);
-      if (view && step && management) {
-        append(arrow, element('small', enabled ? 'Auto' : approval ? 'Approval' : 'Paused', 'connector-label'));
+      arrow.className = 'step-connector' + (promotion || !enabled ? ' paused' : tone);
+      if (promotion) append(arrow, element('small', 'Promote', 'connector-label'));
+      if (canToggle) {
+        append(arrow, element('small', enabled ? 'Auto' : 'Paused', 'connector-label'));
         arrow.setAttribute('aria-label', label + ' progression to ' + stepName(step));
         arrow.setAttribute('aria-pressed', String(!enabled));
         arrow.title = label + ' progression to ' + stepName(step);
         (arrow as HTMLButtonElement).disabled = !management.canManage || !fresh(view) || needsSignIn ||
-          nativeRequests.has(view.definition.id) || approval && !management.activeRunId;
-      } else arrow.setAttribute('aria-hidden', 'true');
+          nativeRequests.has(view.definition.id);
+      } else if (!promotion) arrow.setAttribute('aria-hidden', 'true');
       append(flow, arrow);
     }
     append(flow, next);

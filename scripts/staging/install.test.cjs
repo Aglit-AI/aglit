@@ -9,13 +9,13 @@ function installer(home) {
   const filename = path.join(__dirname, 'install.cjs');
   const module = { exports: {} };
   const context = {
-    __dirname, module, process: {platform:'darwin',argv:['node','install.cjs','original-owner','original-binding']}, console,
+    __dirname, module, process: {platform:'darwin', getuid:()=>0,argv:['node','install.cjs','original-owner','original-binding']}, console,
     require(name) {
       if (name === 'node:os') return {homedir:()=>home};
       if (name === 'node:child_process') return {execFileSync:()=> '"IOPlatformUUID" = "ABC-123"'};
       if (name === './transfer-custody.cjs') return {createCustody:()=>({
         claim:(state,owner,hash)=>{assert.equal(owner,'original-owner');assert.equal(hash,'original-binding');},
-        candidate:state=>fs.mkdirSync(path.join(state,'candidate.lock'),{mode:0o700}),
+        assertNoLegacyCandidate:state=>{fs.lstatSync(path.join(state,'candidate.lock'));throw Object.assign(Error('Legacy lease'),{code:'EEXIST'});},
         complete:()=>assert.fail('A blocked candidate must never complete'),
       })};
       if (name === './runtime.cjs') return {

@@ -54,7 +54,6 @@ stages:
               command: deploy:staging-verify
         - id: production
           name: Production (Mac)
-          needs: [build]
           manualApproval: true
           enabledByDefault: false
           command: deploy
@@ -82,7 +81,6 @@ stages:
               command: deploy:staging-verify
         - id: production
           name: Production (Windows)
-          needs: [build]
           manualApproval: true
           enabledByDefault: false
           command: deploy
