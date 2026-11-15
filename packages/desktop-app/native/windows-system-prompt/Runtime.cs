@@ -66,7 +66,9 @@ internal static partial class PromptBroker {
    if(key==null)throw new UnauthorizedAccessException();string home=Environment.ExpandEnvironmentVariables((string)key.GetValue("ProfileImagePath"));
    if(!root.StartsWith(home.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))throw new UnauthorizedAccessException();
   }
-  string application=Text(install,"executable",2048),sha=Text(install,"sha256",64);Canonical(application);
+  string application=Text(install,"executable",2048);
+  string sha=Text(install,kind=="aglit-computer-use-installation-v1"&&install.ContainsKey("executableSha256")?"executableSha256":"sha256",64);
+  Canonical(application);
   if(!System.Text.RegularExpressions.Regex.IsMatch(sha,"^[a-f0-9]{64}$")||(machine&&DigestFile(application)!=sha)||
      (kind=="aglit-computer-use-installation-v1"&&!application.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)))throw new UnauthorizedAccessException();
   string hardware=null;using(var query=new ManagementObjectSearcher("SELECT UUID FROM Win32_ComputerSystemProduct"))using(var rows=query.Get())foreach(ManagementObject row in rows)hardware=(string)row["UUID"];

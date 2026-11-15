@@ -193,6 +193,11 @@ async function stageRuntime(bundle, runtime, acceptUnsignedWindows = false) {
   const executable = process.platform === 'darwin' ? path.join(runtime, environment.productName+'.app/Contents/MacOS/'+environment.productName) : path.join(runtime, environment.productName+'.exe');
   const policy = process.platform === 'win32' ? {windowsSigningPolicy: unsigned ? 'unsigned-user-accepted' : 'signed', treeSha256: unsigned ? runtimeTreeHash(runtime) : null} : {};
   verifyRuntime(executable, {...bundle.release, ...policy});
+  if (process.platform === 'win32') {
+    const executableHash = crypto.createHash('sha256');
+    for await (const chunk of fs.createReadStream(executable)) executableHash.update(chunk);
+    policy.executableSha256 = executableHash.digest('hex');
+  }
   fs.unlinkSync(archive);
   return { executable, version: bundle.release.version, sourceCommit: bundle.release.sourceCommit, sha256: bundle.asset.sha256, ...policy };
 }
