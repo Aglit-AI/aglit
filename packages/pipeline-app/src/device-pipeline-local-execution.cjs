@@ -81,17 +81,26 @@ function resolvePipelineRunState(input){
   files.directory(stateRoot,true);need(state.version===1&&typeof state.pipelines==='object'&&!Array.isArray(state.pipelines)&&typeof state.repositories==='object'&&!Array.isArray(state.repositories),'Original Pipeline state layout required');
   const entries=Object.entries(state.pipelines);need(entries.length<=4096,'Bounded original Pipeline state required');
   for(const [pipelineId,pipeline]of entries.filter(([,value])=>value.activeRunId===input.runId)){
-   need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId&&pipeline.packagePath===context.packagePath&&(input.pipelineId===undefined||input.pipelineId===pipelineId),'Original Pipeline package binding differs');
+   need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&pipeline.id===pipelineId&&(input.pipelineId===undefined||input.pipelineId===pipelineId),'Original Pipeline package binding differs');
    const repository=state.repositories[pipeline.repositoryId];need(repository&&repository.branch==='master'&&repositoryIdentity(repository.repositoryUrl)===repositoryIdentity(context.repositoryUrl),'Original master Pipeline repository required');
    const runFile=path.join(stateRoot,'runs',pipelineId,input.runId+'.json'),run=pipelineStateRecord(runFile);
-   need(run&&run.id===input.runId&&run.pipelineId===pipelineId&&run.repositoryId===pipeline.repositoryId&&run.sourceCommit===context.sourceCommit&&run.configRevision===input.configRevision&&run.packagePath===context.packagePath&&run.status==='running'&&!run.imported&&!run.historicalOnly&&Array.isArray(run.commands)&&run.commands.length<=4096&&Array.isArray(run.nodes)&&run.nodes.length<=4096,'Original active Pipeline run differs');
+   need(run&&run.id===input.runId&&run.pipelineId===pipelineId&&run.repositoryId===pipeline.repositoryId&&run.sourceCommit===context.sourceCommit&&run.configRevision===input.configRevision&&run.packagePath===pipeline.packagePath&&run.status==='running'&&!run.imported&&!run.historicalOnly&&Array.isArray(run.commands)&&run.commands.length<=4096&&Array.isArray(run.nodes)&&run.nodes.length<=4096,'Original active Pipeline run differs');
+   need(run.packagePath===context.packagePath || run.nodes.some(node=>node.packageSource===context.packagePath&&node.command&&
+     (!context.branch||node.branch===context.branch)),'Original Pipeline command package source differs');
    matches.push({stateRoot,stateDirectory:config.value.stateDirectory,pipelineId,state,pipeline,run,runFile,commandContext:context});
   }
  }
  need(matches.length<=1,'Original Pipeline run has ambiguous registered state roots');files.unchanged(config.file,config.saved);return matches[0]||null;
 }
 function assertPipelineRunLaunch(resolved,launch){
- need(resolved&&launch&&launch.stateDirectory===resolved.stateRoot&&launch.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY===resolved.stateDirectory&&launch.runId===resolved.run.id&&launch.sourceCommit===resolved.run.sourceCommit&&launch.configRevision===resolved.run.configRevision&&launch.commandContext?.reference?.path===resolved.commandContext.reference.path&&launch.commandContext.reference.sha256===resolved.commandContext.reference.sha256&&launch.commandContext.packagePath===resolved.run.packagePath&&launch.commandContext.sourceCommit===resolved.run.sourceCommit,'Original native Pipeline state/profile binding differs');
+ need(resolved&&launch&&launch.stateDirectory===resolved.stateRoot&&launch.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY===resolved.stateDirectory&&launch.runId===resolved.run.id&&launch.sourceCommit===resolved.run.sourceCommit&&launch.configRevision===resolved.run.configRevision&&launch.commandContext?.reference?.path===resolved.commandContext.reference.path&&launch.commandContext.reference.sha256===resolved.commandContext.reference.sha256&&launch.commandContext.packagePath===resolved.commandContext.packagePath&&launch.commandContext.sourceCommit===resolved.run.sourceCommit,'Original native Pipeline state/profile binding differs');
+ if(resolved.run.packagePath!==launch.commandContext.packagePath){
+  const run=resolved.run;
+  const command=run.commands.find(value=>value.status==='running'&&value.attempts?.at(-1)?.token===launch.token);
+  const node=run.nodes.find(value=>value.key===command?.id);
+  need(node?.packageSource===launch.commandContext.packagePath&&node.command===launch.script&&node.branch===launch.commandContext.branch&&
+    launch.cwd===path.join(launch.buildDirectory,node.packageSource),'Original native command package source differs');
+ }
  files.canonical(launch.stateDirectory);
 }
 function assertLocalPipelineExecutionConfigured(){if(!configuration())throw Error('Set up device-local Pipeline execution before using native maintenance');}

@@ -6,9 +6,11 @@ const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
 function project({run,pipeline,repository,node,attempt,request,verified,binding,readResult}){
  selector(request);
- const publication=!!(node?.command&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command)&&['packages/desktop-app','packages/cli'].includes(run?.packagePath));
+ const packagePath=node?.packageSource??run?.packagePath;
+ const pairedDesktop=run?.packagePath==='packages/cli'&&Object.values(run.config?.sources||{}).includes('packages/desktop-app');
+ const publication=!!(node?.command&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command)&&['packages/desktop-app','packages/cli'].includes(packagePath));
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
- need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||run.packagePath==='packages/cli'));
+ need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||packagePath==='packages/cli'));
  need(pipeline?.activeRunId===run.id&&!pipeline.configurationError&&pipeline.status!=='configuration-error'&&!repository?.admissionHold&&(pipeline.gates[node?.key]??node?.enabledByDefault)!==false);
  const currentCommand=run.commands.find(value=>value.key===node?.key);need(currentCommand?.status==='running'&&currentCommand.attempts.at(-1)?.id===attempt?.id);
  need(node?.key===request.nodeKey&&(feature||publication||['deploy','deploy:verify-production'].includes(node.command)||node.agent&&node.acceptance?.target==='cli')&&attempt?.id===request.sourceAttemptId&&attempt.kind==='remote'&&attempt.status==='running');
@@ -24,7 +26,7 @@ function project({run,pipeline,repository,node,attempt,request,verified,binding,
   const seen=new Set(),prerequisites=[];
   function visit(key){need(!seen.has(key)&&seen.size<128);seen.add(key);const previous=run.commands.find(value=>value.key===key),item=run.nodes.find(value=>value.key===key),closed=previous?.attempts?.at(-1);need(item&&previous.status==='succeeded'&&closed?.status==='succeeded'&&closed.closureConfirmed===true&&previous.attempts.every(value=>value.closureConfirmed===true));prerequisites.push({nodeKey:key,attemptId:closed.id});for(const parent of item.needs)if(!seen.has(parent))visit(parent);}
   for(const key of node.needs)if(!seen.has(key))visit(key);prerequisites.sort((a,b)=>a.nodeKey.localeCompare(b.nodeKey));
-  return {kind:'aglit-pipeline-origin-publication-v1',workflow:{...request},packagePath:run.packagePath,branch:'master',graphBranch:node.branch||'',platform:ref.platform,command:node.command,scriptSha256:require('node:crypto').createHash('sha256').update(run.scriptDefinitions[node.command]).digest('hex'),prerequisites};
+  return {kind:'aglit-pipeline-origin-publication-v1',workflow:{...request},packagePath,...(pairedDesktop?{pairedDesktop:true}:{}),branch:'master',graphBranch:node.branch||'',platform:ref.platform,command:node.command,scriptSha256:require('node:crypto').createHash('sha256').update(run.scriptDefinitions[node.packageSource?node.packageSource+'/'+node.command:node.command]).digest('hex'),prerequisites};
  }
  if(feature){need(ref.kind==='agent'&&pipeline.gates[(node.branch?node.branch+'/':'')+node.stageId]!==false);return {kind:'aglit-agent-origin-candidate-v1',workflow:{...request},candidate:require('./pipeline-agent-acceptance.cjs').candidateForWorkflow(run,node,readResult)};}
  if(node.agent){const target=require('./pipeline-cli-target.cjs');target.assertBinding(binding);need(ref.kind==='agent'&&node.acceptance?.target==='cli'&&['darwin','win32'].includes(ref.platform)&&ref.platform===(node.platform||'win32'));return {kind:'aglit-cli-origin-candidate-v1',workflow:{...request},candidate:lifecycle.candidateForNode(run,node,readResult)};}

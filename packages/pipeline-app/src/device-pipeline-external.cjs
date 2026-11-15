@@ -252,16 +252,27 @@ function createExternalNodeService(deps,options){
       if(!definition||definition.configRevision!==input.configRevision)throw Error('Frozen native configuration differs from the selected repository commit');
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
       if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
+      const packagePath = node.packageSource || definition.packagePath;
       if(node.acceptance?.target==='cli'){
         const target=require('./pipeline-cli-target.cjs');
-        if(input.kind!=='agent'||definition.packagePath!=='packages/cli')throw Error('Configured CLI acceptance scope differs');
+        if(input.kind!=='agent'||packagePath!=='packages/cli')throw Error('Configured CLI acceptance scope differs');
         target.assertBinding(grant);
       }
       if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true})))throw Error('Frozen native employee differs from this registered destination');
-      const manifest=JSON.parse(await deps.source(repository,(definition.packagePath==='.'?'':definition.packagePath+'/')+'package.json',input.sourceCommit));
+      if (packagePath !== definition.packagePath && grant.nodeKey !== node.key)
+        throw Error('Remote package source requires a grant for the exact pipeline node');
+      if (row.packagePath !== packagePath) {
+        row.packagePath = packagePath;
+        saveRow(row);
+        if (retainedTarget()) {
+          row.status='waiting';row.reason='Original target package work retains custody';
+          row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
+        }
+      }
+      const manifest=JSON.parse(await deps.source(repository,(packagePath==='.'?'':packagePath+'/')+'package.json',input.sourceCommit));
       if(input.kind==='command'&&(typeof manifest.scripts?.[node.command]!=='string'||sha(manifest.scripts[node.command])!==input.scriptSha256))throw Error('Frozen native package script differs');
       if(input.kind==='agent'&&!options.agentAdapter){row.status='waiting';row.reason='Canonical target employee agent runtime unavailable';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
-      handle=options.externalAdmissionPolicy?await options.externalAdmissionPolicy({authorization:copy(grant),request:copy(input),verified:copy(verified),packagePath:definition.packagePath,node:copy(node)}):null;
+      handle=options.externalAdmissionPolicy?await options.externalAdmissionPolicy({authorization:copy(grant),request:copy(input),verified:copy(verified),packagePath,node:copy(node)}):null;
       if(!handle?.allowed||typeof handle.close!=='function'){row.status='waiting';row.reason=handle?.reason||'Original target native custody has not been transferred';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
       if(handle.physicalHostOwner){
         if(input.kind!=='command')throw Error('Physical host delegation accepts frozen package commands only');
@@ -274,15 +285,15 @@ function createExternalNodeService(deps,options){
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.packageName=definition.packageName;
-      row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:copy(definition.config.repair??{enabled:true,notify:true}),cwd:path.resolve(buildDirectory,definition.packagePath),cacheDirectory,buildDirectory};saveRow(row);
+      row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:copy(definition.config.repair??{enabled:true,notify:true}),cwd:path.resolve(buildDirectory,packagePath),cacheDirectory,buildDirectory};saveRow(row);
       row.status='preparing';saveRow(row);save();
       await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
         verify(authorization(row.authorizationId),verified);
         if(retainedTarget()||handle.revalidate&&await handle.revalidate()!==true)
           throw Object.assign(Error(sourceCustodyChanged),{pipelineNativeExecutionNotStarted:true});
       });
-      const cwd=path.resolve(buildDirectory,definition.packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
-      if(actual!==input.sourceCommit||input.kind==='command'&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
+      const cwd=path.resolve(buildDirectory,packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
+      if(actual!==input.sourceCommit||node.packageSource&&fs.realpathSync(cwd)!==cwd||input.kind==='command'&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
       row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);

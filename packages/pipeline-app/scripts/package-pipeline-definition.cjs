@@ -10,7 +10,7 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'stages', 'repair'], 'configuration');
+  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'sources', 'stages', 'repair'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
   if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
@@ -25,12 +25,26 @@ function parsePipelineConfig(value) {
         new Set(value.watch).size !== value.watch.length || value.watch.some(input => typeof input !== 'string' || input.length > 1024 ||
           !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
   }
+  if (value.sources !== undefined) {
+    if (!value.sources || typeof value.sources !== 'object' || Array.isArray(value.sources))
+      throw Error('Invalid pipeline package sources');
+    const sources = Object.entries(value.sources);
+    if (!sources.length || sources.length > 16 ||
+        sources.some(([name, directory]) => !id.test(name) || typeof directory !== 'string' ||
+          directory.length > 1024 || !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(directory) ||
+          directory.split('/').some(part => part === '.' || part === '..')))
+      throw Error('Invalid pipeline package sources');
+  }
   let commands = 0, branches = 0;
   const keys = new Set(),candidateCommands=new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','agentModel','runner','retry','acceptance'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs','manualApproval'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','agentModel','source','runner','retry','acceptance'] : ['id','name','command','source','runner','url','text','metadata','workflows','retry','enabledByDefault','needs','manualApproval'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
+    if (item.source !== undefined && (typeof item.source !== 'string' ||
+        (!item.command && item.acceptance?.target !== 'cli') ||
+        !value.sources || !Object.hasOwn(value.sources, item.source)))
+      throw Error('Pipeline command requires a declared package source');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
     if(item.agentModel!==undefined){
       object(item.agentModel,['provider','model','reasoningEffort'],'workflow model');
@@ -121,6 +135,7 @@ function compilePipelineConfig(input) {
         employeeId = item.runner ? item.runner.employeeId : employeeId;
         const key = (scope ? scope + '/' : '') + item.id;
         nodes.push({key, branch:scope, stageId:item.id, command:item.command,
+          ...(item.source ? {packageSource: config.sources[item.source]} : {}),
           name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];
         const workflowKeys = [];
@@ -128,6 +143,7 @@ function compilePipelineConfig(input) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
           const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
+            ...(workflow.source ? {packageSource: config.sources[workflow.source]} : {}),
             ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           workflowKeys.push(workflowKey);
         }
