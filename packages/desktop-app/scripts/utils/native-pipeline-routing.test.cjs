@@ -98,8 +98,10 @@ test('actual RSA signed sealed owner channel authenticates exact custody and rej
  const signing=load('packages/crypto/src/managed-device-request.ts',{'./sealed-managed-device':sealed});
  const verify=load('packages/public-api/src/worker/third-party-api/device-signature-auth.ts',{'../computer-identity':{}});
  const parser=load('packages/types/src/pipeline-native-execution.ts');let currentKeys=new Map([[source,pub(a.publicKey)],[target,pub(b.publicKey)]]);let encryptedResponses=0,enableAnywhereAccess=true;
+ const SystemSettingsService=class {};
  const middleware=load('packages/desktop-app/api/src/middleware/native-pipeline-channel-auth.ts',{
-  'node:fs':{promises:{readFile:async()=>b.privateKey.export({type:'pkcs8',format:'pem'})}},tsyringe:{container:{resolve:()=>({userDataPath:'/fixture',get:async()=>({enableAnywhereAccess})})}},
+  'node:fs':{promises:{readFile:async()=>b.privateKey.export({type:'pkcs8',format:'pem'})}},tsyringe:{container:{resolve:service=>service===SystemSettingsService?{isAnywhereAccessEnabled:async()=>enableAnywhereAccess}:{userDataPath:'/fixture'}}},
+  '../services/system-settings-service':{SystemSettingsService},
   '@aglit-ai/types/employee-task-delegation':{},'@aglit-ai/types/pipeline-native-execution':parser,'@aglit-ai/crypto/managed-device-request':sealed,
   '../services/core/file-storage-manager':{},'../services/remote/notification-session-scope':{},
   '@aglit-ai/runtime-api/node/conversations/session-config-utils':{getLocalSessionDeviceId:()=>target},

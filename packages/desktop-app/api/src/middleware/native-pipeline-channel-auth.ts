@@ -6,6 +6,7 @@ import { container } from 'tsyringe';
 import { isPipelineDeviceId, parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
 import { openManagedDeviceEnvelope, parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
@@ -28,7 +29,7 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
   if (!isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) || sourceDeviceId === targetDeviceId)
     throw Error('Native pipeline endpoint scope denied');
   if (scopeKind !== 'owner-account') throw Error('Account-owned native pipeline binding required');
-  if ((await storage.get<{enableAnywhereAccess?: boolean}>('systemSettings', 'settings'))?.enableAnywhereAccess !== true)
+  if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled())
     throw Error('Enable Anywhere Access on the Pipeline runner');
   {
     const owner = await resolveOwnerPipelineEndpoints(storage, [sourceDeviceId, targetDeviceId]);
