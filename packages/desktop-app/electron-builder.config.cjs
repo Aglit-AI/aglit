@@ -70,26 +70,14 @@ if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   config.win.signtoolOptions = {};
 }
 
-// Public Mac Desktop releases notarize both the sealed app and final DMG.
-// Host and Store releases retain their separate release policies.
+// The canonical Desktop publisher delivers company-signed npm runtimes.
+// Host and Store releases retain their separate notarization policies.
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
   config.dmg = { ...(config.dmg || {}), sign: true };
   if (process.platform === 'darwin') {
-    // The canonical CLI publisher hashes the completed DMG and writes updater
-    // metadata afterward. Do not emit a pre-stapling DMG blockmap/hash here;
-    // the ZIP and its required blockmap retain their normal builder path.
+    // The CLI publisher records the completed artifact hashes; the ZIP and
+    // its required blockmap retain their normal builder path.
     config.dmg.writeUpdateInfo = false;
-    const previousArtifactHook = config.artifactBuildCompleted;
-    config.artifactBuildCompleted = async event => {
-      if (previousArtifactHook) {
-        const loaded = typeof previousArtifactHook === 'function' ? previousArtifactHook :
-          require(path.resolve(__dirname, previousArtifactHook));
-        await (loaded.default || loaded)(event);
-      }
-      if (path.extname(event.file) === '.dmg') {
-        await require('./scripts/notarize.js').notarizeDmg(event.file);
-      }
-    };
   }
   const source = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8' }).trim();
   const version = require('../../scripts/deploy/package-release-version.cjs').packageVersion(path.resolve(__dirname, '../..'), 'desktop-app', source, require('../../scripts/deploy/package-release-version.cjs').continuousSource(source));

@@ -38,25 +38,35 @@ exports.default = async function notarizing(context) {
   // The admitted private signer disables identity discovery deliberately; it
   // selects the exact company identity from its owned temporary Keychain.
   let privateDesktopSigning = false;
+  let signingKeychain = process.env.CSC_KEYCHAIN;
   if (publicDesktopRelease && process.env.AGLIT_MAC_SIGNING_CONTEXT &&
       process.env.SKIP_CODE_SIGNING !== '1') {
-    require('../../../scripts/deploy/macos-signing-keychain.cjs').signingEnvironment();
+    const signing = require('../../../scripts/deploy/macos-signing-keychain.cjs').signingEnvironment();
+    signingKeychain = signing.CSC_KEYCHAIN;
     privateDesktopSigning = true;
   }
-  if (publicDesktopRelease && (process.env.APPLE_SKIP_NOTARIZE === '1' ||
+  if (publicDesktopRelease && (
       (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' && !privateDesktopSigning) ||
       process.env.SKIP_CODE_SIGNING === '1')) {
-    throw new Error('Public Mac Desktop releases require signing and notarization');
+    throw new Error('Public Mac Desktop runtimes require company signing');
   }
 
-  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' && process.env.SKIP_CODE_SIGNING !== '1') {
+  if ((process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || privateDesktopSigning) &&
+      process.env.SKIP_CODE_SIGNING !== '1') {
     const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
     const { sealMacNativeProvenance } = require('./utils/seal-mac-native-provenance');
     try {
-      require('../../../scripts/deploy/release-timings.cjs').measureSync('native-provenance-sign',()=>sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), process.env.CSC_KEYCHAIN));
+      require('../../../scripts/deploy/release-timings.cjs').measureSync('native-provenance-sign',()=>sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), signingKeychain));
     } catch {
       throw new Error('Native signing provenance failed');
     }
+  }
+
+  // The canonical Desktop package producer delivers signed npm runtimes.
+  // Host/Store and explicit installer notarization retain their own policy.
+  if (publicDesktopRelease) {
+    log('Company-signed npm Desktop runtime; notarization is outside this publisher lane');
+    return;
   }
 
   // Skip if explicitly disabled
@@ -73,7 +83,6 @@ exports.default = async function notarizing(context) {
 
   const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
   await require('../../../scripts/deploy/release-timings.cjs').measure('app-notarize', () => notarizeArtifact(appPath));
-  if (publicDesktopRelease) validateNotarizedArtifact(appPath, 'execute');
   // Notary waits can outlast the signing keychain's existing auto-lock timeout.
   // Refresh once before electron-builder proceeds to final artifact signing.
   try {
