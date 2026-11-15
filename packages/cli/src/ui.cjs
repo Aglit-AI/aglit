@@ -67,7 +67,7 @@ async function createUi(interactive, prompts) {
         return await answer(p.confirm({message:'Install unsigned Aglit Desktop '+clean(version)+'? Windows security settings still apply.',initialValue:false}));
       } finally { activeSpinner?.start('Verify and install Desktop'); }
     },
-    async modelConnection(connections, preferred) {
+    async modelConnection(connections, preferred, allowDeferred = false) {
       const accounts = connections;
       const providers = [...new Set(accounts.flatMap(value => value.models.map(model => model.provider)))];
       const isOpenAI = provider => provider === 'codex' || provider === 'openai';
@@ -77,9 +77,11 @@ async function createUi(interactive, prompts) {
         ...providers.map(value => ({ value, label: labels[value] || clean(value) })),
         {value:'__refresh_accounts__',label:'Refresh available accounts'},
         {value:'__add_account__',label:'Add an account or API key…'},
+        ...(allowDeferred ? [{ value: '__defer_model__', label: 'Choose a model later' }] : []),
       ] }));
       if (provider === '__refresh_accounts__') return {refresh:true};
       if (provider === '__add_account__') return {addLocal:true};
+      if (provider === '__defer_model__') return {deferred:true};
       const eligible = accounts.filter(value => value.models.some(model => model.provider === provider));
       const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose your account',
         initialValue: eligible.some(value => value.id === preferred) ? preferred : eligible[0].id,
