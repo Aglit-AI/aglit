@@ -13,6 +13,38 @@ const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 const {serveEnvironment} = require('./private-web-environment.cjs');
 const {createHandler: createProductionWebsiteMirror} = require('./private-production-web-mirror.cjs');
 
+const deviceConsolePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*)?\/?$/i;
+const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*\/?$/i;
+
+function browserConsoleRoute(request, host) {
+  if (!['GET', 'HEAD'].includes(request.method) || !/^\/(?![/\\])/.test(request.url)) return null;
+  if (request.headers.upgrade || request.headers['x-aglit-mobile-client'] === '1') return null;
+
+  // API calls and native WebViews keep their existing origin and transport.
+  const destination = request.headers['sec-fetch-dest'];
+  const accept = request.headers.accept;
+  if (destination && !['document', 'iframe'].includes(destination) ||
+      accept && !/(?:text\/html|application\/xhtml\+xml|\*\/\*)/i.test(accept)) return null;
+  const url = new URL(request.url, 'https://' + host);
+  if (url.host !== host || url.searchParams.get('client') === 'mobile' ||
+      /Aglit-Mobile/i.test(String(request.headers['user-agent'] || ''))) return null;
+
+  const hostname = url.hostname;
+  const pathname = url.pathname;
+  if (hostname === 'console.staging.aglit.ai' && ['/', '/index.html'].includes(pathname)) {
+    return {upstreamPath: '/remote-access/' + url.search};
+  }
+  if (!['dev.aglit.ai', 'staging.aglit.ai'].includes(hostname)) return null;
+
+  const path = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
+  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) ||
+      deviceConsolePage.test(path) || accountConsolePage.test(path)) {
+    url.hostname = 'console.' + hostname;
+    return {redirect: url.href};
+  }
+  return null;
+}
+
 function start(filename) {
   const serveProductionWebsiteMirror = createProductionWebsiteMirror();
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
@@ -128,6 +160,11 @@ function start(filename) {
       forwardedHeaders.origin='https://'+upstreamHost;
     const destination = target(request);
     if (!destination) {response.writeHead(421).end(); return;}
+    const browserRoute = browserConsoleRoute(request, String(forwardedHost).replace(/:443$/, ''));
+    if (browserRoute?.redirect) {
+      response.writeHead(307, {location: browserRoute.redirect, 'cache-control': 'no-store'}).end();
+      return;
+    }
     // Staging serves every route from its activated, source-bound artifact.
     // The shared Dev mirror and environment file are independent of that release.
     if (!isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
@@ -212,7 +249,7 @@ function start(filename) {
       '/auth/session/sync', '/api/users/me/session-transfer', '/remote-access/api/auth',
       '/remote-access/api/auth/session'].includes(requestPath);
     const forward = (retry = false) => {
-    const current = http.request({...destination, agent: retry || browserHandoff ? false : undefined, method: request.method, path: destination.path || request.url,
+    const current = http.request({...destination, agent: retry || browserHandoff ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
@@ -377,5 +414,5 @@ function start(filename) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => process.exit(0)));
   return server;
 }
-module.exports = {start};
+module.exports = {start, browserConsoleRoute};
 if (require.main === module) start(path.resolve(process.argv[2]));
