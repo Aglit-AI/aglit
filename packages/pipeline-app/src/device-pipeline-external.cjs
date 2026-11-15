@@ -17,7 +17,7 @@ function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(va
 function validScope(value){return value.scopeKind==='owner-account'&&value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId);}
 function createExternalNodeService(deps,options){
   const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
-  let index;const held=new Map();
+  let index, activeAtSave, receiptDelivery;const held=new Map(), receiptRetries=new Map();
   const notificationFile=path.join(root,'notifications.json');
   const notificationRetries=new Map();
   let notifications,notificationDelivery,notificationsClosed=false;
@@ -48,13 +48,16 @@ function createExternalNodeService(deps,options){
   function deliverExecutionNotifications(){
     if(!options.agentAdapter?.notifyExecution||notificationsClosed||notificationDelivery)return;
     let pending;
-    try{pending=Object.entries(readNotifications()).filter(([key,value])=>value&&Date.now()>=(notificationRetries.get(key)||0)).slice(0,4);}
+    try{pending=Object.entries(readNotifications()).filter(([key,value])=>value&&Date.now()>=(notificationRetries.get(key)?.nextAttemptAt??0)).slice(0,4);}
     catch(error){options.onError?.(error);return;}
     if(!pending.length)return;
     notificationDelivery=(async()=>{
       for(const [eventId,event] of pending){
         if(notificationsClosed)return;
-        notificationRetries.set(eventId,Date.now()+60000);
+        const previous = notificationRetries.get(eventId);
+        // Preserve the first retry, then back off repeated delivery failures for this event.
+        const delayMs = Math.min(15 * 60_000, previous ? previous.delayMs * 2 : 60_000);
+        notificationRetries.set(eventId, { delayMs, nextAttemptAt: Date.now() + delayMs });
         try{
           if((await options.agentAdapter.notifyExecution({...event,eventId}))?.delivered===true&&!notificationsClosed){
             const next={...readNotifications(),[eventId]:null};
@@ -68,8 +71,40 @@ function createExternalNodeService(deps,options){
       }
     })().finally(()=>{notificationDelivery=undefined;});
   }
-  function init(){if(!index){index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});if(index.version!==1)throw Error('Unsupported native pipeline state');index.bindings||={};}}
-  const save=()=>deps.atomic(indexFile,index);
+  function init(){
+    if(index)return;
+    index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});
+    if(index.version!==1)throw Error('Unsupported native pipeline state');
+    index.bindings||={};index.receiptReady||={};activeAtSave=new Set(index.active);
+  }
+  function save(){
+    const active=new Set(index.active);
+    if(options.executionAdapter?.publishReceiptReady){
+      for(const id of activeAtSave)if(!active.has(id))index.receiptReady[id]=true;
+    }
+    deps.atomic(indexFile,index);
+    activeAtSave=active;
+  }
+  function deliverReceiptEvents(){
+    if(receiptDelivery||notificationsClosed||deps.isDraining()||!options.executionAdapter?.publishReceiptReady)return;
+    const ready=Object.keys(index.receiptReady).filter(id=>Date.now()>=(receiptRetries.get(id)?.next??0)).slice(0,4);
+    if(!ready.length)return;
+    receiptDelivery=(async()=>{
+      for(const id of ready){
+        if(notificationsClosed||deps.isDraining())return;
+        const delay=Math.min(15*60_000,(receiptRetries.get(id)?.delay??15_000)*2);
+        receiptRetries.set(id,{delay,next:Date.now()+delay});
+        try{
+          const row=readRow(id);
+          if(row.closureConfirmed!==true||row.custodyReleasePending||index.active.includes(id))continue;
+          const {authorizationId,pipelineId,runId,nodeKey,sourceAttemptId}=row;
+          if(await options.executionAdapter.publishReceiptReady(authorization(authorizationId),{authorizationId,pipelineId,runId,nodeKey,sourceAttemptId,receiptId:id})&&!notificationsClosed){
+            delete index.receiptReady[id];save();receiptRetries.delete(id);
+          }
+        }catch(error){options.onError?.(error);}
+      }
+    })().finally(()=>{receiptDelivery=undefined;});
+  }
   function authorization(id){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(!validScope(value))throw Error('Retired native pipeline authorization');const {revokedAt,...route}=value;return route;}
   function rowFile(id){if(!uuid.test(id||''))throw Error('Invalid native receipt');return path.join(root,'receipts',id+'.json');}
   function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
@@ -373,7 +408,7 @@ function createExternalNodeService(deps,options){
   }
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(receipt.id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
-  async function tick(){init();deliverExecutionNotifications();for(const id of [...index.active]){let row=readRow(id);await observe(row);
+  async function tick(){init();deliverReceiptEvents();deliverExecutionNotifications();for(const id of [...index.active]){let row=readRow(id);await observe(row);
     // A cancellation can fence an unstarted row while observation yields.
     // Re-read durable custody before reserving preparation; never revive it.
     if(!index.active.includes(id))continue;row=readRow(id);

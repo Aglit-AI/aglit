@@ -5,7 +5,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import { parsePipelineNativeAdmission, parsePipelineNativeCliAcceptanceRead, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeCliAcceptanceRead, type PipelineNativeAdmission, type PipelineNativeReceipt, type PipelineNativeReceiptReady } from '@aglit-ai/types/pipeline-native-execution';
 import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from './file-storage-manager';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
@@ -54,7 +54,7 @@ export function createNativePipelineExecutionAdapter(options: {
     return {employeeId:matches[0].employeeId,primaryLaptopDeviceId:matches[0].deviceId};
   }
 
-  async function request(binding: Omit<NativePipelineBinding, 'authorizationId' | 'sourcePipelineId'>, operation: 'authorizations' | 'admissions' | 'cancellations' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown,
+  async function request(binding: Omit<NativePipelineBinding, 'authorizationId' | 'sourcePipelineId'>, operation: 'authorizations' | 'admissions' | 'cancellations' | 'receipts' | 'logs' | 'cli-acceptance' | 'receipt-ready', body: unknown,
     onSubmit?: () => void): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     if (binding.scopeKind === 'owner-account') {
@@ -151,6 +151,16 @@ export function createNativePipelineExecutionAdapter(options: {
       if (!await resolveBinding({pipelineId:input.pipelineId,platform,nodeKey:input.node.key})) await initializeBinding(input,platform);
     },
     recoverAdmission,
+    async publishReceiptReady(grant: import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization, event: PipelineNativeReceiptReady) {
+      if (grant.id !== event.authorizationId || grant.sourcePipelineId !== event.pipelineId ||
+          grant.targetDeviceId !== getLocalSessionDeviceId()) throw Error('Original runner receipt event scope differs');
+      const result = await request({
+        sourceDeviceId: grant.targetDeviceId, targetDeviceId: grant.sourceDeviceId,
+        scopeKind: 'owner-account', ownerId: grant.ownerId, actorEmail: grant.actorEmail,
+        sourceKeyFingerprint: grant.targetKeyFingerprint, targetKeyFingerprint: grant.sourceKeyFingerprint,
+      }, 'receipt-ready', event);
+      return result.accepted === true;
+    },
     async readOriginCliAcceptance(input:{authorization:import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization;selector:unknown}) {
       const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
       if(grant.scopeKind!=='owner-account')throw Error('Account-owned native pipeline grant required');
@@ -245,8 +255,10 @@ export function createNativePipelineExecutionAdapter(options: {
       if(receipt.result!==undefined&&(typeof receipt.result?.message!=='string'||receipt.result.message.length>49152||
           typeof receipt.result.truncated!=='boolean'||Object.keys(receipt.result).some(key=>!['message','truncated'].includes(key))))
         throw Error('Native pipeline return message could not be confirmed.');
+      const waiting = receipt.status === 'waiting' && receipt.executionStarted === true &&
+        receipt.exitCode === 0 && closed && Boolean(receipt.result);
       const status = receipt.status === 'interrupted' ? 'interrupted' :
-        terminal && closed ? receipt.status : 'running';
+        (terminal && closed) || waiting ? receipt.status : 'running';
       let logSnapshot;
       try {
         const rawLog = await request(current, 'logs', selector);
@@ -259,10 +271,11 @@ export function createNativePipelineExecutionAdapter(options: {
           chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       } catch (error) {
         // An authenticated terminal receipt is sufficient to settle the attempt.
-        if (!terminal || !closed) throw error;
+        if (!closed || (!terminal && !waiting)) throw error;
       }
       return { status, closureConfirmed: closed,
-        ...((terminal||receipt.status==='interrupted')&&closed&&receipt.result ? {result:receipt.result} : {}),
+        ...((terminal || waiting || receipt.status === 'interrupted') && closed && receipt.result ? {result:receipt.result} : {}),
+        ...(waiting ? { executionStarted: true } : {}),
         ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),

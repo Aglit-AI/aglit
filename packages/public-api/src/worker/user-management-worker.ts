@@ -1668,28 +1668,11 @@ const withImplicitCompanyMembership = async (
   ];
 };
 
-const resolveCurrentDeviceActingContext = async (
+const resolveCurrentDeviceSubject = (
   c: WorkerContext,
-  authenticatedUser: AuthenticatedContextUser
-): Promise<{
-  actor: AuthenticatedContextUser;
-  subject: AuthenticatedContextUser;
-  memberships: CompanyMembershipScopeRecord[];
-}> => {
-  const authContext = c.get('authContext') as AuthContext | undefined;
-  const actor = authContext?.actor ?? authenticatedUser;
-  const subject = authContext?.subject ?? authenticatedUser;
-  const memberships = await withImplicitCompanyMembership(
-    c.env,
-    subject,
-    await listCompanyMembershipsForUser(c.env, subject.id)
-  );
-  return {
-    actor,
-    subject,
-    memberships,
-  };
-};
+  authenticatedUser: AuthenticatedContextUser,
+): AuthenticatedContextUser =>
+  (c.get('authContext') as AuthContext | undefined)?.subject ?? authenticatedUser;
 
 const scopedRemoteDeviceScopePrefix = (
   scopeType: 'company' | 'organization' | 'team',
@@ -6039,9 +6022,9 @@ app.get('/me/devices', requireAuth, async c => {
       );
     }
 
-    const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
+    const subject = resolveCurrentDeviceSubject(c, authenticatedUser);
 
-    const { devices: registrations, teams } = await getAccountTeamDeviceCatalog(c.env, acting.subject);
+    const { devices: registrations, teams } = await getAccountTeamDeviceCatalog(c.env, subject);
     const telemetry = await loadCurrentDeviceTelemetries(c.env, registrations.map(device => device.deviceId)).catch(error => {
       console.warn('[UserManagement] Device telemetry unavailable', { error: error instanceof Error ? error.message : String(error) });
       return new Map();
@@ -6052,7 +6035,7 @@ app.get('/me/devices', requireAuth, async c => {
       const associated = teams.filter(team => team.deviceIds.includes(device.deviceId));
       if (associated.length !== 1) throw Error('Computer must have exactly one team');
       const team = associated[0];
-      const personal = team.kind === 'personal' && team.ownerUserId === acting.subject.id;
+      const personal = team.kind === 'personal' && team.ownerUserId === subject.id;
       return [device.deviceId, {
         ...device, enabled: device.enabled !== false, shared: !personal,
         registrationType: personal ? 'personal' as const : 'shared' as const,
@@ -6338,12 +6321,12 @@ export const authorizeChatStarScope = async (
   const c = context as WorkerContext;
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
   if (!user?.id) return false;
-  const acting = await resolveCurrentDeviceActingContext(c, user);
-  const shared = (await getAccountTeamDeviceCatalog(c.env, acting.subject)).devices.find(
+  const subject = resolveCurrentDeviceSubject(c, user);
+  const shared = (await getAccountTeamDeviceCatalog(c.env, subject)).devices.find(
     device => device.deviceId === choice.deviceId
   );
   if (shared) return true;
-  const personalRaw = await c.env.USER_TUNNELS.get(acting.subject.id, 'text');
+  const personalRaw = await c.env.USER_TUNNELS.get(subject.id, 'text');
   if (personalRaw) {
     let personal: UserTunnelRecord | null = null;
     try {
@@ -6354,7 +6337,7 @@ export const authorizeChatStarScope = async (
     const device = personal
       ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId)
       : undefined;
-    if (device && (await enrolledComputerIdentity(c.env, device.deviceId))?.ownerUserId === acting.subject.id) return true;
+    if (device && (await enrolledComputerIdentity(c.env, device.deviceId))?.ownerUserId === subject.id) return true;
   }
   return false;
 };
