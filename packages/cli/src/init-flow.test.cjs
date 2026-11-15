@@ -21,7 +21,7 @@ test('actual init entry revisits saved choices, grants permissions before enabli
  assert(fixture.actions.indexOf('permissions')<fixture.actions.indexOf('window'));assert.equal(fixture.actions.at(-1),'models-list');assert(!fixture.actions.includes('login'));
 });
 test('actual init entry stops on unavailable model discovery before saving or enabling access',async()=>{
- const fixture=initFixture(false);await assert.rejects(fixture.run(),/restore model discovery/);assert(!fixture.actions.includes('configure'));assert(!fixture.actions.includes('enable'));
+ const fixture=initFixture(false);await assert.rejects(fixture.run(),/Model discovery is unavailable/);assert(!fixture.actions.includes('configure'));assert(!fixture.actions.includes('enable'));
 });
 
 

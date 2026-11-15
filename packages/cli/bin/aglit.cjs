@@ -372,7 +372,7 @@ async function main() {
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
     const selected = await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion, ...(interactive ? { selectChoice: ui.modelConnection } : {}) });
-    if(selected?.unavailable)throw Error('Update the Aglit runtime to restore model discovery, then rerun aglit init.');
+    if(selected?.unavailable)throw Error('Model discovery is unavailable. Check aglit status and retry aglit models list, then rerun aglit init.');
     for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
       ...(selected?.connectionId ? { model_connection_id: selected.connectionId,
