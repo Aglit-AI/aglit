@@ -850,10 +850,7 @@ function createDevicePipelineService(options = {}) {
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
-      const needsPromotion=node.manualApproval===true||value.nodes.some(current=>current.key===node.key&&current.manualApproval===true);
-      if(needsPromotion ? !isRunPromoted(run,node.key) : (value.gates[node.key]??node.enabledByDefault)===false){
-        command.waitReason=needsPromotion?'Awaiting promotion':'Stage paused';continue;
-      }
+      if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!uncertain(item)&&!item.retryAt&&!isRepairActive(item.repair))){

@@ -1243,7 +1243,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
   // Public account identity owns the open-chat dock. Device bootstrap may clear
   // its presentation label without logging this account out.
-  const [accountScopeEmail, setAccountScopeEmail] = useState<string | null>(null);
+  const [accountScopeEmail, setAccountScopeEmailState] = useState<string | null>(null);
+  const dockAccountEmailRef = useRef<string | null>(null);
+  const setAccountScopeEmail = useCallback((email: string | null) => {
+    if (dockAccountEmailRef.current !== email) {
+      dockAccountEmailRef.current = email;
+      setAuthorizedDockScopes([]);
+    }
+    setAccountScopeEmailState(email);
+  }, []);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
 
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
@@ -2339,9 +2347,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       if (status === 401) {
+        const accountEmail = await fetchRemoteAuthenticatedAccountEmail({
+          isCurrent: isCurrentAuthCheck,
+          onUnauthenticated: () => setAccountScopeEmail(null),
+        });
+        if (!isCurrentAuthCheck()) return;
+        if (accountEmail) setAccountScopeEmail(accountEmail);
         setHasAuthorizedDeviceShell(false);
         setAuthorizedRemoteScope(null);
-        setAuthorizedDockScopes([]);
+        // This denial belongs to the selected connection. Retain other devices'
+        // dock scopes until the public account changes or a chat read revokes access.
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteSessionState();
@@ -2417,7 +2432,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         if (accountEmail) setAccountScopeEmail(accountEmail);
         setHasAuthorizedDeviceShell(false);
         setAuthorizedRemoteScope(null);
-        setAuthorizedDockScopes([]);
+        // This denial belongs to the selected connection. Retain other devices'
+        // dock scopes until the public account changes or a chat read revokes access.
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteSessionState();
         setAuthenticatedAccountLabel(null);

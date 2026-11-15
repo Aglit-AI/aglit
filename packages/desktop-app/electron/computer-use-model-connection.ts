@@ -22,7 +22,7 @@ const catalogReads = new Map<string,Promise<{id:string;name:string}[]>>();
 
 /** Read an explicitly connected private CLI home. Passive discovery never scans
  * homes or starts login. The native owner supplies and revalidates access. */
-export async function localCodexModelConnection(ownerId: string, assertOwner: () => Promise<unknown>, imported?: { home: string; id: string; name: string; accountId?: string }, accountLifetime?: AbortSignal): Promise<LocalModelConnection | null> {
+export async function localCodexModelConnection(ownerId: string, assertOwner: () => Promise<unknown>, imported?: { home: string; id: string; name: string; accountId?: string }, accountLifetime?: AbortSignal, codexModel?: string): Promise<LocalModelConnection | null> {
   await assertOwner();
   const home = imported?.home ?? PathManager.getProviderHomes().codex.configDir;
   const file = path.join(home, 'auth.json');
@@ -78,21 +78,26 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       : await acquireCustomerCodexSession(dependencies);
     try { return await session.credential(); } finally { if (!accountLifetime) await session.close(); }
   };
-  const credential = await freshCredential();
+  // Exact-model execution uses the saved account. Codex decides model access.
   let models: { id: string; name: string }[];
-  try {
-    const key=ownerId+':'+createHash('sha256').update(credential).digest('hex');
-    const cached=catalogs.get(key);
-    if(cached&&cached.until>Date.now())models=cached.models;
-    else {
-      let pending=catalogReads.get(key);
-      if(!pending){const bytes=Buffer.from(credential);pending=readCodexAccountModels(bytes,AbortSignal.timeout(15000),assertOwner)
-        .then(view=>{if(catalogs.size>=32)catalogs.delete(catalogs.keys().next().value!);catalogs.set(key,{models:view.models,until:Date.now()+60000});return view.models})
-        .finally(()=>{bytes.fill(0);catalogReads.delete(key)});catalogReads.set(key,pending);}
-      models=await pending;
+  if (codexModel) {
+    models = [{ id: codexModel, name: codexModel }];
+  } else {
+    const credential = await freshCredential();
+    try {
+      const key=ownerId+':'+createHash('sha256').update(credential).digest('hex');
+      const cached=catalogs.get(key);
+      if(cached&&cached.until>Date.now())models=cached.models;
+      else {
+        let pending=catalogReads.get(key);
+        if(!pending){const bytes=Buffer.from(credential);pending=readCodexAccountModels(bytes,AbortSignal.timeout(15000),assertOwner)
+          .then(view=>{if(catalogs.size>=32)catalogs.delete(catalogs.keys().next().value!);catalogs.set(key,{models:view.models,until:Date.now()+60000});return view.models})
+          .finally(()=>{bytes.fill(0);catalogReads.delete(key)});catalogReads.set(key,pending);}
+        models=await pending;
+      }
     }
+    finally { credential.fill(0); }
   }
-  finally { credential.fill(0); }
   await assertOwner();
   const lifetime = new AbortController();
   const accountId = imported?.id ?? 'original-codex';
@@ -266,14 +271,14 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
     if (lifetime.signal.aborted || latest.ownerId !== owner.ownerId || latest.sessionId !== owner.sessionId || registered && registered.userId !== owner.ownerId)
       throw Error('Model account changed');
   };
-  mountLocalModelConnection(owner.ownerId,'local:codex',async()=> {
-    try { const connection = await localCodexModelConnection(owner.ownerId,assertOwner); if(connection)return connection; }
+  mountLocalModelConnection(owner.ownerId,'local:codex',async(codexModel)=> {
+    try { const connection = await localCodexModelConnection(owner.ownerId,assertOwner,undefined,undefined,codexModel); if(connection)return connection; }
     catch { await assertOwner(); }
     return {credentialInfo:await codexCredentialInfo(PathManager.getProviderHomes().codex.configDir,assertOwner),id:'local:codex',name:'Local Codex account',kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Local Codex account unavailable')}};
   },lifetime.signal);
   for (const account of imported) {
-    mountLocalModelConnection(owner.ownerId,account.id,async()=>{
-      try { const connection=await localCodexModelConnection(owner.ownerId,assertOwner,account,lifetime.signal);if(connection)return connection; }
+    mountLocalModelConnection(owner.ownerId,account.id,async(codexModel)=>{
+      try { const connection=await localCodexModelConnection(owner.ownerId,assertOwner,account,lifetime.signal,codexModel);if(connection)return connection; }
       catch {await assertOwner();}
       return {credentialInfo:await codexCredentialInfo(account.home,assertOwner),id:account.id,name:account.name,kind:'local',available:false,models:[],dispatch:async()=>{throw Error('Codex account unavailable')}};
     },lifetime.signal);

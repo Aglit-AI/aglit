@@ -21,7 +21,7 @@ stages:
       employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: default
     manualApproval: true
-    name: Production
+    name: Publish npm
     command: deploy
     metadata:
       - label: npm

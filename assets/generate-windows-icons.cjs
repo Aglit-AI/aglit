@@ -3,9 +3,10 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-// Windows preserves the cutout alpha; other platform artwork keeps its own source.
+// Keep the rounded tile's transparent corners in Windows and Store assets.
 async function generateWindowsIcons(root, sharp) {
-  const source = path.join(root, 'assets/icons/windows-icon.png');
+  const source = path.join(root, 'assets/icons/icon.png');
+  await fs.copyFile(source, path.join(root, 'assets/icons/windows-icon.png'));
   const sizes = [16, 32, 48, 64, 128, 256];
   const images = await Promise.all(sizes.map(size => sharp(source).resize(size, size).png().toBuffer()));
   const directory = Buffer.alloc(6 + images.length * 16);
@@ -22,8 +23,7 @@ async function generateWindowsIcons(root, sharp) {
     offset += bytes.length;
   });
   const ico = Buffer.concat([directory, ...images]);
-  for (const file of ['assets/icons/icon.ico', 'packages/desktop-app/resources/assets/icons/icon.ico',
-    'packages/pipeline-app/workspaces/aglit/assets/company-logo.ico']) {
+  for (const file of ['assets/icons/icon.ico', 'packages/desktop-app/resources/assets/icons/icon.ico']) {
     await fs.writeFile(path.join(root, file), ico);
   }
   for (const [file, size] of [

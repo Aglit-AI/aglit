@@ -27,19 +27,6 @@ if (admitted) {
 const runId = process.env.AGLIT_PIPELINE_RUN_ID || 'local';
 if (!/^[A-Za-z0-9_-]{1,160}$/.test(runId)) throw Error('Invalid Pipeline run ID');
 const outputs = path.join(cache,'outputs'); fs.mkdirSync(outputs,{recursive:true,mode:0o700});
-const index = path.join(outputs,'run-'+runId+'-'+source+'.json');
-if (phase === 'deploy') {
-  if (!admitted || !process.env.AGLIT_PIPELINE_RUN_ID) throw Error('Chrome deployment requires an admitted Pipeline run');
-  const {candidate} = JSON.parse(fs.readFileSync(index,'utf8'));
-  if (typeof candidate !== 'string' || path.dirname(path.dirname(candidate)) !== outputs ||
-      path.basename(candidate) !== 'pipeline-candidate.json') throw Error('Expected the exact prepared Chrome candidate');
-  const prior = JSON.parse(fs.readFileSync(candidate,'utf8'));
-  if (prior.phase !== 'review' || prior.runId !== runId || prior.sourceCommit !== source)
-    throw Error('Prepared Chrome candidate belongs to another Pipeline run');
-  console.log(JSON.stringify({candidate,sourceCommit:source,runId,version:prior.version,archiveSha256:prior.archiveSha256}));
-  execFileSync(process.execPath,[path.resolve(packageDirectory,'../../scripts/deploy/chrome-webstore-release.cjs'),candidate],{stdio:'inherit'});
-  process.exit(0);
-}
 const output = path.join(outputs,phase+'-'+runId+'-'+crypto.randomUUID());
 const command = path.resolve(packageDirectory,'../../scripts/deploy/prepare-chrome-extension-submission.cjs');
 execFileSync(process.execPath,[command,output],{stdio:'inherit'});
@@ -48,7 +35,8 @@ const receipt = {kind:'aglit-chrome-pipeline-candidate-v1',phase,sourceCommit:so
 fs.writeFileSync(path.join(output,'pipeline-candidate.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o600});
 console.log(JSON.stringify({candidate:path.join(output,'pipeline-candidate.json'),phase,sourceCommit:source,
   sourceState:receipt.sourceState,runId,version:receipt.version,contentDigest:receipt.contentDigest,archiveSha256:receipt.archiveSha256}));
-if (phase === 'review' && admitted && process.env.AGLIT_PIPELINE_RUN_ID) {
-  fs.writeFileSync(path.join(output,'prepared.json'),JSON.stringify({candidate:path.join(output,'pipeline-candidate.json')}),{flag:'wx',mode:0o600});
-  fs.renameSync(path.join(output,'prepared.json'),index);
+if (phase === 'deploy') {
+  if (!admitted) throw Error('Unattended Chrome deployment requires an admitted Pipeline source');
+  execFileSync(process.execPath,[path.resolve(packageDirectory,'../../scripts/deploy/chrome-webstore-release.cjs'),
+    path.join(output,'pipeline-candidate.json')],{stdio:'inherit'});
 }

@@ -320,8 +320,81 @@ export class OpenBrowserUseService {
     return this.native(session, invocation, method, params);
   }
 
+  async fillSavedPassword(employeeId: string, sessionId: string, exactTabId: string, origin: string,
+    selector: string, consume: () => Promise<{password: string} | null>, signal: AbortSignal | undefined,
+    authorize: () => Promise<void>): Promise<RecordValue> {
+    const id = tabId(exactTabId);
+    const { result } = await this.execute(employeeId, sessionId, '/* protected password fill */',
+      'Fill saved password in the verified tab', signal, false, authorize, async (session, invocation) => {
+        const result = (status: string) => ({ success: status === 'filled', status });
+        const client = await this.connect(session, invocation);
+        const cdp = async (method: string, commandParams: RecordValue = {}) => {
+          await this.admitted(session, invocation);
+          return record(await client.request('executeCdp', { target: {tabId:id}, method, commandParams }));
+        };
+        let objectId: string | undefined;
+        let attempted = false;
+        try {
+          // Attach and CDP both verify ownership in the extension. No active-tab
+          // fallback is permitted, and the original browser/profile is pinned.
+          await this.admitted(session, invocation);
+          await client.request('attach', {tabId:id});
+          const tree = await cdp('Page.getFrameTree');
+          const frame = record(record(tree.frameTree).frame);
+          if (typeof frame.id !== 'string' || new URL(frame.url).origin !== origin) return result('target_changed');
+          const world = await cdp('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'aglit-saved-credential' });
+          if (!Number.isSafeInteger(world.executionContextId)) return result('secure_field_unavailable');
+          const expression = '(' + String(function (expectedOrigin: string, selector: string) {
+            if (location.origin !== expectedOrigin || !isSecureContext || window.top !== window) return null;
+            const matches = document.querySelectorAll(selector);
+            if (matches.length !== 1) return null;
+            const field = matches[0];
+            return field instanceof HTMLInputElement && field.type === 'password' &&
+              !field.disabled && !field.readOnly && field.getClientRects().length &&
+              getComputedStyle(field).visibility === 'visible' &&
+              (!field.form || new URL(field.form.action, document.URL).origin === expectedOrigin) ? field : null;
+          }) + ')(' + JSON.stringify(origin) + ',' + JSON.stringify(selector) + ')';
+          const observed = await cdp('Runtime.evaluate', { expression, contextId: world.executionContextId });
+          objectId = text(record(observed.result).objectId);
+          if (!objectId) return result('secure_field_unavailable');
+          const secret = await consume().catch(() => null);
+          if (!secret?.password || secret.password.length > 8192) return result('credential_unavailable');
+          await this.admitted(session, invocation);
+          attempted = true;
+          // The RemoteObject binds the original document and field instance. The
+          // guarded write and checks run synchronously in an isolated world. Never
+          // route its arguments or response through the worker or native audit.
+          const filled = await cdp('Runtime.callFunctionOn', {
+            objectId, returnByValue: true, silent: true,
+            functionDeclaration: String(function (this: HTMLInputElement, expectedOrigin: string, password: string) {
+              if (location.origin !== expectedOrigin || !isSecureContext || this.ownerDocument !== document ||
+                !this.isConnected || this.type !== 'password' || this.disabled || this.readOnly ||
+                !this.getClientRects().length || getComputedStyle(this).visibility !== 'visible' ||
+                (this.form && new URL(this.form.action, document.URL).origin !== expectedOrigin)) return false;
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+              if (!setter) return false;
+              setter.call(this, password);
+              this.dispatchEvent(new Event('input', {bubbles:true, composed:true}));
+              this.dispatchEvent(new Event('change', {bubbles:true}));
+              return this.isConnected && this.type === 'password' && this.value === password;
+            }),
+            arguments: [{value:origin}, {value:secret.password}],
+          });
+          await this.admitted(session, invocation);
+          if (filled.exceptionDetails) return result('fill_unconfirmed');
+          return result(record(filled.result).value === true ? 'filled' : 'fill_unconfirmed');
+        } catch {
+          return result(attempted ? 'fill_unconfirmed' : 'secure_field_unavailable');
+        } finally {
+          if (objectId) await cdp('Runtime.releaseObject', {objectId}).catch(() => {});
+        }
+      });
+    return result;
+  }
+
   async execute(employeeId: string, sessionId: string, code: string, toolReason: string,
-    signal?: AbortSignal, captureOnly = false, assertAdmitted?: () => Promise<void>
+    signal?: AbortSignal, captureOnly = false, assertAdmitted?: () => Promise<void>,
+    protectedOperation?: (session: Session, invocation: Invocation) => Promise<RecordValue>
   ): Promise<{result: RecordValue; invocationId: string; preview?: RecordValue}> {
     if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
     if (typeof code !== 'string' || !code.trim() || code.length > 256*1024)
@@ -350,6 +423,11 @@ export class OpenBrowserUseService {
       signal?.addEventListener('abort',cancel,{once:true});
       try {
         await this.admitted(session,invocation);
+        if (protectedOperation) {
+          const result = await protectedOperation(session, invocation);
+          await this.admitted(session, invocation);
+          return { result, invocationId };
+        }
         this.worker(key,session).postMessage({type:'run',invocationId,code});
         const raw = await output;
         await session.nativeQueue;

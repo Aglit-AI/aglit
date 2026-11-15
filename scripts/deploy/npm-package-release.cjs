@@ -303,14 +303,17 @@ async function main() {
   const head = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
-  let stagingSourceSelection;
+  let stagingSourceSelection, pairedDesktopPipeline = false;
   const authority=require('./pipeline-publication-source-admission.cjs');
   const supervised=staging&&authority.hasPipelineContext();
   if(supervised){
     const live=authority.supervisedStaging({root,packageName:'cli',platform:'mac',source:revision});
-    if (live.branch === 'staging-mac' || live.branch === 'staging-windows') {
+    pairedDesktopPipeline = !live.branch && live.pairedDesktop === true;
+    const macBranch = live.branch === 'staging-mac' || live.pairedDesktop && live.branch === 'mac';
+    const windowsBranch = live.branch === 'staging-windows' || live.pairedDesktop && live.branch === 'windows';
+    if (macBranch || windowsBranch) {
       need(advancePlatform === undefined && stagingIteration === undefined, 'RELEASE_STAGING_PLATFORM');
-      stagingPlatform = live.branch === 'staging-mac' ? 'mac' : 'win';
+      stagingPlatform = macBranch ? 'mac' : 'win';
     }
     const tooling=require('./npm-desktop-runtime-release.cjs').capturePublicationSource(root,revision,process.env.AGLIT_DEPLOY_CONFIG_ROOT||root,false,true);
     stagingSourceSelection={assertUnchanged(){live.assertUnchanged();tooling();}};
@@ -354,7 +357,7 @@ async function main() {
     const manifest = prepare(stage, preparation);
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
     if (staging) {
-      const cliCommand = process.env.AGLIT_CLI_COMMAND || 'aglit-staging';
+      const cliCommand = process.env.AGLIT_CLI_COMMAND || (pairedDesktopPipeline ? 'aglit' : 'aglit-staging');
       need(['aglit', 'aglit-staging'].includes(cliCommand), 'RELEASE_CLI_COMMAND');
       manifest.bin = {[cliCommand]: 'bin/aglit.cjs'};
       if (stagingPlatform) {

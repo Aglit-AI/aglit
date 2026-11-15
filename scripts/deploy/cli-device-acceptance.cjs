@@ -20,7 +20,7 @@ function admitLocal(options){
   const pipelineId=candidates[0],runFile=path.join(runs,pipelineId,runId+'.json'),run=read(runFile);
   snapshots.pop(); // The live run advances; verify the exact closed acceptance projection below.
   need(run.id===runId&&run.pipelineId===pipelineId&&run.sourceCommit===source&&run.buildDirectory===sourceRoot);
-  const promotions=run.commands.filter(command=>command.status==='running'&&run.nodes.some(node=>node.key===command.key&&['deploy','deploy:verify-production'].includes(node.command)));need(promotions.length===1);
+  const promotions=run.commands.filter(command=>command.status==='running'&&run.nodes.some(node=>node.key===command.key&&['deploy','deploy:verify-production'].includes(node.command)&&(node.packageSource||run.packagePath)==='packages/cli'));need(promotions.length===1);
   const promotion=promotions[0],promotionAttempt=promotion.attempts.at(-1);need(promotionAttempt?.kind==='command'&&promotionAttempt.status==='running'&&/^[a-f0-9-]{36}$/.test(promotionAttempt.id||'')&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(promotionAttempt.token||''));
   const promotionLaunch=read(path.join(root,'commands',pipelineId,runId,promotionAttempt.id,'launch.json'));
   need(promotionLaunch.token===promotionAttempt.token&&promotionLaunch.runId===runId&&promotionLaunch.sourceCommit===source&&promotionLaunch.configRevision===run.configRevision&&promotionLaunch.script===run.nodes.find(value=>value.key===promotion.key).command&&promotionLaunch.buildDirectory===sourceRoot&&promotionLaunch.cwd===path.join(sourceRoot,'packages/cli'));

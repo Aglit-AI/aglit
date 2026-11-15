@@ -1,5 +1,4 @@
 import { getLocalSdkAuthorizationHeaders } from '../../../../sdk/local-sdk-authorization';
-import { ChatAideAdmissionService } from '../../../../task/chat-aide-admission-service';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
   createAuthenticatedUserAuthor,
@@ -286,7 +285,6 @@ import {
 } from '../../../../voice/cartesia-speech-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
-import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getConfiguredTeamId } from '../../../../remote/configured-team';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-policy';
@@ -807,15 +805,6 @@ export class ChatTool extends ChatInvocationTool {
             )
           : false;
 
-      const controlled = await this.admitAcceptedChatRequest(message, employeeId, sessionId,
-        clientMessageId || context?.id || randomUUID(), [], context);
-      if (controlled) {
-        if (!alreadyLogged) await container.resolve(ChatHistoryService).logUserMessage(sessionId, employeeId, {
-          content: message, timestamp: messageTimestamp,
-          metadata: { ...authorMetadata, source: 'aide-chat-request', ...(clientMessageId ? { clientMessageId } : {}) },
-        });
-        return controlled;
-      }
       const dispatcher = getFollowUpDispatcher();
       const messageId = clientMessageId ?? randomUUID();
       const shouldWake =
@@ -1348,36 +1337,6 @@ export class ChatTool extends ChatInvocationTool {
     return (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'];
   }
 
-  private async admitAcceptedChatRequest(
-    message: string, employeeId: string, sessionId: string,
-    messageId: string, attachments: readonly unknown[], context?: ToolExecutionContext
-  ): Promise<CallToolResult | null> {
-    const operatorContinuation = context?.metadata?.explicitTaskContinuation === true &&
-      (context.metadata.localSdkOperator === true || context.metadata.userInitiated === true);
-    // Scheduler leaf launches carry runtime identity. An authenticated operator's
-    // continuation of a controller root must instead reach its original admission.
-    if ((!operatorContinuation && (this.resolveTaskRuntimeIdentity(context) || getScheduledTaskOrigin(context))) ||
-        context?.metadata?.completionProofVerifier === true) return null;
-    const signedAuthor = getTaskContinuationAuthor(context) ?? getEmployeeReportAuthor(context);
-    // Signed agent provenance wins over a human account token or delivery flags.
-    if (signedAuthor?.kind === 'agent' || context?.employeeTaskDelegation) return null;
-    const author = await this.resolveAcceptedChatAuthor(employeeId, sessionId, context);
-    const localOperator = context?.metadata?.localSdkOperator === true && author?.kind === 'agent' && author.id === 'local-sdk-operator';
-    if (author?.kind !== 'user' && !localOperator) {
-      if ((!author || author.kind === 'unknown') && await container.resolve(ChatAideAdmissionService).willControl(employeeId, sessionId))
-        throw new Error('Substantial chat work requires its authenticated sender; a delivery flag is not identity');
-      return null;
-    }
-    if (!author?.id) throw new Error('Authenticated chat sender identity is unavailable');
-    const admission = await container.resolve(ChatAideAdmissionService).accept({
-      message, employeeId, sessionId, messageId, attachments,
-      ...(author.kind === 'user' ? { requestedByEmail: author.id } : {}),
-      sender: author,
-    });
-    return admission ? { content: [{ type: 'text', text: admission.message }], isError: false,
-      _meta: { ...admission, employeeId, queued: true, aideController: true } } : null;
-  }
-
   private async createChat(
     args: SendMessageTextInput,
     employeeId: string,
@@ -1518,10 +1477,6 @@ export class ChatTool extends ChatInvocationTool {
     // "running" after the provider has actually finished.
     clearFinalizedFlag(sessionId);
     clearClarificationFlag(sessionId);
-    const controlled = await this.admitAcceptedChatRequest(message, employeeId, sessionId,
-      args.client_message_id?.trim() || context?.id || `chat:${sessionId}`,
-      [...attachmentMetadata, ...(imageAttachment ? [imageAttachment] : [])], context);
-    if (controlled) return controlled;
     // Task metadata enrichment must never block the actual chat dispatch. In particular,
     // task-list hydration can be slow during recovery; persist the user turn first and let
     // provider invocation begin while the existing task/session link resolves concurrently.
@@ -1795,7 +1750,7 @@ export class ChatTool extends ChatInvocationTool {
     const contextTaskRunIdentity = passiveCoordination
       ? null
       : this.resolveTaskRuntimeIdentity(context);
-    let taskRunIdentity = contextTaskRunIdentity;
+    const taskRunIdentity = contextTaskRunIdentity;
     if (!passiveCoordination) {
       await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
     }
@@ -1914,10 +1869,6 @@ export class ChatTool extends ChatInvocationTool {
       clearClarificationFlag(sessionId);
     }
     const focusResult = await this.maybeFocusSession(employeeId, sessionId, focusRequested, focusMode);
-    const controlled = await this.admitAcceptedChatRequest(message, employeeId, sessionId,
-      args.client_message_id?.trim() || `${sessionId}:timeline:${persistedMessage.sequence}`,
-      [...attachmentMetadata, ...(imageAttachment ? [imageAttachment] : [])], context);
-    if (controlled) return controlled;
     const activeProviderOwnsSession = hasProviderInvocationOwnerForSession(sessionId);
     if (activeProviderOwnsSession || useDurableMailbox) {
       const clientMessageId = (
@@ -1931,43 +1882,6 @@ export class ChatTool extends ChatInvocationTool {
       console.log(
         `⏱️ [ChatTool] Routed follow-up into active provider session ${sessionId} (${message.length} chars)`
       );
-    }
-
-    // As in queueMessage, accept the input before attempting to wake its provider.
-    // Invocation visibility can race the durable lease across runtime generations;
-    // that lease must prevent a second provider, never discard the user's follow-up.
-    if (!passiveCoordination && !taskRunIdentity && !activeProviderOwnsSession) {
-      try {
-        taskRunIdentity = await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
-      } catch (error) {
-        if (!useDurableMailbox) throw error;
-        const continuationError = error instanceof Error ? error.message : String(error);
-        const ownershipConflict =
-          continuationError ===
-          'The task continuation is already owned by another provider or expired lease.';
-        return {
-          content: [
-            {
-              type: 'text',
-              text: ownershipConflict
-                ? 'Follow-up accepted into the existing session mailbox. Provider startup was deferred because its durable continuation is already owned or awaiting lease recovery.'
-                : `Follow-up accepted into the existing session mailbox, but provider startup failed: ${continuationError}`,
-            },
-          ],
-          isError: !ownershipConflict,
-          _meta: {
-            employeeId,
-            sessionId,
-            provider,
-            queued: true,
-            continuationDeferred: ownershipConflict,
-            continuationError,
-            completionMode,
-            ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          },
-        };
-      }
-      await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
     }
 
     if (awaitFinalMessage) {
@@ -3302,15 +3216,6 @@ export class ChatTool extends ChatInvocationTool {
       return null;
     }
     return { taskId, runId: taskRunId, ownerId: taskRunOwnerId };
-  }
-
-  private async resolveOrResumeTaskRuntimeIdentity(
-    sessionId: string,
-    context?: ToolExecutionContext
-  ): Promise<{ taskId: string; runId: string; ownerId: string } | null> {
-    const existing = this.resolveTaskRuntimeIdentity(context);
-    if (existing) return existing;
-    return container.resolve(TaskSchedulerService).resumePausedTaskRunForSession(sessionId);
   }
 
   private async persistTaskRuntimeIdentity(

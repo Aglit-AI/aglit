@@ -1,11 +1,9 @@
-import path from 'path';
 import { FOLLOW_UP_CONTINUATION_PROMPT } from './native-mailbox-continuation';
 import { container } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
 import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { readSessionConfig } from './chat-history-service';
-import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import {
   hasProviderInvocationOwnerForSession,
@@ -36,24 +34,6 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
     },
     launch: async intent => {
       if (!(await isCurrentManagedGenerationProcess())) return false;
-      const { TaskSchedulerService } = await import('../task/task-scheduler-service');
-      const taskRunIdentity = await container
-        .resolve(TaskSchedulerService)
-        .resumePausedTaskRunForSession(intent.sessionId);
-      if (!taskRunIdentity) {
-        const { ChatAideAdmissionService } = await import('../task/chat-aide-admission-service');
-        if (await container.resolve(ChatAideAdmissionService).ownsControl(intent.employeeId, intent.sessionId))
-          throw new Error('Original controller owns this continuation; direct provider launch is not permitted');
-      }
-      if (taskRunIdentity) {
-        await writeSessionConfigFile(path.join(intent.sessionPath, 'session-config.json'), {
-          ...readSessionConfig(intent.sessionPath),
-          taskId: taskRunIdentity.taskId,
-          taskRunId: taskRunIdentity.runId,
-          taskRunOwnerId: taskRunIdentity.ownerId,
-          updatedAt: new Date().toISOString(),
-        });
-      }
       // Canonical request handling resolves provider/model and enforces native writer ownership.
       // No mailbox consumption or copied provider-selection ladder at the sending boundary.
       // This continuation is deliberately unlogged, so the request handler does not classify
@@ -70,7 +50,6 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isSubInvocation: false,
-        taskRunIdentity: taskRunIdentity ?? undefined,
         codexResumeSessionId: readCodexNativeSessionId(intent.sessionPath),
         returnAfterStart: true,
       });

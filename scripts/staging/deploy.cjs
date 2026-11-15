@@ -13,9 +13,9 @@ function target(){
  }else if(value.mode!=='ssh'||!/^[-a-zA-Z0-9_.]+@[-a-zA-Z0-9_.]+$/.test(value.sshTarget))throw Error('Existing authorized staging SSH target required');
  return value;
 }
-function command(executable,args,timeout=180000){const result=spawnSync(executable,args,{stdio:'inherit',timeout});if(result.status!==0)throw Error('Staging '+executable+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
-function onTarget(selected,script,timeout){
- command(selected.mode==='local'?'/bin/sh':'ssh',selected.mode==='local'?['-c',script]:['-o','BatchMode=yes',selected.sshTarget,script],timeout);
+function command(executable,args){const result=spawnSync(executable,args,{stdio:'inherit',timeout:180000});if(result.status!==0)throw Error('Staging '+executable+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
+function onTarget(selected,script){
+ command(selected.mode==='local'?'/bin/sh':'ssh',selected.mode==='local'?['-c',script]:['-o','BatchMode=yes',selected.sshTarget,script]);
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
@@ -61,7 +61,7 @@ async function deploy(reuseOnly=false){
    onTarget(selected,'/usr/bin/tar -xzf "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz" -C "$HOME/.aglit-ai/staging/incoming" && /bin/rm "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz"');
   }
   installStarted=true;
-  onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash), 12*60*1000);
+  onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
  }catch(error){
   // Fence a failed copy before installer admission. All failed transfers keep
   // custody until explicit recovery validates the original native exit receipt.
@@ -70,7 +70,7 @@ async function deploy(reuseOnly=false){
   }
   throw error;
  }finally{if(fs.existsSync(archive))fs.unlinkSync(archive);}
- console.log('Staging deployment submitted for '+source.sourceSha+' at '+ORIGIN);
+ console.log('Staging deployment submitted for '+source.sourceSha+' at '+ORIGIN+'; staging acceptance is pending');
 }
 module.exports={target,quote,onTarget,receiverScript,readOnTarget,recoverTransfer};
 if(require.main===module){const args=process.argv.slice(2);(async()=>{if(!args.length)return deploy();if(args.length===1&&args[0]==='--prepared')return deploy(true);if(args.length===3&&args[0]==='--recover-transfer')return recoverTransfer(args[1],args[2]);throw Error('Use deploy, --prepared or --recover-transfer OWNER BINDING_SHA256');})().catch(e=>{console.error(e.message);process.exitCode=1;});}

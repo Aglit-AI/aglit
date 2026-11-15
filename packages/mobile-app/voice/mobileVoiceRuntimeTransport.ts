@@ -76,13 +76,14 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
   };
   const bounded = async <T>(
     signal: AbortSignal,
-    run: (signal: AbortSignal) => Promise<T>
+    run: (signal: AbortSignal) => Promise<T>,
+    timeoutMs = 20_000
   ): Promise<T> => {
     const abort = new AbortController();
     const cancel = () => abort.abort();
     signal.addEventListener('abort', cancel);
     if (signal.aborted) abort.abort();
-    const timer = setTimeout(cancel, 20_000);
+    const timer = setTimeout(cancel, timeoutMs);
     try {
       return await run(abort.signal);
     } finally {
@@ -127,10 +128,12 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
           try {
             const url = dependencies.url(target, RuntimeApiEndpoint.ANSWER_CODEX_VOICE_OFFER,
               { sessionId: target.sessionId }, query);
+            // The relay allows 75 seconds for offers that resume a cold owner.
+            // Stop still uses the short cleanup budget above.
             const { response, data } = await bounded(abort.signal, signal =>
               client.requestJson<{ sdp?: string }>(url, {
                 method: 'POST', body: { ...input, sdp, voice }, encrypt: true, signal,
-              }));
+              }), 75_000);
             reportMobileDevVoice('remote-offer-response', { status: response.status });
             if (!response.ok) {
               const detail = await client.parseResponse<unknown>(response).catch(() => null);

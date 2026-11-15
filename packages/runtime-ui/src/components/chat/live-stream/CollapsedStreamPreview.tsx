@@ -370,11 +370,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     });
   }, [stableCacheKey]);
 
-  const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(deviceId,
-    streamId.startsWith('participant-desktop:') ||
-      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running'));
   const devicePreviewEntry = liveEntry ?? previewEntry;
-  const devicePreviewId = devicePreviewEntry?.registeredDeviceId ?? deviceId ?? useRemoteScopeStore.getState().deviceId;
+  const streamDeviceId = devicePreviewEntry?.registeredDeviceId ?? deviceId;
+  const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(streamDeviceId,
+    !savedAuditOnly && (streamId.startsWith('participant-desktop:') ||
+      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running')));
+  const devicePreviewId = streamDeviceId ?? useRemoteScopeStore.getState().deviceId;
   const deviceDesktopPreviewSrc = savedAuditOnly ? null : deviceDesktopPreviewSource(devicePreviewId,
     devicePreviewEntry?.sessionId ?? sessionId, isDesktopLiveStream(devicePreviewEntry),
     [previewImageSrc, stablePreviewFrameSrc, previewFrameSrc]);

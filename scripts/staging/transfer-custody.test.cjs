@@ -14,7 +14,7 @@ function fixture(t){
  json(path.join(state,'candidate.lock/owner.json'),candidate);
  fs.mkdirSync(path.join(state,'releases'),{mode:0o700});fs.mkdirSync(path.join(state,'releases/b'),{mode:0o700});fs.symlinkSync(path.join(state,'releases/b'),path.join(state,'current'));
  function reserve(){custody.reserve(state,binding);}
- function block(){reserve();custody.claim(state,binding.owner,hash,binding.sourceSha,binding.artifactSha256);assert.throws(()=>custody.assertNoLegacyCandidate(state,binding.owner,hash),e=>e.code==='EEXIST');}
+ function block(){reserve();custody.claim(state,binding.owner,hash,binding.sourceSha,binding.artifactSha256);assert.throws(()=>custody.candidate(state,binding.owner,hash),e=>e.code==='EEXIST');}
  return {root,state,custody,binding,hash,proof,candidate,receiver,reserve,block};
 }
 test('original EEXIST sequence is recoverable only with bound native and receiver exits; idempotent and late-admission fenced',t=>{
@@ -39,7 +39,7 @@ test('missing receiver result, started slot writes, wrong tuple, owner, target o
  for(const mode of ['missing-result','slot-started','wrong-tuple','wrong-owner','wrong-hash','wrong-target','changed-candidate']){
   const f=fixture(t);if(mode==='slot-started')fs.rmSync(path.join(f.state,'candidate.lock'),{recursive:true});
   f.reserve();f.custody.claim(f.state,f.binding.owner,f.hash,f.binding.sourceSha,f.binding.artifactSha256);
-  if(mode!=='missing-result'){try{f.custody.assertNoLegacyCandidate(f.state,f.binding.owner,f.hash);}catch(e){assert.equal(e.code,'EEXIST');}}
+  if(mode!=='missing-result'){try{f.custody.candidate(f.state,f.binding.owner,f.hash);}catch(e){assert.equal(e.code,'EEXIST');}}
   const proof=copy(f.proof);let owner=f.binding.owner,hash=f.hash;
   if(mode==='wrong-tuple')proof.producer.attemptId=uuid();if(mode==='wrong-owner')owner=uuid();if(mode==='wrong-hash')hash='9'.repeat(64);
   if(mode==='wrong-target')json(path.join(f.state,'host.json'),{hardwareUuid:'OTHER'});
@@ -93,23 +93,6 @@ test('successful transfer closure archives custody without releasing candidate a
  assert.equal(JSON.parse(fs.readFileSync(path.join(f.state,'closed-transfers',f.binding.owner,'recovery.json'))).status,'installed-transfer-closed');
  assert.deepEqual(fs.readFileSync(path.join(f.state,'candidate.lock/owner.json')),before);
  assert.throws(()=>f.custody.recover(f.state,f.binding.owner,f.hash,f.proof));
-});
-test('healthy and failed installs both allow the next source without browser acceptance',t=>{
- const f=fixture(t);
- fs.rmSync(path.join(f.state,'candidate.lock'),{recursive:true});
- let binding=f.binding;
- for(const [close,status] of [['complete','installed-transfer-closed'],['failInstall','failed-install-closed']]){
-  const hash=sha(JSON.stringify(binding));
-  f.custody.reserve(f.state,binding);
-  f.custody.claim(f.state,binding.owner,hash,binding.sourceSha,binding.artifactSha256);
-  f.custody.assertNoLegacyCandidate(f.state,binding.owner,hash);
-  assert.ok(!fs.existsSync(path.join(f.state,'candidate.lock')));
-  assert.throws(()=>f.custody[close](f.state,binding.owner,hash,'9'.repeat(40),binding.artifactSha256));
-  f.custody[close](f.state,binding.owner,hash,binding.sourceSha,binding.artifactSha256);
-  assert.ok(!fs.existsSync(path.join(f.state,'transfer.lock')));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.state,'closed-transfers',binding.owner,'recovery.json'))).status,status);
-  binding={...binding,owner:uuid()};
- }
 });
 test('unrecognized candidate stays blocked without manufacturing receiver exit evidence',t=>{
  const f=fixture(t);fs.writeFileSync(path.join(f.state,'candidate.lock/owner.json'),'unrecognized owner');

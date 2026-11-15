@@ -1,21 +1,17 @@
 version: 1
 repair:
   enabled: false
-name: Computer Use CLI
-# Each platform stages independently; production promotion is held.
+name: Desktop and CLI
 selfUpdate: true
 cache:
   directory: ~/.aglit-ai/pipelines/cli
+sources:
+  desktop: packages/desktop-app
 inputs:
-  # Follow Desktop inputs so each staging CLI matches its native runtime.
   - ../../PRD.md
-  # Publication checks load the native Pipeline authority and desktop environment.
   - ../pipeline-app/src
   - ../pipeline-app/scripts
-  - ../desktop-app/shared
-  - ../desktop-app/api/src/services/provider/codex-memory-harness.ts
-  - ../desktop-app/scripts/package-commands.cjs
-  - ../runtime-api/provider/codex-release.json
+  - ../runtime-api/provider
   - ../../skills/aglit-remote-qa
   - ../../docs/development/native-voice-chat-acceptance.md
   - ../runtime-ui
@@ -27,70 +23,128 @@ inputs:
   - ../public-api/src/worker
   - ../public-api/company-assets
   - ../../patches
-  - ../../scripts/deploy
-  - ../../scripts/dev/deployer-secrets.cjs
-  - ../../scripts/dev/low-resource-run.js
 stages:
   - parallel:
-      staging-mac:
+      mac:
         - id: build
+          source: desktop
           name: Build (Mac)
           command: build
           runner:
             platform: darwin
             employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: ready
-          name: Wait for the qualified Mac staging runtime
-          command: deploy:staging-check
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: publish
+        - id: staging-agle
+          source: desktop
           name: Staging (Mac)
           command: deploy:staging
           runner:
             platform: darwin
             employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
-            - id: verify-staging
-              name: Verify CLI and runtime pin
+            - id: verify-staging-agle
+              source: desktop
+              name: Verify the Mac staging runtime
               command: deploy:staging-verify
-        - id: production
-          name: Production (Mac)
-          manualApproval: true
-          enabledByDefault: false
-          command: deploy
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-      staging-windows:
-        - id: build
-          name: Build (Windows)
-          command: build
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: ready
-          name: Wait for the qualified Windows staging runtime
-          command: deploy:staging-check
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: publish
-          name: Staging (Windows)
+        - id: staging-cli
+          name: Publish Mac staging CLI
           command: deploy:staging
           runner:
             platform: darwin
             employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workflows:
-            - id: verify-staging
-              name: Verify CLI and runtime pin
+            - id: verify-cli-staging
+              name: Verify Mac staging CLI
               command: deploy:staging-verify
-        - id: production
-          name: Production (Windows)
-          manualApproval: true
-          enabledByDefault: false
-          command: deploy
+      windows:
+        - id: build
+          source: desktop
+          name: Build (Windows)
+          command: build
+          runner:
+            platform: win32
+        # A new key prevents the retired manual gate from carrying forward.
+        - id: staging-windows
+          source: desktop
+          name: Staging (Windows)
+          command: deploy:staging
+          runner:
+            platform: win32
+          workflows:
+            - id: verify-staging
+              source: desktop
+              name: Verify the Windows staging runtime
+              command: deploy:staging-verify
+        - id: staging-cli
+          name: Publish Windows staging CLI
+          command: deploy:staging
           runner:
             platform: darwin
             employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          workflows:
+            - id: verify-cli-staging
+              name: Verify Windows staging CLI
+              command: deploy:staging-verify
+  - id: paired-cli-staging
+    name: Publish paired staging CLI
+    command: deploy:staging
+    runner:
+      platform: darwin
+      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+  - id: verify-paired-cli-staging
+    name: Verify paired staging CLI
+    command: deploy:staging-verify
+    workflows:
+      - id: qa-mac
+        name: Mac npm installation, reconnect and self-update
+        runner:
+          platform: darwin
+        acceptance:
+          target: cli
+        agent: |
+          Verify the paired CLI candidate from this run on the enrolled Mac runner.
+          Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
+          and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
+          Observe a real automatic update and verify every required functional journey, including the voice checks in
+          docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
+      - id: qa-windows
+        name: Windows npm installation, reconnect and self-update with SAC on
+        runner:
+          platform: win32
+        acceptance:
+          target: cli
+        agent: |
+          Verify the paired CLI candidate from this run on the enrolled Windows runner.
+          Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
+          and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
+          Observe a real automatic update and verify every required functional journey, including the voice checks in
+          docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
+          Verify Smart App Control is enabled before and after the native check.
+  - parallel:
+      mac:
+        - id: production
+          source: desktop
+          name: Production (Mac)
+          command: deploy
+          manualApproval: true
+          runner:
+            platform: darwin
+            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+      windows:
+        - id: production
+          source: desktop
+          name: Production (Windows)
+          command: deploy
+          manualApproval: true
+          runner:
+            platform: win32
+  - id: production-cli
+    name: Promote the tested paired CLI to production
+    command: deploy
+    manualApproval: true
+    runner:
+      platform: darwin
+      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    workflows:
+      - id: verify-production-cli
+        name: Verify the exact production CLI
+        command: deploy:verify-production

@@ -15,12 +15,28 @@ by the current contract. Older instructions describing those actions or the form
 isolated-world autofill engine are historical; do not restore them to work around
 a failed lookup. Unknown inputs are rejected before credential lookup.
 
-Use the existing browser or desktop input tools only on the matching authorized
-login page. A successful lookup is sensitive and can contain a password; never
-echo it in messages, logs, screenshots, or proof artifacts. Lookup success does
-not establish a successful sign-in. Verify the signed-in account on the actual
-product surface. If no credential is configured, use the visible manual sign-in
-flow without widening account or device access.
+Website, application and system lookups return a credential_id. The reference
+expires after five minutes, belongs to the original user, employee and chat,
+and can be consumed once. The device reads the saved credential again at fill
+time, so a reference does not retain its password after lookup.
+
+- For a website, use Browser fill_saved_password with the exact owned tab and a
+  unique password-field selector. The browser checks the compatible HTTPS origin
+  and original document and fills the field without submitting the form.
+- For an application with a credential configured under app:<bundle-id>, use
+  Desktop fill_saved_password with the exact macOS app and window containing a
+  single secure password field. Aglit focuses that field and the signed input
+  helper verifies it before sending the credential. For explicitly requested
+  visible entry, focus the intended field in the frontmost app window and set
+  `allow_visible_input: true`. This replaces the field's contents without
+  submitting. The destination can display or store the value.
+- For a supported macOS system prompt, use respond_system_prompt with the fresh
+  challenge and optional system credential_id. The native prompt still enforces
+  its current account, exact window and allowed responses.
+
+Device passcodes and enrolled peer sharing continue to use their existing
+contracts. Never echo any credential material. Verify successful sign-in on the
+actual product surface after completing the login form.
 
 Credential scopes remain distinct:
 

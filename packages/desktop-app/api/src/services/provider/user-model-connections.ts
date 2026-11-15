@@ -60,9 +60,9 @@ export async function userModelConnections(storage: FileStorageManager, expected
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
-    local: async connectionIds => {
+    local: async (connectionIds, codexModel) => {
       await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
-      const accounts = await readLocalModelConnections(owner.ownerId, connectionIds);
+      const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
       const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
         readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
       return [...accounts,...endpoints];

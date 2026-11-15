@@ -28,7 +28,7 @@ export function validateProtectedPromptResponse(raw: unknown, target: ProtectedP
     return value;
   };
   const response = record(raw);
-  exactKeys(response, ['type','requestId','appId','pid','windowId','tree','readiness','localAccount']);
+  exactKeys(response, ['type','requestId','appId','pid','windowId','tree','readiness','localAccount','passwordWindowState']);
   if (response.type !== 'system_prompt' || response.requestId !== requestId ||
       response.appId !== target.appId || response.pid !== target.pid || response.windowId !== target.windowNumber) invalid();
   let visited = 0;
@@ -52,7 +52,11 @@ export function validateProtectedPromptResponse(raw: unknown, target: ProtectedP
     result.children = node.children.map(child => tree(child, depth + 1));
     return result;
   };
-  const observedTree = tree(response.tree, 1);
+  const state = response.passwordWindowState;
+  if (state !== undefined && (target.appId !== 'com.apple.Passwords' ||
+      (state !== 'locked' && state !== 'unlocked'))) invalid();
+  if (state === 'unlocked' && response.tree !== undefined && response.tree !== null) invalid();
+  const observedTree = state === 'unlocked' ? undefined : tree(response.tree, 1);
   const account = record(response.localAccount);
   exactKeys(account, ['username','fullName']);
   const username = text(account.username,256), fullName = text(account.fullName,256);
@@ -63,5 +67,6 @@ export function validateProtectedPromptResponse(raw: unknown, target: ProtectedP
   if (typeof readiness.frontmostProcessMatches !== 'boolean') invalid();
   for (const key of keys.slice(1)) if (readiness[key] !== undefined && readiness[key] !== null && typeof readiness[key] !== 'boolean') invalid();
   return {success:true,appId:target.appId,windowId:target.windowNumber,tree:observedTree,localAccount:{username,fullName},
+    ...(state === 'locked' || state === 'unlocked' ? {systemPromptWindowState:state} : {}),
     systemPromptReadiness:Object.fromEntries(keys.map(key => [key,readiness[key] ?? null])) as unknown as SystemPromptReadiness};
 }

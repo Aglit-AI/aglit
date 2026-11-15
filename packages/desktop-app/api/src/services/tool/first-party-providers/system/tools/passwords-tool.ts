@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { customerPhoneScope } from '../../../../devices/customer-phone-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { container } from 'tsyringe';
@@ -68,24 +69,32 @@ const normalizeWebsite = (value: unknown): string | null => {
     return null;
   }
   const lower = raw.toLowerCase();
+  if (lower.startsWith('app:')) return lower;
+  if (/^https?:\/\//.test(lower)) {
+    try {
+      const url = new URL(lower);
+      if (url.username || url.password) return null;
+      if (url.hostname === 'accounts.google.com' || ['mail.google.com', 'docs.google.com',
+        'sheets.google.com', 'drive.google.com'].includes(url.hostname)) return 'google';
+      if (url.hostname === 'github.com' || url.hostname === 'vercel.com') return url.hostname.split('.')[0];
+      return url.host;
+    } catch { return null; }
+  }
   if (
     lower === 'google' ||
     lower === 'gmail' ||
     lower === 'docs' ||
     lower === 'sheets' ||
     lower === 'drive' ||
-    lower.includes('accounts.google.') ||
-    lower.includes('gmail.') ||
-    lower.includes('docs.google.') ||
-    lower.includes('sheets.google.') ||
-    lower.includes('drive.google.')
+    ['accounts.google.com', 'mail.google.com', 'gmail.com', 'docs.google.com',
+      'sheets.google.com', 'drive.google.com'].includes(lower)
   ) {
     return 'google';
   }
-  if (lower === 'github' || lower.includes('github.')) {
+  if (lower === 'github' || lower === 'github.com') {
     return 'github';
   }
-  if (lower === 'vercel' || lower.includes('vercel.')) {
+  if (lower === 'vercel' || lower === 'vercel.com') {
     return 'vercel';
   }
   return lower.replace(/^https?:\/\//, '').split('/')[0] || lower;
@@ -334,7 +343,75 @@ const readEnvCredential = (
   };
 };
 
+type SavedCredential = { username: string; password: string; source: string };
+type CredentialLookup = (context: ToolExecutionContext) => Promise<SavedCredential | null>;
+const references = new Map<string, {
+  employeeId: string; sessionId: string; userId: string | undefined;
+  website: string; expiresAt: number; lookup: CredentialLookup;
+}>();
+const referenceLifetimeMs = 5 * 60_000;
+const maxReferences = 512;
+
+function createCredentialReference(website: string, lookup: CredentialLookup, context: ToolExecutionContext): string {
+  const now = Date.now();
+  for (const [id, entry] of references) {
+    if (entry.expiresAt <= now) references.delete(id);
+  }
+  if (references.size >= maxReferences) throw Error('Too many saved credential references. Try again shortly.');
+  const id = randomUUID();
+  references.set(id, { employeeId: context.employeeId!, sessionId: context.sessionId!,
+    userId: context.userId, expiresAt: now + referenceLifetimeMs, website, lookup });
+  return id;
+}
+
+export function resolveCredentialReference(id: string, context: ToolExecutionContext) {
+  const entry = references.get(id);
+  if (!entry) return;
+  if (entry.expiresAt <= Date.now()) {
+    references.delete(id);
+    return;
+  }
+  if (entry.employeeId !== context.employeeId || entry.sessionId !== context.sessionId ||
+      entry.userId !== context.userId) return;
+  return {
+    website: entry.website,
+    async consume() {
+      context.abortSignal?.throwIfAborted();
+      if (references.get(id) !== entry || entry.expiresAt <= Date.now()) return null;
+      references.delete(id);
+      return entry.lookup(context);
+    },
+  };
+}
+
+async function readWebsiteCredential(website: string, username: string, context: ToolExecutionContext): Promise<SavedCredential | null> {
+  if (!username) return null;
+  const local = readManagedCredential(website, username) ?? readEnvCredential(website, username);
+  if (local) return local;
+  const shared = await readTeamDeviceCredential(container.resolve(FileStorageManager), context, website, username);
+  return shared ? { username, ...shared } : null;
+}
+
 export class PasswordsTool extends BaseTool {
+  private async lookupReference(website: string, username: string, lookup: CredentialLookup,
+    context?: ToolExecutionContext): Promise<CallToolResult> {
+    if (!context?.employeeId || !context.sessionId)
+      return this.createErrorResult('Original employee session required to use a saved credential');
+    try {
+      context.abortSignal?.throwIfAborted();
+      const credential = await lookup(context);
+      context.abortSignal?.throwIfAborted();
+      const result = credential
+        ? { success: true, website, username: credential.username,
+            credential_id: createCredentialReference(website, lookup, context) }
+        : { success: false, website, username, reason: 'credential_not_configured' };
+      return { content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
+        _meta: { toolName: this.name, result } };
+    } catch {
+      return this.createErrorResult('Saved credential unavailable. Check its configuration and enrolled source connection.');
+    }
+  }
+
   get id(): string {
     return 'p1_passwords';
   }
@@ -358,6 +435,7 @@ export class PasswordsTool extends BaseTool {
       return this.createErrorResult('Invalid password tool input');
     }
     const website = normalizeWebsite(args.website);
+    if (args.website !== undefined && !website) return this.createErrorResult('Invalid credential website');
     const action = args.action ?? 'get';
     const writing = action === 'create' || action === 'update';
     const keychainWrite = writing && args.credential_source === 'keychain';
@@ -470,16 +548,8 @@ export class PasswordsTool extends BaseTool {
         _meta:{toolName:this.name,...(credential?{sensitive:true}:{}),result}};
     }
     if (website === 'system') {
-      let credential: Awaited<ReturnType<typeof readManagedSystemCredential>>;
-      try { credential = await readManagedSystemCredential(toNonEmptyString(args.username), context); }
-      catch { return this.createErrorResult('Saved system credential unavailable. Check the private file and enrolled source connection.'); }
-      const result = credential
-        ? { success: true, website, ...credential }
-        : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
-      return {
-        content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
-        _meta: { toolName: this.name, ...(credential ? { sensitive: true } : {}), result },
-      };
+      const requested = toNonEmptyString(args.username);
+      return this.lookupReference(website, requested ?? '', ctx => readManagedSystemCredential(requested, ctx), context);
     }
     if (!website) {
       const username = toNonEmptyString(args.username) ?? DEFAULT_IPHONE_USERNAME;
@@ -514,50 +584,6 @@ export class PasswordsTool extends BaseTool {
       toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ??
       toNonEmptyString(process.env.GOOGLE_EMAIL) ??
       '';
-    let credential: { username: string; password: string; source: string } | null = null;
-    try {
-      credential = username
-        ? (readManagedCredential(website, username) ?? readEnvCredential(website, username))
-        : null;
-      if (!credential && username && context?.employeeId && context.sessionId) {
-        const storage = container.resolve(FileStorageManager);
-        const shared = await readTeamDeviceCredential(storage, context, website, username);
-        if (shared) credential = { username, ...shared };
-      }
-    } catch {
-      return this.createErrorResult('Saved account credential unavailable. Check the private file and enrolled source connection.');
-    }
-
-    if (!credential) {
-      const result = {
-        success: false,
-        website,
-        username,
-        reason: 'credential_not_configured',
-      };
-      return {
-        content: [{ type: 'text', text: passwordResultText(result) }],
-        isError: false,
-        _meta: { toolName: this.name, result },
-      };
-    }
-
-    const result = {
-      success: true,
-      website,
-      username: credential.username,
-      password: credential.password,
-      source: credential.source,
-    };
-
-    return {
-      content: [{ type: 'text', text: JSON.stringify(result) }],
-      isError: false,
-      _meta: {
-        toolName: this.name,
-        sensitive: true,
-        result,
-      },
-    };
+    return this.lookupReference(website, username, ctx => readWebsiteCredential(website, username, ctx), context);
   }
 }

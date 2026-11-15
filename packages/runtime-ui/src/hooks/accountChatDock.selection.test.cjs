@@ -94,3 +94,52 @@ test('a Recents selected-employee filter does not hide already-open account chat
   }).outputText, context);
   assert.deepEqual(context.visible, chats);
 });
+
+const bootstrapSource = readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
+const bootstrapTree = ts.createSourceFile('bootstrap.tsx', bootstrapSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let accountSetter, selectedDenial;
+function findBootstrapBoundaries(node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(bootstrapTree) === 'setAccountScopeEmail') accountSetter = node.initializer;
+  if (ts.isIfStatement(node) && node.expression.getText(bootstrapTree) === 'status === 401' && node.thenStatement.getText(bootstrapTree).includes('setHasAuthorizedDeviceShell')) selectedDenial = node.thenStatement;
+  ts.forEachChild(node, findBootstrapBoundaries);
+}
+findBootstrapBoundaries(bootstrapTree);
+test('rechecking the same account retains grants; switching account and logout clear them', () => {
+  const context = {
+    dockAccountEmailRef: { current: null }, grants: [], email: null,
+    useCallback: fn => fn,
+  };
+  context.setAuthorizedDockScopes = scopes => { context.grants = scopes; };
+  context.setAccountScopeEmailState = email => { context.email = email; };
+  vm.runInNewContext(ts.transpileModule('const admit = ' + accountSetter.getText(bootstrapTree) + '; globalThis.admit = admit;', {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText, context);
+  context.admit(account);
+  const grants = [{ deviceId: 'agle' }];
+  context.grants = grants;
+  context.admit(account);
+  assert.equal(context.grants, grants);
+  context.admit('another@example.com');
+  assert.equal(context.grants.length, 0);
+  context.grants = grants;
+  context.admit(null);
+  assert.equal(context.grants.length, 0);
+  assert.equal(context.email, null);
+});
+test('a selected employee 401 cannot revoke another employee dock grant', async () => {
+  const grants = [{ deviceId: 'agle' }];
+  const context = {
+    grants, rootPublicDevicesAuthMissingRef: {}, lastAuthenticatedScopeRef: {},
+    isCurrentAuthCheck: () => true,
+    fetchRemoteAuthenticatedAccountEmail: async () => account,
+    setAccountScopeEmail: () => {},
+    canPromptForRemoteLogin: true, effectiveDeviceId: 'brian', requiresTwoFactor: false, requiresEmail: false,
+  };
+  for (const name of ['setHasAuthorizedDeviceShell','setAuthorizedRemoteScope','clearStaleRemoteSessionState','setAuthenticatedAccountLabel','setAuthenticatedAccountUsesUserOauth','setError','setShowLoginDialog','setShowTwoFactorPage','setIsAuthenticated','setRemoteRuntimeAuthReady','setIsInitializing']) context[name] = () => {};
+  context.setAuthorizedDockScopes = scopes => { context.grants = scopes; };
+  vm.runInNewContext(ts.transpileModule('globalThis.denial = (async function() ' + selectedDenial.getText(bootstrapTree) + ')()', {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText, context);
+  await context.denial;
+  assert.equal(context.grants, grants);
+});

@@ -91,7 +91,8 @@ async function managementCommand(configPath, control, command, argument, values)
     const expectedRevision=retained?.binding?.expectedRevision??pipeline.gateRevision??0;
     process.stderr.write('One-time promotion '+requestId+' for run '+run.id+' to '+values.to+'\n');
     const result=await call('p1_pipeline',{action:'promote',pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,
-      environment:values.to,expected_revision:expectedRevision,request_id:requestId},85);
+      environment:values.to,expected_revision:expectedRevision,request_id:requestId,
+      x_aglit_ai_approval_request:'Allow this one-time Pipeline promotion while keeping saved gates unchanged?'},85);
     return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
   }
   if (command.startsWith('soul-')) {

@@ -38,7 +38,8 @@ struct ProtectedPromptResult: Encodable {
     let appId: String
     let pid: Int32
     let windowId: UInt32
-    let tree: ProtectedPromptNode
+    let tree: ProtectedPromptNode?
+    let passwordWindowState: String?
     let readiness: ProtectedPromptReadiness
     let localAccount: Account
     struct Account: Encodable { let username: String; let fullName: String }
@@ -139,49 +140,80 @@ final class ProtectedSystemPrompt {
               [point.x, point.y, size.width, size.height].allSatisfy({ $0.isFinite }) else { return nil }
         return ProtectedPromptFrame(x: Double(point.x), y: Double(point.y), width: Double(size.width), height: Double(size.height))
     }
-    /// Admit only the three standard buttons of this locked window's chrome.
-    /// No toolbar labels, editable values or arbitrary descendants are inspected.
-    private func knownWindowChrome(_ toolbar: AXUIElement) throws -> Bool {
-        let controls = try elements(toolbar, "AXChildren", maximum: 3)
-        guard controls.count == 3 else { return false }
-        let expected: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton"]
-        var seen = Set<String>()
-        for control in controls {
-            let role = try string(control, "AXRole"), subrole = try string(control, "AXSubrole")
-            guard role == "AXButton", expected.contains(subrole), seen.insert(subrole).inserted,
-                  try elements(control, "AXChildren", maximum: 0).isEmpty else { return false }
-            var rawActions: CFArray?
-            let allowed: Set<String> = subrole == "AXFullScreenButton" ? ["AXPress", "AXZoomWindow"] : ["AXPress"]
-            guard AXUIElementCopyActionNames(control, &rawActions) == .success,
-                  let actions = rawActions as? [String], actions.contains("AXPress"),
-                  Set(actions).isSubset(of: allowed) else { return false }
-        }
-        return seen == expected
+    private enum PasswordWindow {
+        case locked(ProtectedPromptNode)
+        case unlocked
     }
-    /// Prove the locked layout before traversing labels; an unlocked vault fails closed.
-    private func lockLayout(_ root: AXUIElement) throws -> Bool {
-        var count = 0, secure = 0, unsupported = false
+
+    /// Read roles first. Never traverse account lists, toolbars, editable values
+    /// or vault entry details. A role-only vault observation carries no tree.
+    private func passwordWindow(_ root: AXUIElement) throws -> PasswordWindow {
+        var count = 0
+        var secure: [AXUIElement] = []
         var labels: [AXUIElement] = []
-        func visit(_ current: AXUIElement, _ depth: Int) throws {
+        var buttons: [AXUIElement] = []
+        var split = false
+        var vaultList = false
+        func scan(_ current: AXUIElement, _ depth: Int, inSplit: Bool) throws {
             count += 1
-            guard count <= 60 else { throw failure }
-            let role = try string(current, "AXRole"), subrole = try string(current, "AXSubrole")
-            if subrole == "AXSecureTextField" { secure += 1; lockedField = current; return }
-            if role == "AXStaticText" { labels.append(current); return }
-            if ["AXSplitGroup", "AXTable", "AXOutline", "AXCollection", "AXTextArea", "AXTextField"].contains(role) {
-                unsupported = true; return
+            guard count <= 100, depth <= 9 else {
+                throw HelperError.inputFailed("Protected Passwords structure exceeds observation limits")
             }
-            if ["AXButton", "AXImage"].contains(role) { return }
-            if role == "AXToolbar" {
-                guard depth == 1, try knownWindowChrome(current) else { unsupported = true; return }
+            let role = try string(current, "AXRole"), subrole = try string(current, "AXSubrole")
+            if subrole == "AXSecureTextField" { secure.append(current); return }
+            if role == "AXStaticText" { labels.append(current); return }
+            if role == "AXButton" { buttons.append(current); return }
+            if ["AXToolbar", "AXTextArea", "AXTextField", "AXImage",
+                "AXMenu", "AXMenuBar", "AXMenuButton"].contains(role) { return }
+            if ["AXTable", "AXOutline", "AXList", "AXCollection"].contains(role) {
+                if inSplit { vaultList = true }
                 return
             }
-            guard ["AXWindow", "AXGroup"].contains(role), depth < 7 else { unsupported = true; return }
-            for child in try elements(current, "AXChildren", maximum: 40) { try visit(child, depth + 1) }
+            if role == "AXSplitGroup" { split = true }
+            guard ["AXWindow", "AXGroup", "AXScrollArea", "AXLayoutArea", "AXSplitGroup"].contains(role) else { return }
+            for child in try elements(current, "AXChildren", maximum: 40) {
+                try scan(child, depth + 1, inSplit: inSplit || role == "AXSplitGroup")
+            }
         }
-        try visit(root, 0)
-        guard !unsupported, secure == 1 else { return false }
-        return try labels.contains { try string($0, "AXValue") == "Passwords Is Locked" }
+        try scan(root, 0, inSplit: false)
+        if split && vaultList && secure.isEmpty { return .unlocked }
+        guard !vaultList, secure.count == 1 else {
+            throw HelperError.inputFailed("Protected Passwords window has no unique secure field or verified vault layout")
+        }
+        var lockTitle = false
+        let localAccounts = [NSUserName(), NSFullUserName()]
+        let namedAccount = try NSRegularExpression(
+            pattern: #"^Enter the password for the user\s+[“"]([^”"]+)[”"]"#, options: .caseInsensitive)
+        for label in labels {
+            for attributeName in ["AXValue", "AXTitle", "AXDescription"] {
+                let text = try string(label, attributeName).trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.caseInsensitiveCompare("Passwords Is Locked") == .orderedSame {
+                    lockTitle = true
+                } else if let match = namedAccount.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                          let account = Range(match.range(at: 1), in: text),
+                          !localAccounts.contains(where: { $0.caseInsensitiveCompare(String(text[account])) == .orderedSame }) {
+                    throw HelperError.inputFailed("Protected Passwords requests a different local account")
+                }
+            }
+        }
+        guard lockTitle else { throw HelperError.inputFailed("Protected Passwords lock title is unavailable") }
+        let title = ProtectedPromptNode(role: "AXStaticText", subrole: "", title: "Passwords Is Locked",
+            identifier: "", enabled: nil, frame: nil, children: [])
+        lockedField = secure[0]
+        let field = ProtectedPromptNode(role: "AXTextField", subrole: "AXSecureTextField", title: "",
+            identifier: "", enabled: try attribute(secure[0], "AXEnabled") as? Bool,
+            frame: try frame(secure[0]), children: [])
+        var children = [title, field]
+        for button in buttons {
+            let title = try string(button, "AXTitle")
+            if ["Unlock", "OK", "Cancel"].contains(title) {
+                children.append(ProtectedPromptNode(role: "AXButton", subrole: "", title: title,
+                    identifier: "", enabled: try attribute(button, "AXEnabled") as? Bool,
+                    frame: try frame(button), children: []))
+            }
+        }
+        return .locked(ProtectedPromptNode(role: "AXWindow", subrole: "", title: "",
+            identifier: "", enabled: nil, frame: try frame(root), children: children))
     }
     private func node(_ current: AXUIElement, _ depth: Int) throws -> ProtectedPromptNode {
         visited += 1
@@ -194,7 +226,7 @@ final class ProtectedSystemPrompt {
             title = name.isEmpty ? try string(current, "AXDescription") : name
         }
         let enabled = try attribute(current, "AXEnabled") as? Bool
-        let leaf = subrole == "AXSecureTextField" || (command.appId == "com.apple.Passwords" && ["AXStaticText", "AXButton", "AXImage"].contains(role))
+        let leaf = subrole == "AXSecureTextField"
         let children = depth >= command.maxDepth || leaf ? [] : try elements(current, "AXChildren", maximum: 40).map { try node($0, depth + 1) }
         return ProtectedPromptNode(role: role, subrole: subrole, title: title,
             identifier: try string(current, "AXIdentifier"), enabled: enabled, frame: try frame(current), children: children)
@@ -209,9 +241,10 @@ final class ProtectedSystemPrompt {
         let focused = originalApplication == true ? try focusedApplication.flatMap { try element($0, "AXFocusedUIElement") } : nil
         var focusedPid: pid_t = 0
         let originalFocus = focused.map { AXUIElementGetPid($0, &focusedPid) == .success && focusedPid == command.pid } ?? false
-        let secureFocus: Bool? = originalApplication == false ? false : try focused.map {
+        let secureFocus: Bool? = originalApplication == false ? false : try focused.flatMap {
             guard originalFocus else { return false }
-            return try string($0, "AXSubrole") == "AXSecureTextField"
+            guard let subrole = try attribute($0, "AXSubrole") as? String else { return nil }
+            return subrole == "AXSecureTextField"
         }
         // Presence only: never read secure AXValue or return its length.
         let characters = try lockedField.flatMap { try attribute($0, "AXNumberOfCharacters") as? NSNumber }
@@ -222,13 +255,50 @@ final class ProtectedSystemPrompt {
             secureFieldWindowMatches: secureFocus == true ? try ancestorWindowMatches(focused) : secureFocus,
             secureFieldHasValue: characters.map { $0.intValue > 0 })
     }
+    static func passwordInputGuard(pid: Int32, windowNumber: UInt32) throws -> () throws -> Void {
+        let command = ProtectedPromptCommand(type: "system_prompt", requestId: "", action: "observe",
+            appId: "com.apple.Passwords", pid: pid, windowNumber: windowNumber, maxDepth: 3)
+        let proof = try ProtectedSystemPrompt(command).run()
+        let changed = HelperError.inputFailed("Credential delivery requires the exact focused secure field")
+        guard proof.passwordWindowState == "locked" else { throw changed }
+        return {
+            // Recheck global focus before each HID event. AX sometimes omits a
+            // focus value while the target is processing the preceding event.
+            let observer = ProtectedSystemPrompt(command)
+            let app = AXUIElementCreateApplication(pid)
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.45
+            repeat {
+                let focus = try observer.readiness(app)
+                guard focus.frontmostProcessMatches, focus.focusedWindowMatches != false,
+                    focus.secureFieldSystemFocused != false, focus.secureFieldWindowMatches != false else { throw changed }
+                if focus.focusedWindowMatches == true, focus.secureFieldSystemFocused == true,
+                    focus.secureFieldWindowMatches == true { return }
+                Thread.sleep(forTimeInterval: 0.025)
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            throw HelperError.inputFailed("Credential delivery secure focus observation timed out")
+        }
+    }
+
     func run() throws -> ProtectedPromptResult {
         let running = try identity()
         let app = AXUIElementCreateApplication(command.pid)
         let window = try exactWindow(app)
-        if command.appId == "com.apple.Passwords", try !lockLayout(window) { throw failure }
-        // Read the complete bounded lock/prompt tree before optional focus diagnostics.
-        let tree = try node(window, 1)
+        let tree: ProtectedPromptNode?
+        let passwordWindowState: String?
+        if command.appId == "com.apple.Passwords" {
+            switch try passwordWindow(window) {
+            case .locked(let prompt):
+                tree = prompt
+                passwordWindowState = "locked"
+            case .unlocked:
+                guard command.action == "observe" else { throw failure }
+                tree = nil
+                passwordWindowState = "unlocked"
+            }
+        } else {
+            tree = try node(window, 1)
+            passwordWindowState = nil
+        }
         if command.action == "focus" {
             _ = try identity()
             guard windowMatches(try exactWindow(app)),
@@ -244,7 +314,8 @@ final class ProtectedSystemPrompt {
         _ = try identity()
         guard windowMatches(try exactWindow(app)) else { throw failure }
         return ProtectedPromptResult(requestId: command.requestId, appId: command.appId, pid: command.pid,
-            windowId: command.windowNumber, tree: tree, readiness: try readiness(app),
+            windowId: command.windowNumber, tree: tree, passwordWindowState: passwordWindowState,
+            readiness: try readiness(app),
             localAccount: .init(username: NSUserName(), fullName: NSFullUserName()))
     }
 }

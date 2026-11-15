@@ -2621,6 +2621,11 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
   transform: translateY(-100%);
 }
 
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open > .aglit-new-chat-composer-dock {
+  right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
+  width: auto;
+}
+
 .aglit-new-chat-shortcut-hint {
   position: absolute;
   bottom: 100%;

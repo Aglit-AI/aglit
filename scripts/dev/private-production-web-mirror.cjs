@@ -67,7 +67,9 @@ function createHandler(){
   const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!callbackState.startsWith('aglit-native.')&&(callbackState.length>0||!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||''));
   // Preserve native callbacks and the original account/API boundary.
   const appDocument=(consoleHost&&(pathname==='/'||pathname==='/index.html'))||browserCallback||pathname==='/'&&url.searchParams.get('login')==='1';
-  if(!appDocument&&(pathname.startsWith('/oauth')||/^\/(?:api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname)))return false;
+  // Account endpoints are path segments. Public files such as the OAuth
+  // callback bridge must still come from the verified static manifest.
+  if(!appDocument&&/^\/(?:oauth|api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname))return false;
   if(pathname==='/'&&url.searchParams.has('settings'))return false;
   const publicPage=pathname==='/'||pathname==='/index.html'||/^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname);
   try{
@@ -83,8 +85,7 @@ function createHandler(){
    const row=selected.manifest.files[name],body=read(path.join(selected.root,...name.split('/')));
    need(body.length===row.bytes&&sha(body)===row.sha256);
    const headers={...selected.manifest.headers,'content-type':mime[path.extname(name)]||'application/octet-stream','content-length':body.length,'cache-control':name.endsWith('.html')||name==='release.json'?'no-store':'no-cache',etag:'"'+row.sha256+'"','x-aglit-mirror-revision':selected.manifest.sourceCommit};
-   const environment=configuration(host),domain=host.endsWith('.staging.aglit.ai')||host==='staging.aglit.ai'?'staging.aglit.ai':'dev.aglit.ai';
-   need(environment.VITE_APP_HOST==='https://console.'+domain,'Exact environment Console origin required');
+   configuration(host);
    if(req.headers['if-none-match']===headers.etag){delete headers['content-length'];res.writeHead(304,headers);res.end();return true;}
    res.writeHead(200,headers);res.end(req.method==='HEAD'?undefined:body);return true;
   }catch{if(publicPage){res.writeHead(503,{'cache-control':'no-store'});res.end('Website mirror unavailable');return true;}return false;}

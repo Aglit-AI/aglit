@@ -1,8 +1,5 @@
 import { employeeStoragePath, canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
-import { createAuthenticatedUserAuthor } from '../chat/message-sender-context';
 import type { AcceptedChatRequest } from '../task/chat-aide-admission-service';
-import { ChatAideAdmissionService, isChatControlTurn } from '../task/chat-aide-admission-service';
 /**
  * Voice WebSocket Service
  *
@@ -396,8 +393,6 @@ interface VoiceSession {
   id: string;
   ws: WebSocket;
   connectionKey?: string;
-  authenticatedSenderEmail?: string;
-  authenticatedLocalSdkOperator?: boolean;
   acceptedAudioInput?: AcceptedAudioInput;
   lastUserAudioAttachment?: { path: string; employeeId: string; sessionId: string; capturedAt: number; transcription?: string };
   /** Request-scoped public auth token used to route remote voice turns through the model proxy. */
@@ -975,11 +970,8 @@ class VoiceWebSocketService {
     const localConnection = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
     const acceptedAudioInput = localConnection && inputId ? this.acceptedAudioInputs.get(inputId) : undefined;
     if (inputId) this.acceptedAudioInputs.delete(inputId);
-    const authenticatedAuthor = createAuthenticatedUserAuthor((req as any).remoteUser?.email ?? (req as any).userEmail);
     const session: VoiceSession = {
       id: sessionId,
-      authenticatedSenderEmail: authenticatedAuthor?.id,
-      authenticatedLocalSdkOperator: isAuthenticatedLocalSdkRequest(req),
       ...(acceptedAudioInput && acceptedAudioInput.expiresAt > Date.now() ? { acceptedAudioInput } : {}),
       ws,
       connectionKey,
@@ -2773,7 +2765,7 @@ class VoiceWebSocketService {
       const continuationRequest =
         voiceWakeWordService.stripWakeWordPrefix(normalizedTranscription, session.wakeWords) ||
         normalizedTranscription;
-      if (shouldQueuePotentialContinuation && !isChatControlTurn(continuationRequest) &&
+      if (shouldQueuePotentialContinuation &&
           !isReplayRequest(continuationRequest)) {
         try {
           const pendingService = container.resolve(PendingUserMessageService);
@@ -4005,40 +3997,6 @@ class VoiceWebSocketService {
     );
   }
 
-  private async admitVoiceRequest(session: VoiceSession, text: string, employeeId: string | undefined, chatSessionId: string): Promise<boolean> {
-    if (!employeeId) return false;
-    const input = session.acceptedAudioInput;
-    if (input && (input.employeeId !== employeeId || input.sessionId !== chatSessionId))
-      throw new Error('Authorized audio input route changed');
-    // A tool's signed agent sender does not become a human through the voice bridge.
-    if (input?.author?.kind === 'agent' && !(input.localSdkOperator === true && input.author.id === 'local-sdk-operator')) return false;
-    const sender = input?.author ?? createAuthenticatedUserAuthor(session.authenticatedSenderEmail) ??
-      (session.authenticatedLocalSdkOperator ? { kind: 'agent' as const, id: 'local-sdk-operator', role: 'operator', displayName: 'Local SDK operator' } : { kind: 'unknown' as const });
-    const spokenRequest = voiceWakeWordService.stripWakeWordPrefix(text, session.wakeWords) || text;
-    if (isReplayRequest(spokenRequest) || !await container.resolve(ChatAideAdmissionService).willControl(employeeId, chatSessionId)) return false;
-    const messageId = `voice:${session.id}:${randomUUID()}`;
-    const clip = session.lastUserAudioAttachment;
-    const scopedClip = clip && clip.employeeId === employeeId && clip.sessionId === chatSessionId &&
-      Date.now() - clip.capturedAt < 30000 && this.normalizeWakeWordText(session, text) === clip.transcription;
-    // A clip is consumed by its own accepted utterance, never by a later route.
-    session.lastUserAudioAttachment = undefined;
-    const admission = await container.resolve(ChatAideAdmissionService).accept({
-      employeeId, sessionId: chatSessionId, messageId, message: spokenRequest,
-      attachments: isChatControlTurn(spokenRequest) ? [] : input ? [{ type: 'audio', path: input.path }]
-        : scopedClip ? [{ type: 'audio', path: clip.path }] : [],
-      sender, ...(sender.kind === 'user' && sender.id ? { requestedByEmail: sender.id } : {}),
-    });
-    if (!admission) return false;
-    await container.resolve(ChatHistoryService).logUserMessage(chatSessionId, employeeId, {
-      content: text, timestamp: new Date(), metadata: { messageId, source: 'voice_user_message', author: sender.kind === 'unknown' ? undefined : sender },
-    });
-    container.resolve(ChatAideAdmissionService).attachStream(admission, employeeId);
-    this.ensureTtsRouting(session, chatSessionId);
-    this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-    this.sendJson(session.ws, { type: 'llm_chunk', text: admission.message, timestamp: Date.now() });
-    return true;
-  }
-
   private async startServerSideInvocation(
     session: VoiceSession,
     text: string,
@@ -4051,8 +4009,6 @@ class VoiceWebSocketService {
     if (!text || !text.trim()) {
       return false;
     }
-
-    if (await this.admitVoiceRequest(session, text, employeeId, chatSessionId)) return true;
 
     const invocationQuery = this.buildVoiceInvocationQuery(text);
 
@@ -6325,9 +6281,6 @@ class VoiceWebSocketService {
       }
       this.recentWakeWordProcessed.set(chatSessionId, { text: normalizedText, timestamp: now });
     }
-
-    if (chatSessionId && await this.admitVoiceRequest(session, cleanText,
-      resolvedRoute?.employeeId || session.config.activeEmployeeId || session.config.employeeId, chatSessionId)) return;
 
     // Early guard: if invocation is already in flight for this session, queue as follow-up text.
     if (chatSessionId) {

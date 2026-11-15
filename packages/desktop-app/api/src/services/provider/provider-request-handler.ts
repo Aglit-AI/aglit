@@ -5,13 +5,11 @@ import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
-import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnectionId } from './model-connection-broker';
+import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnection } from './model-connection-broker';
 import { userModelConnections } from './user-model-connections';
 import { isNativeCodexConnection } from './native-codex-connection';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
-import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
-import { ChatAideAdmissionService } from '../task/chat-aide-admission-service';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
 import { consumeProviderJsonEvents } from './provider-json-events';
 import {
@@ -135,6 +133,7 @@ import type {
 import {
   ALWAYS_ENABLED_TOOL_IDS,
   ROOT_EMPLOYEE_ID,
+  isProviderDefaultModelSelection,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
   providerDisplayLabel,
@@ -148,7 +147,6 @@ import type { StreamStateRepository } from '../../runtime/desktop-streams';
 import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { resolveCustomerHarnessSelection } from './customer-model-catalog';
-import { acceptControlledChatFollowUp } from '../chat/controlled-chat-follow-up';
 import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -1856,8 +1854,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         hidden === true || hidden === 'true' || isRecoverySession === true || isSubInvocation === true || prewarm === true;
       if (typeof query === 'string' && query.trim() && internalFlags && !internalDispatch)
         throw new Error('Internal provider dispatch flags require verified backend provenance');
-      const authenticatedChatSender = authenticatedUserAuthor ?? (isAuthenticatedLocalSdkRequest(req)
-        ? { kind: 'agent' as const, id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } : undefined);
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
@@ -1872,16 +1868,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
           ? req.body.queuedMessageId.trim()
           : undefined;
-      const requiresChatAideAdmission = Boolean(trimmedIncomingQuery) && !internalDispatch &&
-        await container.resolve(ChatAideAdmissionService).willControl(
-          employeeId, typeof sessionId === 'string' ? sessionId : undefined);
       const isExplicitUserFollowUp =
         Boolean(sessionId && trimmedIncomingQuery) &&
         (Boolean(queuedMessageId) || recordUserMessage !== false) &&
         suppressUserMessageLog !== true &&
         !hiddenInvocation &&
         !isRecoverySession;
-      if (sessionId && wasSessionUserCancelled(sessionId) && !requiresChatAideAdmission) {
+      if (sessionId && wasSessionUserCancelled(sessionId)) {
         if (isExplicitUserFollowUp) {
           clearUserCancelledFlag(sessionId);
           verboseLog(
@@ -2568,7 +2561,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      if (sessionId && query && !requiresChatAideAdmission) {
+      if (sessionId && query) {
         const trimmedQuery = String(query).trim();
         if (trimmedQuery) {
           const resumeResult = resumeProviderSession(sessionId, trimmedQuery);
@@ -2619,7 +2612,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Existing controller chats retain their durable continuation owner.
       // Fresh conversation lets the configured agent choose its response/work path.
-      if (sessionId && !requiresChatAideAdmission) {
+      if (sessionId) {
         const existing = getActiveProviderInvocations().find(
           i => i.sessionId === sessionId && i.status === 'active' && i.provider !== 'task'
         );
@@ -3301,55 +3294,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         employeeId,
         sessionId: actualSessionId,
       });
-      // Controlled chat input belongs to the existing task. Save and acknowledge
-      // it before model/catalog or prompt preparation can fail or stall.
-      if (requiresChatAideAdmission) {
-        const admissionService = container.resolve(ChatAideAdmissionService);
-        const acceptedTurn = findAcceptedUserTurn();
-        if (acceptedTurn && acceptedTurn.content !== query)
-          throw new Error('This message ID was already accepted with different content');
-        let earlyAttachments: SessionMessageAttachment[] = [];
-        const admission = await acceptControlledChatFollowUp({
-          employeeId, sessionId: actualSessionId, messageId: userTurnId,
-          message: String(query), sender: authenticatedChatSender,
-          ...(authenticatedSenderEmail ? { requestedByEmail: authenticatedSenderEmail } : {}),
-        }, {
-          persistAttachments: async () => {
-            const persisted = Array.isArray(requestAttachments) && requestAttachments.length > 0
-              ? await persistRequestAttachments({ attachments: requestAttachments,
-                employeeId, sessionId: actualSessionId, sessionPath }) : null;
-            earlyAttachments = persisted?.attachments ?? [];
-            const image = persisted?.imageAttachment ?? normalizeRequestImageAttachment(requestBodyImageAttachment);
-            return [...earlyAttachments, ...(image ? [image] : [])];
-          },
-          accept: input => admissionService.accept(input),
-          logMessage: () => {
-            const existing = findAcceptedUserTurn();
-            if (existing && existing.content !== query)
-              throw new Error('This message ID was already accepted with different content');
-            if (!existing) appendSessionTimelineEntry(sessionPath, {
-              id: userTurnId, role: 'user', content: query,
-              timestamp: new Date().toISOString(),
-              metadata: { messageId: userTurnId, clientMessageId: userTurnId,
-                ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
-                ...(earlyAttachments.length > 0 ? { attachments: earlyAttachments } : {}) },
-            });
-          },
-        });
-        if (admission) {
-          admissionService.attachStream(admission, employeeId, event => {
-            safeWrite(event);
-            if (event.type === 'session_finalized' && !res.writableEnded) res.end();
-          }, registryStreamId);
-          safeWrite({ type: 'message_added', sessionId: actualSessionId, message: {
-            id: `aide-admission:${userTurnId}`, role: 'assistant', content: admission.message,
-            timestamp: new Date().toISOString(), messageType: 'message',
-            metadata: { source: 'aide-admission', chatDelivery: 'progress' },
-          } });
-          if (admission.status !== 'admitted' && !res.writableEnded) res.end();
-          return;
-        }
-      }
       appendSessionProviderDebugLog(sessionPath, 'provider_request_token', {
         employeeId,
         sessionId: actualSessionId,
@@ -3485,19 +3429,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
         sessionConfigTaskRunOwnerId = ownerId;
-      } else if (isExplicitUserFollowUp && sessionConfigTaskId && !requiresChatAideAdmission) {
-        // A composer submission is itself a request to continue this chat. Acquire
-        // the same durable lease as queue_message instead of starting an unowned
-        // provider while leaving the task paused behind a second Resume action.
-        const { TaskSchedulerService } = await import('../task/task-scheduler-service');
-        const identity = await container
-          .resolve(TaskSchedulerService)
-          .resumePausedTaskRunForSession(actualSessionId);
-        if (identity) {
-          sessionConfigTaskId = identity.taskId;
-          sessionConfigTaskRunId = identity.runId;
-          sessionConfigTaskRunOwnerId = identity.ownerId;
-        }
       }
 
       // A task-shaped session ID identifies task context only. Durable run ownership is accepted
@@ -3616,10 +3547,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         : effectiveAgentProviderSettings;
       const useModelProxy=hasUserModelConnectionBroker() || resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
-      let directCodexConnectionId: string | undefined;
+      const configuredCodexModel = selectedAccountProvider === 'codex' && sourceModel &&
+        /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
+        ? sourceModel : undefined;
+      let selectedConnection: Awaited<ReturnType<typeof resolveUserModelConnection>> | undefined;
       try {
-        directCodexConnectionId = hasUserModelConnectionBroker()
-          ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,connectionSettings?.chatEndpointId) : undefined;
+        if (hasUserModelConnectionBroker()) {
+          selectedConnection = await resolveUserModelConnection(storageManager, selectedAccountProvider,
+            useModelProxy, connectionSettings?.chatEndpointId, configuredCodexModel);
+        }
       } catch (error) {
         // Account rotation can temporarily remove the selected connection. Accept the
         // human turn into the existing durable mailbox before ending its send stream.
@@ -3646,7 +3582,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         res.end();
         return;
       }
-      const catalogSelection = await resolveCustomerHarnessSelection({
+      const directCodexConnectionId = selectedConnection?.id;
+      const localCodexSelection = configuredCodexModel &&
+        (selectedConnection?.routing_connection_id ?? directCodexConnectionId)?.startsWith('local:') &&
+        isNativeCodexConnection(selectedConnection, configuredCodexModel)
+        ? { provider: 'codex' as const, accountProvider: 'codex', model: configuredCodexModel }
+        : undefined;
+      const catalogSelection = localCodexSelection ?? await resolveCustomerHarnessSelection({
         provider: effectiveProviderForAgent,
         model: sourceModel,
         connectionId: directCodexConnectionId,
@@ -3794,13 +3736,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         selectedProviderForSession = selectedAccountProvider;
         selectedModelForSession = catalogSelection.model;
         selectedProviderTransport = 'local';
-        const connection = directCodexConnectionId && selectedAccountProvider === 'codex'
-          ? (await (await userModelConnections(storageManager)).snapshot(catalogSelection.model,
-              { connectionId: directCodexConnectionId, provider: 'codex' })).connections
-              .find(value => value.id === directCodexConnectionId)
-          : undefined;
-        modelConnectionEnv = isNativeCodexConnection(connection, catalogSelection.model)
-          ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: directCodexConnectionId!,
+        const connection = localCodexSelection ? selectedConnection
+          : directCodexConnectionId && selectedAccountProvider === 'codex'
+            ? (await (await userModelConnections(storageManager)).snapshot(catalogSelection.model,
+                { connectionId: directCodexConnectionId, provider: 'codex' })).connections
+                .find(value => value.id === directCodexConnectionId)
+            : undefined;
+        const nativeConnectionId = localCodexSelection
+          ? selectedConnection?.routing_connection_id ?? directCodexConnectionId
+          : directCodexConnectionId;
+        modelConnectionEnv = nativeConnectionId && isNativeCodexConnection(connection, catalogSelection.model)
+          ? { AGLIT_NATIVE_CODEX_OAUTH: '1', AGLIT_MODEL_CONNECTION_ID: nativeConnectionId,
               AGLIT_NATIVE_CODEX_MODEL: catalogSelection.model }
           : await buildNativeModelConnectionEnvironment();
       }
@@ -4353,31 +4299,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         verboseLog(
           '[ProviderInvocationRouter] Skipped logging user message to session timeline (suppressUserMessageLog=true)'
         );
-      }
-
-      const admissionService = container.resolve(ChatAideAdmissionService);
-      // An owner can appear while context/history is prepared. Recheck before
-      // launching a provider so a fresh-chat decision cannot race a controller.
-      if (requiresChatAideAdmission || Boolean(trimmedIncomingQuery) && !internalDispatch &&
-          await admissionService.willControl(employeeId, actualSessionId)) {
-        const admission = await admissionService.accept({ employeeId, sessionId: actualSessionId,
-          messageId: userTurnId, message: String(query), sender: authenticatedChatSender,
-          attachments: [...persistedRequestAttachments, ...(requestImageAttachment ? [requestImageAttachment] : [])],
-          ...(authenticatedSenderEmail ? { requestedByEmail: authenticatedSenderEmail } : {}),
-        });
-        if (admission) {
-          admissionService.attachStream(admission, employeeId, event => {
-            safeWrite(event);
-            if (event.type === 'session_finalized' && !res.writableEnded) res.end();
-          }, registryStreamId);
-          safeWrite({ type: 'message_added', sessionId: actualSessionId, message: {
-            id: `aide-admission:${userTurnId}`, role: 'assistant', content: admission.message,
-            timestamp: new Date().toISOString(), messageType: 'message',
-            metadata: { source: 'aide-admission', chatDelivery: 'progress' },
-          } });
-          if (admission.status !== 'admitted' && !res.writableEnded) res.end();
-          return;
-        }
       }
 
       // For voice mode, prefix with transcription notice to help with mishearing

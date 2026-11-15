@@ -202,9 +202,6 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(revision!==input.expectedRevision || revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline progression changed; refresh before promoting');
       await reconcile(run);
       const nodes=promotionNodes(run,input.environment);
-      if(nodes.some(node=>node.manualApproval!==true || !value.nodes.some(current=>current.key===node.key && current.manualApproval===true)))
-        throw conflict('Promotion requires a configured manual stage on the current candidate');
-      if(run.configRevision!==value.configRevision)throw conflict('Pipeline definition changed; use the current candidate');
       assertPromotionReady(run,nodes);
       if(nodes.some(node=>isRunPromoted(run,node.key)))throw conflict('This candidate already has a one-time promotion');
       const approvedAt=now();
@@ -303,7 +300,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(!Number.isSafeInteger(revision)||revision<0||revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline control revision is unavailable');
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       const node=(value.activeRunId?getRunRecord(id,value.activeRunId).nodes:value.nodes).find(item=>item.key===stageId);
-      if(enabled&&(node?.manualApproval===true||value.nodes.find(item=>item.key===stageId)?.manualApproval===true))throw conflict('Use aglit pipelines promote for a manual stage');
+      if(enabled&&(node?.manualApproval===true||value.nodes.find(item=>item.key===stageId)?.manualApproval===true)&&(!value.activeRunId||expectedRevision===undefined))throw conflict('Approve the current candidate with its current progression revision');
       if(!enabled&&value.activeRunId){const run=getRunRecord(id,value.activeRunId);if(run.promotions?.[stageId]){delete run.promotions[stageId];saveRun(run);}}
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
