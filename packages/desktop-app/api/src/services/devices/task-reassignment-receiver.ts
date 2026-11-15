@@ -5,6 +5,8 @@ import { gunzipSync } from 'node:zlib';
 import { container } from 'tsyringe';
 import type { CreateTaskRequest, Task } from '@aglit-ai/types';
 import { importCodexHistory, type CodexHistorySnapshot } from '@aglit-ai/runtime-api/provider/codex-history-transfer';
+import { withColdCodexHistoryHome } from '@aglit-ai/runtime-api/provider/codex-history-custody';
+import { createNativeImportReader } from '@aglit-ai/runtime-api/provider/history-import';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { writeSessionConfigFile, getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
@@ -12,7 +14,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { TaskService } from '../task/task-service';
 import { TaskSchedulerService } from '../task/task-scheduler-service';
-import { admitNativeSessionHistory, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
+import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { readLocalEmployeeCapacity } from './employee-capacity';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { withTaskReassignmentActivation } from './task-reassignment-state';
@@ -106,12 +108,27 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       // account bindings are deliberately excluded from the destination binding.
       const scope = await admitNativeSessionHistory(storage, employee.id, body.request_id);
       if (snapshot.history) {
-        const binding = await importCodexHistory(scope, snapshot.history, forkId(body.request_id));
-        await withNativeSessionHistory(scope, async (_history, owner) => {
-          const result = await owner.request('thread/read', { threadId: binding.threadId, includeTurns: false });
-          if (result?.thread?.id !== binding.threadId || result.thread.path !== binding.rolloutPath)
-            throw fail('Destination native fork verification failed');
+        const historySnapshot = snapshot.history;
+        const binding = await withColdCodexHistoryHome(scope.originalCodexHome, async () => {
+          const fork = await importCodexHistory(scope, historySnapshot, forkId(body.request_id));
+          const reader = createNativeImportReader(nativeHistoryExecutable(), scope.originalCodexHome);
+          try {
+            await reader.initialize?.();
+            await scope.assertCurrent();
+            // A native resume indexes the copied events without submitting a model turn.
+            const result = await reader.request('thread/resume', {
+              threadId: fork.threadId, cwd: scope.employeeRoot, excludeTurns: true,
+            });
+            if (result?.thread?.id !== fork.threadId || result.thread.path !== fork.rolloutPath)
+              throw fail('Destination native fork verification failed');
+            await scope.assertCurrent();
+          } finally {
+            await reader.close();
+          }
+          return fork;
         });
+        await withNativeSessionHistory(scope, history => history.read(binding.threadId, { limit: 1 }));
+        await principal.assertCurrent();
         await persistNativeSessionHistory(storage, scope, binding);
       }
       if (snapshot.todos) await replaceJsonFileDurably(path.join(sessionPath, 'todo-list.json'), JSON.stringify(snapshot.todos));

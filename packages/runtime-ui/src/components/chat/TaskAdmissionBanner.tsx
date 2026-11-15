@@ -2,7 +2,7 @@ import { useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
+import { ArrowRightLeft, ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
@@ -162,6 +162,17 @@ export function TaskAdmissionBanner({
   });
 
   const task = query.data?.task ?? {};
+  const reassignmentStatus = record(task.reassignment).status;
+  const reassignedAway = reassignmentStatus === 'committed' || reassignmentStatus === 'completed';
+  const reassignmentPill = reassignedAway || typeof record(task.reassignmentOrigin).deviceId === 'string' ? (
+    <span
+      role="status"
+      className="inline-flex items-center gap-1.5 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+    >
+      <ArrowRightLeft className="h-3 w-3" aria-hidden />
+      Task reassigned
+    </span>
+  ) : null;
   const taskStatus = String(task.status ?? '')
     .trim()
     .toLowerCase();
@@ -290,10 +301,11 @@ export function TaskAdmissionBanner({
     typeof task.nextRunAt === 'string' ? task.nextRunAt : null
   ).some(trigger => trigger.type === 'time');
   if (
+    reassignedAway ||
     !bannerState.visible ||
     query.isLoading ||
     (bannerState.kind === 'scheduled' && hasScheduledTriggerCard)
-  ) return null;
+  ) return reassignmentPill;
   const canPrioritize =
     queued &&
     task.priority !== 'p0' &&
@@ -406,14 +418,22 @@ export function TaskAdmissionBanner({
           document.body
         )
       : null;
+  const admissionCard = (
+    <UserActionChatDialogCard
+      title={bannerState.title}
+      description={bannerState.description}
+      reviewTestId="task-admission-review-button"
+      onReview={() => setReviewOpen(true)}
+    />
+  );
   return (
     <>
-      <UserActionChatDialogCard
-        title={bannerState.title}
-        description={bannerState.description}
-        reviewTestId="task-admission-review-button"
-        onReview={() => setReviewOpen(true)}
-      />
+      {reassignmentPill ? (
+        <div className="flex w-full flex-col items-start gap-2">
+          {reassignmentPill}
+          {admissionCard}
+        </div>
+      ) : admissionCard}
       {detailDialog}
     </>
   );
