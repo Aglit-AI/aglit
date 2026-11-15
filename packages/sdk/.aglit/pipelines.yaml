@@ -18,6 +18,7 @@ stages:
     command: build
     runner:
       platform: darwin
+      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: default
     manualApproval: true
     name: Publish npm

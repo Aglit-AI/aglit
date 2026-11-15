@@ -9,7 +9,7 @@ const { generateWindowsIcons } = require('./generate-windows-icons.cjs');
 const { generateTrayIcons } = require('./generate-tray-icons.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
-const transparentSource = path.join(__dirname, 'icons/windows-icon.png');
+const glyphSource = path.join(root, 'packages/types/assets/branding/icon-transparent.png');
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 async function png(file, size, input = source) {
   await sharp(input).resize(size, size).png().toFile(path.join(root, file));
@@ -39,7 +39,7 @@ async function icns() {
   try {
     await fs.mkdir(iconset);
     for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2]) {
-      await sharp(source).resize(size * scale, size * scale).removeAlpha().png()
+      await sharp(source).resize(size * scale, size * scale).png()
         .toFile(path.join(iconset, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`));
     }
     execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', path.join(__dirname, 'icons/icon.icns')]);
@@ -47,25 +47,24 @@ async function icns() {
     await fs.rm(temporary, { recursive: true, force: true });
   }
 }
-// Web and in-app artwork needs alpha; OS app icons retain the approved original.
+// Use the same rounded white tile for web and in-app artwork.
 async function generateSurfaceIcons() {
   for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
-    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512, transparentSource);
-    if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512, transparentSource);
+    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512);
+    if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512);
   }
-  await ico('packages/web-app/public/favicon.ico', transparentSource);
-  await png('packages/mobile-app/assets/icon-trimmed.png', 1024, transparentSource);
+  await ico('packages/web-app/public/favicon.ico');
+  await png('packages/mobile-app/assets/icon-trimmed.png', 1024);
   for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
     const splash = `packages/mobile-app/android/app/src/main/res/drawable-${density}/splashscreen_logo.png`;
     const { width } = await sharp(path.join(root, splash)).metadata();
-    await png(splash, width, transparentSource);
+    await png(splash, width);
   }
 }
 async function syncSharedBranding(notificationIcon) {
   const branding = path.join(root, 'packages/types/assets/branding');
   const generated = path.join(branding, 'generated');
   await fs.copyFile(source, path.join(branding, 'icon-source.png'));
-  await fs.copyFile(transparentSource, path.join(branding, 'icon-transparent.png'));
   for (const size of sizes) {
     const name = `icon-${size}x${size}.png`;
     await fs.copyFile(path.join(root, 'assets/icons', name), path.join(generated, name));
@@ -74,10 +73,10 @@ async function syncSharedBranding(notificationIcon) {
     await fs.copyFile(source, path.join(generated, name));
   }
   for (const name of ['icon-mark.png', 'icon-trimmed.png', 'icon-square-transparent.png']) {
-    await fs.copyFile(transparentSource, path.join(generated, name));
+    await fs.copyFile(glyphSource, path.join(generated, name));
   }
-  await png('packages/types/assets/branding/generated/logo-512x512.png', 512, transparentSource);
-  await png('packages/types/assets/branding/generated/tray-temp.png', 22, transparentSource);
+  await png('packages/types/assets/branding/generated/logo-512x512.png', 512);
+  await png('packages/types/assets/branding/generated/tray-temp.png', 22, glyphSource);
   await fs.writeFile(path.join(generated, 'icon-mask.png'), notificationIcon);
 }
 async function main() {
@@ -88,24 +87,29 @@ async function main() {
   await generateWindowsIcons(root, sharp);
   await icns();
   await generateSurfaceIcons();
-  await png('packages/pipeline-app/workspaces/aglit/assets/company-logo.png', 512);
-  await png('packages/pipeline-app/workspaces/defaults/assets/company-logo.png', 512);
   for (const size of [16, 32, 48, 128]) await png(`packages/chrome-extension/icons/icon-${size}x${size}.png`, size);
-  for (const name of ['icon.png', 'icon-ios.png']) await png(`packages/mobile-app/assets/${name}`, 1024);
-  await sharp(source).resize(684, 684).extend({
+  await png('packages/mobile-app/assets/icon.png', 1024);
+  // iOS and Android adaptive launchers apply their own corner masks.
+  const opaqueIcon = await sharp(source).flatten({ background: '#ffffff' }).png().toBuffer();
+  for (const file of [
+    'packages/mobile-app/assets/icon-ios.png',
+    'packages/mobile-app/ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png',
+  ]) {
+    await fs.writeFile(path.join(root, file), opaqueIcon);
+  }
+  await sharp(opaqueIcon).resize(684, 684).extend({
     top: 170, bottom: 170, left: 170, right: 170, background: '#ffffff',
-  }).removeAlpha().png().toFile(path.join(root, 'packages/mobile-app/assets/adaptive-icon.png'));
-  await png('packages/mobile-app/ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png', 1024);
+  }).png().toFile(path.join(root, 'packages/mobile-app/assets/adaptive-icon.png'));
   for (const [density, scale] of [['mdpi', 1], ['hdpi', 1.5], ['xhdpi', 2], ['xxhdpi', 3], ['xxxhdpi', 4]]) {
     const directory = path.join(root, `packages/mobile-app/android/app/src/main/res/mipmap-${density}`);
-    await sharp(source).resize(48 * scale, 48 * scale).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher.webp'));
+    await sharp(source).resize(48 * scale, 48 * scale).webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher.webp'));
     // Adaptive masks keep the artwork within the central 72dp safe area.
-    await sharp(source).resize(72 * scale, 72 * scale).extend({
+    await sharp(opaqueIcon).resize(72 * scale, 72 * scale).extend({
       top: 18 * scale, bottom: 18 * scale, left: 18 * scale, right: 18 * scale, background: '#ffffff',
     }).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher_foreground.webp'));
   }
   // OS status icons require a monochrome silhouette of the same artwork.
-  const notificationIcon = await sharp(transparentSource).resize(96, 96)
+  const notificationIcon = await sharp(glyphSource).resize(96, 96)
     .negate({ alpha: false }).png().toBuffer();
   await fs.writeFile(path.join(root, 'packages/mobile-app/assets/notification-icon.png'), notificationIcon);
   await fs.writeFile(

@@ -87,13 +87,13 @@ export function EmployeePageHeader({
             event.preventDefault();
             handler();
           }}
-          className="aglit-remote-workspace-brand inline-flex h-9 shrink-0 select-none items-center text-foreground no-underline transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="aglit-remote-workspace-brand inline-flex h-9 shrink-0 select-none items-center text-inherit no-underline transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
           aria-label="Go to Aglit"
         >
           <span
             aria-hidden="true"
             className="aspect-[1583/152] w-[84px] bg-current sm:w-[105px]"
-            style={{ mask: `url("${aglitWordmark}") center / contain no-repeat` }}
+            style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
           />
         </a>
         {selector ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
