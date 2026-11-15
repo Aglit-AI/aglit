@@ -10,12 +10,20 @@ function target(){
  if(value.mode==='local'){
   const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
   if(value.hardwareUuid!==uuid)throw Error('Local staging target is not the verified original physical host');
+ }else if(value.mode==='aglit-ssh'){
+  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.deviceId||''))throw Error('Enrolled Staging device ID required');
  }else if(value.mode!=='ssh'||!/^[-a-zA-Z0-9_.]+@[-a-zA-Z0-9_.]+$/.test(value.sshTarget))throw Error('Existing authorized staging SSH target required');
  return value;
 }
-function command(executable,args){const result=spawnSync(executable,args,{stdio:'inherit',timeout:180000});if(result.status!==0)throw Error('Staging '+executable+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
-function onTarget(selected,script){
- command(selected.mode==='local'?'/bin/sh':'ssh',selected.mode==='local'?['-c',script]:['-o','BatchMode=yes',selected.sshTarget,script]);
+function command(executable,args,input='inherit'){const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout:180000});if(result.status!==0)throw Error('Staging '+path.basename(executable)+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
+function targetCommand(selected,script){
+ if(selected.mode==='local')return ['/bin/sh',['-c',script]];
+ if(selected.mode==='aglit-ssh')return [path.join(os.homedir(),'.local/bin/aglit-staging'),['ssh',selected.deviceId,'--command',script]];
+ return ['ssh',['-o','BatchMode=yes',selected.sshTarget,script]];
+}
+function onTarget(selected,script,input=selected.mode==='aglit-ssh'?'ignore':'inherit'){
+ const [executable,args]=targetCommand(selected,script);
+ command(executable,args,input);
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
@@ -25,7 +33,8 @@ function receiverScript(operation,args){
   'const result=custody.'+operation+'(state,...'+JSON.stringify(args)+');console.log(JSON.stringify(result||null));';
 }
 function readOnTarget(selected,script){
- return execFileSync(selected.mode==='local'?'/bin/sh':'ssh',selected.mode==='local'?['-c',script]:['-o','BatchMode=yes',selected.sshTarget,script],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024}).trim();
+ const [executable,args]=targetCommand(selected,script);
+ return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:1024*1024}).trim();
 }
 async function recoverTransfer(owner,hash){
  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(owner||'')||!/^[a-f0-9]{64}$/.test(hash||''))throw Error('Exact original transfer owner and binding digest required');
@@ -55,10 +64,16 @@ async function deploy(reuseOnly=false){
   uploadAdmitted=true;
   if(selected.mode==='local')fs.cpSync(artifact,path.join(os.homedir(),'.aglit-ai/staging/incoming/artifact'),{recursive:true});
   else{
-   // One archive avoids an SSH round trip for every renderer asset.
+   // One archive avoids a network round trip for every renderer asset.
    command('/usr/bin/tar',['-czf',archive,'-C',path.dirname(artifact),path.basename(artifact)]);
-   command('scp',['-q',archive,selected.sshTarget+':.aglit-ai/staging/incoming/transfer.tar.gz']);
-   onTarget(selected,'/usr/bin/tar -xzf "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz" -C "$HOME/.aglit-ai/staging/incoming" && /bin/rm "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz"');
+   if(selected.mode==='aglit-ssh'){
+    const input=fs.openSync(archive,'r');
+    try{onTarget(selected,'/usr/bin/tar -xzf - -C "$HOME/.aglit-ai/staging/incoming"',input);}
+    finally{fs.closeSync(input);}
+   }else{
+    command('scp',['-q',archive,selected.sshTarget+':.aglit-ai/staging/incoming/transfer.tar.gz']);
+    onTarget(selected,'/usr/bin/tar -xzf "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz" -C "$HOME/.aglit-ai/staging/incoming" && /bin/rm "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz"');
+   }
   }
   installStarted=true;
   onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
