@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
-import { taskKeys, toTimestamp, sortTasksByActivity } from './taskQueryHelpers';
+import { taskKeys, toTimestamp, sortTasksByActivity, shouldRetryTaskList } from './taskQueryHelpers';
 import {
   useMutation,
   useQueries,
@@ -443,7 +443,9 @@ export function useTasks(options?: {
                 ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
                 date_field: options?.dateField ?? 'activity',
                 ...(options?.kind ? { kind: options.kind } : {}),
-                limit: 100,
+                // Bound response work on each device.
+                // Pages are published as they arrive, so large boards stay usable.
+                limit: 25,
                 ...(cursor ? { cursor } : {}),
               },
               // Reading the board must not write a tool-execution record on every poll.
@@ -541,7 +543,10 @@ export function useTasks(options?: {
         return sortTasksByActivity(dedupeTasks(await loadScopeTasks(scope)));
       },
       enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
-      retry: remoteWorkspaceContext ? false : undefined,
+      // Task lists are read-only. Recover brief tunnel failures instead of leaving
+      // every employee in an error state until the user presses Retry.
+      retry: shouldRetryTaskList,
+      retryDelay: attempt => Math.min(1000 * 2 ** attempt, 4000),
       staleTime: live || remoteTasksPersisted ? 0 : 60 * 1000,
       refetchInterval: false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
