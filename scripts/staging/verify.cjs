@@ -57,7 +57,7 @@ async function verify(){
  const head=execFileSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../..'),encoding:'utf8'}).trim();
  const admitted=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||process.env.AGLIT_DEPLOY_SOURCE_REVISION||head;
  if(expected.sourceSha!==head||expected.sourceSha!==admitted)throw Error('Staging artifact differs from the current admitted source');
- if(expected.sourceMode==='qualification-ref'&&process.argv.includes('--release'))throw Error('Qualification candidates cannot release a stable staging acceptance lease');
+ if(expected.sourceMode==='qualification-ref'&&process.argv.includes('--release'))throw Error('Qualification candidates cannot verify stable staging browser acceptance');
  const artifactSha256=digest(path.join(artifact,'manifest.json'));
  const readOrigin=verificationFetch();
  const response=await readOrigin(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -88,11 +88,11 @@ async function verify(){
    }
   }
   const selected=target();
-  // Release only the exact candidate lease after its preceding acceptance workflows pass.
-  const script=`const fs=require('fs'),path=require('path'),os=require('os');const p=path.join(os.homedir(),'.aglit-ai/staging/candidate.lock');const v=JSON.parse(fs.readFileSync(path.join(p,'owner.json')));if(v.sourceSha!==${JSON.stringify(expected.sourceSha)}||v.artifactSha256!==${JSON.stringify(artifactSha256)})throw Error('Staging candidate owner differs');fs.unlinkSync(path.join(p,'owner.json'));fs.rmdirSync(p);`;
+  // Close a legacy lease only when it belongs to the browser-tested candidate.
+  const script=`const fs=require('fs'),path=require('path'),os=require('os');const p=path.join(os.homedir(),'.aglit-ai/staging/candidate.lock');try{fs.lstatSync(p);}catch(error){if(error.code==='ENOENT')process.exit(0);throw error;}const v=JSON.parse(fs.readFileSync(path.join(p,'owner.json')));if(v.sourceSha!==${JSON.stringify(expected.sourceSha)}||v.artifactSha256!==${JSON.stringify(artifactSha256)})throw Error('Staging candidate owner differs');fs.unlinkSync(path.join(p,'owner.json'));fs.rmdirSync(p);`;
   onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(script));
  }
- console.log('Verified staging candidate '+expected.sourceSha+(process.argv.includes('--release')?'; acceptance lease closed':''));
+ console.log('Verified staging candidate '+expected.sourceSha+(process.argv.includes('--release')?'; browser evidence verified':''));
 }
 module.exports={verifyRenderer};
 if(require.main===module)verify().catch(e=>{console.error(e.message);process.exitCode=1;});

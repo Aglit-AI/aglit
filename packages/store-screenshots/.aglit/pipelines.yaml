@@ -11,9 +11,15 @@ watch:
 inputs:
   - ../../skills/aglit-store-screenshots
 stages:
+  - id: build
+    name: Prepare changed images
+    command: images:prepare
+    runner:
+      platform: darwin
   - id: images
     manualApproval: true
-    name: Prepare changed images
+    enabledByDefault: false
+    name: Production
     command: images:prepare
     runner:
       platform: darwin
@@ -38,8 +44,8 @@ stages:
           Run node scripts/prepare.cjs from the admitted package directory. It
           validates every image and returns ordered target digests and captions.
 
-          The human authorized automatic screenshot-only store updates when this
-          images directory changes. The catalog contains approved edited artwork;
+          This workflow delivers screenshot-only store updates after promotion.
+          The catalog contains approved edited artwork;
           final exports are selected by file or optional storeFile. The latter
           preserves original file/web website companion bindings. Use the ordered
           file paths returned by preparation, not raw catalog file paths.

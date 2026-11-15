@@ -14,13 +14,13 @@ This setup does not unenroll existing devices, remove accounts or interrupt curr
 
 ## Pipeline progression
 
-The Public API Build feeds Staging and a separate Production stage. Production starts disabled and requires explicit approval. Staging verifies source and health, then runs browser account and device acceptance and closes the staging candidate lease. The integrated staging deployment serves the website and Console. `deploy:staging` no longer aliases the production Cloudflare deploy command.
+Public API Build feeds automatic Staging. The attached readiness check verifies the deployed source, health and Console alias. After it passes, the staged source is eligible for `aglit pipelines promote <pipeline-id> --to default --run <run-id> --source <commit>`. Browser acceptance may be run separately against the deployed revision. The integrated staging deployment serves the website and Console. `deploy:staging` no longer aliases the production Cloudflare deploy command.
 
 The staging preparation command verifies clean, integrated source using the existing release-source guard, then builds the actual `@aglit-ai/server` qualification package with its isolated public-source build, exact package allowlist and credential/privacy audit. It separately builds a production-mode trusted renderer with the staging API origin. Version-2 artifact metadata binds the exact source, audited server archive, renderer and wrapper hashes. The original worker-build receipt remains available for Public API builds, but does not substitute for server package provenance. Production assets are preserved. Generated artifacts use fixed folders under `~/.aglit-ai/pipelines/public-api-staging`.
 
 Milly (`TAILNET_IP`) runs the staging API and its private HTTPS gateway. Other Pipeline runners upload the compiled candidate over their existing authorized SSH connection. The API, Miniflare and TLS listeners bind to loopback under macOS launchd. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and private routing. Milly's Tailscale Serve forwards tailnet TCP 443 to the staging-only TLS listener. Agle runs Dev and its phone Metro service. The private DNS resolver on Eglit serves both zones with distinct addresses. See [private environment DNS](private-environment-dns.md).
 
-A device-local transfer lock serializes uploads; a candidate lease remains held through acceptance so another build cannot replace the candidate under its tests. Interrupted or failed acceptance preserves the lease for investigation. Inspect the exact recorded source and original Pipeline outcome before recovering that lease; never delete another active run's lock. Successful source-bound acceptance closes only its own lease.
+A device-local transfer lock serializes uploads, installation and activation. It closes after the exact source becomes healthy or a failed installation is rolled back. An installation whose outcome is uncertain stays fenced until its original state can be verified. Legacy browser acceptance leases still require source-bound closure. Browser QA on a current deployment records the revision at the beginning and end of the test.
 
 ## Private host provisioning
 
@@ -66,11 +66,13 @@ Configure DNS/TLS and provider callback registrations before deployment. Google 
 
 ## Commands and acceptance
 
-From an admitted clean source with completed Public API Build, `pnpm --dir packages/public-api run deploy:staging` prepares and deploys the candidate. It fails before building if the target is not provisioned or a candidate lease remains. The existing heavy-build lease bounds candidate preparation. The target's own launchd session supervises `current/runtime.cjs`; this service reads compiled files once and does not follow source changes.
+From an admitted clean source with completed Public API Build, `pnpm --dir packages/public-api run deploy:staging` prepares and deploys the candidate. It requires an already provisioned target and refuses to replace a legacy leased candidate. The existing heavy-build lease bounds candidate preparation. The target's own launchd session supervises `current/runtime.cjs`; this service reads compiled files once and does not follow source changes.
 
 `pnpm --dir packages/public-api run deploy:verify-staging` checks the real HTTPS revision, manifest hash, staging health and account-provider bootstrap. These checks establish reachability and provenance only. They do not prove successful Google/Apple login, model inference, streams, computer input, phone background behavior or a new installed staging app.
 
-The preceding Pipeline acceptance workflow must exercise those real staging journeys on authorized staging accounts/devices and retain original screenshots/tool results and installed versions. Missing account/provider/phone ownership is Blocked. This Public API acceptance uses the real browser and enrolled staging computers. It does not require an unrelated Mobile binary installation; the separate Mobile Pipeline owns its native candidate acceptance. Include a real notification-capability journey through the local sidecar.
+For browser acceptance, exercise the real staging journeys on authorized staging accounts/devices and retain original screenshots/tool results and installed versions. Missing account/provider/phone ownership is Blocked. This Public API acceptance uses the real browser and enrolled staging computers. It does not require an unrelated Mobile binary installation; the separate Mobile Pipeline owns its native candidate acceptance. Include a real notification-capability journey through the local sidecar.
+
+Mobile iOS staging uploads automatically to its separate TestFlight app. For cross-employee control QA, use that exact installed build and record the assigned desktop, mobile simulator and physical QA device. Verify an actual input effect, the fullscreen Console route and original device input receipts. Run the delegation case separately and retain the target task result. The production candidate retains its native release qualification workflows.
 
 Only after every real case passes, the acceptance workflow writes owner-local `~/.aglit-ai/pipelines/public-api-staging/acceptance.json`:
 
@@ -93,15 +95,15 @@ Only after every real case passes, the acceptance workflow writes owner-local `~
 }
 ```
 
-Keep original screenshots and tool logs on the execution device. The verifier requires all seven passing cases, original nonempty regular evidence files, original task ID, exact origin, current admitted commit and artifact digest. It rejects stale, missing or blocked receipts. This is an operator evidence gate, not cryptographic attestation of browser input; a readiness response cannot produce it.
+Keep original screenshots and tool logs on the execution device. The verifier requires all seven passing cases, original nonempty regular evidence files, original task ID, exact origin, current admitted commit and artifact digest. It rejects stale, missing or blocked receipts. This is separate operator QA evidence. A readiness response cannot produce it.
 
-`deploy:accept-staging` repeats source/health checks and closes that exact source-and-artifact candidate lease only after validating this receipt.
+`deploy:accept-staging` repeats the source and health checks and validates this receipt. If the exact candidate still has a legacy lease, the verifier closes it.
 
 `/__aglit_staging_revision` exposes only the candidate commit and artifact digest; no accounts, credentials or device metadata. It is served only by the loopback staging service behind the private TLS gateway.
 
 ## Current limits
 
-These scripts are not evidence of live deployment or completed provider registration. A target without its private staging settings fails closed. The compiled local notification-capability service is included in the manifest and service graph. Loading its real handler establishes only graph readiness; actual notification acceptance remains a separate required browser case. Source/build checks do not establish physical-device installation or store availability. Preserve production app identities, account sessions, other tasks, pending approvals and `aglit.app` throughout rollout.
+These scripts are not evidence of live deployment or completed provider registration. A target without its private staging settings fails closed. The compiled local notification-capability service is included in the manifest and service graph. Loading its real handler establishes only graph readiness; notification behavior can be validated in the separate browser QA. Source/build checks do not establish physical-device installation or store availability. Preserve production app identities, account sessions, other tasks, pending approvals and `aglit.app` throughout rollout.
 
 ## Initial staging computer pool
 

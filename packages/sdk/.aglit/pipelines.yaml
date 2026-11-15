@@ -20,7 +20,7 @@ stages:
       platform: darwin
   - id: default
     manualApproval: true
-    name: Publish npm
+    name: Production
     command: deploy
     metadata:
       - label: npm
