@@ -227,5 +227,5 @@ export async function authenticateRemoteSurfaceSession({
       return isCurrent() && response.ok ? response.payload : null;
     },
   });
-  return isCurrent() ? { session: session?.payload.authenticated === true ? session : null, response } : null;
+  return isCurrent() ? { authenticatedEmail, session: session?.payload.authenticated === true ? session : null, response } : null;
 }

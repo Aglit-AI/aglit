@@ -1873,13 +1873,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setRemoteHeaderSelectedDeviceId(payloadDeviceId);
       }
 
-      if (ok && payload?.requiresTwoFactor === true && effectiveDeviceId) {
-        const restored = await authenticateRemoteSurfaceSession({
-          deviceId: effectiveDeviceId, isCurrent: isCurrentAuthCheck, teamApprovalOnly: true,
-        });
-        if (!isCurrentAuthCheck()) return;
-        payload = (restored?.session?.payload as RemoteSurfaceAuthPayload | undefined) ?? payload;
-      }
+      const restored = ok && payload?.requiresTwoFactor === true && effectiveDeviceId
+        ? await authenticateRemoteSurfaceSession({
+            deviceId: effectiveDeviceId, isCurrent: isCurrentAuthCheck, teamApprovalOnly: true,
+          })
+        : null;
+      if (!isCurrentAuthCheck()) return;
+      payload = (restored?.session?.payload as RemoteSurfaceAuthPayload | undefined) ?? payload;
 
       // A challenge response can be HTTP 200 and carry authenticated=true because the
       // public email/session is valid, but it is not a remote runtime session yet.
@@ -1908,10 +1908,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (ok && (payload?.authenticated === true || requiresAuthorizedKeyEnrollment)) {
         // Establish the public/native account before any account-scoped key lookup
         // or signed device bootstrap. Device metadata is not an account authority.
-        const publicAccountEmail = await fetchRemoteAuthenticatedAccountEmail({
-          isCurrent: isCurrentAuthCheck,
-          onUnauthenticated: () => setAccountScopeEmail(null),
-        });
+        const publicAccountEmail = (restored?.session && restored.authenticatedEmail)
+          || await fetchRemoteAuthenticatedAccountEmail({
+            isCurrent: isCurrentAuthCheck,
+            onUnauthenticated: () => setAccountScopeEmail(null),
+          });
         if (!isCurrentAuthCheck()) return;
         if (publicAccountEmail) setAccountScopeEmail(publicAccountEmail);
         const authenticatedAccountEmail = publicAccountEmail ?? getRemoteUserEmail();
@@ -2185,13 +2186,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         void (async () => {
           const metadataStartedAt = getTimingNow();
           try {
-            const [fetchedUserEmail, devicesResponse] = await Promise.all([
-              Promise.resolve(publicAccountEmail),
-              userDevicesRequest,
-            ]);
+            const devicesResponse = await userDevicesRequest;
+            if (!isCurrentAuthCheck()) return;
             const accountState = buildRemoteAuthenticatedAccountState({
               authenticatedEmail: authenticatedAccountEmail,
-              fetchedUserEmail,
+              fetchedUserEmail: publicAccountEmail,
             });
             setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
             setAuthenticatedAccountLabel(accountState.label);
@@ -2236,7 +2235,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             console.info('[RemoteSurface] hydration metadata refresh complete', {
               elapsedMs: getElapsedMs(metadataStartedAt),
               totalElapsedMs: getElapsedMs(authCheckStartedAt),
-              fetchedUserEmail: Boolean(fetchedUserEmail),
+              fetchedUserEmail: Boolean(publicAccountEmail),
               authenticatedEmail: Boolean(accountState.email),
             });
           } catch (error) {
@@ -2309,21 +2308,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setIsInitializing(false);
         return;
       }
-      if (ok && requiresTwoFactor) {
-        rootPublicDevicesAuthMissingRef.current = false;
-        lastAuthenticatedScopeRef.current = null;
-        clearStaleRemoteSessionState();
-        setAuthenticatedAccountLabel(null);
-        setAuthenticatedAccountUsesUserOauth(false);
-        setError(null);
-        setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
-        setShowTwoFactorPage(canPromptForRemoteLogin && !requiresEmail);
-        setIsAuthenticated(false);
-        setRemoteRuntimeAuthReady(false);
-        setIsInitializing(false);
-        return;
-      }
-
       if (effectiveDeviceId && status >= 500) {
         if (
           !hasExplicitScopedRoute &&
@@ -2877,28 +2861,19 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [authenticatedAccountUsesUserOauth, requestedSessionId]);
 
   const handleRemoteHeaderDeviceSelect = useCallback(
-    async (nextDeviceId: string) => {
+    (nextDeviceId: string) => {
       const normalized = nextDeviceId.trim();
-      if (!normalized || normalized === remoteHeaderSelectedDeviceId) {
+      if (!normalized || normalized === (deviceId || remoteHeaderSelectedDeviceId)) {
         return;
       }
-      setError(null);
-      setTransientBootstrapError(null);
       // Invalidate the old employee's reads before changing the route. Its
       // delayed roster refresh must not publish an unavailable result here.
       latestAuthCheckIdRef.current += 1;
       authCheckInFlightScopeRef.current = null;
-      lastAuthenticatedScopeRef.current = null;
       // Browser credentials are already bound to account/client/device. Selecting
       // another employee must not revoke the connection that owns our open chats.
       // Native embeds still supply a single selected-device transport.
       if (isNativeRemoteSessionContext()) clearStaleRemoteSessionState();
-      setIsRemoteScopeSwitching(true);
-      setIsInitializing(true);
-      setIsAuthenticated(false);
-      setRemoteRuntimeAuthReady(false);
-      setShowLoginDialog(false);
-      setShowTwoFactorPage(false);
       clearRemoteResolvedContext();
       persistPinnedRemoteDeviceId(normalized);
       setRemoteHeaderSelectedDeviceId(normalized);
@@ -2910,18 +2885,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         sessionInitEmployeeId: null,
       });
     },
-    [clearRemoteResolvedContext, remoteHeaderSelectedDeviceId, pushRoute]
+    [clearRemoteResolvedContext, deviceId, remoteHeaderSelectedDeviceId, pushRoute]
   );
 
   const refreshRemoteHeaderDevices = useCallback(async () => {
-    const applyDeviceList = async (
-      devicesResponse: PublicApiDeviceListResponse | null,
-      options?: { refreshNames?: boolean }
-    ) => {
+    const applyDeviceList = (devicesResponse: PublicApiDeviceListResponse | null) => {
       const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-      if (userDevices.length === 0) {
-        return;
-      }
+      if (userDevices.length === 0) return false;
       setRemoteHeaderDevices(current =>
         areRemoteHeaderDeviceListsEquivalent(current, userDevices) ? current : userDevices
       );
@@ -2931,34 +2901,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
         return userDevices[0]?.deviceId ?? current;
       });
-      if (options?.refreshNames === false) {
-        return;
-      }
-      await refreshRemoteUserDeviceNames(devicesResponse).catch(() => undefined);
+      return true;
     };
 
     try {
       const cachedResponse = peekRemoteDeviceInventory();
-      if (cachedResponse) {
-        await applyDeviceList(cachedResponse, { refreshNames: false });
-        try {
-          // Mount/focus and employee changes can restart this refresher while the
-          // account roster is still fresh. The minute timer naturally expires
-          // its 30-second TTL; explicit mutation refreshes invalidate separately.
-          const freshResponse = await loadRemoteUserDeviceList(publicApiClient, {
-            deviceId: remoteHeaderSelectedDeviceId,
-          });
-          await applyDeviceList(freshResponse);
-        } catch (error) {
-          console.warn('[RemoteSurface] Failed to refresh remote header devices', error);
-        }
-        return;
-      }
-
+      const appliedCached = cachedResponse && applyDeviceList(cachedResponse);
       const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
         deviceId: remoteHeaderSelectedDeviceId,
       });
-      await applyDeviceList(devicesResponse);
+      if (devicesResponse === cachedResponse ? appliedCached : applyDeviceList(devicesResponse)) {
+        await refreshRemoteUserDeviceNames(devicesResponse).catch(() => undefined);
+      }
     } catch (error) {
       console.warn('[RemoteSurface] Failed to refresh remote header devices', error);
     }

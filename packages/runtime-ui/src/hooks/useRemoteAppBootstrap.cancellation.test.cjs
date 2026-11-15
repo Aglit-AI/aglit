@@ -97,6 +97,7 @@ async function restoreTeamApproval({ covered = true, switchAccount = false, sign
 test('shared browser middleware verifies approval on the target with the approved client', async () => {
   const { requests, result } = await restoreTeamApproval();
   assert.equal(result.session.payload.authenticated, true);
+  assert.equal(result.authenticatedEmail, 'owner@example.invalid');
   assert.equal(requests.length, 1);
   assert.equal(requests[0].request.query.deviceId, 'new-teammate');
   assert.equal(requests[0].request.body.deviceId, 'new-teammate');
