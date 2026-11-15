@@ -142,7 +142,7 @@ function isExtraControlNoisePath(file){
  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))return false;
  const name=path.basename(file);
  return /^\.sync-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(name)||
-  /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(name);
+  /\.(?:test|spec|fixture)\.[cm]?[jt]sx?$/i.test(name);
 }
 function inputHashes(inputs){
  const files=new Set(inputs),directInputKeys=new Set([...files].map(controlInputKey));
@@ -308,7 +308,11 @@ async function rebuild(){if(running||closing)return;running=true;pending=false;
    if([...changedDuringBuild].some(affectsGeneration) ||
      Object.keys(actual).length!==Object.keys(compiledHashes).length ||
      Object.keys(compiledHashes).some(file=>actual[file]!==compiledHashes[file]))
-    throw Error('Source changed during compilation or preparation; retrying a coherent generation');
+   {
+    const changed=new Set([...changedDuringBuild].filter(affectsGeneration));
+    for(const file of new Set([...Object.keys(actual),...Object.keys(compiledHashes)]))if(actual[file]!==compiledHashes[file])changed.add(file);
+    throw Error('Source changed during compilation or preparation: '+[...changed].slice(0,8).map(file=>path.relative(source,file)).join(', ')+'; retrying a coherent generation');
+   }
   };
   assertCandidateCurrent();
   const previousEntry=JSON.parse(fs.readFileSync(path.join(root,'source-app/package.json'),'utf8')).main;
