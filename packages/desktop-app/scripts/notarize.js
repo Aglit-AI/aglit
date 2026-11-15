@@ -56,7 +56,9 @@ exports.default = async function notarizing(context) {
     const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
     const { sealMacNativeProvenance } = require('./utils/seal-mac-native-provenance');
     try {
-      require('../../../scripts/deploy/release-timings.cjs').measureSync('native-provenance-sign',()=>sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), signingKeychain));
+      const sign = privateDesktopSigning ? require('../../../scripts/deploy/macos-signing-native.cjs').signMacCode : undefined;
+      require('../../../scripts/deploy/release-timings.cjs').measureSync('native-provenance-sign', () =>
+        sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), signingKeychain, sign));
     } catch {
       throw new Error('Native signing provenance failed');
     }
