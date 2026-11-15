@@ -9,7 +9,7 @@ const registry = require('./npm-runtime-readiness.cjs');
 const npm = require('./npm-publishing-client.cjs');
 const release = require('./github-package-release.cjs');
 const privacy = require('./release-privacy-policy.cjs');
-const root = path.resolve(__dirname, '../..'), packageRoot = path.join(root, 'packages/desktop-app');
+const root = path.resolve(__dirname, '../..'), packageRoot = path.join(root, 'packages/cli');
 const need = files.need, sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
