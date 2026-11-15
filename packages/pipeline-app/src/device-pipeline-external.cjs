@@ -259,8 +259,6 @@ function createExternalNodeService(deps,options){
         target.assertBinding(grant);
       }
       if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true})))throw Error('Frozen native employee differs from this registered destination');
-      if (packagePath !== definition.packagePath && grant.nodeKey !== node.key)
-        throw Error('Remote package source requires a grant for the exact pipeline node');
       if (row.packagePath !== packagePath) {
         row.packagePath = packagePath;
         saveRow(row);
