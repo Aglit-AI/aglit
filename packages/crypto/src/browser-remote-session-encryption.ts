@@ -1,7 +1,6 @@
 import { commitKeyStorageTransaction, KeyStorageCommitError } from './key-storage-transaction';
 import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
 import {
-  decryptRemoteSessionPayload,
   encryptRemoteSessionPayload,
   isRemoteSessionEncryptedPayload,
   remoteSessionBase64ToBytes,
@@ -326,6 +325,10 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 function base64ToArrayBuffer(value: string): ArrayBuffer {
+  const { fromBase64 } = Uint8Array as typeof Uint8Array & {
+    fromBase64?: (input: string) => Uint8Array<ArrayBuffer>;
+  };
+  if (fromBase64) return fromBase64(value).buffer;
   const binary = atob(value);
   const length = binary.length;
   const bytes = new Uint8Array(length);
@@ -501,13 +504,27 @@ export async function encryptPayload(payload: unknown): Promise<EncryptedPayload
   );
 }
 
+async function decryptBrowserPayload(
+  aesKey: CryptoKey,
+  envelope: EncryptedPayloadEnvelope
+): Promise<unknown> {
+  // Web Crypto runs AES-GCM outside the JavaScript thread. The response format
+  // and its authentication tag are the same as in the device-side codec.
+  const plaintext = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64ToArrayBuffer(envelope.nonce) },
+    aesKey,
+    base64ToArrayBuffer(envelope.ciphertext)
+  );
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
 /**
  * Decrypt a payload using the device's encryption key.
  */
 export async function decryptPayload(envelope: EncryptedPayloadEnvelope): Promise<any> {
   const bridge = nativeCrypto();
   if (bridge) return bridge({ operation: 'decrypt', envelope });
-  return decryptRemoteSessionPayload(await getDerivedAesKeyBytes(), envelope);
+  return decryptBrowserPayload(await getDerivedAesKey(), envelope);
 }
 
 /** Capture one session generation. Adapters must not look up mutable current keys per frame. */
@@ -528,10 +545,11 @@ export async function captureRemoteSessionCrypto(): Promise<{
     };
   }
   const key = Uint8Array.from(await getDerivedAesKeyBytes());
+  const decryptKey = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt']);
   if (getStorageKey() !== storageKey) throw new Error('Remote encryption scope changed');
   return {
     encrypt: async payload => encryptRemoteSessionPayload(payload, key, n => crypto.getRandomValues(new Uint8Array(n))),
-    decrypt: async envelope => decryptRemoteSessionPayload(key, envelope),
+    decrypt: envelope => decryptBrowserPayload(decryptKey, envelope),
   };
 }
 
@@ -554,7 +572,10 @@ export async function decryptPayloadWithAesKeyBase64(
     return decryptPayload(envelope);
   }
 
-  return decryptRemoteSessionPayload(remoteSessionBase64ToBytes(normalizedKey), envelope);
+  const key = await crypto.subtle.importKey(
+    'raw', base64ToArrayBuffer(normalizedKey), 'AES-GCM', false, ['decrypt']
+  );
+  return decryptBrowserPayload(key, envelope);
 }
 
 export function isEncryptedEnvelope(payload: unknown): payload is EncryptedPayloadEnvelope {
