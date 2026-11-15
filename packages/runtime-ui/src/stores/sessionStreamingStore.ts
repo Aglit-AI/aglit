@@ -244,6 +244,9 @@ const debugSessionStreamingStore = (source: string, payload: Record<string, unkn
  */
 export const useSessionStreamingStore = create<SessionStreamingState>()(
   crossWindowSync<SessionStreamingState>('session-streaming-store', {
+    // Browser tabs each own their authenticated subscription. A full snapshot
+    // from another tab can overwrite its active and ended session state.
+    desktopOnly: true,
     // Only sync data state, exclude functions
     include: ['activeSessions', 'endedSessions', 'eventRevision'],
     debounceMs: 16, // Single-frame sync for instant sidebar updates
