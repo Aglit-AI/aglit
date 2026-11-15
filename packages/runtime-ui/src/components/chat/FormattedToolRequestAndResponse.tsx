@@ -27,6 +27,7 @@ import {
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
+import { resolveViewedToolPreviewExecution } from './shared/viewedToolPreviewExecution';
 import {
   AppOpenRequestPreview,
   AppOpenResponsePreview,
@@ -2073,7 +2074,18 @@ export const FormattedToolRequestAndResponse = memo(
       previewSessionId,
       isTimelinePreview
     );
-    const props = { ...inputProps, execution };
+    const viewedExecution = useMemo(
+      () => inputProps.showResponse === false ? null : resolveViewedToolPreviewExecution(execution),
+      [execution, inputProps.showResponse]
+    );
+    const requestProps = { ...inputProps, execution };
+    const props = viewedExecution
+      ? {
+          ...requestProps,
+          execution: viewedExecution,
+          sessionId: viewedExecution.metadata?.sessionId ?? previewSessionId,
+        }
+      : requestProps;
     const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
     const presentation = useMemo(
       () => resolvePresentation({ execution: props.execution }),
@@ -2086,7 +2098,7 @@ export const FormattedToolRequestAndResponse = memo(
       // A timeline card advances from request to response; it never stacks both.
       showRequest && showResponse ? (
         <TimelinePreview
-          request={<FormattedToolRequestAndResponseContent {...props} showResponse={false} />}
+          request={<FormattedToolRequestAndResponseContent {...requestProps} showResponse={false} />}
           response={
             hasResponseData ? (
               <FormattedToolRequestAndResponseContent {...props} showResponse={true} />

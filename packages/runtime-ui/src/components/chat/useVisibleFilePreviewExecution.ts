@@ -4,6 +4,7 @@ import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
+import { resolveViewedToolPreviewExecution } from './shared/viewedToolPreviewExecution';
 import { isToolExecutionPendingOrExecuting } from './shared/toolExecutionStatus';
 import { normalizeToolIdentifier } from './toolIdentifiers';
 import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
@@ -72,7 +73,14 @@ export function useVisibleFilePreviewExecution(
       action,
       execution.presentation ? { ...execution.presentation } : execution.metadata
     ));
-  const needsResult = needsFileResult || needsVisualResult || needsTerminalOrWaitAudit(execution) ||
+  const needsViewedResult =
+    enabled &&
+    !execution.fullToolData &&
+    execution.metadata?.projectionTruncated === true &&
+    action === 'view_tool_result' &&
+    !resolveViewedToolPreviewExecution(execution);
+  const needsResult = needsFileResult || needsVisualResult || needsViewedResult ||
+    needsTerminalOrWaitAudit(execution) ||
     (enabled && needsNativeLifecycleAudit(execution));
 
   useEffect(() => {
