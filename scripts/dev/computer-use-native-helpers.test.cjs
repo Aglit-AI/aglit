@@ -43,3 +43,14 @@ test('legacy, foreign environment, wrong metadata, unsigned and noncanonical hel
   {metadata:{CFBundleExecutable:'other'}}])
   assert.throws(()=>load(options).inspectScreenCaptureHelper(helper));
 });
+test('source preparation verifies the Codex helper once at final native preparation',()=>{
+ const calls=[],inspect=(bundle,options)=>calls.push({bundle,options});
+ const fixture={exports:{}};
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module:fixture,process:{platform:'linux'},require:name=>name.includes('codex-computer-use-bundle')?{inspect}:local(name)});
+ const source=fs.readFileSync(path.join(__dirname,'run-computer-use.cjs'),'utf8'),start=source.indexOf('if (values.helper)'),end=source.indexOf('\nselectionOwner.assertCurrent();',start);
+ assert.ok(start>0&&end>start);
+ const env={AGLIT_SCK_HELPER_PATH:'/original/screen-control'};
+ vm.runInNewContext(source.slice(start,end),{env,values:{helper:'/original/Codex Computer Use.app'},path,fs,sourceRoot:'/source',dist:'/prepared',require:name=>name.includes('codex-computer-use-bundle')?{inspect}:fixture.exports});
+ assert.equal(calls.length,1);assert.equal(calls[0].bundle,env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE);assert.equal(calls[0].options.signatureTimeoutMs,120000);
+ assert.equal(env.AGLIT_SCK_HELPER_PATH,'/original/screen-control');
+});
