@@ -119,7 +119,7 @@ function createLifecycle(options={}) {
   original.receipt.assertCurrent();return {first,registration:original.receipt};
  }
  function stagingIosBuild(key,script){
-  return key==='staging-ios/build'&&script==='build:staging:ios'||key==='ios/build-apps'&&script==='build:apps:ios';
+  return key==='staging-ios/build'&&script==='build:staging:ios'||(key==='ios/build'||key==='ios/build-apps')&&script==='build:apps:ios';
  }
  function failedExternalPipelineEvidence(r,run,attempt){
   const device=path.join(os.homedir(),'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines');

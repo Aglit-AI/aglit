@@ -16,11 +16,11 @@ test('each Mobile platform builds both app identities and gates its public store
  const scripts=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/package.json'))).scripts;
  const byKey=new Map(nodes.map(node=>[node.key,node]));
  assert.deepEqual([...new Set(nodes.map(node=>node.branch))],['ios','android']);
- for(const [branch,buildKey,stagingCommand,storeTestKey,releaseCommand] of [
-  ['ios','build-apps','deploy:staging:testflight','testflight','deploy:ios:review'],
-  ['android','build','deploy:staging:android','internal','deploy:android:review'],
+ for(const [branch,stagingCommand,storeTestKey,releaseCommand] of [
+  ['ios','deploy:staging:testflight','testflight','deploy:ios:review'],
+  ['android','deploy:staging:android','internal','deploy:android:review'],
  ]){
-  const build=byKey.get(branch+'/'+buildKey),staging=byKey.get(branch+'/staging');
+  const build=byKey.get(branch+'/build'),staging=byKey.get(branch+'/staging');
   const candidate=byKey.get(branch+'/'+storeTestKey),production=byKey.get(branch+'/production');
   assert.equal(scripts[build.command],'node scripts/mobile-pipeline-build.cjs '+branch);
   assert.equal(build.retry,'automatic');
