@@ -6084,6 +6084,8 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: d.deviceId,
         ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
         employeeTeam: teamFor(d.deviceId),
+        employeeId: teams.find(team => team.deviceIds.includes(d.deviceId))?.deviceEmployeeIds?.[d.deviceId] ??
+          teams.find(team => team.managerDeviceId === d.deviceId)?.managerEmployeeId,
         deviceName: d.deviceName,
         desktopLabel: teamFor(d.deviceId)
           ? getEmployeeDesktopLabel(d.deviceName, d.platform)

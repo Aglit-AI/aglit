@@ -35,11 +35,11 @@ test('local development and production recover cookie hints through the same bou
 test('canonical device pages always pass through the remote authentication boundary',async()=>{
  for(const origin of ['https://console.aglit.ai','https://console.aglit.app']){
   const valid=fixture();
-  const allowed=await valid.app.request(origin+'/devices/current-device/chats',{headers:{accept:'text/html'}});
+  const allowed=await valid.app.request(origin+'/devices/current-device',{headers:{accept:'text/html'}});
   assert.equal(allowed.status,200);assert.equal(valid.dispatched,1);
   assert.equal((await allowed.json()).deviceId,'current-device');
   const denied=fixture();
-  const forbidden=await denied.app.request(origin+'/devices/retired-dev/chats',{headers:{accept:'text/html'}});
+  const forbidden=await denied.app.request(origin+'/devices/retired-dev',{headers:{accept:'text/html'}});
   assert.equal(forbidden.status,403);assert.equal(denied.dispatched,0);
   let authenticated=0,authorized=0,dispatched=0;
   const app=new Hono();
@@ -48,7 +48,7 @@ test('canonical device pages always pass through the remote authentication bound
    authorize:async()=>{authorized++;throw Error('Unauthenticated requests cannot be authorized');}
   }));
   app.get('*',c=>{dispatched++;return c.text('unexpected dispatch');});
-  const response=await app.request(origin+'/devices/current-device/chats',{headers:{accept:'text/html','sec-fetch-dest':'document'}});
+  const response=await app.request(origin+'/devices/current-device',{headers:{accept:'text/html','sec-fetch-dest':'document'}});
   assert.equal(response.status,302);assert.equal(authenticated,1);assert.equal(authorized,0);assert.equal(dispatched,0);
   assert.ok(response.headers.get('location')?.startsWith('/?login=1&redirectTo='));
  }

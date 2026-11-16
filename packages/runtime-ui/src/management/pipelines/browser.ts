@@ -135,10 +135,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);
       append(panel, element('small', 'Agent task · ' + nativeStatus + (observing ? ' · Waiting for workflow completion evidence' : ''), 'muted'));
       const taskDeviceId = attempt.task.deviceId ?? deviceId;
-      if (validDeviceId(taskDeviceId) &&
+      if (validDeviceId(taskDeviceId) && validDeviceId(attempt.task.employeeId) &&
           typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const link = element('a', 'Open agent task');
-        link.href = 'https://console.aglit.ai/devices/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(attempt.task.employeeId) + '/chats/' + encodeURIComponent(attempt.task.sessionId) + '?' + new URLSearchParams({deviceId: taskDeviceId});
         link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
       }
     }
@@ -178,9 +178,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         element('small', 'Source: ' + report.sourceCommit + ' · Task device: ' + (attempt.task?.deviceId || deviceId || 'Not reported') + ' · Runner: ' + (deviceId || 'Not reported'), 'muted'));
       append(proofBox, element('small', 'Recorded observations from this workflow; case status does not establish release approval.', 'muted'));
       const taskDeviceId = attempt.task?.deviceId ?? deviceId;
-      if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+      if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && validDeviceId(attempt.task.employeeId) && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const taskLink = element('a', 'Open original proof task');
-        taskLink.href = 'https://console.aglit.ai/devices/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        taskLink.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(attempt.task.employeeId) + '/chats/' + encodeURIComponent(attempt.task.sessionId) + '?' + new URLSearchParams({deviceId: taskDeviceId});
         taskLink.target = '_blank'; taskLink.rel = 'noopener noreferrer'; append(proofBox, taskLink);
       }
       let previewQueued = false;

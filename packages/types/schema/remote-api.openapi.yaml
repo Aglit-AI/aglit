@@ -72,11 +72,11 @@ x-aglit-browser-routes:
   deviceTasks:
     path: /devices/{deviceId}/tasks
     page: tasks
-  deviceChat:
-    path: /devices/{deviceId}/chats
+  employeeChat:
+    path: /employees/{employeeId}/chats
     page: new-chat
-  deviceChatSession:
-    path: /devices/{deviceId}/chats/{sessionId}
+  employeeChatSession:
+    path: /employees/{employeeId}/chats/{sessionId}
     page: chat
 components:
   securitySchemes:

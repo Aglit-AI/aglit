@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { buildNativeTeamInvitationUrl, buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { buildNativeTeamInvitationUrl, buildEmployeeChatPath } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
@@ -113,7 +113,7 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
                     className="mt-5 block rounded-xl bg-neutral-900 px-4 py-3 text-center text-white"
                     href={
                       invitation.conversation
-                        ? `${buildRemoteBrowserRoutePath('deviceChatSession', { deviceId: invitation.conversation.deviceId, sessionId: invitation.conversation.sessionId })}?employeeId=${encodeURIComponent(invitation.conversation.employeeId)}`
+                        ? buildEmployeeChatPath(invitation.conversation.employeeId, { deviceId: invitation.conversation.deviceId, sessionId: invitation.conversation.sessionId })
                         : '/'
                     }
                   >

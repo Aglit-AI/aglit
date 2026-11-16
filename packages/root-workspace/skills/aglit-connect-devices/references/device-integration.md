@@ -120,10 +120,10 @@ Registration reuses the existing authenticated exact-window capture/input and pr
 Prefer the control link returned by the runtime. Where the installed UI supports this convention, append the following path to the Console base injected/configured for that deployment:
 
 ```text
-/devices/<nativeRuntimeId>/chats?employeeId=<employeeId>&registeredDeviceId=<registeredDeviceId>&desktopFullscreen=1
+/employees/<employeeId>/chats?deviceId=<deviceId>&desktopFullscreen=1
 ```
 
-URL-encode IDs. The path identifies the native control runtime; `employeeId` identifies the persistent employee and `registeredDeviceId` the assigned peripheral. For a laptop-backed employee, `list_devices` supplies the native route ID as `device_id`. With no primary laptop, retain the authenticated runtime URL or use the backend-provided control link; do not invent a route from the employee ID or peripheral serial.
+URL-encode IDs. The path identifies the employee from `employee_id`. Use the assigned device's ID in `deviceId`, or omit it to open the employee's default computer. Use the authenticated inventory or a backend-provided control link to identify the target.
 
 Use the deployment's actual Console base or returned `employeeUrl`, including for Dev/self-hosted instances. Never hard-code a production domain or put tokens, access codes, credentials, or private transport addresses in a viewer link. The link still requires normal sign-in, device trust, and assignment checks. It does not create a chat turn or boot a device.
 

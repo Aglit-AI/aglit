@@ -1,4 +1,6 @@
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
+import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
+import { resolveEmployeeChatDevice } from '../utils/employeeChatDevice';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { useToastStore } from '../hooks/useToast';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -13,7 +15,8 @@ import type { GetChatResponse } from '../api/runtime-api';
 const openFullSizeEmployeeChat = (
   deviceId: string,
   sessionId: string,
-  mode: 'text' | 'voice' = 'text'
+  mode: 'text' | 'voice' = 'text',
+  employeeId: string | null = null
 ): boolean => {
   if (typeof window === 'undefined' || isFloatingChatViewport(window)) return false;
   useRemoteRouteStore.getState().pushRoute({
@@ -21,8 +24,8 @@ const openFullSizeEmployeeChat = (
     view: 'chat',
     sessionId,
     mode,
-    employeeId: null,
-    sessionInitEmployeeId: null,
+    employeeId,
+    sessionInitEmployeeId: employeeId,
   });
   return true;
 };
@@ -35,7 +38,7 @@ export const openWindowedChat = (chat: MiniChatDescriptor): void => {
       view: 'chat',
       sessionId: chat.sessionId,
       mode: 'text',
-      employeeId: chat.employeeId === 'root-agent' ? null : chat.employeeId,
+      employeeId: chat.employeeId,
       sessionInitEmployeeId: chat.employeeId,
     });
     return;
@@ -52,7 +55,8 @@ export const openWindowedChat = (chat: MiniChatDescriptor): void => {
 const openLinkedChat = async (
   deviceId: string,
   sessionId: string,
-  expectedSessionId?: string
+  expectedSessionId?: string,
+  expectedEmployeeId?: string
 ): Promise<void> => {
   const dock = useWebChatDockStore.getState();
   const accountScopeKey = dock.accountScopeKey;
@@ -61,7 +65,8 @@ const openLinkedChat = async (
     chat =>
       chat.sessionId === sessionId &&
       chat.deviceId === deviceId &&
-      (!expectedSessionId || chat.sessionId === expectedSessionId)
+      (!expectedSessionId || chat.sessionId === expectedSessionId) &&
+      (!expectedEmployeeId || chat.employeeId === expectedEmployeeId)
   );
   if (existing) {
     openWindowedChat(existing);
@@ -77,14 +82,14 @@ const openLinkedChat = async (
     sessionId,
     {
       deviceId,
-      employeeId: null,
+      employeeId: expectedEmployeeId ?? null,
     },
     {
       readSession: async (identifier, scope) => {
         try {
           result = await getRuntimeAPI().getChat(
             identifier,
-            null,
+            scope.employeeId,
             { includeMessages: false, includeToolExecutions: false },
             scope.deviceId,
             { revalidateAuthorization: true }
@@ -168,32 +173,29 @@ export const navigateEmployeeChatLink = (
   const route = url.origin === window.location.origin ? matchRemoteRoute(url.pathname) : null;
   if (
     route?.page !== 'chat' ||
-    !route.deviceId ||
+    !route.employeeId ||
     !route.sessionId ||
     url.hash ||
     url.searchParams.get('fullScreen') === 'true' ||
-    [...url.searchParams.keys()].some(key => !['mode', 'taskId', 'fullScreen'].includes(key))
+    [...url.searchParams.keys()].some(key => !['mode', 'deviceId', 'taskId', 'fullScreen'].includes(key))
   ) {
     return false;
   }
 
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
-  if (
-    openFullSizeEmployeeChat(
-      route.deviceId,
-      taskId || route.sessionId,
-      url.searchParams.get('mode') === 'voice' ? 'voice' : 'text'
-    )
-  )
-    return true;
-  // Desktop links use the dock; small screens use the full-size existing chat.
-  // openChat queues an identity-scoped reveal which the dock consumes after mount.
-  void openLinkedChat(
-    route.deviceId,
-    taskId || route.sessionId,
-    taskId && taskId !== route.sessionId ? route.sessionId : undefined
-  ).catch(error => {
+  const { employeeId, sessionId } = route;
+  const account = useWebChatDockStore.getState().accountScopeKey;
+  void (async () => {
+    const inventory = await loadRemoteDeviceInventory();
+    if (account !== useWebChatDockStore.getState().accountScopeKey) return;
+    const target = resolveEmployeeChatDevice(inventory.devices, employeeId, url.searchParams.get('deviceId'), true);
+    if (!target) throw new Error('This employee is not available to the current account.');
+    if (openFullSizeEmployeeChat(target.deviceId, taskId || sessionId,
+      url.searchParams.get('mode') === 'voice' ? 'voice' : 'text', employeeId)) return;
+    await openLinkedChat(target.deviceId, taskId || sessionId,
+      taskId && taskId !== sessionId ? sessionId : undefined, employeeId);
+  })().catch(error => {
     useToastStore
       .getState()
       .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');

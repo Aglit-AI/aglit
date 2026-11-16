@@ -620,9 +620,13 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   lines.push('    return null;');
   lines.push('  }');
   lines.push('  const params: Record<string, string> = {};');
-  lines.push('  routeDef.params.forEach((param, index) => {');
-  lines.push("    params[param] = decodeURIComponent(match[index + 1] || '');");
-  lines.push('  });');
+  lines.push('  try {');
+  lines.push('    routeDef.params.forEach((param, index) => {');
+  lines.push("      params[param] = decodeURIComponent(match[index + 1] || '');");
+  lines.push('    });');
+  lines.push('  } catch {');
+  lines.push('    return null;');
+  lines.push('  }');
   lines.push('  return params;');
   lines.push('};');
   lines.push('');

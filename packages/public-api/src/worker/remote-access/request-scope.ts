@@ -139,7 +139,7 @@ export const resolveRemoteRouteInputs = (
   const realtime = matchManagedDeviceRealtimeAuthRoute(method, pathname);
   const match = matchRemoteBrowserRoute(pathname);
   const params = match?.params as
-    | { deviceId?: string; workspaceId?: string; sessionId?: string }
+    | { deviceId?: string; employeeId?: string; workspaceId?: string; sessionId?: string }
     | undefined;
   const safe = method === "GET" || method === "HEAD";
   const isPage =
@@ -161,7 +161,10 @@ export const resolveRemoteRouteInputs = (
       }
     return first;
   };
-  const queryDevice = query(["deviceId", "device_id"], devices);
+  const employeePage = safe && Boolean(params?.employeeId);
+  // The optional device on an employee page is a viewer selection. Resolve
+  // the actual runtime from the authenticated employee directory in the app.
+  const queryDevice = employeePage ? null : query(["deviceId", "device_id"], devices);
   if (url.searchParams.has('workspaceId') || url.searchParams.has('workspace_id'))
     throw new InvalidRemoteRequestScope();
   let pathDevice: string | null = null,
@@ -213,7 +216,7 @@ export const resolveRemoteRouteInputs = (
     headerDevice?.trim() ||
     null;
   const cookieDevice =
-    !explicitDevice && !isExplicitLogin &&
+    !explicitDevice && !isExplicitLogin && !employeePage &&
       pathname !== "/remote-access/api/pipelines" &&
       pathname !== REMOTE_PIPELINE_DEVICE_CATALOG_PATH
       ? cookies["aglit_chat_device_id"]?.trim() || null
@@ -258,7 +261,7 @@ export const resolveRemoteRouteInputs = (
   );
   const publicLogin =
     isPage &&
-    (isExplicitLogin ||
+    (employeePage || isExplicitLogin ||
       ((rawPathname === "/" || rawPathname === "/remote-access") &&
         !devices.size &&
         !workspaces.size));
@@ -290,7 +293,7 @@ export const resolveRemoteRouteInputs = (
         pathWorkspace ||
         headerWorkspace?.trim() ||
         null,
-      employeeId: realtime?.employeeId || agents[0]?.trim() || null,
+      employeeId: params?.employeeId || realtime?.employeeId || agents[0]?.trim() || null,
       sessionId:
         realtime?.sessionId ||
         params?.sessionId ||

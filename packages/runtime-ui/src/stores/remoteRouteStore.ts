@@ -1,6 +1,6 @@
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import {
-  buildRemoteBrowserRoutePath,
+  buildEmployeeChatPath,
   REMOTE_ROUTE_CHANGED_EVENT,
   type ChatUIMode,
   type RemoteRouteChangedEventDetail,
@@ -11,12 +11,12 @@ import { getNativeRemoteDeviceId } from '@aglit-ai/public-api-client/browser-nat
 import { create } from 'zustand';
 
 import {
-  buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
 } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { detectMobileEmbed } from '../utils/mobileEmbed';
 import { useRemoteScopeStore } from './remoteScopeStore';
+import { peekRemoteDeviceInventory } from './remoteDeviceInventory';
 
 export type { RemoteRouteView } from '@aglit-ai/types';
 
@@ -282,8 +282,15 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
-  // A root document restores native selection instead of discovering another device.
-  const deviceId = routeState.deviceId ?? queryDeviceId ?? getNativeRemoteDeviceId();
+  const historyScope = window.history.state?.aglitRemoteRouteScope;
+  const employeeRouteDevice = routeState.employeeId &&
+    historyScope?.employeeId === routeState.employeeId &&
+    historyScope.sessionId === (routeState.sessionId ?? trimString(url.searchParams.get('sessionId')))
+    ? trimString(historyScope.deviceId) : null;
+  // An employee route's query may select a peripheral, so it cannot bootstrap
+  // the runtime. A new document resolves the employee through the account roster.
+  const deviceId = routeState.employeeId ? employeeRouteDevice
+    : routeState.deviceId ?? queryDeviceId ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
   // document must not discard that presentation pointer. Native reads still
@@ -304,7 +311,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
       ? 'chat' : routeState.matched ? routeState.page : (queryView ?? routeState.page),
     sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
-    employeeId:
+    employeeId: routeState.employeeId ??
       trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent')),
     sessionInitEmployeeId: trimString(url.searchParams.get('sessionInitEmployeeId')),
   });
@@ -322,40 +329,34 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   const url = new URL(sourceUrl.origin);
   url.hash = sourceUrl.hash;
   const deviceId = nextState.deviceId;
-  if (deviceId && nextState.view === 'chat' && nextState.sessionId) {
-    url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
-      deviceId: deviceId,
-      sessionId: nextState.sessionId,
-    });
-  } else if (deviceId && (nextState.view === 'chat' || nextState.view === 'new-chat')) {
-    url.pathname = buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId: deviceId,
-    });
-  } else if (
-    deviceId &&
-    (nextState.view === 'computer' || nextState.view === 'terminal' || nextState.view === 'tasks')
-  ) {
-    url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, nextState.view);
+  const sourceRoute = matchRemoteRoute(sourceUrl.pathname);
+  const sourceScope = window.history.state?.aglitRemoteRouteScope;
+  const roster = deviceId ? peekRemoteDeviceInventory()?.devices : undefined;
+  const rosterEmployeeId = roster?.find(device => device.deviceId === deviceId)?.employeeId;
+  const employeeId = nextState.employeeId ?? rosterEmployeeId ??
+    (deviceId && sourceScope?.deviceId === deviceId ? sourceRoute.employeeId : null);
+  const sameEmployee = Boolean(employeeId && employeeId === sourceRoute.employeeId &&
+    (!sourceScope?.deviceId || sourceScope.deviceId === deviceId));
+  if (deviceId && nextState.view === 'tasks') {
+    url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, 'tasks');
+  } else if (employeeId && (deviceId || sourceRoute.employeeId === employeeId)) {
+    const sessionId = nextState.view === 'chat' ? nextState.sessionId : null;
+    url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
+    const selectedDeviceId = sameEmployee ? trimString(sourceUrl.searchParams.get('deviceId')) : null;
+    const usesDefaultDevice = employeeId === rosterEmployeeId &&
+      roster?.filter(device => device.employeeId === employeeId).length === 1;
+    if (selectedDeviceId && (selectedDeviceId !== deviceId || !usesDefaultDevice)) {
+      url.searchParams.set('deviceId', selectedDeviceId);
+    } else if (deviceId && !usesDefaultDevice && !sameEmployee) {
+      url.searchParams.set('deviceId', deviceId);
+    }
+    if (sameEmployee && sourceUrl.searchParams.get('desktopFullscreen') === '1') {
+      url.searchParams.set('desktopFullscreen', '1');
+    }
   } else if (deviceId) {
-    url.pathname = buildCanonicalRemoteDevicePath(deviceId);
+    url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId);
   } else if (nextState.view === 'tasks') {
     url.pathname = '/tasks';
-  }
-  // Keep explicit device-view links on the same authorized employee scope.
-  // Switching employee/agent clears the old target rather than carrying it across.
-  const sourceDeviceId = matchRemoteRoute(sourceUrl.pathname).deviceId ??
-    trimString(sourceUrl.searchParams.get('deviceId'));
-  const sourceEmployeeId = trimString(sourceUrl.searchParams.get('employeeId'));
-  if (nextState.deviceId === sourceDeviceId &&
-      (!sourceEmployeeId || !nextState.employeeId || sourceEmployeeId === nextState.employeeId) &&
-      ['chat', 'new-chat', 'computer'].includes(nextState.view)) {
-    const peripheral = sourceUrl.searchParams.get('registeredDeviceId')?.trim();
-    if (peripheral && /^[A-Za-z0-9._:-]{1,128}$/.test(peripheral))
-      url.searchParams.set('registeredDeviceId', peripheral);
-    if (sourceUrl.searchParams.get('desktopFullscreen') === '1')
-      url.searchParams.set('desktopFullscreen', '1');
-    if (sourceEmployeeId && (peripheral || url.searchParams.has('desktopFullscreen')))
-      url.searchParams.set('employeeId', sourceEmployeeId);
   }
 
   const currentViewParam = sourceUrl.searchParams.get('view');
@@ -390,17 +391,13 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.searchParams.delete('mode');
   }
 
-  // Agent identity belongs to typed route state, not the scoped browser URL. The concrete
-  // device/session path is sufficient routing context, while the in-memory state keeps
-  // the resolved agent available to the mounted chat. Parsing legacy query parameters above stays
-  // supported so old links can recover without continuing to emit metadata-bearing URLs.
-
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   const currentHistoryState = {
     ...window.history.state,
     aglitRemoteRouteScope: {
       deviceId,
+      employeeId: matchRemoteRoute(url.pathname).employeeId,
       sessionId: nextState.sessionId,
     },
   };
@@ -408,7 +405,8 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     // Native bridge refreshes can repeat rapidly. WebKit rate-limits even
     // same-URL history writes, so only replace when the stored scope changes.
     const storedScope = window.history.state?.aglitRemoteRouteScope;
-    if (storedScope?.deviceId !== deviceId || storedScope?.sessionId !== nextState.sessionId) {
+    if (storedScope?.deviceId !== deviceId || storedScope?.sessionId !== nextState.sessionId ||
+        storedScope?.employeeId !== currentHistoryState.aglitRemoteRouteScope.employeeId) {
       window.history.replaceState(currentHistoryState, '', nextUrl);
     }
     writeRemoteRouteDebug('writeHistorySkipped', { replace, nextUrl, nextState });

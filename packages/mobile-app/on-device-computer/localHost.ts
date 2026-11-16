@@ -1,3 +1,4 @@
+import { matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
 import { recordNativeComputerOperation } from './nativeComputerDiagnostics';
 import { DEVICE_LOCAL_NAMESPACE } from './nativeGuestAdmission';
@@ -252,11 +253,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     if (!page) return;
     const url = new URL(page);
     if (url.origin !== new URL(getRemoteSurfaceHostUrl()).origin) return;
-    const hostId = /^\/devices\/([A-Za-z0-9._:-]+)\/chats(?:\/|$)/.exec(url.pathname)?.[1];
-    const registeredId = url.searchParams.get('registeredDeviceId');
-    const ownerId = url.searchParams.get('employeeId');
-    if (hostId && registeredId && ownerId)
-      return employeeTools.get(key)?.devicePresentation?.(hostId, ownerId, registeredId);
+    const route = matchRemoteBrowserRoute(url.pathname);
+    const ownerId = route?.params && 'employeeId' in route.params ? route.params.employeeId : null;
+    const deviceId = url.searchParams.get('deviceId');
+    if (ownerId)
+      return employeeTools.get(key)?.devicePresentation?.(null, ownerId, deviceId);
   }
   async function capturePreview() {
     if (!alive || previewInFlight || !queuedPreview) return;

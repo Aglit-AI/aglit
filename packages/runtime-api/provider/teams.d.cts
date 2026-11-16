@@ -7,6 +7,7 @@ export declare function createTeamAccessClient(request: (body?: Update) => Promi
   update(body: Update): Promise<Team>;
   invite(teamId: string, email: string): Promise<Team>;
 };
+export declare function formatTeamDisplayName(name: string, ownerEmail?: string): string;
 import type { TeamEnrollmentProposal, RemoteClientEnrollment } from '@aglit-ai/types';
 export type TeamEnrollmentProgress = { approvals: RemoteClientEnrollment[]; activated: string[]; requested?: string[] };
 export declare function createTeamEnrollmentClient(adapter: {

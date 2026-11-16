@@ -1,4 +1,4 @@
-import type { PushNotificationPayload } from '@aglit-ai/types';
+import { buildNativeEmployeeChatLink, type PushNotificationPayload } from '@aglit-ai/types';
 
 // Push infrastructure needs routing metadata, never task names, arguments, proof
 // URLs or message text. Rebuild this envelope rather than spreading caller data.
@@ -31,8 +31,8 @@ export function preparePrivatePushPayload(
         typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
     );
   }
-  if (typeof data.deviceId === 'string' && typeof data.sessionId === 'string') {
-    data.deepLink = `aglit-ai://devices/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`;
+  if (typeof data.deviceId === 'string' && typeof data.sessionId === 'string' && typeof data.employeeId === 'string') {
+    data.deepLink = buildNativeEmployeeChatLink(data.employeeId, { deviceId: data.deviceId, sessionId: data.sessionId });
   }
   return {
     outer: {

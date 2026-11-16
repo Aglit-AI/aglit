@@ -96,12 +96,13 @@ const DevicePlatformBrandIcon = ({
   return <MonitorSmartphone className={className} aria-hidden="true" />;
 };
 
-const getEmployeeOptionHref = (deviceId: string): string => {
+const getEmployeeOptionHref = (device: RemoteHeaderDeviceOption): string => {
   const currentPath =
     typeof window !== 'undefined' && typeof window.location?.pathname === 'string'
       ? window.location.pathname
       : '';
-  return buildRemoteAccessViewPath(deviceId, {
+  return buildRemoteAccessViewPath(device.deviceId, {
+    employeeId: device.employeeId,
     page: currentPath.includes('/tasks') ? 'tasks' : 'new-chat',
   });
 };
@@ -494,7 +495,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     }).src;
                     const deviceTypeLine = formatDeviceTypeLine(device);
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
-                    const href = getEmployeeOptionHref(device.deviceId);
+                    const href = getEmployeeOptionHref(device);
                     return (
                       <div key={device.deviceId} className="group relative">
                         <a

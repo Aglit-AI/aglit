@@ -31,6 +31,7 @@ export type RemoteRouteMatch = {
   page: RemoteRoutePage;
   sessionId: string | null;
   deviceId: string | null;
+  employeeId: string | null;
 };
 
 const decodeRouteParam = (value: string | undefined): string | null => {
@@ -48,7 +49,7 @@ export const extractRemoteDeviceRouteParams = (
 ): {
   deviceId: string | null;
 } | null => {
-  const route = matchRemoteBrowserRoute(pathname);
+  const route = matchRemoteBrowserRoute(pathname.replace(/\/+$/, '') || '/');
   const params = route ? (route.params as Record<string, string | undefined>) : null;
   const deviceId = decodeRouteParam(params?.deviceId);
   if (!deviceId) {
@@ -93,7 +94,7 @@ export const isRemoteDevHostLocation = (
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return Boolean(route?.params?.deviceId);
+  return Boolean(route?.params && 'deviceId' in route.params && route.params.deviceId);
 };
 
 export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
@@ -115,6 +116,7 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
       page: 'new-chat',
       sessionId: null,
       deviceId: null,
+      employeeId: null,
     };
   }
 
@@ -126,5 +128,6 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
     page: route.page,
     sessionId: decodeRouteParam(params.sessionId),
     deviceId,
+    employeeId: decodeRouteParam(params.employeeId),
   };
 };

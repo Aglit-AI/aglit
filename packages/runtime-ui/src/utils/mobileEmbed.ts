@@ -465,9 +465,12 @@ export const buildDefaultRemoteBackTarget = (): string => {
   if (typeof window === 'undefined') {
     return '/';
   }
-  const employeeMatch = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname);
+  const employeeMatch = /^\/employees\/([^/]+)\/chats(?:\/|$)/.exec(window.location.pathname);
   if (employeeMatch) {
-    return `/devices/${employeeMatch[1]}/chats`;
+    const url = new URL(window.location.href);
+    url.pathname = `/employees/${employeeMatch[1]}/chats`;
+    const deviceId = url.searchParams.get('deviceId');
+    return url.pathname + (deviceId ? `?${new URLSearchParams({ deviceId })}` : '');
   }
   return '/';
 };

@@ -79,7 +79,6 @@ import {
   DEFAULT_AGENT_EXAMPLE_PHRASES,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
-  buildRemoteBrowserRoutePath,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import { AlertTriangle, Loader2, Mail, RefreshCw, X } from 'lucide-react';
@@ -2775,8 +2774,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         page: 'new-chat',
         sessionId: null,
       });
-    } else if (deviceId) {
-      url.pathname = buildRemoteBrowserRoutePath('deviceChat', { deviceId: deviceId });
     }
     for (const key of [
       'sessionId',

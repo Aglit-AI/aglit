@@ -1,74 +1,18 @@
 const LATEST_NOTIFICATION_URL = '/api/users/me/push/notifications/latest';
 const DEFAULT_ICON_URL = '/logo-icon.png';
 
-const buildScopedChatUrl = (deviceId, workspaceId, sessionId, search = '') => {
-  if (!deviceId || !sessionId) {
-    return '';
-  }
-  return `/devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${search}`;
-};
-
 const buildNotificationUrl = data => {
-  if (!data || typeof data !== 'object') {
-    return '/';
-  }
+  if (!data || typeof data !== 'object') return '/';
   const deepLink = typeof data.deepLink === 'string' ? data.deepLink : '';
-  if (
-    deepLink.startsWith('/') ||
-    deepLink.startsWith('https://') ||
-    deepLink.startsWith('http://')
-  ) {
+  if (deepLink.startsWith('/') || deepLink.startsWith('https://') || deepLink.startsWith('http://')) {
     return deepLink;
   }
-  if (deepLink.startsWith('aglit-ai://')) {
-    try {
-      const parsed = new URL(deepLink);
-      const pathParts = parsed.pathname
-        .split('/')
-        .filter(Boolean)
-        .map(part => decodeURIComponent(part));
-      if (parsed.hostname === 'employees' && pathParts[1] === 'chats') {
-        const scopedUrl = buildScopedChatUrl(
-          pathParts[0],
-          data.workspaceId,
-          pathParts[2],
-          parsed.search
-        );
-        if (scopedUrl) {
-          return scopedUrl;
-        }
-      }
-      if (
-        parsed.hostname === 'devices' &&
-        pathParts[1] === 'workspaces' &&
-        pathParts[3] === 'chats'
-      ) {
-        const scopedUrl = buildScopedChatUrl(
-          pathParts[0],
-          pathParts[2],
-          pathParts[4],
-          parsed.search
-        );
-        if (scopedUrl) {
-          return scopedUrl;
-        }
-      }
-    } catch (error) {
-      console.warn('[AglitWebPush] Ignoring malformed notification deep link', error);
-    }
-  }
-  const deviceId = typeof data.deviceId === 'string' ? data.deviceId.trim() : '';
-  const workspaceId = typeof data.workspaceId === 'string' ? data.workspaceId.trim() : '';
-  const employeeId = typeof data.employeeId === 'string' ? data.employeeId : '';
+  const employeeId = typeof data.employeeId === 'string' ? data.employeeId.trim() : '';
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
-  const scopedUrl = buildScopedChatUrl(deviceId, workspaceId, sessionId);
-  if (scopedUrl) {
-    return scopedUrl;
-  }
-  if (employeeId && sessionId) {
-    return `/agents/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}`;
-  }
-  return '/';
+  const deviceId = typeof data.deviceId === 'string' ? data.deviceId.trim() : '';
+  if (!employeeId || !sessionId) return '/';
+  const path = `/employees/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}`;
+  return deviceId ? `${path}?${new URLSearchParams({ deviceId })}` : path;
 };
 
 const fetchLatestNotification = async () => {

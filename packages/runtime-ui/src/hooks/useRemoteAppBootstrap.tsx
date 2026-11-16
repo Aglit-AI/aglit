@@ -1,6 +1,7 @@
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { executeTool } from './useToolsAPI';
 import { resolveEmployeeSettingsTarget } from '../components/aglit/employee-settings-target';
+import { resolveEmployeeChatDevice } from '../utils/employeeChatDevice';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -789,6 +790,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
         const rawIsHealthy = extendedDevice.isHealthy;
         return {
           deviceId,
+          employeeId: device.employeeId,
           deviceName,
           desktopLabel: readTrimmedString(device.desktopLabel) ?? undefined,
           ...(device.isDemoComputer === true ? { isDemoComputer: true } : {}),
@@ -1073,10 +1075,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return null;
     }
     return matchRemoteRoute(window.location.pathname ?? '');
-  }, [requestedSessionId, routeDeviceId, routeView]);
+  }, [requestedSessionId, routeDeviceId, routeEmployeeId, routeView]);
 
   const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
-  const hasExplicitScopedRoute = hasExplicitRemoteDeviceRoute(routeFromLocation);
+  const requestedEmployeeId = routeFromLocation?.employeeId ?? null;
+  const hasExplicitScopedRoute = Boolean(requestedEmployeeId) || hasExplicitRemoteDeviceRoute(routeFromLocation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
 
@@ -1110,7 +1113,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             new URL(window.location.href).searchParams.get('sessionInitEmployeeId')
           );
     const shouldClearPrimaryAgent = Boolean(
-      !hasConcreteChatIdentity &&
+      !hasConcreteChatIdentity && !requestedEmployeeId &&
       explicitRouteEmployeeId &&
       resolvedDeviceEmployeeId &&
       explicitRouteEmployeeId === resolvedDeviceEmployeeId
@@ -1128,17 +1131,25 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     // assistant. Keep explicit non-primary employee deep links, but remove a
     // redundant primary agent from the public URL once that context resolves.
     replaceRoute({
-      employeeId: shouldClearPrimaryAgent ? null : routeEmployeeId,
+      employeeId: shouldClearPrimaryAgent ? resolvedDeviceEmployeeId : routeEmployeeId,
       sessionInitEmployeeId: null,
     });
   }, [
     hasConcreteChatIdentity,
+    requestedEmployeeId,
     explicitRouteEmployeeId,
     resolvedDeviceEmployeeId,
     replaceRoute,
     routeEmployeeId,
     routeSessionInitEmployeeId,
   ]);
+
+  useEffect(() => {
+    if (routeFromLocation?.routeId === 'deviceHome' && routeDeviceId &&
+        routeView === 'new-chat' && resolvedDeviceEmployeeId) {
+      replaceRoute({ employeeId: resolvedDeviceEmployeeId });
+    }
+  }, [routeFromLocation?.routeId, routeDeviceId, routeView, resolvedDeviceEmployeeId, replaceRoute]);
 
   const resolvedSessionInitEmployeeId =
     firstMeaningfulLabel(
@@ -1218,11 +1229,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     []
   );
   const shouldIgnoreInjectedDeviceSelection =
+    Boolean(requestedEmployeeId && !effectiveRouteDeviceId) ||
     (localRemoteDevHost && !deviceId && !isCanonicalDeviceSurface) ||
     isVanityRootRemoteBootstrap;
 
   const bootstrapRouteKey = JSON.stringify([
-    effectiveRouteDeviceId, null, requestedSessionId, routeView,
+    effectiveRouteDeviceId, requestedEmployeeId, requestedSessionId, routeView,
   ]);
   const { isInitializing, error, setIsInitializing, setError, routePending } =
     useRemoteRouteBootstrapState(bootstrapRouteKey);
@@ -1246,6 +1258,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [accountScopeEmail, setAccountScopeEmailState] = useState<string | null>(null);
   const dockAccountEmailRef = useRef<string | null>(null);
   const setAccountScopeEmail = useCallback((email: string | null) => {
+    email = email?.trim().toLowerCase() || null;
     if (dockAccountEmailRef.current !== email) {
       dockAccountEmailRef.current = email;
       setAuthorizedDockScopes([]);
@@ -1453,8 +1466,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
-    let currentEffectiveDeviceId = deviceId || remoteHeaderSelectedDeviceId;
-    if (localRemoteDevHost && !deviceId) {
+    let currentEffectiveDeviceId = deviceId || (requestedEmployeeId ? null : remoteHeaderSelectedDeviceId);
+    if (localRemoteDevHost && !deviceId && !requestedEmployeeId) {
       const localDevDevice = await loadLocalRemoteDevDevice();
       if (localDevDevice) {
         const localDeviceId = localDevDevice.deviceId;
@@ -1498,6 +1511,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return 'no-devices';
       }
 
+      if (requestedEmployeeId) {
+        const current = useRemoteRouteStore.getState();
+        if (current.employeeId !== requestedEmployeeId || current.sessionId !== requestedSessionId || current.deviceId) {
+          return 'routed';
+        }
+        const requestedDevice = new URL(window.location.href).searchParams.get('deviceId')?.trim();
+        const target = resolveEmployeeChatDevice(userDevices, requestedEmployeeId, requestedDevice, Boolean(requestedSessionId));
+        setRemoteHeaderDevices(userDevices);
+        if (!target) return 'no-employee';
+        setRemoteHeaderSelectedDeviceId(target.deviceId);
+        const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
+        replaceRoute({ ...routeTarget, deviceId: target.deviceId, employeeId: requestedEmployeeId });
+        return 'routed';
+      }
+
       setRemoteHeaderDevices(userDevices);
       const orderedUserDevices = [
         ...userDevices.filter(device => device.employeeTeam?.role === 'Manager'),
@@ -1520,6 +1548,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
         replaceRoute({
           deviceId: userDevice.deviceId,
+          employeeId: userDevice.employeeId ?? null,
           view: routeTarget.view,
           sessionId: routeTarget.sessionId,
         });
@@ -1603,7 +1632,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       const liveRoute =
         typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname ?? '') : null;
-      if (liveRoute?.deviceId === selectedDevice.deviceId) {
+      if ((liveRoute?.deviceId ?? getCurrentRouteDeviceId()) === selectedDevice.deviceId) {
         console.info('[RemoteSurface] Skipped no-op accessible-device route', {
           reason,
           deviceId: selectedDevice.deviceId,
@@ -1615,6 +1644,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setRemoteHeaderSelectedDeviceId(selectedDevice.deviceId);
       replaceRoute({
         deviceId: selectedDevice.deviceId,
+        employeeId: selectedDevice.employeeId ?? null,
         view: routeTarget.view,
         sessionId: routeTarget.sessionId,
       });
@@ -1688,7 +1718,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       localRemoteDevHost,
       localVanityRemoteHost,
     });
-    if (!effectiveDeviceId && !localRemoteDevHost) {
+    if (!effectiveDeviceId && (!localRemoteDevHost || requestedEmployeeId)) {
       if (rootPublicDevicesAuthMissingRef.current) {
         showUnauthenticatedRemoteLogin();
         return;
@@ -1710,6 +1740,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setError(
           deviceRouteResult === 'no-devices'
             ? 'No remote devices are available for this account.'
+            : requestedEmployeeId ? 'This employee is unavailable for this account.'
             : 'No remote access is available for this account.'
         );
         setIsInitializing(false);
@@ -1765,7 +1796,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     const authScopeKey = [
       effectiveDeviceId ?? '',
-      '',
+      routeEmployeeId ?? '',
       requestedSessionId ?? '',
       routeView,
     ].join(':');
@@ -1781,6 +1812,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return (
         authCheckId === latestAuthCheckIdRef.current &&
         currentRoute.deviceId === routeDeviceId &&
+        currentRoute.employeeId === routeEmployeeId &&
         currentRoute.view === routeView &&
         currentRoute.sessionId === requestedSessionId
       );
@@ -2416,6 +2448,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteUserDeviceNameById,
     replaceRoute,
     requestedSessionId,
+    requestedEmployeeId,
+    routeEmployeeId,
     resolveLiveRemoteRouteTarget,
     routeView,
     routeDeviceId,
@@ -2636,7 +2670,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       ) {
         return;
       }
-      if (reason === 'public_session_expired') setAccountScopeEmail(null);
+      if (reason === 'public_session_expired') {
+        // Streams can report expiry for an old device session after a switch.
+        // Only a confirmed loss of public account auth clears the global dock.
+        const account = dockAccountEmailRef.current;
+        void fetchRemoteAuthenticatedAccountEmail({
+          isCurrent: () => dockAccountEmailRef.current === account,
+          onUnauthenticated: () => setAccountScopeEmail(null),
+        });
+      }
       void runAuthCheck();
     };
     window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
@@ -2881,11 +2923,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         deviceId: normalized,
         view: 'new-chat',
         sessionId: null,
-        employeeId: null,
+        employeeId: remoteHeaderDevices.find(device => device.deviceId === normalized)?.employeeId ?? null,
         sessionInitEmployeeId: null,
       });
     },
-    [clearRemoteResolvedContext, deviceId, remoteHeaderSelectedDeviceId, pushRoute]
+    [clearRemoteResolvedContext, deviceId, remoteHeaderDevices, remoteHeaderSelectedDeviceId, pushRoute]
   );
 
   const refreshRemoteHeaderDevices = useCallback(async () => {

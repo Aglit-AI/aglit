@@ -1,5 +1,5 @@
 import { executeTool } from '../../hooks/useToolsAPI';
-import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
+import { createTeamAccessClient, formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
 import { TeamSecurityChange } from './TeamSecurityChange';
 import { readTeamSecurity, type TeamSecuritySnapshot } from '../../utils/teamSecurity';
@@ -15,12 +15,28 @@ import { mountPipelineRemote } from '../../management/pipelines/remote-browser.m
 import { requestScopedRemoteRaw } from '../../api/scoped-remote-request';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { getRemoteUserEmail } from '../../config/api-auth-storage';
+import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
 
 /** The existing administration views share the app's origin, session and device-key store. */
 export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
-  const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
+  const [securityChange,setSecurityChange] = useState<{snapshot:TeamSecuritySnapshot;required:boolean;teamName:string;resolve:(value:TeamSecuritySnapshot)=>void;reject:(error:Error)=>void}|null>(null);
   const container = useRef<HTMLDivElement>(null);
-  const [enrollingTeam, setEnrollingTeam] = useState<string | null>(null);
+  const [enrollingTeam, setEnrollingTeam] = useState<{ id: string; name: string } | null>(null);
+  const account = getRemoteUserEmail();
+  const [teamOwners, setTeamOwners] = useState<{ account: typeof account; emails: Map<string, string> } | null>(null);
+  const teamLabel = (id: string, name: string) =>
+    formatTeamDisplayName(name, teamOwners && teamOwners.account === account ? teamOwners.emails.get(id) : undefined);
+  useEffect(() => {
+    if (view !== 'teams') return;
+    let active = true;
+    void loadRemoteDeviceInventory().then(inventory => {
+      if (!active) return;
+      const emails = new Map(inventory.devices.flatMap(({ employeeTeam: team }) =>
+        team?.ownerEmail ? [[team.id, team.ownerEmail] as const] : []));
+      setTeamOwners({ account, emails });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [view, account]);
   useEffect(() => {
     if (!container.current) return;
     const root = container.current.shadowRoot ?? container.current.attachShadow({ mode: 'open' });
@@ -46,9 +62,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       if (!active) return;
       status.textContent = 'Loading teams…';
       root.querySelector('#message')!.textContent = '';
-      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: setEnrollingTeam,
+      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: (id, name) => setEnrollingTeam({ id, name }),
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
-        changeSecurity: (snapshot,required) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,resolve,reject})),
+        changeSecurity: (snapshot,required,teamName) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,teamName,resolve,reject})),
         createTeam: async input => {
           const result = await executeTool({ toolName: 'p1_employee', deviceId: input.deviceId, args: { action: 'create_team', name: input.name,
             request_id: input.requestId }, persistExecution: true,
@@ -72,8 +88,10 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   }, [view]);
   return <div className="space-y-4">
     {securityChange&&<TeamSecurityChange snapshot={securityChange.snapshot} required={securityChange.required}
+      teamLabel={teamLabel(securityChange.snapshot.teamId, securityChange.teamName)}
       onClose={()=>{securityChange.reject(Error('Security change dialog closed. Any verified request remains pending.'));setSecurityChange(null);}}
       onComplete={value=>{securityChange.resolve(value);setSecurityChange(null);}}/>}
-    {view === 'teams' && enrollingTeam && <TeamDeviceEnrollment key={enrollingTeam} teamId={enrollingTeam} onClose={() => setEnrollingTeam(null)} />}
+    {view === 'teams' && enrollingTeam && <TeamDeviceEnrollment key={enrollingTeam.id} teamId={enrollingTeam.id}
+      teamLabel={teamLabel(enrollingTeam.id, enrollingTeam.name)} onClose={() => setEnrollingTeam(null)} />}
     <div ref={container} className="min-w-0" /></div>;
 }

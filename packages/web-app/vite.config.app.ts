@@ -121,7 +121,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/api') ||
           url.startsWith('/__aglit-prod') ||
           url.startsWith('/auth') ||
-          url.startsWith('/devices') ||
+          url.startsWith('/employees') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
           url.startsWith('/remote-access/api') ||
@@ -170,7 +170,7 @@ function appHtmlPlugin(): Plugin {
             include: ['/*'],
             exclude: [
               '/agents/*',
-              '/devices/*',
+              '/employees/*',
               '/devices/*',
               '/remote-access',
               '/remote-access/*',
@@ -290,7 +290,7 @@ export default defineConfig(({ mode, command }) => {
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      '/devices': withDevRemoteHtmlProxyFix({
+      '/employees': withDevRemoteHtmlProxyFix({
         target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,

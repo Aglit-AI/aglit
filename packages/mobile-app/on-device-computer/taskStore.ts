@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import type { TaskDef, TaskRunDef } from '@aglit-ai/types/generated/tool-schemas';
 import { getToolActionInputSchema } from '@aglit-ai/types/generated/tool-schemas';
 import type { NativeSessionStore } from './sessionStore';
@@ -195,7 +196,7 @@ export class NativeTaskStore {
       await this.reschedule(); this.wake(); return result({ taskId: task.id, task });
     }
     const task = this.task(input.taskId ?? input.task_id);
-    if (action === 'get') return result({ taskId: task.id, task: this.project(task), chatLink: task.chatSessionId ? `/devices/${encodeURIComponent(this.options.sessions.deviceId)}/chats/${encodeURIComponent(task.chatSessionId)}` : null });
+    if (action === 'get') return result({ taskId: task.id, task: this.project(task), chatLink: task.chatSessionId ? buildEmployeeChatPath(this.options.sessions.employeeId, { deviceId: this.options.sessions.deviceId, sessionId: task.chatSessionId }) : null });
     if (action === 'list_runs') {
       const runs = this.snapshot.runs.filter(run => run.taskId === task.id).slice().reverse(), start = input.cursor ? runs.findIndex(run => run.id === input.cursor) + 1 : 0;
       if (input.cursor && !start) throw new Error('Run cursor is no longer available');

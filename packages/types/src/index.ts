@@ -3,6 +3,7 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal } from './generated/runtime-api-types';
+export { buildEmployeeChatPath, buildNativeEmployeeChatLink } from './employee-chat-path';
 export { buildTaskChatRouteLink } from './task-chat-route-link';
 export {
   selectEmployeeRealtimeVoice,
