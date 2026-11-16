@@ -18,7 +18,16 @@ flowchart LR
   Restart --> Accept[Loaded source and original account/device verified]
 ```
 
-Run the Desktop build command on Miki with the admitted baseline's
+Run `pnpm --filter @aglit-ai/desktop-app build` on the Mac publisher. The command
+checks the selected environment's installed baseline and builds a signed
+application archive automatically when source eligibility and compiled native
+compatibility pass. The command prints the archive path. For Staging, select
+`AGLIT_DESKTOP_ENVIRONMENT=staging` as usual. A native change or an unavailable
+baseline selects full packaging. Use `build --channel stable` when producing
+a native installer explicitly.
+
+To target a specific verified baseline, run the same build command with its
+admitted
 `Contents/Resources/app.asar.unpacked` directory and the protected signing key.
 For a Staging baseline, set `AGLIT_DESKTOP_ENVIRONMENT=staging`. Use absolute
 paths and a fresh work directory.
@@ -33,8 +42,12 @@ pnpm --filter @aglit-ai/desktop-app build --application \
 
 The build checks committed source ancestry, the baseline key and exact controller
 and publisher bytes. Verify the signed archive on an enrolled staging target
-before promotion. The regular `pnpm build` and npm release route use full native
-artifacts.
+before promotion. The paired npm release route requires full native artifacts
+for installation. In the combined Desktop and CLI Pipeline, each Mac variant logs
+`mac-application-update-eligibility-v1` against the runner's matching installed
+baseline. A candidate has passed source and native identity checks and still
+requires the compiled controller and publisher comparison. The paired npm stages
+consume a native ZIP for each variant.
 
 Apply an already delivered, signed artifact with:
 

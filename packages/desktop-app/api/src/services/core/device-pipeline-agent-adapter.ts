@@ -115,7 +115,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       return { taskId: task.id, runId: result.run.id,
         ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
         employeeId:owner.employeeId,deviceId,ownerEmail:owner.ownerEmail };
-      } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAgentAdmissionNotStarted:true});throw error;}
+      } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAdmissionNotStarted:true});throw error;}
     },
     async recoverAdmission(input: Pick<PipelineAgentAdmission, 'admissionKey' | 'pipelineId' | 'runId' | 'commandId' | 'sourceCommit' | 'configRevision'>) {
       const owner = await localOwner();

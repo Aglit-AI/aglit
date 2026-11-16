@@ -101,7 +101,7 @@ async function main() {
     return;
   }
   if (args.includes('--help') || action === '--help') {
-    console.log('build: create native packages for staging and production in the Desktop Pipeline; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. build --application: compile a signed Mac application update against an enrolled native baseline. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
+    console.log('build: automatically build a signed application archive on compatible enrolled Macs, or create native packages for installer and npm release builds; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. build --application: compile a signed Mac application update against an enrolled native baseline. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
     return;
   }
   if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production', 'verify-staging'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable|staging.');
@@ -125,6 +125,29 @@ async function main() {
     return;
   }
   if (action === 'build') {
+    const pairedRelease = require('../../../scripts/deploy/pipeline-publication-source-admission.cjs').hasPipelineContext() ||
+      process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined ||
+      process.env.AGLIT_STAGING_QUALIFICATION_COMMIT !== undefined ||
+      process.env.AGLIT_GITHUB_RELEASE === '1';
+    if (platform === 'mac' && (!args.length || process.env.AGLIT_PIPELINE_SOURCE_COMMIT === source)) {
+      const variant = environment?.environment ?? 'production';
+      const {installedMacEligibility} = require('./utils/mac-application-eligibility.cjs');
+      const eligibility = installedMacEligibility(root, source, variant);
+      if (!pairedRelease && eligibility.decision === 'application-candidate') {
+        receiptCustody.sourceHead(root);
+        const {buildMacApplication} = require('./utils/build-mac-application.cjs');
+        const result = await buildMacApplication({source, environment: variant, eligibility});
+        if (result) {
+          console.log(JSON.stringify({kind: 'mac-desktop-build-v1', mode: 'application', environment: variant, source, ...result}));
+          return;
+        }
+        console.log('Compiled native compatibility changed. Building the full notarized Mac package.');
+      } else {
+        const {baselineRoot, baselineFingerprint, ...decision} = eligibility;
+        console.log(JSON.stringify({kind: 'mac-application-update-eligibility-v1', environment: variant, source,
+          ...decision, ...(pairedRelease ? {delivery: 'paired-npm-native-zip'} : {})}));
+      }
+    }
     verifyWindowsStagingRevision(stagingIntent || channel === 'staging');
     let nativeAdmission;
     if (platform === 'win' && (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined || process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined)) {
