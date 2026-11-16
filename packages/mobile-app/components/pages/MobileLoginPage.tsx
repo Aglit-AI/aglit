@@ -1,14 +1,13 @@
 import {MobileAccountServerSetup} from '../account/MobileAccountServerSetup';
 import {readMobileAccountServer} from '../../config/accountServerSelection';
 import { Platform, Text, View } from 'react-native';
-import productCopy from '../../../types/src/product-copy.json';
 import subscriptionCopy from '../../../host-setup-shared/src/ui/subscription-copy.json';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
-import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
+import { APP_SURFACE_BACKGROUND, mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { MobileUnauthenticatedHero } from '../home/MobileUnauthenticatedHero';
 
@@ -33,7 +32,7 @@ const newChatLoginStyles = {
       borderRadius: 2,
       borderWidth: 2,
       borderColor: '#111111',
-      backgroundColor: '#f6f6f2',
+      backgroundColor: APP_SURFACE_BACKGROUND,
       shadowColor: '#000000',
       shadowOpacity: 0.24,
       shadowRadius: 0,
@@ -45,7 +44,7 @@ const newChatLoginStyles = {
     styles.heroCardGradient,
     {
       borderRadius: 0,
-      backgroundColor: '#f6f6f2',
+      backgroundColor: APP_SURFACE_BACKGROUND,
       opacity: 1,
     },
   ],
@@ -158,7 +157,7 @@ const newChatLoginStyles = {
       borderWidth: 1,
       borderRadius: 0,
       borderColor: '#111111',
-      backgroundColor: '#f6f6f2',
+      backgroundColor: APP_SURFACE_BACKGROUND,
       shadowOpacity: 0,
       elevation: 0,
     },
@@ -252,7 +251,7 @@ const newChatLoginStyles = {
       borderWidth: 2,
       borderRadius: 2,
       borderColor: '#111111',
-      backgroundColor: '#f6f6f2',
+      backgroundColor: APP_SURFACE_BACKGROUND,
     },
   ],
   anywhereAccessTitleBlue: [
@@ -396,7 +395,7 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
       {readMobileAccountServer().origin?<View style={{padding:24,paddingTop:56}}><Text style={{fontSize:28,fontWeight:'700'}}>Company sign-in</Text><Text style={{marginTop:12,color:'#555'}}>Your account is hosted at {readMobileAccountServer().origin}</Text></View>:<MobileUnauthenticatedHero
         styles={newChatLoginStyles}
         titleFirstAccent=""
-        titleFirstRest={productCopy.headline}
+        titleFirstRest={productIntro.marketingHeadline}
         titleSecondAccent=""
         titleSecondRest=""
         titleThirdAccent=""

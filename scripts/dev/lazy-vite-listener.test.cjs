@@ -78,11 +78,50 @@ test('a failed cold start closes its graph and the next request retries', async 
   try {
     const origin = 'http://127.0.0.1:' + listener.port;
     const request = () => fetch(origin, {headers: {connection: 'close'}, signal: AbortSignal.timeout(3000)});
-    await assert.rejects(request());
+    const failed = await request();
+    assert.equal(failed.status, 503);
+    assert.equal(failed.headers.get('retry-after'), '3');
     assert.equal(failedClosed, true, 'failed Vite graph must release watchers and ports');
     assert.equal(await (await request()).text(), 'recovered module');
     assert.equal(starts, 2);
   } finally { await listener.close(); }
+});
+
+
+test('slow cold start gives clients a retry while the same graph keeps compiling', {timeout: 5000}, async () => {
+  let starts = 0;
+  let finishStartup;
+  const blocked = new Promise(resolve => { finishStartup = resolve; });
+  let onColdStartStalled;
+  const stalled = new Promise(resolve => { onColdStartStalled = resolve; });
+  const listener = await listenLazyVite({port: 0, startupWaitMs: 45,
+    coldStartDeadlineMs: 110, onColdStartStalled, create: async () => {
+    starts++;
+    await blocked;
+    const httpServer = createServer((_request, response) => response.end('ready'));
+    return {
+      httpServer,
+      async listen() { await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve)); },
+      async close() { await new Promise(resolve => httpServer.close(resolve)); },
+    };
+  }});
+  const request = () => fetch('http://127.0.0.1:' + listener.port, {headers: {connection: 'close'}});
+  try {
+    const waiting = await Promise.all([request(), request()]);
+    for (const response of waiting) {
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get('retry-after'), '3');
+      assert.match(await response.text(), /Dev is starting/);
+    }
+    assert.equal(starts, 1);
+    await stalled;
+    finishStartup();
+    assert.equal(await (await request()).text(), 'ready');
+    assert.equal(starts, 1);
+  } finally {
+    finishStartup();
+    await listener.close();
+  }
 });
 
 test('an idle graph closes despite HTTP keep-alive and rebuilds on demand', {timeout: 5000}, async () => {

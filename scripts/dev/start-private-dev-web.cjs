@@ -86,13 +86,37 @@ async function start() {
   });
   const {createServer, loadConfigFromFile, mergeConfig} = await import('vite');
   const servers = [];
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    // Vite startup can be stuck inside a plugin or dependency optimizer.
+    // Give active connections a graceful exit, then let launchd recover.
+    const deadline = setTimeout(() => {
+      console.error('Private development web did not shut down within 15 seconds');
+      process.exit(1);
+    }, 15_000);
+    deadline.unref();
+    try {
+      await Promise.all(servers.map(server => server.close()));
+      process.exit(0);
+    } catch (error) {
+      console.error('Private development web shutdown failed:', error.message);
+      process.exit(1);
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
   try {
     for (const [surface, filename, port, hostname] of [
       ['app', 'vite.config.app.ts', 58888, origins.appHost],
       ['website', 'vite.config.ts', 58889, origins.webHost],
       ['desktop', '../desktop-app/vite.config.ts', 58884, origins.appHost],
     ]) {
-      const listener = await listenLazyVite({port, create: async () => {
+      const listener = await listenLazyVite({port, onColdStartStalled: () => {
+        console.error('Private development cold start stalled:', surface);
+        void stop();
+      }, create: async () => {
         const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
         if (!loaded) throw Error('Existing web development configuration required');
         delete loaded.config.server?.proxy?.['/__aglit-prod'];
@@ -214,7 +238,7 @@ async function start() {
   } catch (error) {await Promise.all(servers.map(server => server.close())); throw error;}
   console.log('Private development web available on demand on loopback ports 58884, 58888 and 58889');
 
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {await Promise.all(servers.map(server => server.close())); process.exit(0);});
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
   return servers;
 }
 module.exports = {start, desktopContractPrebundle};

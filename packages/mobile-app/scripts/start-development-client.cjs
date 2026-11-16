@@ -11,9 +11,14 @@ function start(output) {
   const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
   if (!path.isAbsolute(output) || !output.startsWith(pipeline + path.sep) || fs.realpathSync(output) !== output) throw Error('Canonical isolated development output required');
   const manifest = JSON.parse(fs.readFileSync(path.join(output, 'development-client.json'), 'utf8'));
-  const domainRoot = manifest.appOrigin === 'https://dev.aglit.ai' ? 'dev.aglit.ai' : 'aglit.app';
-  const origins = require('../../../scripts/dev/private-dev-origins.cjs').privateDevOrigins({AGLIT_PRIVATE_DEV_DOMAIN_ROOT: domainRoot});
-  if (manifest.kind !== 'aglit-isolated-ios-development-client-v1' || manifest.sourceRoot !== sourceRoot || manifest.bundleId !== 'ai.aglit.mobile.dev' || manifest.scheme !== 'aglit-ai-dev' || manifest.metroOrigin !== `https://${origins.metroHost}`) throw Error('Separate Aglit Dev client required');
+  const origins = require('../../../scripts/dev/private-dev-origins.cjs').privateDevOrigins();
+  // The account origin is fixed. Existing signed Dev clients also use the
+  // original Metro transport, which the gateway serves separately.
+  const metroOrigins = [`https://${origins.metroHost}`, 'https://metro.aglit.app'];
+  if (manifest.kind !== 'aglit-isolated-ios-development-client-v1' ||
+      manifest.sourceRoot !== sourceRoot || manifest.bundleId !== 'ai.aglit.mobile.dev' ||
+      manifest.scheme !== 'aglit-ai-dev' || manifest.appOrigin !== origins.appOrigin ||
+      !metroOrigins.includes(manifest.metroOrigin)) throw Error('Separate Aglit Dev client required');
   const env = {...process.env};
   // Platform overrides and Expo's dotenv loader must not restore production.
   for (const key of Object.keys(env)) if (key.startsWith('EXPO_PUBLIC_') || key === 'CI') delete env[key];

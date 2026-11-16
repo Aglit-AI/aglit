@@ -3,7 +3,10 @@ const net = require('node:net');
 
 // Keep the public port stable while loading each independent Vite graph only
 // when used. TCP forwarding also carries HMR upgrades without rewriting URLs.
-async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
+async function listenLazyVite({
+  port, create, idleMs = 5 * 60 * 1000, startupWaitMs = 12_000,
+  coldStartDeadlineMs = 5 * 60 * 1000, onColdStartStalled,
+}) {
   let starting;
   let vite;
   let closed = false;
@@ -67,6 +70,21 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
   };
   const listener = net.createServer({pauseOnConnect: true}, socket => {
     track(socket);
+    const unavailable = () => {
+      clearTimeout(startupTimer);
+      if (socket.destroyed || socket.writableEnded) return;
+      const body = 'Aglit Dev is starting. Try again shortly.\n';
+      socket.resume();
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 3\r\n' +
+        'Cache-Control: no-store\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
+        'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+      socket.destroySoon();
+    };
+    // Bound each waiting connection while a single cold Vite activation keeps
+    // compiling. This timer ends before normal HTTP or HMR traffic is proxied.
+    const startupTimer = setTimeout(unavailable, startupWaitMs);
+    startupTimer.unref();
+    socket.once('close', () => clearTimeout(startupTimer));
     if (!starting) {
       const attempt = (async () => {
         let candidate;
@@ -87,6 +105,14 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
         }
       })();
       starting = attempt;
+      if (onColdStartStalled) {
+        const coldStartDeadline = setTimeout(() => {
+          if (!closed && starting === attempt && !vite) onColdStartStalled();
+        }, coldStartDeadlineMs);
+        coldStartDeadline.unref();
+        const clearDeadline = () => clearTimeout(coldStartDeadline);
+        void attempt.then(clearDeadline, clearDeadline);
+      }
       void attempt.catch(() => {
         if (starting === attempt) starting = undefined;
       });
@@ -107,12 +133,14 @@ async function listenLazyVite({port, create, idleMs = 5 * 60 * 1000}) {
       socket.once('close', () => upstream.destroy());
       upstream.once('close', () => socket.destroy());
       upstream.once('connect', () => {
+        clearTimeout(startupTimer);
+        if (socket.destroyed || socket.writableEnded) { upstream.destroy(); return; }
         socket.pipe(upstream).pipe(socket);
         socket.resume();
       });
     }).catch(error => {
       console.error('Development surface initialization failed:', error.message);
-      socket.destroy();
+      unavailable();
     });
   });
   await new Promise((resolve, reject) => {

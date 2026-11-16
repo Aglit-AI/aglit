@@ -185,13 +185,14 @@ async function start() {
   {cwd: state, env: {...process.env, WRANGLER_SEND_METRICS: 'false'}, stdio: 'inherit'});
   let shuttingDown = false;
   let checkingHealth = false, healthReady = false;
-  const healthPolicy = require('./private-dev-api-health.cjs').createPrivateDevApiHealthPolicy();
+  const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
+  const healthPolicy = createPrivateDevApiHealthPolicy();
   const inspectHealth = async () => {
     if (shuttingDown || checkingHealth) return;
     checkingHealth = true;
     try {
       const response = await fetch('http://127.0.0.1:58887/health', {
-        headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(5000),
+        headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(PRIVATE_DEV_API_HEALTH_TIMEOUT_MS),
       });
       const health = await response.json();
       if (response.status !== 200 || health.status !== 'healthy' || health.environment !== 'development')

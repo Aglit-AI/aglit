@@ -38,7 +38,8 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
  }
  const website=Boolean(files?.['website/index.html']);
  const home=await read('/',website?'website/index.html':'assets/index.html','text/html');
- for(const route of ['/login','/remote-access/']){
+ if(website)await read('/oauth/callback','website/index.html','text/html');
+ for(const route of ['/login','/remote-access/','/devices/00000000-0000-4000-8000-000000000000/chats?mode=text']){
   const response=await readOrigin(origin+route,{redirect:'manual',signal:AbortSignal.timeout(15000)});
   await response.body?.cancel();
   if(response.status!==307||response.headers.get('location')!==CONSOLE_ORIGIN+route)throw Error('Staging Console redirect differs: '+route);

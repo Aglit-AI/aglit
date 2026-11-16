@@ -82,7 +82,7 @@ import {
   buildRemoteBrowserRoutePath,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
@@ -868,32 +868,6 @@ function areEqualNewChatFocusedStreamStageProps(
   );
 }
 
-type DesktopBrowserShortcutKey = {
-  passthroughKey: 'fn' | 'Win';
-};
-
-const resolveDesktopBrowserShortcutKey = (): DesktopBrowserShortcutKey | null => {
-  if (typeof navigator === 'undefined') {
-    return null;
-  }
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const platformSource = [nav.userAgentData?.platform, nav.platform, nav.userAgent]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .join(' ')
-    .toLowerCase();
-  if (platformSource.includes('mac')) {
-    return {
-      passthroughKey: 'fn',
-    };
-  }
-  if (platformSource.includes('win')) {
-    return {
-      passthroughKey: 'Win',
-    };
-  }
-  return null;
-};
-
 const NEW_CHAT_PANEL_DEFAULT_WIDTH_PX = 380;
 const NEW_CHAT_PANEL_MIN_WIDTH_PX = 320;
 const NEW_CHAT_PANEL_MAX_WIDTH_PX = 720;
@@ -1122,8 +1096,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ['new-chat', 'home', 'chat'].includes(state.currentView)
   );
   const canStartDesktopStream = isDocumentVisible && isChatPageActive;
-  const [desktopBrowserShortcutKey, setDesktopBrowserShortcutKey] =
-    React.useState<DesktopBrowserShortcutKey | null>(null);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
@@ -1178,12 +1150,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, []);
 
   const { error: showError } = useToast();
-
-  React.useEffect(() => {
-    setDesktopBrowserShortcutKey(
-      isElectronDesktopContext() ? null : resolveDesktopBrowserShortcutKey()
-    );
-  }, []);
 
   const queuePendingRemoteNewChatLaunch = React.useCallback(
     async (input: {
@@ -2603,7 +2569,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
     ? (desktopStreamStartState === 'error' ? 'error' : 'starting')
     : null;
-  const isPrimaryStreamStageLoading = streamStagePrimaryLaunchState === 'starting';
   const streamStageStreams = React.useMemo(
     () =>
       expandedLiveStream
@@ -5371,18 +5336,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
               {showNewChatComposer ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
-                  {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
-                    <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
-                      For OS-level keyboard shortcuts, hold{' '}
-                      <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
-                        {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
-                          <Globe2 className="h-3 w-3" aria-hidden="true" />
-                        ) : null}
-                        {desktopBrowserShortcutKey.passthroughKey}
-                      </kbd>{' '}
-                      while using the shortcut.
-                    </p>
-                  ) : null}
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
                       employeeSelector={remoteWorkspaceHeaderSelector}

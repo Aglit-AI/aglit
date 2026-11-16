@@ -1,4 +1,5 @@
 import productCopy from '../../types/src/product-copy.json' with { type: 'json' };
+import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json' with { type: 'json' };
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { outputDirectory } from './web-output-paths.cjs';
@@ -34,7 +35,7 @@ type SitemapEntry = {
 const distDir = outputDirectory('website');
 const indexHtmlPath = path.resolve(distDir, 'index.html');
 
-const HOME_TITLE = `Aglit AI | ${productCopy.headline}`;
+const HOME_TITLE = `Aglit AI | ${productIntro.marketingHeadline}`;
 const HOME_DESCRIPTION =
   `${productCopy.headline} with Aglit AI. Run agents across enrolled devices and take control with scoped permissions.`;
 const HOME_KEYWORDS =

@@ -3,7 +3,6 @@ import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
 import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
-import productCopy from '../../types/src/product-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
@@ -258,7 +257,7 @@ function SeoListener() {
   if (isAppHost()) {
     return (
       <LocalizedSeoHead
-        title={`Aglit AI App | ${productCopy.headline}`}
+        title={`Aglit AI App | ${productIntro.marketingHeadline}`}
         description={HOME_DESCRIPTION}
         canonicalUrl={resolveAppCanonicalUrl(path)}
         robots={APP_NOINDEX_ROBOTS}

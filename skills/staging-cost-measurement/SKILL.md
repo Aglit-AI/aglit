@@ -1,0 +1,32 @@
+---
+name: staging-cost-measurement
+description: Measure Aglit Staging usage and production-equivalent costs by service, including one-hour or before-and-after deploy windows, without adding instrumentation to the request path. Use for Staging bills, cost regressions, traffic attribution, and latency or I/O questions caused by metering.
+---
+
+# Measure Staging costs
+
+1. Verify the live Staging revision, host, and active bindings using [the Staging runbook](../../docs/development/staging-environment.md). Aglit Staging currently runs a private `@aglit-ai/server` with local Miniflare bindings. For a post-deploy comparison, start the window after the new revision and all clients relevant to the change are live. Record UTC start and end, observed revisions, normal workload or deliberate test traffic, and any rollout during the window. Use the same duration and comparable workload for the baseline. Measure local Dev separately when asked.
+2. Read existing usage counters or provider dashboards at the boundaries, or query their existing aggregates once for that interval. Use [the read-only R2 helper](scripts/r2-window.py) for Staging's local R2 when no complete operation counters exist. Run it on the verified original host. It reads the row-ID high-water marks at the start and scans only the newly allocated range at the end. Keep the start snapshot and report outside the shared source tree.
+
+   ```sh
+   umask 077
+   PYTHONDONTWRITEBYTECODE=1 python3 /absolute/path/to/r2-window.py snapshot "$HOME/.aglit-ai/staging/server/r2" > "$report_dir/staging-r2-start.json"
+   # At the end of the requested window
+   PYTHONDONTWRITEBYTECODE=1 python3 /absolute/path/to/r2-window.py compare "$HOME/.aglit-ai/staging/server/r2" "$report_dir/staging-r2-start.json" > "$report_dir/staging-r2-window.json"
+   ```
+
+   Report this as new retained objects by purpose, a lower bound on write operations. Overwrites, deletions, failed writes, reads, list operations, and billing-period storage are outside it. An unavailable, replaced, or over-budget database is incomplete coverage. For an elapsed window without a saved start, prefer the existing usage aggregates. Label any retained-object retrospective estimate and avoid broad scans of a live database.
+
+3. Report one row per active service or binding, with usage, evidence quality, direct charge when observable, and equivalent production cost when the inputs support it. Break out dominant routes or purposes from existing aggregates and distinguish the Public API from the notification sidecar when counters allow. Use these meters where applicable.
+
+   | Service | Usage to report |
+   | --- | --- |
+   | Workers | Requests and CPU milliseconds by worker. Whole host process CPU and HTTP wall time do not establish Worker CPU. |
+   | Durable Objects | Requests, billed duration, and SQLite rows read or written when available. Show WebSocket request and hibernation assumptions where they affect billing. |
+   | KV | Reads, writes, deletes, lists, and stored bytes. |
+   | R2 | Class A and B operations, storage by class, and retrieval where billed. Break out notification, employee delegation, relay, and login-state writes when observed. |
+   | Other active services | Verify configured queues, databases, realtime, messaging, or payment providers and use their own available meters. Flag sandbox activity and inactive bindings explicitly. |
+
+4. Keep actual charges, production-equivalent variable estimates, and any monthly projection separate. Local emulated bindings incur $0 in direct Cloudflare usage charges. List separately billed providers when they apply. Include any fixed plan minimum once. State allowances shared with other workloads, billing-period rounding, and which meters are unavailable. An hour at a given rate only supports a clearly labeled conditional monthly projection. Give a measured subtotal with its coverage when the full amount cannot be supported. Check the current official [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/), [KV](https://developers.cloudflare.com/kv/platform/pricing/), and [R2](https://developers.cloudflare.com/r2/pricing/) terms before pricing.
+
+Keep measurement work off the serving path. Reuse bounded existing logs and counters. Use one start and one end read for a live window. Avoid full traffic capture, per-request logging or writes, new indexes on live databases, continuous sampling, and new cloud bindings or services. Store aggregate counts, actual time bounds, revision, source and pricing assumptions in the requested report. Keep credentials, request bodies, raw object keys and user identifiers out of it.
