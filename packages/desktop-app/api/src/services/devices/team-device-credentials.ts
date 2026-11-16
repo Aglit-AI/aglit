@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import { unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { PathManager } from '../../utils/path-manager';
 import { readPrivateCredentialFile, writePrivateCredentialFile } from './private-credential-file';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -105,6 +105,39 @@ export async function shareFileCredential(storage: FileStorageManager, context: 
   const grant: Grant = { ownerId: current.owner.ownerId, teamId: current.team.teamId,
     deviceId: current.deviceId, service, username: account };
   return saveCredential(storage, current, grant, password, mode);
+}
+
+/** Bind an existing owner-authorized shared PIN to the original Mac only after
+ * the installed Chrome Remote Desktop host confirms the same value. */
+export async function shareVerifiedRemoteDesktopPin(storage: FileStorageManager, context: ToolExecutionContext,
+  sourceAccount: string, targetDeviceId: string) {
+  const current = await scope(storage, context);
+  if (process.platform !== 'darwin' || targetDeviceId !== current.deviceId || sourceAccount === targetDeviceId)
+    throw Error('Verify the shared PIN on its original Mac');
+  const service = 'remotedesktop.google.com';
+  const source = await readLocalSharedDeviceCredential(storage, context, service, current.team.teamId, sourceAccount);
+  if (!source || !/^[0-9]{6,64}$/.test(source.password)) throw Error('Saved Remote Desktop PIN unavailable');
+
+  const fd = openSync('/Library/PrivilegedHelperTools/org.chromium.chromoting.json', constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let host: { host_id?: unknown; host_secret_hash?: unknown };
+  try {
+    const config = fstatSync(fd);
+    if (!config.isFile() || config.uid !== 0 || config.nlink !== 1 || config.size > 64 * 1024)
+      throw Error('Installed Remote Desktop host configuration unavailable');
+    host = JSON.parse(readFileSync(fd, 'utf8'));
+  } finally {
+    closeSync(fd);
+  }
+  if (typeof host.host_id !== 'string' || !host.host_id || host.host_id.length > 256 ||
+      typeof host.host_secret_hash !== 'string' || !/^hmac:[A-Za-z0-9+/]{43}=$/.test(host.host_secret_hash))
+    throw Error('Installed Remote Desktop verifier unavailable');
+  const expected = Buffer.from(host.host_secret_hash.slice(5), 'base64');
+  const actual = createHmac('sha256', host.host_id).update(source.password).digest();
+  if (!timingSafeEqual(actual, expected)) throw Error('Saved PIN does not match this Remote Desktop host');
+  return saveCredential(storage, current, {
+    ownerId: current.owner.ownerId, teamId: current.team.teamId, deviceId: current.deviceId,
+    service, username: current.deviceId,
+  }, source.password, 'create');
 }
 
 async function saveCredential(storage: FileStorageManager, current: Awaited<ReturnType<typeof scope>>,

@@ -5,7 +5,7 @@ import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { isDeviceCredentialService, readLocalSharedDeviceCredential, readTeamDeviceCredential,
-  shareKeychainDeviceCredential, shareFileCredential, exportKeychainCredentials,
+  shareKeychainDeviceCredential, shareFileCredential, shareVerifiedRemoteDesktopPin, exportKeychainCredentials,
   listLocalCredentials, deleteLocalCredential } from '../../../../devices/team-device-credentials';
 import { currentEnrollmentTeam } from '../../../../remote/team-enrollment-trust';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -375,6 +375,28 @@ export function readLocalSettingsPassword(website: string, username: string) {
 }
 
 type SavedCredential = { username: string; password: string; source: string };
+type SearchablePassword = {
+  website: string;
+  username: string;
+  source_device_id: string;
+};
+
+function passwordSearchMetadata(credential: SearchablePassword) {
+  const labels: Record<string, { description: string; tags: string[] }> = {
+    'chrome-remote-desktop': { description: 'Chrome Remote Desktop PIN', tags: ['remote desktop', 'pin', 'device access'] },
+    'remotedesktop.google.com': { description: 'Chrome Remote Desktop PIN', tags: ['chrome-remote-desktop', 'remote desktop', 'pin', 'device access'] },
+    'managed-vm-login': { description: 'Managed VM sign-in password', tags: ['virtual machine', 'login', 'device access'] },
+    system: { description: 'Device sign-in password', tags: ['system', 'login', 'device access'] },
+    'windows-pin': { description: 'Windows sign-in PIN', tags: ['windows', 'pin', 'device access'] },
+    'phone-passcode': { description: 'Phone passcode', tags: ['phone', 'passcode', 'device access'] },
+  };
+  const label = Object.hasOwn(labels, credential.website) ? labels[credential.website] : {
+    description: 'Saved password for ' + credential.website,
+    tags: ['password', credential.website],
+  };
+  return { ...credential, ...label };
+}
+
 type CredentialLookup = (context: ToolExecutionContext) => Promise<SavedCredential | null>;
 const references = new Map<string, {
   employeeId: string; sessionId: string; userId: string | undefined;
@@ -455,7 +477,7 @@ export class PasswordsTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const permittedKeys = new Set(['action', 'website', 'username', 'keychain_item', 'keychain_account', 'team_id', 'credential_source',
+    const permittedKeys = new Set(['action', 'website', 'username', 'keychain_item', 'keychain_account', 'team_id', 'credential_source', 'source_username', 'query',
       'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
     if (!args || typeof args !== 'object' || Array.isArray(args) ||
@@ -468,12 +490,21 @@ export class PasswordsTool extends BaseTool {
     const website = normalizeWebsite(args.website);
     if (args.website !== undefined && !website) return this.createErrorResult('Invalid credential website');
     const action = args.action ?? 'get';
+    const query = toNonEmptyString(args.query);
+    if (args.query !== undefined && (action !== 'list' || !query || query.length > 200))
+      return this.createErrorResult('Password search requires a query of up to 200 characters with list.');
+
     const writing = action === 'create' || action === 'update';
     const keychainWrite = writing && args.credential_source === 'keychain';
+    const verifiedRemoteDesktopShare = args.credential_source === 'verified_remote_desktop_share';
+    const sourceAccount = toNonEmptyString(args.source_username);
+    if (verifiedRemoteDesktopShare
+      ? action !== 'create' || website !== 'remotedesktop.google.com' || !sourceAccount || sourceAccount.length > 128
+      : args.source_username !== undefined) return this.createErrorResult('Invalid existing Remote Desktop share input');
     const item = toNonEmptyString(args.keychain_item), account = toNonEmptyString(args.keychain_account);
     const teamId = toNonEmptyString(args.team_id);
     if ((writing && (!website || !toNonEmptyString(args.username) ||
-          !['private_file', 'keychain'].includes(args.credential_source) ||
+          !['private_file', 'keychain', 'verified_remote_desktop_share'].includes(args.credential_source) ||
           (isDeviceCredentialService(website) && (website !== 'system' || keychainWrite)) ||
           (keychainWrite && (!item || !account || account !== args.username || item.length > 300 || account.length > 300)))) ||
         (!writing && args.credential_source !== undefined) ||
@@ -495,9 +526,19 @@ export class PasswordsTool extends BaseTool {
       const storage = container.resolve(FileStorageManager);
       try {
         if (action === 'list' || action === 'delete') {
-          const details = action === 'list'
-            ? await listLocalCredentials(storage, context, website ?? undefined, toNonEmptyString(args.username) ?? undefined)
-            : await deleteLocalCredential(storage, context, website!, toNonEmptyString(args.username) ?? undefined);
+          let details;
+          if (action === 'list') {
+            const listed = await listLocalCredentials(storage, context, website ?? undefined, toNonEmptyString(args.username) ?? undefined);
+            const terms = query?.toLowerCase().split(/\s+/) ?? [];
+            const credentials = listed.credentials.map(passwordSearchMetadata).filter(entry => {
+              const searchable = [entry.website, entry.username, entry.source_device_id,
+                entry.description, ...entry.tags].join(' ').toLowerCase();
+              return terms.every(term => searchable.includes(term));
+            });
+            details = { ...listed, credentials };
+          } else {
+            details = await deleteLocalCredential(storage, context, website!, toNonEmptyString(args.username) ?? undefined);
+          }
           const result = { success: true, website: website ?? '', username: args.username ?? '', ...details };
           return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
             _meta: { toolName: this.name, result } };
@@ -505,7 +546,9 @@ export class PasswordsTool extends BaseTool {
         if (writing) {
           const requested = toNonEmptyString(args.username)!;
           let details;
-          if (keychainWrite) {
+          if (verifiedRemoteDesktopShare) {
+            details = await shareVerifiedRemoteDesktopPin(storage, context, sourceAccount!, requested);
+          } else if (keychainWrite) {
             details = await shareKeychainDeviceCredential(storage, context, website!, item!, account!, action);
           } else {
             const credential = website === 'system'
