@@ -98,8 +98,10 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
       showHeaderIcon={false}
       maxWidth="7xl"
       className="h-[96vh] !max-w-[96vw]"
-      contentClassName="flex min-h-0 items-center justify-center bg-black p-2 sm:p-3"
-      contentScrollable={false}
+      contentClassName={kind === 'image'
+        ? 'min-h-0 min-w-0 overflow-auto bg-black p-2 sm:p-3'
+        : 'flex min-h-0 items-center justify-center bg-black p-2 sm:p-3'}
+      contentScrollable={kind === 'image'}
       fullScreenOnCompact
       zIndex={100030}
     >
@@ -125,7 +127,7 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
             alt={title}
             loading="eager"
             showRetry
-            className="h-full max-h-full w-full max-w-full object-contain"
+            className="block h-auto w-auto max-w-none"
           />
         )
       ) : null}
@@ -157,6 +159,8 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
 export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
   containerClassName?: string;
+  /** Terminal output remains readable; its bounded thumbnail clips excess rows. */
+  thumbnailMode?: 'contain' | 'terminal';
   /** Optional focus action in the enlarged preview dialog. */
   onActivate?: () => void | Promise<void>;
 }
@@ -167,6 +171,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   dialogTitle,
   className,
   containerClassName,
+  thumbnailMode = 'contain',
   onActivate,
   ...props
 }: ExpandableSecureImageProps) {
@@ -177,7 +182,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       type="button"
       data-prevent-assistant-dialog
       data-expandable-image
-      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
+      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left ${thumbnailMode === 'terminal' ? 'max-h-[120px]' : ''} ${containerClassName ?? ''}`}
       onClick={event => {
         event.preventDefault();
         event.stopPropagation();
@@ -188,7 +193,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       <SecureImage
         src={src}
         alt={alt}
-        className={className}
+        className={thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className}
         fallback={<span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />}
         {...props}
       />

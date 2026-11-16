@@ -103,7 +103,7 @@ async function resolveConnection(userData) {
     windowsCall('verify-pipe',value.socketPath);
     const browser=windowsCall('browser-parent',value.browserPid);
     if(browser.appId!==value.browser.appId || browser.pid!==value.browserPid)throw Error('Original browser identity changed');
-    return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,profile:value.profile,extensionVersion:value.extensionVersion,browser:value.browser};
+    return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,profile:value.profile,extensionVersion:value.extensionVersion,browser:{...value.browser,pid:value.browserPid}};
   }
   const browserUid=Number(execFileSync('/bin/ps',['-p',String(value.browserPid),'-o','uid='],{encoding:'utf8',timeout:1500}).trim());
   if(browserUid!==process.getuid())throw Error('Original browser OS user changed');
@@ -118,7 +118,7 @@ async function resolveConnection(userData) {
   const stat=fs.lstatSync(value.socketPath);
   if(!stat.isSocket() || stat.isSymbolicLink() || stat.uid!==process.getuid() || (stat.mode&0o077))
     throw Error('Original private browser socket is unavailable');
-  return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,profile:value.profile,extensionVersion:value.extensionVersion,browser:value.browser};
+  return {socketPath:value.socketPath,token:value.token,extensionId:value.extensionId,profile:value.profile,extensionVersion:value.extensionVersion,browser:{...value.browser,pid:value.browserPid}};
 }
 async function main() {
   const userData=process.argv[2], expectedExtensionId=process.argv[3];

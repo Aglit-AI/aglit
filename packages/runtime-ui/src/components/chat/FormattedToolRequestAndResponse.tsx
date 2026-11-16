@@ -54,6 +54,7 @@ import {
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
 import { TimelinePreview } from './tool-previews/TimelinePreview';
+import { focusLiveStreamPreviewTarget } from './tool-previews/preview-focus';
 import { SystemPromptPreview } from './tool-previews/SystemPromptPreview';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import {
@@ -761,6 +762,7 @@ function FormattedToolRequestAndResponseComponent({
     : extractScreenshotUrl(result, previewMeta);
   const fallbackResponse = fallbackImage ? (
     <ExpandableSecureImage src={fallbackImage} alt={fallbackTitle} dialogTitle={fallbackTitle}
+      thumbnailMode={normalizedToolId === 'p1_terminal' ? 'terminal' : undefined}
       containerClassName={`w-full ${timelinePreview ? TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS : 'max-h-36'}`}
       className={`h-auto w-full bg-neutral-100 object-contain ${timelinePreview ? TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS : 'max-h-36'}`} />
   ) : renderFallbackSummary(
@@ -1233,6 +1235,28 @@ function FormattedToolRequestAndResponseComponent({
       );
 
       if (action === 'list' && showResponse) return renderTerminalSessionList();
+      if (action === 'snapshot' && showResponse && fallbackImage) {
+        const terminalStream = terminalStreams.find(stream => stream.streamId === terminalWindowId);
+        return (
+          <ExpandableSecureImage
+            src={fallbackImage}
+            alt={terminalLabel || 'Terminal snapshot'}
+            dialogTitle={terminalLabel || 'Terminal snapshot'}
+            thumbnailMode="terminal"
+            containerClassName="w-full"
+            onActivate={terminalStream ? async () => {
+              const focused = await focusLiveStreamPreviewTarget({
+                stream: terminalStream,
+                employeeId: executionEmployeeId,
+                sessionId: executionSessionId,
+                deviceId: typeof execution.metadata?.deviceId === 'string'
+                  ? execution.metadata.deviceId : undefined,
+              });
+              if (!focused) throw new Error('The original terminal stream is unavailable.');
+            } : undefined}
+          />
+        );
+      }
       return (
         <TerminalActionTimelinePreview
           action={action}

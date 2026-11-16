@@ -2,7 +2,7 @@ import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { p1_browser_useTools, p1_computer_useTools } from '../../../generated/tool-client';
+import { p1_browser_useTools, p1_computer_useTools, p1_livestreamTools } from '../../../generated/tool-client';
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
 import { extractNumericId, resolveBrowserStreamTarget } from '../live-stream/visualStreamIdentity';
 
@@ -92,6 +92,16 @@ export const focusLiveStreamPreviewTarget = async ({
     }
     return true;
   };
+
+  if (stream.appId === 'terminal') {
+    const result = await p1_livestreamTools.livestream(
+      { action: 'focus', stream_id: stream.streamId },
+      'Open the original terminal stream from its saved proof',
+      context
+    );
+    assertToolSucceeded(result);
+    return true;
+  }
 
   // Older publications replaced native receipt IDs with their Chrome tab ID.
   // Re-observe that exact tab through the canonical adapter to recover its binding.
