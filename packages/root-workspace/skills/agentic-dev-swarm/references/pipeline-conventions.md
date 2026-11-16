@@ -1,13 +1,13 @@
 # Aglit pipeline setup
 
-Add one `.aglit/pipelines.yaml` in each independently deployed project directory. Commit the file on the branch the pipeline will follow. Pipeline definitions use version 2. Check the orchestrator and runners have a runtime that supports that version.
+Add one `.aglit/pipelines.yaml` in each independently deployed project directory. Commit the file on the branch the pipeline will follow. Pipeline definitions use version 1. Check the orchestrator and runners have a runtime that supports that version.
 
 ## Define the stages
 
 Use a literal `command` or an `agent` instruction for each step. Assign its runner with `employeeId`. An attached workflow inherits the stage employee and can specify another employee when it runs elsewhere. Each step may set `workingDirectory` to a path relative to the repository root. It defaults to the directory owning the YAML file.
 
 ```yaml
-version: 2
+version: 1
 name: API
 stages:
   - id: build

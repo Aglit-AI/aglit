@@ -12,49 +12,17 @@
   ],
   "properties": {
     "version": {
-      "enum": [
-        1,
-        2
-      ]
+      "const": 1
     },
     "name": {
       "type": "string",
       "minLength": 1,
       "maxLength": 160
     },
-    "selfUpdate": {
-      "type": "boolean",
-      "default": true,
-      "description": "Automatically queue changes to this pipeline source or configuration. Admitted runs keep their frozen source; the latest pending source replaces older pending observations."
-    },
     "description": {
       "type": "string",
       "minLength": 1,
       "maxLength": 2000
-    },
-    "cache": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "directory"
-      ],
-      "properties": {
-        "directory": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
-        }
-      }
-    },
-    "inputs": {
-      "type": "array",
-      "maxItems": 128,
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 1024,
-        "pattern": "^[A-Za-z0-9._/*?{}-]+$"
-      }
     },
     "watch": {
       "type": "array",
@@ -71,25 +39,6 @@
     },
     "stages": {
       "$ref": "#/$defs/sequence"
-    },
-    "repair": {
-      "type": "object",
-      "additionalProperties": false,
-      "default": {
-        "enabled": true,
-        "notify": true
-      },
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "default": true
-        },
-        "notify": {
-          "type": "boolean",
-          "default": true
-        }
-      },
-      "description": "Automatically diagnose and repair blocked execution on its original device, with owner notifications. Never bypasses native custody, operator pauses or approvals."
     }
   },
   "$defs": {
@@ -116,7 +65,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096,
-              "description": "Literal command line in version 2, or a package script name in version 1."
+              "description": "Literal command line run from the step working directory."
             },
             "agent": {
               "allOf": [
@@ -134,9 +83,6 @@
                 "automatic"
               ],
               "default": "manual"
-            },
-            "runner": {
-              "$ref": "#/$defs/runner"
             },
             "employeeId": {
               "type": "string",
@@ -175,7 +121,8 @@
                 {
                   "type": "number"
                 }
-              ]
+              ],
+              "description": "Literal command line run from the step working directory."
             },
             "agent": {
               "type": "string",
@@ -227,9 +174,6 @@
                 "automatic"
               ],
               "default": "manual"
-            },
-            "runner": {
-              "$ref": "#/$defs/runner"
             },
             "acceptance": {
               "oneOf": [
@@ -391,10 +335,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Literal command line in version 2, or a package script name in version 1."
-        },
-        "runner": {
-          "$ref": "#/$defs/runner"
+          "description": "Literal command line run from the step working directory."
         },
         "url": {
           "type": "string",
@@ -681,74 +622,6 @@
           }
         ]
       }
-    },
-    "runner": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "platform"
-      ],
-      "properties": {
-        "platform": {
-          "enum": [
-            "darwin",
-            "win32",
-            "linux"
-          ]
-        },
-        "employeeId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-          "description": "Routing selector for an employee in the original key-bound workspace. Requires existing native destination authorization; never grants access."
-        }
-      }
     }
-  },
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "version": {
-            "const": 1
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "cache"
-        ]
-      },
-      "else": {
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "cache"
-              ]
-            },
-            {
-              "required": [
-                "inputs"
-              ]
-            },
-            {
-              "required": [
-                "repair"
-              ]
-            },
-            {
-              "required": [
-                "selfUpdate"
-              ]
-            },
-            {
-              "required": [
-                "sources"
-              ]
-            }
-          ]
-        }
-      }
-    }
-  ]
+  }
 }

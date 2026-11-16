@@ -1,7 +1,6 @@
 'use strict';
 // Shared, dependency-free contract. YAML is decoded only at the source boundary.
 const id = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const script = /^[a-z0-9][a-z0-9:-]{0,127}$/;
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !keys.includes(key))) throw Error('Invalid pipeline ' + label);
@@ -10,47 +9,22 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  const legacy = value?.version === 1;
-  const shared = ['version', 'name', 'description', 'watch', 'stages'];
-  object(value, legacy ? [...shared, 'selfUpdate', 'cache', 'inputs', 'sources', 'repair'] : shared, 'configuration');
-  if (!legacy && value.version !== 2) throw Error('Unsupported pipeline config version');
+  object(value, ['version', 'name', 'description', 'watch', 'stages'], 'configuration');
+  if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
-  if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
-  if(value.repair!==undefined){object(value.repair,['enabled','notify'],'repair policy');if(Object.values(value.repair).some(item=>typeof item!=='boolean'))throw Error('Invalid pipeline repair policy');}
   if (value.description !== undefined) text(value.description, 2000, 'description');
-  if (legacy) {
-    object(value.cache, ['directory'], 'cache');
-    text(value.cache.directory, 1024, 'cache directory');
-  }
-  if (value.inputs !== undefined && (!Array.isArray(value.inputs) || value.inputs.length > 128 ||
-      value.inputs.some(input => typeof input !== 'string' || !input || input.length > 1024 || !/^[A-Za-z0-9._/*?{}-]+$/.test(input) || input.startsWith('/')))) throw Error('Invalid pipeline inputs');
   if (value.watch !== undefined) {
     if (!Array.isArray(value.watch) || !value.watch.length || value.watch.length > 128 ||
         new Set(value.watch).size !== value.watch.length || value.watch.some(input => typeof input !== 'string' || input.length > 1024 ||
           !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
   }
-  if (value.sources !== undefined) {
-    if (!value.sources || typeof value.sources !== 'object' || Array.isArray(value.sources))
-      throw Error('Invalid pipeline package sources');
-    const sources = Object.entries(value.sources);
-    if (!sources.length || sources.length > 16 ||
-        sources.some(([name, directory]) => !id.test(name) || typeof directory !== 'string' ||
-          directory.length > 1024 || !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(directory) ||
-          directory.split('/').some(part => part === '.' || part === '..')))
-      throw Error('Invalid pipeline package sources');
-  }
   let commands = 0, branches = 0;
   const keys = new Set(),candidateCommands=new Set();
   function command(item, workflow, scope) {
-    const routing = legacy ? ['source', 'runner'] : ['workingDirectory', 'employeeId'];
-    const common = ['id', 'name', 'command', 'retry', ...routing];
-    object(item, workflow ? [...common, 'agent', 'agentModel', 'acceptance']
-      : [...common, ...(!legacy ? ['agent', 'agentModel', 'acceptance'] : []), 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualApproval'], workflow ? 'workflow' : 'stage');
-    if (!id.test(item.id || '') || (workflow || !legacy ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
-    if (item.command !== undefined) {
-      if (legacy && (typeof item.command !== 'string' || !script.test(item.command))) throw Error('Invalid pipeline package script');
-      if (!legacy) text(item.command, 4096, 'shell command');
-    }
+    const common = ['id', 'name', 'command', 'agent', 'agentModel', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
+    object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualApproval'], workflow ? 'workflow' : 'stage');
+    if (!id.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1) throw Error('Pipeline commands require an id and exactly one execution kind');
+    if (Object.hasOwn(item,'command')) text(item.command, 4096, 'shell command');
     if (item.workingDirectory !== undefined && (typeof item.workingDirectory !== 'string' ||
         item.workingDirectory.length > 1024 ||
         !/^(?:\.|[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)$/.test(item.workingDirectory) ||
@@ -58,11 +32,7 @@ function parsePipelineConfig(value) {
       throw Error('Pipeline working directory must be relative to the repository root');
     if (item.employeeId !== undefined && (typeof item.employeeId !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.employeeId))) throw Error('Invalid pipeline runner employee');
-    if (item.source !== undefined && (typeof item.source !== 'string' ||
-        (!item.command && item.acceptance?.target !== 'cli') ||
-        !value.sources || !Object.hasOwn(value.sources, item.source)))
-      throw Error('Pipeline command requires a declared package source');
-    if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
+    if (Object.hasOwn(item,'agent') && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
     if(item.agentModel!==undefined){
       object(item.agentModel,['provider','model','reasoningEffort'],'workflow model');
       const selected=item.agentModel;
@@ -108,11 +78,6 @@ function parsePipelineConfig(value) {
         }
       }
     }
-    if (item.runner !== undefined) {
-      object(item.runner, ['platform','employeeId'], 'runner');
-      if (!['darwin','win32','linux'].includes(item.runner.platform)) throw Error('Invalid pipeline runner platform');
-      if (item.runner.employeeId !== undefined && (typeof item.runner.employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.runner.employeeId))) throw Error('Invalid pipeline runner employee');
-    }
     if (item.workflows !== undefined) {
       if (!Array.isArray(item.workflows) || item.workflows.length > 16) throw Error('Invalid pipeline workflows');
       for (const child of item.workflows) command(child, true, scope);
@@ -135,43 +100,40 @@ function parsePipelineConfig(value) {
   }
   sequence(value.stages, '', 0);
   // Clone so a caller cannot mutate a validated persisted plan through aliases.
-  return JSON.parse(JSON.stringify(legacy ? {...value,selfUpdate:value.selfUpdate ?? true,repair:{enabled:value.repair?.enabled ?? true,notify:value.repair?.notify ?? true}} : value));
+  return JSON.parse(JSON.stringify(value));
 }
 /** Lists are sequential, named parallel members split, following entries join.
  * Same-stage workflows fork after their stage and all join before the next stage. */
 function compilePipelineConfig(input) {
   const config = parsePipelineConfig(input), nodes = [];
   const commandFields = item => {
-    if (!item.command || config.version === 1) return {command:item.command};
     // The exact pnpm form keeps the existing script hash, specialized publisher
     // authorization and bundled pnpm execution for Aglit's existing packages.
     const script = /^pnpm run ([a-z0-9][a-z0-9:-]{0,127})$/.exec(item.command);
     if (script) return {command:script[1]};
     return {command:'exec', shellCommand:item.command};
   };
-  const workingDirectory = item => item.workingDirectory ?? (item.source ? config.sources[item.source] : undefined);
-  function sequence(items, scope, predecessors, platform, employeeId) {
+  function sequence(items, scope, predecessors, employeeId) {
     let tail = predecessors;
     for (const item of items) {
       if (Object.hasOwn(item, 'parallel')) {
         tail = Object.entries(item.parallel).flatMap(([name, children]) =>
-          sequence(children, scope ? scope + '/' + name : name, tail, platform, employeeId));
+          sequence(children, scope ? scope + '/' + name : name, tail, employeeId));
       } else {
-        platform = item.runner?.platform ?? platform;
-        employeeId = item.employeeId ?? (item.runner ? item.runner.employeeId : employeeId);
+        employeeId = item.employeeId ?? employeeId;
         const key = (scope ? scope + '/' : '') + item.id;
         nodes.push({key, branch:scope, stageId:item.id, ...(item.agent ? {agent:item.agent} : commandFields(item)),
           ...(item.agentModel?{agentModel:{...item.agentModel}}:{}), ...(item.acceptance?{acceptance:{...item.acceptance}}:{}),
-          ...(workingDirectory(item) ? {packageSource: workingDirectory(item)} : {}),
-          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
+          ...(item.workingDirectory ? {packageSource:item.workingDirectory} : {}),
+          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];
         const workflowKeys = [];
         for (const workflow of item.workflows ?? []) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
-          const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.employeeId ?? (workflow.runner ? workflow.runner.employeeId : employeeId);
+          const workflowEmployee=workflow.employeeId ?? employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workingDirectory(workflow) ? {packageSource: workingDirectory(workflow)} : {}),
-            ...(workflow.command ? commandFields(workflow) : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+            ...(workflow.workingDirectory ? {packageSource:workflow.workingDirectory} : {}),
+            ...(workflow.command ? commandFields(workflow) : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           workflowKeys.push(workflowKey);
         }
         if (workflowKeys.length) tail = tail.flatMap(predecessor => predecessor === key ? workflowKeys : [predecessor]);

@@ -1,4 +1,4 @@
-version: 2
+version: 1
 name: Store screenshots
 description: Deliver approved mobile and desktop image changes through Agle's existing store sessions.
 watch:

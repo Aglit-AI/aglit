@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
-const config = stages => ({version:1,name:'Parallel workflows',cache:{directory:'~/.aglit-ai/pipelines/parallel-fixture'},stages});
+const config = stages => ({version:1,name:'Parallel workflows',stages});
 
 test('same-stage workflows fork after the stage and all join before the next stage', () => {
   const {nodes} = compilePipelineConfig(config([
@@ -20,14 +20,14 @@ test('same-stage workflows fork after the stage and all join before the next sta
 test('parallel platform branches retain independent workflow fan-out and their outer join', () => {
   const {nodes} = compilePipelineConfig(config([
     {id:'build',command:'build'},
-    {parallel:{mac:[{id:'stage',command:'stage',runner:{platform:'darwin',employeeId:'fixture-mac'},workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',runner:{platform:'win32'},workflows:[{id:'qa',agent:'Inspect Windows'}]}]}},
+    {parallel:{mac:[{id:'stage',command:'stage',employeeId:'fixture-mac',workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',employeeId:'fixture-win',workflows:[{id:'qa',agent:'Inspect Windows'}]}]}},
     {id:'publish',command:'publish'}
   ]));
   const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
   assert.deepEqual(byKey['mac/a'].needs,['mac/stage']);
   assert.deepEqual(byKey['mac/b'].needs,['mac/stage']);
   assert.equal(byKey['mac/b'].employeeId,'fixture-mac');
-  assert.equal(byKey['mac/b'].platform,'darwin');
+  assert.equal(byKey['windows/qa'].employeeId,'fixture-win');
   assert.deepEqual(byKey['windows/qa'].needs,['windows/stage']);
   assert.deepEqual(byKey.publish.needs,['mac/a','mac/b','windows/qa']);
 });

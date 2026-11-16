@@ -1,4 +1,4 @@
-version: 2
+version: 1
 name: Chrome extension
 description: Upload the admitted extension, submit for Chrome review, and publish automatically when Google approves.
 stages:

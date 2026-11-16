@@ -37,13 +37,13 @@ that create a resource during deployment, is authorized without explicit human
 approval for that resource and purpose. See the root `AGENTS.md` rule.
 
 A project owns its pipeline in `.aglit/pipelines.yaml`. The registered Git branch
-supplies the source revision. A version 2 step names its employee and runs a
+supplies the source revision. A version 1 step names its employee and runs a
 literal command or an agent instruction. An attached workflow inherits the stage
 employee unless it specifies another. A step's optional `workingDirectory` is
 relative to the repository root. The default is the directory that owns the definition.
 
 ```yaml
-version: 2
+version: 1
 name: Library
 stages:
   - id: build

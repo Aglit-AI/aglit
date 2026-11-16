@@ -265,7 +265,7 @@ function createExternalNodeService(deps,options){
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.packageName=definition.packageName;
-      row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:copy(definition.config.repair??{enabled:false,notify:false}),cwd:path.resolve(buildDirectory,packagePath),cacheDirectory,buildDirectory};saveRow(row);
+      row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:{enabled:false,notify:false},cwd:path.resolve(buildDirectory,packagePath),cacheDirectory,buildDirectory};saveRow(row);
       row.status='preparing';saveRow(row);save();
       await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
         verify(authorization(row.authorizationId),verified);
@@ -273,7 +273,7 @@ function createExternalNodeService(deps,options){
           throw Object.assign(Error(sourceCustodyChanged),{pipelineNativeExecutionNotStarted:true});
       });
       const cwd=path.resolve(buildDirectory,packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
-      if(actual!==input.sourceCommit||(node.packageSource||definition.config.version===2)&&fs.realpathSync(cwd)!==cwd||input.kind==='command'&&!node.shellCommand&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
+      if(actual!==input.sourceCommit||fs.realpathSync(cwd)!==cwd||input.kind==='command'&&!node.shellCommand&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
       row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
@@ -316,7 +316,9 @@ function createExternalNodeService(deps,options){
       return publicReceipt(row);
     }catch(error){
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
-      const closed=error.pipelineNativeExecutionNotStarted===true||row.executionStarted!==true&&!error.nativeClosureUnconfirmed;
+      const closed=error.pipelineNativeExecutionNotStarted===true||
+        row.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true)||
+        row.executionStarted!==true&&!error.nativeClosureUnconfirmed;
       if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
       if(handle&&!held.has(row.id))held.set(row.id,handle);if(await observeRetainedRepair(row))return publicReceipt(row);
       if(closed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
