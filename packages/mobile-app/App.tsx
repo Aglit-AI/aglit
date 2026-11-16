@@ -1712,30 +1712,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [externalLaunchRevision, isMobileWebViewRenderReady, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
 
   const acceptWebSessionSnapshot = useCallback(
-    async (value: unknown, detached = false): Promise<boolean> => {
+    async (value: unknown): Promise<boolean> => {
       const scope = nativeSessionScopeRef.current;
-      const requestedId = (value as { deviceId?: unknown } | null)?.deviceId;
-      const targetId = detached && typeof requestedId === 'string' ? requestedId : scope.deviceId;
-      const enrolledFingerprint = () => {
-        const roster = mobileRosterRef.current;
-        if (!roster.loaded || roster.error || roster.account !== scope.accountId || roster.owner !== scope.accountId)
-          return null;
-        return roster.devices.find(device => device.deviceId === targetId)?.publicKeyFingerprint ?? null;
-      };
-      const fingerprint = detached ? enrolledFingerprint() : null;
-      const entitled = () => detached ? Boolean(fingerprint && enrolledFingerprint() === fingerprint)
-        : activeRemoteDeviceIdRef.current === targetId;
       const snapshot = readMobileWebSessionSnapshot(value, {
-        ...scope, deviceId: targetId,
+        ...scope,
         clientEncryptionPublicKey: encryptionKeysRef.current?.publicKeyBase64 ?? null,
       });
-      if (!snapshot || !entitled() || (detached && snapshot.verifiedIdentityFingerprint !== fingerprint)) return false;
+      if (!snapshot || snapshot.deviceId !== activeRemoteDeviceIdRef.current) return false;
       const keys = encryptionKeysRef.current;
       const signingKeys = signingKeysRef.current;
       if (!keys?.privateKeyBase64 || !keys.publicKeyBase64 || !signingKeys?.publicKeyBase64 || !scope.accountId) return false;
       const scopeIsCurrent = () => nativeSessionScopeRef.current.scopeId === scope.scopeId &&
         nativeSessionScopeRef.current.accountId === scope.accountId &&
-        activeRemoteDeviceIdRef.current === scope.deviceId && entitled() &&
+        activeRemoteDeviceIdRef.current === snapshot.deviceId &&
         encryptionKeysRef.current?.privateKeyBase64 === keys.privateKeyBase64 &&
         signingKeysRef.current?.publicKeyBase64 === signingKeys.publicKeyBase64;
       const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
@@ -1769,15 +1758,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         verifiedIdentityPublicKey: snapshot.deviceIdentityProof.identityPublicKey,
         verifiedAccountId: scope.accountId,
       };
-      if (detached) {
-        const next = { ...remoteSessionByDeviceRef.current, [snapshot.deviceId]: session };
-        await SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(next));
-        if (!scopeIsCurrent()) return false;
-        persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [snapshot.deviceId]: session });
-        if (snapshot.deviceId !== scope.deviceId && nativeVerificationRequiredRef.current.delete(snapshot.deviceId))
-          setNativeVerificationRevision(value => value + 1);
-        return true;
-      }
       const committedEncryptionKeys = { ...keys, serverPublicKeyBase64: session.serverPublicKey };
       // Verification is complete only after the exact native identity and session
       // survive a cold launch. Never acknowledge a failed or pending vault write.

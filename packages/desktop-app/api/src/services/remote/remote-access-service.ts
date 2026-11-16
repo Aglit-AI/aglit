@@ -561,38 +561,29 @@ export class RemoteAccessService extends EventEmitter {
     if(settings)await settings.updateSettings({enableAnywhereAccess:false});
   }
 
-  private hostedDeviceRelayEnabled(): boolean {
-    return process.env.AGLIT_HOSTED_DEVICE_RELAY === '1';
-  }
-
-  private deviceRelayOrigin(): string | null {
-    return selectedAccountServerOrigin() ??
-      (this.hostedDeviceRelayEnabled() ? new URL(this.managementServiceUrl).origin : null);
-  }
-
   private async ensureCompanyRelay(userId:string): Promise<string> {
     if(this.companyRelayStartup)return this.companyRelayStartup;
     const pending=this.startCompanyRelay(userId);this.companyRelayStartup=pending;
     try{return await pending;}finally{if(this.companyRelayStartup===pending)this.companyRelayStartup=null;}
   }
   private async startCompanyRelay(userId:string): Promise<string> {
-    const origin=this.deviceRelayOrigin();if(!origin)throw new Error('Company server not selected');
+    const origin=selectedAccountServerOrigin();if(!origin)throw new Error('Company server not selected');
     if(this.companyRelay && (this.companyRelay.origin!==origin || this.companyRelay.userId!==userId))this.stopCompanyRelay();
     const generation=this.companyRelayGeneration;
     if(!this.companyRelay){
       await this.assertAnywhereAccessSubscription(userId);
       await this.refreshUserRemoteAccessDevice(userId);
       const identity=await this.getOrGenerateAppRSAKeypair();
-      if(this.deviceRelayOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
+      if(selectedAccountServerOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
       const key=crypto.createPrivateKey(identity.privateKey);
       const {startDeviceRelay}=require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
-      const transport=startDeviceRelay({serverOrigin:origin,deviceId:await this.getRegisteredDeviceId(),localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',httpRelay:this.hostedDeviceRelayEnabled(),sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
+      const transport=startDeviceRelay({serverOrigin:origin,deviceId:await this.getRegisteredDeviceId(),localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
       this.companyRelay={origin,userId,transport};
     }
     const owned=this.companyRelay;
     try { if(!owned.transport.connected) await owned.transport.ready; }
     catch(error){ if(this.companyRelay===owned)this.stopCompanyRelay(); throw error; }
-    if(this.deviceRelayOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
+    if(selectedAccountServerOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
     this.userRemoteAccessUserId=userId;
     return origin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId());
   }
@@ -1419,10 +1410,10 @@ export class RemoteAccessService extends EventEmitter {
   }> {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
-    const companyOrigin=this.deviceRelayOrigin();
+    const companyOrigin=selectedAccountServerOrigin();
     if (this.privateRoutePolicy) return {enabled: systemEnabled, tunnelUrl: systemEnabled && this.privateDevelopmentReachable
       ? this.privateRoutePolicy.origin + '/remote-access?deviceId=' + encodeURIComponent(await this.getRegisteredDeviceId()) : null};
-    if(companyOrigin && (this.hostedDeviceRelayEnabled() || !this.privateEnvironmentOrigin()))return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
+    if(companyOrigin && !this.privateEnvironmentOrigin())return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
     if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
       return { enabled: false, tunnelUrl: null };
     }
@@ -7093,7 +7084,7 @@ export class RemoteAccessService extends EventEmitter {
       } finally { this.userRemoteAccessMonitorRunning = false; }
       return;
     }
-    if(this.hostedDeviceRelayEnabled() || (selectedAccountServerOrigin() && !this.privateEnvironmentOrigin())){
+    if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
       if(this.userRemoteAccessMonitorRunning)return;
       const userId=this.userRemoteAccessUserId;
       if(!userId)return;
@@ -7583,7 +7574,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private async enableUserRemoteAccess(userId: string): Promise<string> {
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
-    if (!this.hostedDeviceRelayEnabled() && (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport())) {
+    if (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
       const policy = await this.discoverPrivateRoutePolicy();
       this.privateRoutePolicy = policy;
       if (policy) {
@@ -7596,7 +7587,7 @@ export class RemoteAccessService extends EventEmitter {
     }
     // A verified private Dev/Staging route retains the selected account server
     // for enrollment and approval, without starting its optional reverse relay.
-    if(this.hostedDeviceRelayEnabled() || (selectedAccountServerOrigin() && !this.privateEnvironmentOrigin())){
+    if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
       if(!this.ensureWorkerModeEnabled('company remote access enable'))throw new Error('Worker mode disabled');
       if(!await this.getUserRemoteAccessSetting(userId))throw new Error('Anywhere access is not enabled for this user');
       await this.ensureRemoteChatServer();

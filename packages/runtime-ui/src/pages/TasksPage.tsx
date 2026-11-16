@@ -33,7 +33,6 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
 import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
-import { RemoteEmployeeSelector } from '../components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';

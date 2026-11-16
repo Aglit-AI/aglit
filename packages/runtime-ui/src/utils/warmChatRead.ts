@@ -4,7 +4,7 @@ import { isCustomerHostGuestView, customerHostChatDeviceMatches, customerHostCha
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 import type { NativeChatReadBridge, NativeChatReadReceipt, NativeChatReadScope } from '../../../desktop-app/shared/native/native-chat-read';
 import type { SessionConversation } from '@aglit-ai/types';
-import { getPublicChatAuthSessionId, getPublicChatAuthGeneration, PUBLIC_CHAT_AUTH_CHANGED_EVENT, getRemoteUserEmail, REMOTE_SESSION_BINDING_STORAGE_KEY, REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
+import { getPublicChatAuthSessionId, getPublicChatAuthGeneration, PUBLIC_CHAT_AUTH_CHANGED_EVENT, getRemoteUserEmail, REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 // Presentation receipts only, never persisted or accepted by an API as permission.
@@ -174,10 +174,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', event => {
     if (!event.key || /^(aglit\.remoteUser\.|aglit\.publicChat\.)/.test(event.key)) clearWarmChatReads();
     else if (event.key.startsWith('aglit.remoteSession.')) {
-      // Browser tabs persist the device's binding alongside its token and ID.
-      // Receipts still check their captured transport, account and chat.
-      if (/^aglit\.remoteSession\.(?:token|sessionId)(?:\.scope\.v2\.|$)/.test(event.key) ||
-          event.key.startsWith(REMOTE_SESSION_BINDING_STORAGE_KEY + '.scope.v2.')) publish();
+      if (/^aglit\.remoteSession\.(?:token|sessionId)(?:\.scope\.v2\.|$)/.test(event.key)) publish();
       else clearWarmChatReads();
     }
   });

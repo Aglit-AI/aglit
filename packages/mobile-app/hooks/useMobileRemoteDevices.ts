@@ -139,7 +139,6 @@ const normalizeRemoteDesktopDevice = (
     return null;
   }
   const rawPlatform = (device as { platform?: unknown } | null | undefined)?.platform;
-  const fingerprint = (device as { publicKeyFingerprint?: unknown } | null | undefined)?.publicKeyFingerprint;
   const platform =
     rawPlatform === 'mac' || rawPlatform === 'win' || rawPlatform === 'linux'
       ? rawPlatform
@@ -148,7 +147,6 @@ const normalizeRemoteDesktopDevice = (
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
-    publicKeyFingerprint: typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint) ? fingerprint : undefined,
     ...(device?.employeeTeam &&
     typeof device.employeeTeam.id === 'string' &&
     typeof device.employeeTeam.name === 'string' &&
