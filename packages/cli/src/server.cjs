@@ -10,12 +10,8 @@ const { deployLocalTest, localTestingEnabled, privateText } = require('./server-
 const { initialize, readProfile, interactive, missingTarget } = require('./server-env.cjs');
 const { serverDeployment } = require('./server-deploy.cjs');
 
-const help = 'aglit server init|validate|check|start|deploy [ENV] [--config FILE]\n'
-  + '  init                 Create or edit the selected environment\n'
-  + '  validate             Validate the selected environment without applying changes\n'
-  + '  check [--probe-auth] Check runtime settings and optionally probe OIDC discovery\n'
-  + '  start                Run the self-hosted server on this computer\n'
-  + '  deploy [--apply]     Preview the deployment, then ask to proceed\n';
+const { documentationHelp } = require('./ui.cjs');
+const usage = 'Use aglit server init|validate|check|start|deploy [ENV]. Run aglit server --help for examples.';
 const runtimeOptions = ['state-dir', 'secrets-file', 'license', 'runtime-bin'];
 
 function writeNew(file, contents) {
@@ -123,7 +119,7 @@ async function runServer(args, environment) {
     },
   });
   if (values.help || !positionals.length) {
-    process.stdout.write(help);
+    process.stdout.write(documentationHelp('Self hosting'));
     return 0;
   }
   const [action, name] = positionals;
@@ -134,7 +130,7 @@ async function runServer(args, environment) {
   };
   if (positionals.length > 2 || !Object.hasOwn(allowed, action) ||
       name !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(name) ||
-      Object.keys(values).some(key => !allowed[action].includes(key))) throw Error(help.trim());
+      Object.keys(values).some(key => !allowed[action].includes(key))) throw Error(usage);
   const root = path.join(os.homedir(), '.config', 'aglit');
   const profile = name || (environment === 'production' ? 'local' : environment);
   const legacy = path.join(root, environment, 'server.json');
