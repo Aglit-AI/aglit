@@ -140,6 +140,21 @@ export const useSessionHistory = ({
           ? context.hasOlderToolExecutions
           : loadedToolExecutions < totalToolExecutions;
 
+      // Refreshes can have the same page size after new rows arrive. Once
+      // that boundary was exhausted, an equally deep latest window must not
+      // reopen it. A final older page can still clear an available boundary.
+      const preserveMessageBoundary = current && (
+        current.loadedMessages > loadedMessages ||
+        (current.loadedMessages > 0 && current.loadedMessages === loadedMessages &&
+          !current.hasOlderMessages)
+      );
+      const preserveToolBoundary = current && (
+        current.loadedToolExecutions > loadedToolExecutions ||
+        (current.loadedToolExecutions > 0 &&
+          current.loadedToolExecutions === loadedToolExecutions &&
+          !current.hasOlderToolExecutions)
+      );
+
       return {
         loadedMessages: current ? Math.max(current.loadedMessages, loadedMessages) : loadedMessages,
         loadedToolExecutions: current
@@ -147,17 +162,17 @@ export const useSessionHistory = ({
           : loadedToolExecutions,
         // A latest-window refresh is shallower than pages already read. Keep
         // that deeper page's cursor and availability, including exhaustion.
-        nextMessageCursor: current && current.loadedMessages > loadedMessages
+        nextMessageCursor: preserveMessageBoundary
           ? current.nextMessageCursor
           : typeof context.nextMessageCursor === 'string' ? context.nextMessageCursor : null,
         totalMessages,
         totalToolExecutions,
         hasOlderMessages:
-          current && current.loadedMessages > loadedMessages
+          preserveMessageBoundary
             ? current.hasOlderMessages
             : hasOlderMessages,
         hasOlderToolExecutions:
-          current && current.loadedToolExecutions > loadedToolExecutions
+          preserveToolBoundary
             ? current.hasOlderToolExecutions
             : hasOlderToolExecutions,
         loadingOlder: current?.loadingOlder === true,
