@@ -30,7 +30,7 @@ import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useSubscriptionClear } from './useUser';
 import { createAuthObserver } from './auth-observer';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
-import { normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
+import { buildRemoteWorkspaceHomepageLoginUrl, normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
 
 interface UseAuthResult {
   user: UserType | null;
@@ -203,8 +203,17 @@ const buildBrowserHostedLoginUrl = (
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
-  // Private environments serve the existing provider modal on this document.
-  if (isHostedEnvironmentAppHostname(hostname)) return null;
+  if (isHostedEnvironmentAppHostname(hostname)) {
+    const callbackOrigin = privateDevAccountValue('appOrigin', import.meta.env.VITE_OAUTH_CALLBACK_ORIGIN || '');
+    if (!callbackOrigin || !hostname.startsWith('console.')) return null;
+
+    // Start OAuth at the registered callback host so its host-scoped state
+    // cookie and the callback are handled by the same website origin.
+    const loginUrl = new URL(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
+    if (loginUrl.origin !== new URL(callbackOrigin).origin) return null;
+    loginUrl.searchParams.set('provider', provider);
+    return loginUrl.toString();
+  }
   const isLocalBrowserShell = isLocalDevHostname(hostname);
   const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getPublicAppOrigin();
   const loginUrl = new URL('/', loginBaseUrl);
