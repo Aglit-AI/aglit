@@ -133,6 +133,7 @@ test('canonical password tool rejects ambiguous writes and routes metadata/delet
     '../../../../remote/team-enrollment-trust': {},
     '../../../../../utils/path-manager': {},
     '../../../../devices/private-credential-file': {},
+    '../../../../devices/team-git-credentials': {},
     '../../../../devices/registered-device-service': {},
     '../../base-tool': { BaseTool },
   });
