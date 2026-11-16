@@ -32,10 +32,10 @@ aglit
 ```
 
 Run `aglit` to resume setup or change settings such as the computer name and
-AI provider. Follow the prompts to grant local permissions. Aglit installs
-Desktop if needed and opens it when setup finishes. An Aglit account is optional
-for local use. Sign in and approve Anywhere Access on this device to control it
-from another computer.
+AI provider. `aglit init` opens the same guided setup. Follow the prompts to
+grant local permissions. Aglit installs Desktop if needed and opens it when
+setup finishes. An Aglit account is optional for local use. Sign in and approve
+Anywhere Access on this device to control it from another computer.
 
 ### Set up with an AI agent
 
