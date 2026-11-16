@@ -2364,7 +2364,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     setCycleFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
-  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentCycleStartDate = React.useMemo(() => {
     return planningCycleDate(new Date(planningClock));
@@ -2957,7 +2956,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return '/';
   }, [employeeScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
-    (openEmptyChat = true) => {
+    () => {
       pushRemoteRoute({
         ...buildRemoteChatReturnRoute({
           employeeId: taskEmployeeId,
@@ -2966,60 +2965,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         mode: 'text',
       });
       setCurrentView('new-chat');
-      if (
-        openEmptyChat &&
-        typeof window !== 'undefined' &&
-        isFloatingChatViewport(window) &&
-        taskEmployeeId
-      ) {
-        if (newMiniChatPromiseRef.current) {
-          return;
-        }
-        const promise = getRuntimeAPI()
-          .initSession({
-            employeeId: taskEmployeeId,
-            ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
-            ...(employeeScopeId ? {} : {}),
-            userInitiated: true,
-            focus: false,
-          })
-          .then(result => {
-            const sessionId = result.sessionId?.trim();
-            if (!result.success || !sessionId) {
-              throw new Error(result.error || 'Failed to initialize chat session');
-            }
-            const sessionEmployeeId = result.employeeId?.trim() || taskEmployeeId;
-            openMiniChat({
-              sessionId,
-              employeeId: sessionEmployeeId,
-              title: '',
-              hasExplicitTitle: false,
-              participants: [{ id: sessionEmployeeId, name: tasksAgentName }],
-              deviceId: taskDeviceId,
-              returnView: 'new-chat',
-            });
-          })
-          .catch(error => {
-            console.error('[TasksPage] Failed to open empty mini chat:', error);
-            showError('Failed to start a new mini chat.');
-          })
-          .finally(() => {
-            newMiniChatPromiseRef.current = null;
-          });
-        newMiniChatPromiseRef.current = promise;
-        return;
-      }
     },
-    [
-      openMiniChat,
-      pushRemoteRoute,
-      employeeScopeId,
-      setCurrentView,
-      showError,
-      taskEmployeeId,
-      taskDeviceId,
-      tasksAgentName,
-    ]
+    [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
   );
 
   const handleTasksChanged = React.useCallback(async () => {
@@ -3438,7 +3385,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
-          onBrandClick={() => handleOpenNewChatPage(false)}
+          onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />

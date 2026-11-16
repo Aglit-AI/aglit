@@ -2012,7 +2012,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
-  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const createdSessionEmployeeIdsRef = React.useRef<Record<string, string>>({});
   const getCreatedSessionEmployeeId = React.useCallback(
     (sessionId: string, fallbackEmployeeId: string | null | undefined): string | null => {
@@ -4760,7 +4759,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setCurrentView,
   ]);
   const handleOpenNewChatPage = React.useCallback(
-    (openEmptyChat = true) => {
+    () => {
       if (activeChatSessionId) {
         if (activeChatEmployeeId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
           const conversationRecord =
@@ -4792,43 +4791,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
         closeActiveChatPanel();
       }
-      if (openEmptyChat && shouldOpenNewChatAsMiniChat()) {
-        if (newMiniChatPromiseRef.current) {
-          return;
-        }
-        if (
-          !beginSubmission({
-            message: '',
-            attachmentNames: [],
-            windowed: true,
-            agentName: resolveLaunchedAgentName(
-              installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId
-            ),
-          })
-        ) {
-          return;
-        }
-        const promise = createSession({ focus: false })
-          .then(nextSessionId => {
-            const nextEmployeeId =
-              createdSessionEmployeeIdsRef.current[nextSessionId] ||
-              installedLaunchEmployeeId ||
-              sessionLaunchEmployeeId ||
-              employeeId;
-            openLaunchedTextChat(nextSessionId, nextEmployeeId);
-            hideSubmission();
-          })
-          .catch(error => {
-            console.error('[NewChatPage] Failed to open empty mini chat:', error);
-            showError('Failed to start a new mini chat.');
-          })
-          .finally(() => {
-            newMiniChatPromiseRef.current = null;
-            endSubmission();
-          });
-        newMiniChatPromiseRef.current = promise;
-        return;
-      }
       pushRemoteRoute({
         ...buildRemoteChatReturnRoute({
           employeeId: activeChatEmployeeId || routeChatEmployeeId || employeeId,
@@ -4844,21 +4806,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       employeeId,
       agentDisplayName,
       closeActiveChatPanel,
-      createSession,
-      beginSubmission,
-      hideSubmission,
-      endSubmission,
       effectiveRemoteDeviceId,
-      openLaunchedTextChat,
       openMiniChat,
       pushRemoteRoute,
-      resolveLaunchedAgentName,
       routeChatEmployeeId,
-      sessionLaunchEmployeeId,
       setCurrentView,
-      shouldOpenNewChatAsMiniChat,
-      showError,
-      installedLaunchEmployeeId,
     ]
   );
   const handleOpenTasksPage = React.useCallback(() => {
@@ -5012,7 +4964,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={() => handleOpenNewChatPage(false)}
+            onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -5113,7 +5065,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={() => handleOpenNewChatPage(false)}
+            onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
