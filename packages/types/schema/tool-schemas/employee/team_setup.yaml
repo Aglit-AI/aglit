@@ -1,4 +1,32 @@
 $defs:
+  TeamTaskIdsInput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id]
+    properties:
+      action: {type: string, const: team_task_ids}
+      team_id: {type: string, minLength: 1, maxLength: 128}
+      prefix: {type: string, pattern: '^[A-Z][A-Z0-9]{1,9}$', description: Team task prefix. Omit to read current settings.}
+      expected_revision: {type: integer, minimum: 0}
+      task_id: {type: string, format: uuid, description: Reserve the stable global ticket for this task UUID.}
+    not:
+      required: [prefix, task_id]
+    dependentRequired:
+      prefix: [expected_revision]
+      expected_revision: [prefix]
+  TeamTaskIdsOutput:
+    type: object
+    additionalProperties: false
+    required: [action, team_id, prefix, nextNumber, revision, canManage]
+    properties:
+      action: {type: string, const: team_task_ids}
+      team_id: {type: string}
+      prefix: {type: string}
+      nextNumber: {type: integer, minimum: 1}
+      revision: {type: integer, minimum: 0}
+      canManage: {type: boolean}
+      ticketId: {type: string}
+      ticketNumber: {type: integer, minimum: 1}
   CreateTeamInput:
     type: object
     additionalProperties: false

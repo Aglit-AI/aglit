@@ -77,6 +77,18 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'team_task_ids') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok ||
+        (args.prefix !== undefined) !== (args.expected_revision !== undefined) ||
+        (args.task_id !== undefined && args.prefix !== undefined) || !context?.employeeId || context.employeeTaskDelegation ||
+        (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)
+        return this.createErrorResult('Original enrolled team computer and valid task ID inputs required');
+      const { teamTaskIds } = await import('../../../../task/team-task-ids');
+      const storage = container.resolve<FileStorageManager>('StorageManager');
+      const value = await teamTaskIds(storage, args.team_id as string, args.task_id !== undefined ? { action: 'reserve', taskId: args.task_id as string } : args.prefix === undefined ? { action: 'read' }
+        : { action: 'write', prefix: args.prefix as string, expectedRevision: args.expected_revision as number });
+      return this.createSuccessResult({ action: 'team_task_ids', team_id: args.team_id, ...value });
+    }
     if (args.action === 'team_security_status' || args.action === 'apply_team_security') {
       if (!validateGeneratedToolInput('p1_employee',args).ok || !context?.employeeId || context.employeeTaskDelegation ||
           (await container.resolve(EmployeeManagementService).getInstalledEmployee()).id !== context.employeeId)

@@ -23,6 +23,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { AideControllerService, aideTaskDefinitionSha256 } from './aide-controller-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
+import { getConfiguredTeamId } from '../remote/configured-team';
+import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ensureCanonicalStandupChat, stableStandupTitle } from '@aglit-ai/runtime-api/node/conversations/canonical-standup-chat';
 import { getAgentSessionPath, resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
@@ -1450,6 +1452,14 @@ export class TaskService {
     const taskEmployeeId = getTaskDefinitionEmployeeId(task);
 
     if (existingTicketId && resolvedExistingTicketNumber) return {...task,ticketNumber:resolvedExistingTicketNumber};
+
+    const teamId = await getConfiguredTeamId(this.storageManager);
+    if (teamId) {
+      // Fail visibly if the shared allocator is unavailable. A local counter must
+      // never silently become authoritative for an enrolled team's namespace.
+      const reserved = await teamTaskIds(this.storageManager, teamId, { action: 'reserve', taskId: task.id });
+      return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
+    }
 
     const prefix = await this.resolveAgentTicketPrefix(taskEmployeeId);
     const ticketNumber =

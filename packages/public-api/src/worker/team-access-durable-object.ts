@@ -7,6 +7,7 @@ import {
   TeamPolicyError,
   type InvitationConversationOperation,
   type TeamRealtimeVoicePreferenceOperation,
+  type TeamTaskIdOperation,
 } from './team-access-state';
 
 /** Private namespace RPC wrapper over the original state, with no public route. */
@@ -22,6 +23,16 @@ export class TeamAccessDurableObject extends DurableObject {
 
   fetch(request: Request) {
     return this.policyState.fetch(request);
+  }
+
+  async taskIds(team: TeamDefinition, operation: TeamTaskIdOperation) {
+    try {
+      return { ok: true as const, value: await this.policyState.taskIds(team, operation) };
+    } catch (error) {
+      if (error instanceof TeamPolicyError)
+        return { ok: false as const, status: error.status, message: error.message };
+      throw error;
+    }
   }
 
   /** Private namespace RPC only. No public route or caller-supplied role is added. */

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
-import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicyView } from './team-access-state';
+import { requestTeamPolicy, requestTeamTaskIds, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicyView } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
 import type { GmailSendEnv } from './gmail-send-service';
@@ -14,11 +14,13 @@ type AccessTeam = components['schemas']['TeamManagementTeam'];
 async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
+  const taskIds = await requestTeamTaskIds(env, team, { action: 'read', email });
   return {
     companyId: team.companyId, canManage: policy.canManage,
     canManageDevices: policy.canManage && team.ownerUserId === userId,
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,
+    taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
     agents: team.deviceIds.map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
     members: policy.members.map(member => ({ scope: 'team', email: member.email, role: member.role, status: member.status,

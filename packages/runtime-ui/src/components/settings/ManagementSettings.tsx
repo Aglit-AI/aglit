@@ -90,6 +90,18 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         }),
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
         changeSecurity: (snapshot,required,teamName) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,teamName,resolve,reject})),
+        saveTaskPrefix: async (team, prefix) => {
+          const deviceId = team.managerDeviceId ?? team.agents[0]?.deviceId;
+          if (!deviceId || !team.taskIds) throw Error('An enrolled team computer and current settings are required.');
+          const result = await executeTool({ toolName: 'p1_employee', deviceId, args: { action: 'team_task_ids', team_id: team.teamId,
+            prefix, expected_revision: team.taskIds.revision }, persistExecution: true,
+            x_aglit_ai_tool_reason: 'Save the team task prefix' });
+          if (!result.success || result.isError || result.deferred) {
+            const error = result.error || 'Task prefix needs approval or could not be confirmed. Check the original action before retrying.';
+            throw Error(/Invalid arguments|not available|Unknown action/.test(error)
+              ? 'Update this team computer before saving task prefixes, then refresh these settings. Your change has not been saved.' : error);
+          }
+        },
         createTeam: async input => {
           const result = await executeTool({ toolName: 'p1_employee', deviceId: input.deviceId, args: { action: 'create_team', name: input.name,
             request_id: input.requestId }, persistExecution: true,

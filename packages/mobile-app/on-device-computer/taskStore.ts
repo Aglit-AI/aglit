@@ -182,7 +182,7 @@ export class NativeTaskStore {
       this.validateDefinition(input);
       const id = this.options.uuid();
       let globalTicket:string|null = null;
-      try { globalTicket = await this.options.reserveTicket?.(id) ?? null; } catch { /* Offline team uses the local namespace. */ }
+      globalTicket = await this.options.reserveTicket?.(id) ?? null;
       if (globalTicket && !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(globalTicket)) globalTicket = null;
       const task = await this.mutate(() => {
         if (this.snapshot.tasks.length >= 200) throw new Error('This computer has reached its 200-task limit');
