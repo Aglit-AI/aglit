@@ -8,12 +8,14 @@
   "required": [
     "version",
     "name",
-    "cache",
     "stages"
   ],
   "properties": {
     "version": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "name": {
       "type": "string",
@@ -112,7 +114,9 @@
             },
             "command": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "Literal command line in version 2, or a package script name in version 1."
             },
             "agent": {
               "allOf": [
@@ -133,6 +137,16 @@
             },
             "runner": {
               "$ref": "#/$defs/runner"
+            },
+            "employeeId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "workingDirectory": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "description": "Path relative to the repository root. Defaults to the directory that owns the pipeline."
             }
           }
         },
@@ -172,11 +186,39 @@
               "description": "Explicit model for this workflow only. Omission inherits the executing device's provider settings.",
               "type": "object",
               "additionalProperties": false,
-              "required": ["provider", "model", "reasoningEffort"],
+              "required": [
+                "provider",
+                "model",
+                "reasoningEffort"
+              ],
               "properties": {
-                "provider": {"enum": ["aglit", "claude", "codex", "gemini", "grok", "qwen", "copilot", "ollama", "custom"]},
-                "model": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"},
-                "reasoningEffort": {"enum": ["low", "medium", "high", "xhigh"]}
+                "provider": {
+                  "enum": [
+                    "aglit",
+                    "claude",
+                    "codex",
+                    "gemini",
+                    "grok",
+                    "qwen",
+                    "copilot",
+                    "ollama",
+                    "custom"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+                },
+                "reasoningEffort": {
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ]
+                }
               }
             },
             "retry": {
@@ -293,6 +335,16 @@
                   ]
                 }
               ]
+            },
+            "employeeId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "workingDirectory": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "description": "Path relative to the repository root. Defaults to the directory that owns the pipeline."
             }
           }
         }
@@ -302,8 +354,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "id",
-        "command"
+        "id"
       ],
       "properties": {
         "manualApproval": {
@@ -338,7 +389,9 @@
         },
         "command": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Literal command line in version 2, or a package script name in version 1."
         },
         "runner": {
           "$ref": "#/$defs/runner"
@@ -397,6 +450,165 @@
               }
             }
           }
+        },
+        "employeeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "workingDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "Path relative to the repository root. Defaults to the directory that owns the pipeline."
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "agentModel": {
+          "description": "Explicit model for this workflow only. Omission inherits the executing device's provider settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "model",
+            "reasoningEffort"
+          ],
+          "properties": {
+            "provider": {
+              "enum": [
+                "aglit",
+                "claude",
+                "codex",
+                "gemini",
+                "grok",
+                "qwen",
+                "copilot",
+                "ollama",
+                "custom"
+              ]
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+            },
+            "reasoningEffort": {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ]
+            }
+          }
+        },
+        "acceptance": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "const": "iris"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target",
+                "feature",
+                "candidate"
+              ],
+              "properties": {
+                "target": {
+                  "enum": [
+                    "miki",
+                    "joe",
+                    "ios",
+                    "android"
+                  ]
+                },
+                "feature": {
+                  "enum": [
+                    "version",
+                    "cold-launch",
+                    "chat",
+                    "follow-up",
+                    "tools",
+                    "approvals",
+                    "clarification",
+                    "stream-input",
+                    "reconnect",
+                    "pipelines",
+                    "google-oauth",
+                    "company-email",
+                    "apple-login",
+                    "two-factor",
+                    "send-message",
+                    "browser-proof",
+                    "terminal-proof",
+                    "agent-settings"
+                  ]
+                },
+                "candidate": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                  "description": "Earlier native candidate command in the same branch; resolved from this run, never agent output."
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "feature": {
+                        "const": "apple-login"
+                      }
+                    },
+                    "required": [
+                      "feature"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "target": {
+                        "const": "ios"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "feature": {
+                        "const": "agent-settings"
+                      }
+                    },
+                    "required": [
+                      "feature"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "target": {
+                        "enum": [
+                          "miki",
+                          "joe"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
         }
       },
       "allOf": [
@@ -419,6 +631,18 @@
               }
             }
           }
+        }
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "required": [
+            "agent"
+          ]
         }
       ]
     },
@@ -479,5 +703,52 @@
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "version": {
+            "const": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "cache"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "cache"
+              ]
+            },
+            {
+              "required": [
+                "inputs"
+              ]
+            },
+            {
+              "required": [
+                "repair"
+              ]
+            },
+            {
+              "required": [
+                "selfUpdate"
+              ]
+            },
+            {
+              "required": [
+                "sources"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
 }
