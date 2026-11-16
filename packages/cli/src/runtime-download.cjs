@@ -75,3 +75,169 @@ async function downloadArchive({descriptor, parts, destination, onProgress = () 
   }
 }
 module.exports = {packageFile, archiveParts, downloadArchive};
+
+const archiveLimit = 2 * 1024 ** 2;
+const dependencyNames = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
+
+async function registryArchive(dist, maximum, signal = AbortSignal.timeout(120000)) {
+  const url = new URL(dist.tarball);
+  need(url.origin === 'https://registry.npmjs.org' && !url.username && !url.password &&
+    /^sha512-[A-Za-z0-9+/]{86}==$/.test(dist.integrity), 'Untrusted npm archive');
+  const response = await fetch(url, {redirect: 'error', signal});
+  need(response.ok && response.body, 'Aglit package download unavailable');
+  const digest = crypto.createHash('sha512'), chunks = [];
+  let total = 0;
+  for await (const bytes of response.body) {
+    total += bytes.length;
+    need(total <= maximum, 'npm archive exceeds limit');
+    digest.update(bytes);
+    chunks.push(bytes);
+  }
+  need('sha512-' + digest.digest('base64') === dist.integrity, 'npm archive integrity differs');
+  return Buffer.concat(chunks, total);
+}
+
+// npm packs these releases and reviewed dependencies as regular USTAR files.
+// Reject extension headers, links and ambiguous or escaping paths before writing.
+function unpackPackage(bytes, destination, maximum, selected) {
+  const tar = require('node:zlib').gunzipSync(bytes, {maxOutputLength: maximum});
+  const seen = new Set();
+  let offset = 0;
+  for (; offset + 512 <= tar.length; ) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every(byte => byte === 0)) break;
+    const field = (start, end) => header.subarray(start, end).toString('latin1').replace(/\0.*$/s, '');
+    const name = [field(345, 500), field(0, 100)].filter(Boolean).join('/');
+    const relative = name.split('/').slice(1);
+    const key = name.toLowerCase();
+    const size = field(124, 136).trim();
+    need(name.startsWith('package/') && header.subarray(257, 262).toString() === 'ustar' &&
+      (header[156] === 0 || header[156] === 48) && !seen.has(key) && seen.size < 1024 &&
+      relative.every(part => /^[A-Za-z0-9_@.+-]+$/.test(part) && !part.endsWith('.') &&
+        !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) && /^[0-7]+$/.test(size),
+    'Unsafe npm archive member');
+    seen.add(key);
+    const start = offset + 512, length = parseInt(size, 8);
+    offset = start + Math.ceil(length / 512) * 512;
+    need(Number.isSafeInteger(offset) && offset <= tar.length, 'Incomplete npm archive');
+    const file = relative.join('/');
+    if (selected && !selected.has(file)) continue;
+    const target = path.join(destination, ...relative);
+    fs.mkdirSync(path.dirname(target), {recursive: true, mode: 0o700});
+    fs.writeFileSync(target, tar.subarray(start, start + length), {flag: 'wx', mode: 0o600});
+  }
+  need(seen.size && tar.length - offset >= 1024 && tar.subarray(offset).every(byte => byte === 0) &&
+    (!selected || [...selected].every(file => seen.has('package/' + file.toLowerCase()))), 'Incomplete npm archive');
+}
+
+function readIdentity(directory, expected) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+  need(manifest.name === expected.name && manifest.version === expected.version, 'npm package identity differs');
+  return manifest;
+}
+
+function unpackVendors(directory, manifest) {
+  const bundle = JSON.parse(fs.readFileSync(path.join(directory, 'src/npm-vendors.json'), 'utf8'));
+  const installed = new Map();
+  for (const [name, item] of Object.entries(bundle)) {
+    need(dependencyNames.test(name) && typeof item.version === 'string' &&
+      /^sha512-[A-Za-z0-9+/]{86}==$/.test(item.integrity), 'Invalid bundled dependency');
+    const bytes = Buffer.from(item.archive, 'base64');
+    need('sha512-' + crypto.createHash('sha512').update(bytes).digest('base64') === item.integrity,
+      'Bundled dependency integrity differs');
+    const target = path.join(directory, 'node_modules', name);
+    unpackPackage(bytes, target, archiveLimit);
+    installed.set(name, readIdentity(target, {name, version: item.version}));
+  }
+  const required = new Set(Object.keys(manifest.dependencies || {}));
+  for (const name of required) {
+    const dependency = installed.get(name);
+    need(dependency, 'Bundled dependency is missing');
+    for (const child of Object.keys(dependency.dependencies || {})) required.add(child);
+  }
+  need(required.size === installed.size &&
+    Object.entries(manifest.dependencies || {}).every(([name, version]) => installed.get(name).version === version),
+  'Bundled dependency graph differs');
+}
+
+async function extractRegistryPackage(manifest, destination, files, limit = archiveLimit, signal) {
+  const bytes = await registryArchive(manifest.dist, limit, signal);
+  unpackPackage(bytes, destination, limit + archiveLimit, files && new Set(files));
+  return readIdentity(destination, manifest);
+}
+
+async function stageRegistryPackages(directory, manifests, signal) {
+  for (const [index, manifest] of manifests.entries()) {
+    need(dependencyNames.test(manifest.installName), 'Invalid npm package destination');
+    const target = path.join(directory, 'node_modules', manifest.installName);
+    if (!index) {
+      const identity = await extractRegistryPackage(manifest, target, null, archiveLimit, signal);
+      unpackVendors(target, identity);
+    } else {
+      await extractRegistryPackage(manifest, target,
+        ['package.json', index === 1 ? 'runtime/desktop-runtime.json' : 'runtime/part.bin'],
+        index === 1 ? archiveLimit : 66 * 1024 ** 2, signal);
+    }
+  }
+}
+
+async function bootstrapCli(root, environment) {
+  need(['production', 'staging'].includes(environment) &&
+    (process.platform === 'darwin' && process.arch === 'arm64' ||
+     process.platform === 'win32' && process.arch === 'x64'), 'Aglit requires an Apple silicon Mac or a Windows x64 PC');
+  const tag = environment === 'staging' ? 'staging' : 'latest';
+  const endpoint = 'https://registry.npmjs.org/@aglit-ai%2fcli/';
+  const versions = environment === 'staging' ? [tag, tag + '-' + process.platform + '-' + process.arch] : [tag];
+  const manifests = await Promise.all(versions.map(async selector => {
+    const response = await fetch(endpoint + selector, {redirect: 'error', signal: AbortSignal.timeout(15000)});
+    if (response.status === 404 && selector !== tag) return null;
+    need(response.ok, 'Aglit ' + tag + ' release is unavailable');
+    return response.json();
+  }));
+  const versionOrder = (a, b) => a.version.split(/[.-]/).slice(0, 3).map(Number)
+    .reduce((order, piece, index) => order || piece - Number(b.version.split(/[.-]/)[index]), 0);
+  const command = environment === 'staging' ? 'aglit-staging' : 'aglit';
+  const release = manifests.filter(value => value?.aglitCliVendorBundle === 1 && value.name === '@aglit-ai/cli' &&
+    /^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|\d+))?)?$/.test(value.version) &&
+    (environment === 'staging') === value.version.includes('-staging.') &&
+    (value.bin?.[command] === 'bin/aglit.cjs' || environment === 'staging' && value.bin?.aglit === 'bin/aglit.cjs') &&
+    value.os?.includes(process.platform) && value.cpu?.includes(process.arch)).sort((a, b) => versionOrder(b, a))[0];
+  need(release, 'No npm-free Aglit ' + tag + ' release is published for this computer yet');
+  const directory = fs.mkdtempSync(path.join(root, 'cli-'));
+  const target = path.join(directory, 'package');
+  try {
+    const identity = await extractRegistryPackage(release, target);
+    unpackVendors(target, identity);
+  } catch (error) {
+    fs.rmSync(directory, {recursive: true, force: true});
+    throw error;
+  }
+  const entry = path.join(target, 'bin/aglit.cjs');
+  const nativeRoot = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+    process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming'),
+  environment === 'staging' ? 'Aglit Computer Use (Staging)' : 'Aglit Computer Use');
+  const installedLauncher = path.join(nativeRoot, 'cli-launcher.cjs');
+  const launcher = path.join(root, command + '.cjs');
+  const source = "'use strict';\n" +
+    "const {existsSync} = require('node:fs');\n" +
+    "const {spawnSync} = require('node:child_process');\n" +
+    "const installed = " + JSON.stringify(installedLauncher) + ";\n" +
+    "const target = existsSync(installed) ? installed : " + JSON.stringify(entry) + ";\n" +
+    "const env = {...process.env, AGLIT_CLI_ENVIRONMENT:" + JSON.stringify(environment) + "};\n" +
+    "const args = process.argv.slice(2);\n" +
+    "const result = spawnSync(process.execPath, [target, ...args], {stdio:'inherit', windowsHide:true, env});\n" +
+    "process.exitCode = result.status ?? 1;\n";
+  const pending = launcher + '.' + crypto.randomUUID();
+  fs.writeFileSync(pending, source, {flag: 'wx', mode: 0o600});
+  try { fs.renameSync(pending, launcher); }
+  finally { if (fs.existsSync(pending)) fs.unlinkSync(pending); }
+  const result = require('node:child_process').spawnSync(process.execPath, [entry, 'init', '--channel', tag], {stdio: 'inherit', windowsHide: true,
+    env: {...process.env, AGLIT_CLI_ENVIRONMENT: environment}});
+  process.exitCode = result.status ?? 1;
+}
+
+Object.assign(module.exports, {registryArchive, stageRegistryPackages});
+if (require.main === module) bootstrapCli(process.argv[2], process.argv[3]).catch(error => {
+  process.stderr.write(error.message + '\n');
+  process.exitCode = 1;
+});

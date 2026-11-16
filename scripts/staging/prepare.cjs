@@ -69,7 +69,7 @@ async function prepare({reuseOnly=false}={}){
   const website=path.join(root,'packages/web-app');
   const websiteEnv={...process.env,VITE_APP_HOST:consoleOrigin,VITE_PUBLIC_CHAT_BASE_URL:consoleOrigin,
    VITE_PUBLIC_API_BASE_URL:'/api',VITE_OAUTH_CALLBACK_ORIGIN:registration.origin,
-   VITE_CLI_INSTALL_COMMAND:'npm install -g @aglit-ai/cli@staging'};
+   VITE_CLI_INSTALL_COMMAND:''};
   const previousEnv=process.env;
   try{
    process.env=websiteEnv;

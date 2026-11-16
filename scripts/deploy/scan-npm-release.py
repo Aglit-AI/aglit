@@ -31,9 +31,13 @@ _SCREEN_CONTROL = {'package/src/devices.cjs', 'package/src/screen-control.cjs',
 _MANAGEMENT = {'package/src/management.cjs'}
 _LEGACY = MEMBERS - {'package/src/software-retention.cjs'}
 _BASE = _LEGACY - _STARTUP - _NATIVE
+_INSTALLERS = {'package/bin/install.sh', 'package/bin/install.ps1', 'package/src/npm-vendors.json'}
 MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, _LEGACY, MEMBERS, MEMBERS | _STAGING_RECOVERY,
                   MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL,
                   MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL | _MANAGEMENT)
+_TEAM = {'package/src/setup-team.cjs'}
+MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _TEAM,)
+MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 
 
 # Permit only the public company email inside its exact publisher check.
@@ -67,7 +71,7 @@ def main():
         scanner.need(set(request) == {'kind', 'privacyPolicy', 'cliMembers'} and
                      request['kind'] == 'aglit-cli-scan-input-v1' and
                      type(request['privacyPolicy']) is dict and type(request['cliMembers']) is list and
-                     len(request['cliMembers']) <= len(MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL | _MANAGEMENT) and
+                     len(request['cliMembers']) <= max(map(len, MEMBER_COHORTS)) and
                      all(type(name) is str for name in request['cliMembers']), 'npm-source-inventory')
         names = request['cliMembers']
         scanner.need(any(names == sorted(cohort) for cohort in MEMBER_COHORTS), 'npm-source-inventory')
@@ -132,6 +136,20 @@ def main():
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
+        if _INSTALLERS <= members:
+            scanner.need(manifest.get('aglitCliVendorBundle') == 1, 'npm-vendor-metadata')
+            source = Path(__file__).with_name('customer-cli-bootstrap-vendors.json')
+            pins = json.loads(source.read_text(encoding='utf8'))['packages']
+            vendors = json.loads(archive.extractfile('package/src/npm-vendors.json').read(), object_pairs_hook=unique_input)
+            scanner.need(type(vendors) is dict and set(vendors) == set(pins) - {'npm'}, 'npm-vendor-inventory')
+            for name, vendor in vendors.items():
+                scanner.need(type(vendor) is dict and set(vendor) == {'version', 'integrity', 'archive'} and
+                             {key: vendor[key] for key in ('version', 'integrity')} == pins[name], 'npm-vendor-identity')
+                vendor_bytes = base64.b64decode(vendor['archive'], validate=True)
+                digest = 'sha512-' + base64.b64encode(hashlib.sha512(vendor_bytes).digest()).decode()
+                scanner.need(digest == pins[name]['integrity'], 'npm-vendor-integrity')
+        else:
+            scanner.need('aglitCliVendorBundle' not in manifest, 'npm-vendor-inventory')
         target = re.search(r'-staging\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
         staging_only = '-staging.' in manifest['version'] and 'aglit-staging' in manifest.get('bin', {})
         if staging_only:
