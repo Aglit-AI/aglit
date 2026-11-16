@@ -20,29 +20,29 @@ curl -fsSL https://aglit.ai/install.sh | sh
 irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 ```
 
-The installer sets up the CLI for your user account and starts guided setup.
-If the terminal cannot find `aglit` after installation, open a new terminal.
+Use the installer once per computer. It puts the `aglit` command on your
+account and starts guided setup. If the terminal cannot find `aglit` after
+installation, open a new terminal. Aglit checks for updates automatically
+while Desktop is running.
 
-### Run device setup
-
-If Aglit is already installed, run:
+### Set up or edit this computer
 
 ```sh
-aglit init
+aglit
 ```
 
-Running `aglit` by itself starts the same guided setup. Follow the prompts to
-name the computer, choose an AI provider, and grant local permissions. Aglit
-installs Desktop if needed and opens it when setup finishes. An Aglit account is
-optional for local use. Sign in and approve Anywhere Access on this device to
-control it from another computer.
+Run `aglit` to resume setup or change settings such as the computer name and
+AI provider. Follow the prompts to grant local permissions. Aglit installs
+Desktop if needed and opens it when setup finishes. An Aglit account is optional
+for local use. Sign in and approve Anywhere Access on this device to control it
+from another computer.
 
 ### Set up with an AI agent
 
 Give your agent this prompt:
 
 ```text
-Help me install and set up Aglit on this computer. Read https://aglit.ai/docs/index.md and use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and tell me whether the computer is ready.
+Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and summarize what is configured.
 ```
 
 ## Self hosting
@@ -125,31 +125,21 @@ Run the examples individually. Replace uppercase IDs and paths with your own
 values. `aglit --help` shows this guide in your terminal.
 `aglit server --help` shows the self-hosting section.
 
-### Desktop and installation
+### Local app
 
 ```sh
-aglit init --name "Office Mac" --provider auto
-aglit install
 aglit ui
+aglit status
 aglit status --json
-aglit --environment production status
-aglit rename --name "Studio Mac"
-aglit update --check
-aglit update
-aglit updates status
-aglit update --application /absolute/path/application.runtime.gz
-aglit install --build /absolute/path/built-package-receipt.json
-aglit update --build /absolute/path/built-package-receipt.json
 aglit uninstall
 ```
 
-Use `--account EMAIL` to select an account during setup and `--anywhere-access`
-to request remote access. Use `aglit install` to install Desktop before
-running guided setup. Install and update accept `--channel latest` or
-`--channel embedded`. On Windows, use `--accept-unsigned-windows` only for a
-company-published unsigned release you trust. Use `--migrate-existing-profile`
-only to migrate a stopped standalone development installation.
-`aglit uninstall` removes this installation and its local history.
+- `aglit ui` opens the Desktop window.
+- `aglit status` checks whether Desktop is installed and running on this
+  computer. When running, it reports the computer name, Desktop version,
+  sign-in, provider, permissions, and Anywhere Access state. Use `--json`
+  for scripts and agents.
+- `aglit uninstall` removes this installation and its local history.
 
 ### Browser
 
@@ -168,9 +158,12 @@ aglit console
 aglit account-server --json
 ```
 
-`aglit web` opens the signed-in Console with device verification.
-`aglit console` prints the Console URL. Use `account-server` with the
-HTTPS origin of a self-hosted server to sign in there.
+`aglit web` opens this computer in Console with device verification. It
+requires Desktop sign-in and approved Anywhere Access on this computer. Use
+Console's device selector to switch to another trusted computer.
+
+`aglit console` prints the Console URL. Use `account-server` with the HTTPS
+origin of a self-hosted server to sign in there.
 
 ### Access
 
