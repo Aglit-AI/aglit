@@ -45,8 +45,8 @@ function parsePipelineConfig(value) {
     const routing = legacy ? ['source', 'runner'] : ['workingDirectory', 'employeeId'];
     const common = ['id', 'name', 'command', 'retry', ...routing];
     object(item, workflow ? [...common, 'agent', 'agentModel', 'acceptance']
-      : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualApproval'], workflow ? 'workflow' : 'stage');
-    if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
+      : [...common, ...(!legacy ? ['agent', 'agentModel', 'acceptance'] : []), 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualApproval'], workflow ? 'workflow' : 'stage');
+    if (!id.test(item.id || '') || (workflow || !legacy ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined) {
       if (legacy && (typeof item.command !== 'string' || !script.test(item.command))) throw Error('Invalid pipeline package script');
       if (!legacy) text(item.command, 4096, 'shell command');
@@ -66,14 +66,14 @@ function parsePipelineConfig(value) {
     if(item.agentModel!==undefined){
       object(item.agentModel,['provider','model','reasoningEffort'],'workflow model');
       const selected=item.agentModel;
-      if(!workflow||!item.agent||!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(selected.provider)||
+      if(!item.agent||!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(selected.provider)||
         typeof selected.model!=='string'||selected.model.length>160||!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(selected.model)||
         !['low','medium','high','xhigh'].includes(selected.reasoningEffort))throw Error('Invalid pipeline workflow model');
     }
     if(item.acceptance!==undefined){
       const policy=item.acceptance;
       object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'agent acceptance');
-      if(!workflow||!item.agent||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
+      if(!item.agent||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
       if(policy.target!=='cli'){
         if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!id.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
         if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['mac','windows'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
@@ -160,7 +160,8 @@ function compilePipelineConfig(input) {
         platform = item.runner?.platform ?? platform;
         employeeId = item.employeeId ?? (item.runner ? item.runner.employeeId : employeeId);
         const key = (scope ? scope + '/' : '') + item.id;
-        nodes.push({key, branch:scope, stageId:item.id, ...commandFields(item),
+        nodes.push({key, branch:scope, stageId:item.id, ...(item.agent ? {agent:item.agent} : commandFields(item)),
+          ...(item.agentModel?{agentModel:{...item.agentModel}}:{}), ...(item.acceptance?{acceptance:{...item.acceptance}}:{}),
           ...(workingDirectory(item) ? {packageSource: workingDirectory(item)} : {}),
           name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];

@@ -36,9 +36,33 @@ No new or expanded Cloudflare resource, including free-tier resources or binding
 that create a resource during deployment, is authorized without explicit human
 approval for that resource and purpose. See the root `AGENTS.md` rule.
 
-Each independently deployed package owns one `.aglit/pipelines.yaml`. The version-one JSON Schema is `packages/types/schema/pipeline-config.schema.json`. The public OpenAPI config types are generated from it by `scripts/sync/sync-pipeline-config-schema.cjs`; the dependency-free parser/compiler is `packages/pipeline-app/src/pipeline-config.cjs`.
+A project owns its pipeline in `.aglit/pipelines.yaml`. The registered Git branch
+supplies the source revision. A version 2 step names its employee and runs a
+literal command or an agent instruction. An attached workflow inherits the stage
+employee unless it specifies another. A step's optional `workingDirectory` is
+relative to the repository root. The default is the directory that owns the definition.
 
-Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Device controller software comes from the verified installed Desktop generation and its signed updater. The legacy PackageCD service runs its configured installed entry. Pipeline never creates controller source generations or Git worktrees; registering another repository never changes controller authority.
+```yaml
+version: 2
+name: Library
+stages:
+  - id: build
+    command: make build
+    employeeId: 00000000-0000-4000-8000-000000000001
+  - id: staging
+    command: ./deploy staging
+    employeeId: 00000000-0000-4000-8000-000000000001
+  - id: production
+    command: ./deploy production
+    employeeId: 00000000-0000-4000-8000-000000000001
+    manualApproval: true
+```
+
+The controller keeps a reusable local checkout and coalesces pending source
+revisions. The build command decides what it can reuse on its runner. Use a
+source-bound artifact handoff when separate devices build and deploy a release.
+The schema is `packages/types/schema/pipeline-config.schema.json`. The installed
+Desktop generation supplies the controller through its signed updater.
 
 Normal app profiles, including Staging, keep their queue beneath their own user
 data directory. The original production Computer Use installation retains its
@@ -66,10 +90,8 @@ start. Use **Cancel task** to request interruption of a specific agent workflow.
 
 ## Staging and explicit production approval
 
-Package definitions disable automatic blocked-command repair with
-`repair: {enabled: false}`. Staging deployment, TestFlight/internal/canary delivery
-and their QA workflows still run automatically after relevant merges. Existing
-operator pauses remain authoritative.
+Staging deployment, TestFlight, internal testing and their QA workflows run
+automatically after merges. Existing operator pauses remain authoritative.
 
 Production boundaries declare `manualApproval: true`. In Account → Pipelines,
 inspect the candidate source and staging results, then select **Approve** on the
