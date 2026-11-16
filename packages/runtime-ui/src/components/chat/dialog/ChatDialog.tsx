@@ -6812,20 +6812,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const timelinePane = (
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
-      {linkedTaskId ? (
-        <div className="shrink-0 px-2 py-1">
-          <TaskTriggerSettingsCard
-            taskId={linkedTaskId}
-            sessionId={sessionIdForStreams ?? sessionForTimeline.id}
-            employeeId={employeeId}
-            deviceId={effectiveRemoteDeviceId}
-          />
-        </div>
-      ) : null}
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
+        taskTriggerBanner={
+          linkedTaskId ? (
+            <TaskTriggerSettingsCard
+              taskId={linkedTaskId}
+              sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+              employeeId={employeeId}
+              deviceId={effectiveRemoteDeviceId}
+            />
+          ) : null
+        }
         sessionProp={sessionForTimeline}
         pendingToolApproval={effectivePendingApproval}
         approvingToolId={approvingToolId}
