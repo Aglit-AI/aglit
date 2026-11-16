@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import {
   type PublicApiCreateUserWithOAuthResponse,
@@ -622,6 +622,8 @@ function MarketingHomePage() {
   useStartupSplash(!authLoading);
   useWebPushNotifications(!authLoading && isAuthenticated);
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const loginRequested = new URLSearchParams(search).get('login') === '1';
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
   const [isLoginDialogEmailMode, setIsLoginDialogEmailMode] = useState(false);
@@ -634,6 +636,11 @@ function MarketingHomePage() {
         ) ?? readStoredPostLoginRedirect())
   );
   const [isCompletingPostLoginRedirect, setIsCompletingPostLoginRedirect] = useState(false);
+  const isSignInPage =
+    (loginRequested && (authLoading || !user || Boolean(pendingPostLoginRedirect))) ||
+    isCompletingPostLoginRedirect ||
+    ((pathname === '/' || pathname === '/oauth/callback' || pathname === '/auth/apple/callback') &&
+      hasOAuthCallbackParams(search));
   const postLoginRedirectFailedRef = useRef(false);
   const [loginAuthError, setLoginAuthError] = useState<string | null>(null);
   const [loginAuthProvider, setLoginAuthProvider] = useState<
@@ -1404,6 +1411,11 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, []);
 
+  const cancelLoginDialog = useCallback(() => {
+    closeLoginDialog();
+    if (isSignInPage) navigate('/', { replace: true });
+  }, [closeLoginDialog, isSignInPage, navigate]);
+
   const openMarketingLoginDialog = useCallback(() => {
     trackEvent('login_click', {
       surface: loginDialogSurface,
@@ -1852,29 +1864,32 @@ function MarketingHomePage() {
 
   return (
     <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
-      <HomeSectionDepth />
-      <div className="home-ambient" aria-hidden="true">
+      {!isSignInPage && <HomeSectionDepth />}
+      <div className={isSignInPage ? 'hidden' : 'home-ambient'} aria-hidden="true">
         <div className="home-ambient-grid" />
         <div className="home-ambient-plane home-ambient-plane-left" />
         <div className="home-ambient-plane home-ambient-plane-right" />
       </div>
 
-      <main className="home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
-        {oauthAppRedirectUrl ? (
-          <section className="mb-6 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">
-            <p className="text-sm font-semibold text-black">Completing sign-in in the app.</p>
-            <p className="mt-1 text-sm text-black/55">
-              If nothing opened automatically, use the button below.
-            </p>
-            <a
-              href={oauthAppRedirectUrl}
-              className="mt-4 inline-flex items-center justify-center rounded-full border border-black bg-black px-4 py-2 text-sm font-semibold text-white transition hover:bg-neutral-800"
-            >
-              Open app
-            </a>
-          </section>
-        ) : null}
+      {isSignInPage && !isLoginDialogOpen && !oauthAppRedirectUrl && (
+        <p role="status" className="self-center pt-24 text-sm text-black/60">Completing sign-in…</p>
+      )}
+      {oauthAppRedirectUrl && (
+        <section className="mx-auto mt-24 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">
+          <p className="text-sm font-semibold text-black">Completing sign-in in the app.</p>
+          <p className="mt-1 text-sm text-black/55">
+            If nothing opened automatically, use the button below.
+          </p>
+          <a
+            href={oauthAppRedirectUrl}
+            className="mt-4 inline-flex items-center justify-center rounded-full border border-black bg-black px-4 py-2 text-sm font-semibold text-white transition hover:bg-neutral-800"
+          >
+            Open app
+          </a>
+        </section>
+      )}
 
+      <main className={isSignInPage ? 'hidden' : 'home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28'}>
         <section className="home-landing-hero" aria-labelledby="home-hero-title">
           <div className="home-hero-layout">
             <div className="home-landing-brand">
@@ -2105,7 +2120,7 @@ function MarketingHomePage() {
                 onRequestCode={handleLoginEmailRequest}
                 onGoogleSignIn={loginHint => startLoginSignIn('google', loginHint)}
                 onVerifyCode={handleLoginEmailVerify}
-                onClose={closeLoginDialog}
+                onClose={cancelLoginDialog}
                 onDialogShown={() => {
                   trackEvent('login_modal_shown', {
                     surface: 'marketing_login_email_modal',
@@ -2119,7 +2134,7 @@ function MarketingHomePage() {
             ) : (
               <>
                 <AuthenticationDialogHeader title="Sign in or sign up"
-                  description="Continue with your preferred sign-in method." onClose={closeLoginDialog} />
+                  description="Continue with your preferred sign-in method." onClose={cancelLoginDialog} />
                 <div className="space-y-3 bg-white px-8 pb-8 text-black">
                   <button
                     type="button"
@@ -2312,7 +2327,7 @@ function MarketingHomePage() {
         </div>
       )}
 
-      <Footer />
+      {!isSignInPage && <Footer />}
     </div>
   );
 }
