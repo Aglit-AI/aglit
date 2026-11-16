@@ -9,12 +9,14 @@ const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs');
+const serverFiles = ['src/server.cjs', 'src/server-deploy.cjs', 'src/server-kubernetes.cjs', 'src/server-local-testing.cjs', 'src/server-env.cjs', 'src/server-managed.cjs'];
+files.push(...serverFiles);
 const installers = ['bin/install.sh', 'bin/install.ps1'];
 const vendorFile = 'src/npm-vendors.json';
 files.push(...installers);
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs',...installers]);
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs',...serverFiles,...installers]);
 function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
@@ -34,6 +36,7 @@ function sourceFiles(revision, bootstrap = false){
  need(!native||present.has('src/startup.cjs')&&present.has('src/native-codex.cjs')&&present.has('src/native-codex-harness.cjs'),'RELEASE_SOURCE_COHORT');
  const screenControl=present.has('src/screen-control.cjs')||present.has('src/screen-control-identity.cjs');
  need(!screenControl||present.has('src/screen-control.cjs')&&present.has('src/screen-control-identity.cjs'),'RELEASE_SOURCE_COHORT');
+ need(serverFiles.every(name=>present.has(name))||serverFiles.every(name=>!present.has(name)),'RELEASE_SERVER_COHORT');
  need(installers.every(name=>present.has(name))||installers.every(name=>!present.has(name)),'RELEASE_INSTALLER_COHORT');
  const selected=files.filter(name=>(!bootstrap||!installers.includes(name))&&(!featureFiles.has(name)||present.has(name)));
  if(modes)need(selected.every(name=>['100644','100755'].includes(modes.get(name))),'RELEASE_SOURCE_TREE');

@@ -14,13 +14,31 @@ This setup does not unenroll existing devices, remove accounts or interrupt curr
 
 ## Pipeline progression
 
-The Public API Build feeds Staging and a separate Production stage. Production starts disabled and requires explicit approval. Staging verifies source and health, then runs browser account and device acceptance and closes the staging candidate lease. The integrated staging deployment serves the website and Console. `deploy:staging` no longer aliases the production Cloudflare deploy command.
+The Public API Build feeds Staging and a separate Production stage. Production starts disabled and requires explicit approval. Staging calls the shared `aglit server deploy staging` command from the frozen Pipeline checkout. The Pipeline prints the managed host and private Tailscale plan, authorizes the unattended apply, and invokes the existing prepared-artifact installer. It verifies source and health, then runs browser account and device acceptance and closes the staging candidate lease. The integrated staging deployment serves the website and Console. `deploy:staging` no longer aliases the production Cloudflare deploy command.
 
 The staging preparation command verifies clean, integrated source using the existing release-source guard, then builds the actual `@aglit-ai/server` qualification package with its isolated public-source build, exact package allowlist and credential/privacy audit. It separately builds a production-mode trusted renderer with the staging API origin. Version-2 artifact metadata binds the exact source, audited server archive, renderer and wrapper hashes. The original worker-build receipt remains available for Public API builds, but does not substitute for server package provenance. Production assets are preserved. Generated artifacts use fixed folders under `~/.aglit-ai/pipelines/public-api-staging`.
 
 Milly (`TAILNET_IP`) runs the staging API and its private HTTPS gateway. Other Pipeline runners upload the compiled candidate over the device connection selected in their Staging target configuration. The API, Miniflare and TLS listeners bind to loopback under macOS launchd. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and private routing. Milly's Tailscale Serve forwards tailnet TCP 443 to the staging-only TLS listener. Agle runs Dev and its phone Metro service. The private DNS resolver on Eglit serves both zones with distinct addresses. See [private environment DNS](private-environment-dns.md).
 
 A device-local transfer lock serializes uploads; a candidate lease remains held through acceptance so another build cannot replace the candidate under its tests. Interrupted or failed acceptance preserves the lease for investigation. Inspect the exact recorded source and original Pipeline outcome before recovering that lease; never delete another active run's lock. Successful source-bound acceptance closes only its own lease.
+
+## Named deployment profiles
+
+The source-bound Public API Pipeline reads `~/.config/aglit/server/staging/.env`
+and `~/.config/aglit/server/production/.env` on the runner. These profiles
+identify existing deployments. Set `AGLIT_MANAGED_RELEASE=public-api` in both profiles. Provider credentials stay in their current stores.
+
+| Setting | Staging | Production |
+| --- | --- | --- |
+| `AGLIT_TARGET` | `host` | `cloudflare` |
+| `AGLIT_INGRESS` | `private-tailscale` | `existing-https` |
+| `AGLIT_APP_ORIGIN` | `https://staging.aglit.ai` | `https://console.aglit.ai` |
+| `AGLIT_DEPLOYMENT` JSON | `connectionFile` selects `~/.aglit-ai/staging/target.json` | `routingConfigFile` selects `~/.aglit-ai/deployment/public-api/routing.json` |
+
+Use an absolute path in each JSON field. Staging consumes the verified prepared
+artifact and uses Milly's private gateway and host-local settings. Production
+calls the existing four-Worker publisher with its normal approval, receipt, and
+credential checks.
 
 ## Private host provisioning
 

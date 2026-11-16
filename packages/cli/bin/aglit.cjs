@@ -6,6 +6,12 @@ const os = require('node:os');
 const { parseArgs } = require('node:util');
 const { createInterface } = require('node:readline/promises');
 function parseCommandLine() {
+  const args = process.argv.slice(2);
+  const offset = args[0] === '--environment' ? 2 : args[0]?.startsWith('--environment=') ? 1 : 0;
+  if (args[offset] === 'server') {
+    const environment = offset === 2 ? args[1] : offset === 1 ? args[0].slice('--environment='.length) : undefined;
+    return { values: { environment }, serverArguments: args.slice(offset + 1) };
+  }
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, 'request-id':{type:'string'},
@@ -57,6 +63,7 @@ const help = `Aglit Computer Use
   aglit screen-control status|setup [--json]
                                 Verify or grant the stable native Screen Control identity
   aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
+  aglit server init|validate|check|start|deploy [ENV] [--config FILE]
   aglit rename --name "Computer name"
   aglit console
   aglit web                     Open this environment with account and device verification
@@ -125,6 +132,12 @@ async function finishUninstall(receipt) {
 }
 
 async function main() {
+  if (parsedArguments.serverArguments) {
+    if (installation.miniComputer) throw Error('Use the separate Aglit CLI to manage a server.');
+    process.exitCode = await require('../src/server.cjs').runServer(
+      parsedArguments.serverArguments, require('../src/environment.cjs').current().name);
+    return;
+  }
   const delegated = installation.development || parsedArguments.values.build ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parsedArguments;
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
