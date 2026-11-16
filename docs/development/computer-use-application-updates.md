@@ -1,14 +1,11 @@
 # Computer Use application updates
 
-The npm CLI publishes independently of native runtime readiness and does not
-require Apple notarization. Desktop native releases use the Aglit Developer ID
-signature without Apple notarization submission or ticket validation. Host and
-Store releases retain their own policies. A Computer Use
-native installation can also load a separately signed JavaScript application after
-its native migration release enrolls `AGLIT_RUNTIME_RELEASE_PUBLIC_KEY`.
-Existing installations without that compiled key need the normal native update
-first. This does not disable Gatekeeper, replace TCC identity, or modify a sealed
-application bundle.
+The Miki Mac Desktop Pipeline signs and notarizes each native release. Its
+Staging and Production builds enroll the reviewed Mac Desktop runtime verification
+key. Existing installations need an enrolled native build before they can use
+signed application updates. The updater stages compatible JavaScript outside
+the native bundle and keeps its signature, notarization ticket and TCC identity
+intact.
 
 ```mermaid
 flowchart LR
@@ -21,13 +18,23 @@ flowchart LR
   Restart --> Accept[Loaded source and original account/device verified]
 ```
 
-Use the existing `scripts/build-runtime-release.cjs` and
-`scripts/package-runtime-release.cjs` under `packages/desktop-app` to produce the
-signed `.runtime.gz` archive. They retain clean-source, source ancestry, native
-baseline and compiled controller/publisher compatibility checks. The signing key
-must match the public key enrolled in that native baseline. Keep private keys in
-the original authorized publisher's protected store; do not place them in source
-or the application archive.
+Run the Desktop build command on Miki with the admitted baseline's
+`Contents/Resources/app.asar.unpacked` directory and the protected signing key.
+For a Staging baseline, set `AGLIT_DESKTOP_ENVIRONMENT=staging`. Use absolute
+paths and a fresh work directory.
+
+```sh
+pnpm --filter @aglit-ai/desktop-app build --application \
+  --baseline-root /absolute/path/to/native-baseline/Contents/Resources/app.asar.unpacked \
+  --output /absolute/path/to/application.runtime.gz \
+  --work-directory /absolute/path/to/runtime-build \
+  --signing-key "$HOME/.aglit-ai/pipelines/operator-credentials/desktop-runtime-signing.pem"
+```
+
+The build checks committed source ancestry, the baseline key and exact controller
+and publisher bytes. Verify the signed archive on an enrolled staging target
+before promotion. The regular `pnpm build` and npm release route use full native
+artifacts.
 
 Apply an already delivered, signed artifact with:
 

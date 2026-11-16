@@ -97,7 +97,9 @@ async function prepareApplication({ archive, profile, nativeRoot, publicKey, bas
 }
 function applicationStatus(options) {
   const selected = selectedApplication(options);
+  const pending = readActivation(options.profile);
   return { supported: Boolean(options.publicKey), nativeFingerprint: options.baseline.fingerprint,
+    activationPending: Boolean(pending && pending.selection.nativeFingerprint === options.baseline.fingerprint),
     source: selected?.manifest.source || options.baseline.gitCommit,
     release: selected ? path.basename(selected.root) : null };
 }
