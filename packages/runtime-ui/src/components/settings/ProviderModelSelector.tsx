@@ -1,4 +1,4 @@
-import { useAgentSettingsAction, useAgentSettingsDeviceId } from './agent-settings-action';
+import { useAgentSettingsDeviceId } from './agent-settings-action';
 import { modelProxyAction as executeModelProxyAction } from '../setup/model-proxy-action';
 import { customerOAuthUnsupportedProviders } from '../../../../host-setup-shared/src/contracts/customer-oauth-account';
 import { CustomerProviderModelSelection } from '../../../../host-setup-shared/src/ui/CustomerProviderModelSelection';
@@ -25,7 +25,6 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   disabled = false, appearance = 'dark', onValidityChange, useModelProxy = true, onModelProxyChange, showAccountControls = true, apiKeyControls, apiKeyDisabled = false }: Props) {
   const { user } = useAuth();
   const settingsDeviceId = useAgentSettingsDeviceId();
-  const agentSettingsAction = useAgentSettingsAction();
   const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,settingsDeviceId,employeeId);
   const [addingApiKey, setAddingApiKey] = useState(false);
   const canAddApiKey = Boolean(apiKeyControls || showAccountControls && !isMobileNativeRuntimeView());
@@ -33,28 +32,26 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const routeDeviceId = useRemoteScopeStore(state => state.deviceId), epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const deviceId = settingsDeviceId ?? routeDeviceId;
   const [attempt, setAttempt] = useState(0), [failure, setFailure] = useState<string | null>(null);
-  const scope = JSON.stringify([employeeId, deviceId, epoch, attempt, useModelProxy, connectionId, settingsOpen, user?.id ?? user?.email ?? null]);
-  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; supportsProxySelection: boolean; selectionUsesModelProxy: boolean; localProxyId?: string; proxyName: string } | null>(null);
+  // The catalog includes every account. Choosing one is local selection, not
+  // another discovery request (which can wait for offline peer computers).
+  const scope = JSON.stringify([employeeId, deviceId, epoch, attempt, settingsOpen, user?.id ?? user?.email ?? null]);
+  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; selectionUsesModelProxy: boolean; localProxyId?: string } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => { setFailure(scope); controller.abort(); }, 20000);
     setFailure(null);
-    void Promise.all([
-      modelProxyAction({model_action:'catalog',employee_id:employeeId,...(result?.supportsProxySelection?{use_model_proxy:useModelProxy,connection_id:connectionId}:{})}).then(value=>value.catalog_result),
-          agentSettingsAction('overview',employeeId).catch(() => null),
-    ]).then(([value, agent]) => {
+    void modelProxyAction({model_action:'catalog',employee_id:employeeId}).then(response => {
+      const value = response.catalog_result;
       if (!value?.success || value.catalog && (!Array.isArray(value.catalog.models))) throw Error('Invalid catalog');
       if (!controller.signal.aborted) setResult({ scope, catalog: value.catalog,
         accounts: value.accounts,
         localProxyId: value.settings?.connectionId ?? undefined,
         selectionUsesModelProxy: value.settings?.useModelProxy === true,
-        proxyName: agent?.agent?.name || 'this computer',
-        proxyingEnabled: value.proxyingEnabled === true,
-        supportsProxySelection: typeof value.proxyingEnabled === 'boolean' });
+        proxyingEnabled: value.proxyingEnabled === true });
     }).catch(() => { if (!controller.signal.aborted) setFailure(scope); }).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
-  }, [employeeId, scope, useModelProxy]);
+  }, [employeeId, scope]);
   const accounts = loaded ? result.accounts : undefined;
   const directModels = accounts ? accounts.filter(account => account.available).flatMap(account => account.models) : catalog?.models;
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length);

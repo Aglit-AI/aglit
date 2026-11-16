@@ -8,6 +8,7 @@ import { createTaskReassignmentRouter } from './task-reassignment-router';
 import { createModelConnectionsRouter } from './model-connections-router';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
+import { createAgentPasswordSettingsHandlers } from './agent-password-settings-handlers';
 import { createRemoteAgentFolderSyncRouter } from './agent-folder-sync-handlers';
 import { createRemotePipelinesRouter } from './remote-pipelines-router';
 import { createRemoteAccessBootstrapRouter } from './remote-access-bootstrap-router';
@@ -1097,6 +1098,11 @@ const createSurfaceApiRouter = (): Router => {
   const deviceSettings = createAgentDeviceSettingsHandlers(() => container.resolve<FileStorageManager>('StorageManager'));
   router.get('/agents/:employeeId/devices', deviceSettings.get);
   router.post('/agents/:employeeId/devices', deviceSettings.attach);
+  // Keep the consolidated viewer/owner receipt on the original request. The
+  // loopback fallback cannot carry that authority to password settings.
+  const passwords = createAgentPasswordSettingsHandlers(container.resolve<FileStorageManager>('StorageManager'));
+  router.get('/agents/:employeeId/passwords', passwords.list);
+  router.post('/agents/:employeeId/passwords', passwords.action);
   router.get('/agents', async (req, res) => {
     const agents = await container.resolve<EmployeeManagementService>('EmployeeManagementService')
       .getAllAgents(true);
