@@ -264,11 +264,6 @@ new_sqlite_classes = ["PasskeyState"]
 tag = "retire-cloud-pipeline-storage-v1"
 deleted_classes = ["PipelineDeviceState"]
 
-# The approved Production pilot accepts an operator-selected device only.
-[[durable_objects.bindings]]
-name = "AGLIT_HOSTED_RELAY"
-class_name = "HostedRelayState"
-
 [[migrations]]
 tag = "hosted-device-relay-v1"
 new_sqlite_classes = ["HostedRelayState"]
