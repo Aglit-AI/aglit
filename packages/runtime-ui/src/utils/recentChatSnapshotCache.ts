@@ -6,7 +6,7 @@ import {
 } from './mobileHistoryDiskCache';
 
 const DATABASE = 'aglit-recent-chat-snapshots-v1';
-const MAX_ENTRIES = 32;
+const MAX_ENTRIES = 50;
 const MAX_BYTES = 256 * 1024;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -138,17 +138,16 @@ function restoreSnapshot(value: unknown, identity: SnapshotIdentity): SessionCon
       conversation.sessionContext?.deviceId !== identity.deviceId
     )
       return null;
-    conversation.startTime = new Date(conversation.startTime);
-    conversation.lastActivity = new Date(conversation.lastActivity);
-    conversation.messages = conversation.messages.map(message => ({
-      ...message,
-      timestamp: new Date(message.timestamp),
-    }));
-    conversation.toolExecutions = conversation.toolExecutions.map(tool => ({
-      ...tool,
-      timestamp: new Date(tool.timestamp),
-    }));
-    return conversation;
+    const snapshot = projectSnapshot(conversation);
+    return {
+      ...snapshot,
+      startTime: new Date(snapshot.startTime),
+      lastActivity: new Date(snapshot.lastActivity),
+      messages: snapshot.messages.map(message => ({
+        ...message,
+        timestamp: new Date(message.timestamp),
+      })),
+    };
   } catch {
     return null;
   }
@@ -156,67 +155,33 @@ function restoreSnapshot(value: unknown, identity: SnapshotIdentity): SessionCon
 
 const projectSnapshot = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _streams, pausedAction: _approval, ...rest } = conversation;
-  const messages = (conversation.messages ?? []).slice(-40);
-  const tools = (conversation.toolExecutions ?? [])
-    .filter(tool => tool.approvalStatus !== 'pending')
-    .slice(-16)
-    .map(tool => {
-      const { fullToolData: _data, ...preview } = tool;
-      return preview;
-    });
+  const messages = (conversation.messages ?? []).slice(-1);
   return {
     ...rest,
     pausedAction: null,
     messages,
-    toolExecutions: tools,
+    toolExecutions: [],
     sessionContext: {
       ...conversation.sessionContext,
       nextMessageOffset: messages.length,
-      nextToolExecutionOffset: tools.length,
+      nextToolExecutionOffset: 0,
       loadedMessageCount: messages.length,
-      loadedToolExecutionCount: tools.length,
+      loadedToolExecutionCount: 0,
       hasOlderMessages: Boolean(
         conversation.sessionContext?.hasOlderMessages ||
         conversation.messages.length > messages.length
       ),
       hasOlderToolExecutions: Boolean(
         conversation.sessionContext?.hasOlderToolExecutions ||
-        conversation.toolExecutions.length > tools.length
+        conversation.toolExecutions.length
       ),
     },
   };
 };
 
-// Keep a useful recent tail instead of dropping an oversized conversation wholesale.
 const boundedSnapshotBytes = (conversation: SessionConversation): Uint8Array | null => {
-  let snapshot = projectSnapshot(conversation);
-  const encoder = new TextEncoder();
-  let bytes = encoder.encode(JSON.stringify(snapshot));
-  while (bytes.byteLength > MAX_BYTES) {
-    if (snapshot.toolExecutions.length > 0) {
-      snapshot = { ...snapshot, toolExecutions: snapshot.toolExecutions.slice(Math.ceil(snapshot.toolExecutions.length / 2)) };
-    } else if (snapshot.messages.length > 1) {
-      snapshot = { ...snapshot, messages: snapshot.messages.slice(Math.ceil(snapshot.messages.length / 2)) };
-    } else {
-      return null;
-    }
-    snapshot = {
-      ...snapshot,
-      sessionContext: {
-        ...snapshot.sessionContext,
-        loadedMessageCount: snapshot.messages.length,
-        loadedToolExecutionCount: snapshot.toolExecutions.length,
-        nextMessageOffset: snapshot.messages.length,
-        nextToolExecutionOffset: snapshot.toolExecutions.length,
-        hasOlderMessages: Boolean(snapshot.sessionContext?.hasOlderMessages ||
-          conversation.messages.length > snapshot.messages.length),
-        hasOlderToolExecutions: Boolean(snapshot.sessionContext?.hasOlderToolExecutions ||
-          conversation.toolExecutions.length > snapshot.toolExecutions.length),
-      },
-    };
-    bytes = encoder.encode(JSON.stringify(snapshot));
-  }
-  return bytes;
+  const bytes = new TextEncoder().encode(JSON.stringify(projectSnapshot(conversation)));
+  return bytes.byteLength <= MAX_BYTES ? bytes : null;
 };
 
 let writeQueue: Promise<void> = Promise.resolve();

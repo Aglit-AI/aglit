@@ -429,7 +429,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       employeeId: employeeId ?? undefined,
       deviceId: deviceId ?? undefined,
       sessionId,
-      x_aglit_ai_tool_reason: 'UI: Open terminal stream',
+      x_aglit_ai_tool_reason: 'Open terminal stream from Console',
       userInitiated: true,
     });
 

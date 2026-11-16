@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -139,6 +139,20 @@ export async function teamManagementBrowser(management: typeof managementCompone
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     dialog.showModal(); name.focus();
   });
+  let passwordsRender: AbortController | undefined;
+  const mountPasswords = (team: Team, container: HTMLElement, countLabel: HTMLElement) => {
+    if (!navigation?.mountPasswords || !passwordsRender) return;
+    const renderSignal = signal ? AbortSignal.any([signal, passwordsRender.signal]) : passwordsRender.signal;
+    const host = el('div');
+    append(container, host);
+    countLabel.textContent = counts(team) + ' · Loading shared passwords…';
+    return navigation.mountPasswords(host, team, renderSignal, (count, incomplete) => {
+      if (!current() || renderSignal.aborted || !countLabel.isConnected) return;
+      const label = count === null || incomplete && count === 0 ? 'Shared passwords unavailable' :
+        count + ' shared password' + (count === 1 ? '' : 's') + (incomplete ? ' available' : '');
+      countLabel.textContent = counts(team) + ' · ' + label;
+    });
+  };
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
@@ -150,6 +164,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     (scope.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
+    passwordsRender?.abort();
+    passwordsRender = new AbortController();
     root.replaceChildren();
     queueMicrotask(updateWarnings);
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
@@ -172,7 +188,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
         edit.setAttribute('aria-label', 'Edit ' + team.teamName);
         if (navigation) edit.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
         append(name, el('strong', team.teamName), connectionBadge(team.agents), edit);
-        append(copy, name, el('small', counts(team)));
+        const countLabel = el('small', counts(team));
+        append(copy, name, countLabel);
         const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
         append(summary, copy, arrow);
         const content = el('div'); content.className = 'team-personal-content';
@@ -203,7 +220,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
           try {const value=await navigation.changeSecurity(snapshot,required,team.teamName);if(current()&&details.isConnected)showSecurity(value);}
           catch(error){if(current()&&details.isConnected){securityStatus.textContent=error instanceof Error?error.message:'Unable to confirm the security change.';await loadSecurity();}}
         };
-        details.ontoggle=()=>{if(details.open){personalOpen.add(team.teamId);void loadSecurity();}else personalOpen.delete(team.teamId);};
+        const passwords = mountPasswords(team, content, countLabel);
+        details.ontoggle = () => {
+          if (details.open) { personalOpen.add(team.teamId); void loadSecurity(); }
+          else { personalOpen.delete(team.teamId); passwords?.clear(); }
+        };
         append(details, summary, content);
         append(list, details);
         rows.push({ node: details, text: (team.teamName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
@@ -239,6 +260,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       people.className = 'team-roster';
       append(people, el('h3', 'Human Team'));
       append(card, people, ai);
+      mountPasswords(team, card, countLabel);
       const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
         .flatMap(source => source.agents.filter(agent => source.teamId.startsWith('personal:') || agent.deviceId !== source.managerDeviceId)
           .map(agent => ({ source, agent })));

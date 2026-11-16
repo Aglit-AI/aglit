@@ -123,3 +123,29 @@ test('members cannot move AI employees even when device permission is present', 
     () => true, undefined, { selected: 'target', select() {} }, createTeamAccessClient);
   assert.equal(dom.window.document.querySelector('[aria-label="Computer to move"]'), null);
 });
+
+test('collapsed teams show the shared password count and Team Edit uses the same list', async t => {
+  const team = { teamId: 'team', teamName: 'Release Team', canManage: true, members: [], agents: [] };
+  const dom = browserFixture(t, async () => Response.json({ partial: false, teams: [team] }));
+  const { document } = dom.window;
+  const mounts: Array<{ teamId: string; host: HTMLElement }> = [];
+  const open = (selected: string | null) => teamManagementBrowser(managementComponents, document,
+    () => ({}), '/api/team/access', () => true, undefined, {
+      selected, select() {},
+      mountPasswords(host, currentTeam, _signal, onCount) {
+        mounts.push({ teamId: currentTeam.teamId, host });
+        queueMicrotask(() => onCount(2, false));
+        return { clear() {} };
+      },
+    }, createTeamAccessClient);
+
+  await open(null);
+  const details = document.querySelector('details')!;
+  assert.equal(details.open, false);
+  assert.match(details.querySelector('summary')!.textContent!, /2 shared passwords/);
+  assert.equal(mounts[0].teamId, team.teamId);
+  assert.equal(details.contains(mounts[0].host), true);
+  await open(team.teamId);
+  assert.equal(mounts[1].teamId, team.teamId);
+  assert.equal(document.querySelector('.access-team')!.contains(mounts[1].host), true);
+});

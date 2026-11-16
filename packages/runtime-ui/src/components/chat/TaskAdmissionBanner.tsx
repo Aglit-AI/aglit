@@ -109,21 +109,21 @@ export function TaskAdmissionBanner({
           toolName: 'p1_task',
           args: { action: 'get', taskId },
           ...scope,
-          x_aglit_ai_tool_reason: 'UI: Read queued task status',
+          x_aglit_ai_tool_reason: 'Read queued task status from Console',
           x_aglit_ai_risk_score: 10,
         }),
         executeTool({
           toolName: 'p1_task',
           args: { action: 'list_runs', taskId },
           ...scope,
-          x_aglit_ai_tool_reason: 'UI: Read queued task runs',
+          x_aglit_ai_tool_reason: 'Read queued task runs from Console',
           x_aglit_ai_risk_score: 10,
         }),
         executeTool({
           toolName: 'p1_task',
           args: { action: 'get_active_count' },
           ...scope,
-          x_aglit_ai_tool_reason: 'UI: Read employee capacity blockers',
+          x_aglit_ai_tool_reason: 'Read employee capacity blockers from Console',
           x_aglit_ai_risk_score: 10,
         }),
       ]);
@@ -147,7 +147,7 @@ export function TaskAdmissionBanner({
           toolName: 'p1_task',
           args: { action: 'get_run', taskId, runId: String(latestRun.id) },
           ...scope,
-          x_aglit_ai_tool_reason: 'UI: Read queued task admission state',
+          x_aglit_ai_tool_reason: 'Read queued task admission state from Console',
           x_aglit_ai_risk_score: 10,
         });
         if (!detail.success) throw new Error(detail.error || 'Unable to read task run');
@@ -237,7 +237,7 @@ export function TaskAdmissionBanner({
         deviceId: delegation.managerDeviceId,
         sessionId: delegation.originSessionId,
         userInitiated: true,
-        x_aglit_ai_tool_reason: 'UI: Move queued employee task to the front',
+        x_aglit_ai_tool_reason: 'Move queued employee task to the front from Console',
         x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Failed to prioritize task');
@@ -265,7 +265,7 @@ export function TaskAdmissionBanner({
         ...(deviceId ? { deviceId } : {}),
         userInitiated: true,
         persistExecution: true,
-        x_aglit_ai_tool_reason: 'UI: Resume the paused task',
+        x_aglit_ai_tool_reason: 'Resume the paused task from Console',
         x_aglit_ai_risk_score: 40,
       });
       if (!result.success) throw new Error(result.error || 'Failed to resume task');

@@ -20,7 +20,7 @@ async function loadReview({ employeeId, teamId, path }: Pick<Props, 'employeeId'
     path,
     ...(teamId ? { team_id: teamId } : {}),
     ...(commit ? { commit_sha: commit } : {}),
-  }, 'UI: Read dev swarm changes', {
+  }, 'Read dev swarm changes from Console', {
     employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false,
   });
   if (!result.success) throw Error('Could not load dev swarm changes.');
@@ -90,7 +90,7 @@ export function DevSwarmReview(props: Props) {
   const content = <div className="space-y-4 text-neutral-900">
         {embedded ? header : <p className="break-all text-xs text-neutral-600">{path}</p>}
         {unavailable && <p role="status" className="text-sm text-neutral-600">
-          No Git comparison is available yet. This project needs a GitHub remote and a dev-swarm branch. Changes will appear automatically after the Git metadata has synchronized.
+          No Git comparison is available yet. This repo needs a GitHub remote and a dev-swarm branch. Changes will appear automatically after the Git metadata has synchronized.
         </p>}
         {review && <div className="max-w-md">
           <label className="grid min-w-0 flex-1 basis-60 gap-1 text-xs font-semibold">
@@ -113,7 +113,7 @@ export function DevSwarmReview(props: Props) {
         {review && !pending && !error && <>
           <section aria-label="Local changes" className="space-y-2">
             <h3 className="text-sm font-semibold">Local changes {review.local_changes && <span className="font-normal text-neutral-500">{review.local_changes.files.length}</span>}</h3>
-            <p className="text-xs text-neutral-600">Uncommitted changes in this project, including staged, unstaged, and untracked files.</p>
+            <p className="text-xs text-neutral-600">Uncommitted changes in this repo, including staged, unstaged, and untracked files.</p>
             {!review.local_changes && <p className="text-xs text-neutral-600">Local changes are unavailable on this computer’s current runtime.</p>}
             {review.local_changes && !review.local_changes.files.length && <p className="text-xs text-neutral-600">No local changes.</p>}
             {review.local_changes?.files_limited && <p className="text-xs text-neutral-600">Showing the first {review.local_changes.files.length} local files.</p>}

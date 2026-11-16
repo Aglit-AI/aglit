@@ -6,6 +6,10 @@ const options = {
   'employees-list':['capacity','json'],
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
+  'chats-list':['employee','limit','json'],
+  'chats-send':['employee','chat','message','file','request-id','json'],
+  'tasks-create':['employee','name','message','file','status','source-session','json'],
+  'tasks-send':['employee','message','file','source-session','json'],
   'tasks-list':['employee','search','status','limit','cursor','json'], 'tasks-get':['employee','json'],
 };
 const id = (value, label) => {
@@ -26,16 +30,41 @@ function textFile(file, maximum) {
     return text;
   } finally { fs.closeSync(descriptor); }
 }
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const requestUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+async function readMessage(values, stdinAllowed = false) {
+  let message;
+  if (stdinAllowed && values.file === '-') {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of process.stdin) {
+      const buffer = Buffer.from(chunk);
+      size += buffer.length;
+      if (size > (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1' ? 120002 : 80000)) throw Error('Message must contain 1–20000 characters.');
+      chunks.push(buffer);
+    }
+    message = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks));
+    if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') {
+      try { message = JSON.parse(message); }
+      catch { throw Error('Incomplete forwarded chat message.'); }
+    }
+    if (typeof message !== 'string') throw Error('Invalid forwarded chat message.');
+  } else message = values.file === undefined ? values.message : textFile(values.file,20000);
+  if (!message.trim() || message.length > 20000) throw Error('Message must contain 1–20000 characters.');
+  return message;
+}
+
 function validate(command, argument, values) {
   if(command==='pipelines-promote'){
     id(argument,'pipeline');
     if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
     if(values.run!==undefined)id(values.run,'run');
     if(values.source!==undefined&&!/^[a-f0-9]{40}$/.test(values.source))throw Error('Provide --source with the full source commit.');
-    if(values['request-id']!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(values['request-id']))throw Error('Provide a UUID v4 --request-id.');
   }
+  if (values['request-id'] !== undefined && !requestUuid.test(values['request-id'])) throw Error('Provide a UUID v4 --request-id.');
   if (values.employee !== undefined) id(values.employee,'employee');
-  if (values['source-session'] !== undefined && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(values['source-session']))
+  if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
   if (values.limit !== undefined && (!/^[0-9]+$/.test(values.limit) || Number(values.limit) < 1 || Number(values.limit) > 100))
@@ -44,8 +73,20 @@ function validate(command, argument, values) {
   if (values.search !== undefined && (!values.search.trim() || values.search.length > 200)) throw Error('--search must contain 1–200 characters.');
   if (values.cursor !== undefined && (!values.cursor || values.cursor.length > 2048)) throw Error('Use the cursor returned by the previous page.');
   if (command === 'soul-set' && !values.file) throw Error('Provide --file UTF8_FILE. An empty file explicitly clears the saved soul.');
-  if (command === 'messages-send') {
-    id(values.employee,'destination employee'); id(values.task,'destination task');
+  if (command === 'chats-send' && values.chat !== undefined) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(values.chat) || values.chat === 'hidden')
+      throw Error('Provide an exact existing chat ID.');
+  }
+  if (command === 'tasks-create') {
+    if (!values.name?.trim()) throw Error('Provide --name for the task.');
+    if (values.status !== undefined && !['draft','active'].includes(values.status))
+      throw Error('New tasks accept --status draft or active.');
+  }
+  if (['messages-send','tasks-send'].includes(command)) {
+    if (command === 'messages-send') id(values.employee,'destination employee');
+    id(command === 'tasks-send' ? argument : values.task,'destination task');
+  }
+  if (['messages-send','tasks-send','tasks-create','chats-send'].includes(command)) {
     if ((values.message === undefined) === (values.file === undefined)) throw Error('Provide exactly one of --message TEXT or --file UTF8_FILE.');
   }
 }
@@ -64,7 +105,7 @@ function unwrap(response, requestId) {
   if (value?.success === false || value?.isError === true) throw Error(value.error || text || 'Tool action failed.');
   return value;
 }
-async function managementCommand(configPath, control, command, argument, values) {
+async function managementCommand(configPath, control, command, argument, values, question) {
   validate(command,argument,values);
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
   // Explicitly reuse the CLI's authenticated native SDK transport. No fallback,
@@ -79,6 +120,67 @@ async function managementCommand(configPath, control, command, argument, values)
       params:{name,arguments:{...args,x_aglit_ai_tool_reason:'CLI '+command.replaceAll('-',' '),x_aglit_ai_risk_score:risk}},
       ...(sessionId ? {_meta:{sessionId,conversationSessionId:sessionId}} : {})}}),requestId);
   };
+  const target = values.employee || employee;
+  async function ensureSourceSession(title) {
+    if (sessionId) {
+      const origin = await call('p1_chat',{action:'get',employee_id:employee,session_id:sessionId,
+        include_messages:false,include_tool_executions:false,include_full_tool_data:false});
+      if (origin.success !== true || !origin.conversation) throw Error('Original caller-owned source chat is unavailable.');
+      return;
+    }
+    const session = await request({method:'POST',path:'/chats/init',body:{employeeId:employee,focus:false,context:title}});
+    sessionId = id(session.sessionId,'source session');
+    await call('p1_system',{action:'set_chat_title',title,createTask:false},10);
+  }
+
+  if (command.startsWith('chats-')) {
+    const sending = command === 'chats-send';
+    const message = sending ? await readMessage(values, true) : undefined;
+    const messageId = sending ? values['request-id'] || require('node:crypto').randomUUID() : undefined;
+    if (target !== employee) {
+      if (process.env.AGLIT_CLI_CHAT_LOCAL_ONLY === '1') throw Error('The selected device does not own that employee.');
+      const roster = await call('p1_employee',{action:'list'});
+      const devices = new Set([...(roster.employees ?? []), ...(roster.teammates ?? [])]
+        .filter(row => row.employee_id === target && row.device_id).map(row => row.device_id));
+      const [device] = devices;
+      if (devices.size !== 1 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(device))
+        throw Error('No unique authorized device is available for that employee.');
+      const {name} = require('./environment.cjs').current();
+      const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
+      const remote = ['chats',sending ? 'send' : 'list','--employee',target];
+      if (sending) remote.push('--file','-','--request-id',messageId);
+      if (values.chat) remote.push('--chat',values.chat);
+      if (values.limit) remote.push('--limit',values.limit);
+      if (values.json) remote.push('--json');
+      const invocation = 'AGLIT_CLI_CHAT_LOCAL_ONLY=1 '+launcher+' --environment '+name+' '+remote.join(' ');
+      const shell = 'PATH="$HOME/.local/bin:$PATH"; '+invocation;
+      if (sending) process.stderr.write('Chat request '+messageId+'\n');
+      await require('./ssh.cjs').sshCommand(control,device,{command:shell},question,sending ? JSON.stringify(message) : undefined);
+      return {forwarded:true};
+    }
+    if (!sending) return call('p1_chat',{action:'list',employee_id:employee,limit:Number(values.limit ?? 20)});
+    const chatId = values.chat || messageId;
+    process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
+    const result = await call('p1_chat',{
+      action:'send_message',employee_id:employee,message,client_message_id:messageId,
+      ...(values.chat ? {session_id:chatId} : {create_session_id:chatId}),
+      model_connection_source:'device',completion_mode:'queued',focus:false,
+    },45);
+    const accepted = result.sessionId ?? result._meta?.sessionId;
+    if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
+    return {employeeId:employee,sessionId:chatId,requestId:messageId,queued:true};
+  }
+
+  if (command === 'tasks-create') {
+    const description = await readMessage(values);
+    const args = {action:'create',name:values.name,description,status:values.status || 'draft'};
+    if (target === employee) {
+      if (sessionId) await ensureSourceSession('CLI task creation');
+      return call('p1_task',args,45);
+    }
+    await ensureSourceSession('CLI task creation');
+    return call('p1_employee',{...args,employee_id:target,delegation_message:description},60);
+  }
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
   if(command==='pipelines-promote'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
@@ -104,7 +206,7 @@ async function managementCommand(configPath, control, command, argument, values)
     if (saved.systemPrompt !== text) throw Error('Soul saved response differs from persisted readback.');
     return {success:true,employeeId:args.employee_id,characters:text.length};
   }
-  if (command.startsWith('tasks-')) {
+  if (['tasks-get','tasks-list'].includes(command)) {
     if (command === 'tasks-get') return values.employee && values.employee !== employee
       ? call('p1_employee',{action:'list_tasks',employee_id:values.employee,search:argument,read_task:true})
       : call('p1_task',{action:'get',taskId:argument});
@@ -114,27 +216,18 @@ async function managementCommand(configPath, control, command, argument, values)
       ? call('p1_employee',{action:'list_tasks',employee_id:values.employee,...filters})
       : call('p1_task',{action:'list',summary_only:true,...filters});
   }
-  if (command === 'messages-send') {
-    const message = values.file === undefined ? values.message : textFile(values.file,20000);
-    if (!message.trim() || message.length > 20000) throw Error('Message must contain 1–20000 characters.');
-    if (sessionId) {
-      const origin = await call('p1_chat',{action:'get',employee_id:employee,session_id:sessionId,
-        include_messages:false,include_tool_executions:false,include_full_tool_data:false});
-      if (origin.success !== true || !origin.conversation) throw Error('Original caller-owned source chat is unavailable.');
-    }
-    // Exact task read precedes continuation; the canonical receiver retains
-    // task/chat ownership, pauses, capacity checks and signed sender identity.
-    const local = values.employee === employee;
-    const selected = local ? await call('p1_task',{action:'get',taskId:values.task})
-      : await call('p1_employee',{action:'list_tasks',employee_id:values.employee,search:values.task,read_task:true});
+  if (['messages-send','tasks-send'].includes(command)) {
+    const message = await readMessage(values);
+    const task = command === 'tasks-send' ? argument : values.task;
+    if (sessionId) await ensureSourceSession('CLI task follow-up');
+    // Exact task read precedes continuation. The receiver keeps task ownership and approvals.
+    const local = target === employee;
+    const selected = local ? await call('p1_task',{action:'get',taskId:task})
+      : await call('p1_employee',{action:'list_tasks',employee_id:target,search:task,read_task:true});
     if (!local && selected.tasks?.length !== 1) throw Error('Destination task is unavailable or ambiguous; no message sent.');
-    if (!sessionId) {
-      const session = await request({method:'POST',path:'/chats/init',body:{employeeId:employee,focus:false,context:'CLI task follow-up audit origin'}});
-      sessionId = id(session.sessionId,'source session');
-      await call('p1_system',{action:'set_chat_title',title:'CLI task follow-up',createTask:false},10);
-    }
-    const result = await call(local ? 'p1_task' : 'p1_employee',{action:'continue',...(local ? {} : {employee_id:values.employee}),
-      task_id:values.task,objective:message,send_follow_up:true,focus:false},60);
+    if (!sessionId) await ensureSourceSession('CLI task follow-up');
+    const result = await call(local ? 'p1_task' : 'p1_employee',{action:'continue',...(local ? {} : {employee_id:target}),
+      task_id:task,objective:message,send_follow_up:true,focus:false},60);
     return {source_session_id:sessionId,queued:result.decision === 'continued' && result.followUpQueued === true,result};
   }
   throw Error('Unknown management command.');
@@ -161,7 +254,12 @@ function format(command,value) {
       'Status: '+clean(task.status),task.description ? 'Description: '+clean(task.description) : '',value.chatLink ? 'Chat: '+clean(value.chatLink) : ''].filter(Boolean)
       : ['Task unavailable.'];
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
-  else if (command === 'messages-send') lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
+  else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
+    'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status)];
+  else if (command === 'chats-list') lines = ['CHAT ID\tTITLE\tLAST ACTIVE',...(value.summaries || []).map(row =>
+    [row.id,row.title,row.lastActivity].map(clean).join('\t'))];
+  else if (command === 'chats-send') lines = ['Queued chat message: '+clean(value.sessionId),'Request: '+clean(value.requestId)];
+  else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
   else return JSON.stringify(value,null,2)+'\n';
   return [...lines,...notes].join('\n')+'\n';

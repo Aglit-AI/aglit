@@ -113,7 +113,7 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
             action: 'view',
             file_path: trimmedPath,
           },
-          'UI: Open remote file editor file',
+          'Open remote file editor file from Console',
           toolOptions
         );
         if (!result.success) {
@@ -147,7 +147,7 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
           ...(rootPath.trim() ? { path: rootPath.trim() } : {}),
           max_results: 50,
         },
-        'UI: Search remote files for file editor',
+        'Search remote files for file editor from Console',
         toolOptions
       );
       if (!result.success) {
@@ -184,7 +184,7 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
           file_path: trimmedPath,
           content,
         },
-        'UI: Save remote file editor changes',
+        'Save remote file editor changes from Console',
         toolOptions
       );
       if (!result.success) {

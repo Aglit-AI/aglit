@@ -306,7 +306,7 @@ export function ChatSettingsDialogPortal({
         toolName: 'p1_chat',
         args: setProviderSettingsArgs,
         employeeId: 'root-agent',
-        x_aglit_ai_tool_reason: 'UI: Update session providers',
+        x_aglit_ai_tool_reason: 'Update session providers from Console',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to update provider settings.');

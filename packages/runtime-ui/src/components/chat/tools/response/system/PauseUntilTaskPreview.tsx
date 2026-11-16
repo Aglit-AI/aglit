@@ -81,7 +81,7 @@ export const PauseUntilTaskPreview = memo(
             runId: runId!,
             ...(targetEmployeeId ? { employee_id: targetEmployeeId } : {}),
           },
-          'UI: Check whether the task is still paused',
+          'Check whether the task is still paused from Console',
           {
             employeeId: employeeId!,
             sessionId: sessionId!,
@@ -179,7 +179,7 @@ export const PauseUntilTaskPreview = memo(
             run_id: runId!,
             ...(targetEmployeeId ? { employee_id: targetEmployeeId } : {}),
           },
-          'UI: Resume the paused task',
+          'Resume the paused task from Console',
           {
             employeeId: employeeId!,
             sessionId: sessionId!,

@@ -15,10 +15,10 @@ function parseCommandLine() {
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, 'request-id':{type:'string'},
-    employee:{type:'string'}, task:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
+    employee:{type:'string'}, task:{type:'string'}, chat:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'},
     'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
-    'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
+    'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
@@ -29,95 +29,12 @@ let parsedArguments;
 try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch { process.stderr.write('Invalid command or environment selection. Run aglit --help.\n'); process.exit(1); }
 const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
-const { createUi } = require('../src/ui.cjs');
+const { createUi, documentationHelp } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function assertSetupRuntime(state) {
   if (!Number.isSafeInteger(state.setupVersion) || state.setupVersion < 2)
     throw Error('This CLI requires a newer Aglit Computer Use runtime. Run aglit update, then rerun aglit init.');
 }
-const help = `Aglit Computer Use
-
-  aglit [--environment production|dev|staging] COMMAND
-                                Select a separate installation and account profile
-  aglit                         Interactive setup
-  aglit init                    Set up this computer
-    [--name "Employee name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--anywhere-access] [--channel latest|embedded|staging]
-  aglit install                 Install the verified Desktop runtime
-    --accept-unsigned-windows   Accept company-published unsigned Windows releases
-    --migrate-existing-profile Preserve a stopped standalone Dev/Staging profile
-    --build RECEIPT            Install an original signed local macOS build
-  aglit ui
-  aglit devices list [--json]     List enrolled computers and their employee IDs
-  aglit devices discover [--json] Discover local phones, simulators and emulators
-  aglit devices attached [--json] List this employee's registered devices
-  aglit devices register DEVICE_ID [--json]
-  aglit devices attach DEVICE_ID [--json]
-  aglit devices detach DEVICE_ID [--json]
-  aglit devices interfaces [--json]
-  aglit devices register --file JSON_FILE [--json]
-  aglit ssh status|list
-  aglit ssh DEVICE_ID [--command COMMAND]
-  aglit capture-display         Write a JPEG from the running macOS desktop app to stdout
-  aglit status [--json]
-  aglit screen-control status|setup [--json]
-                                Verify or grant the stable native Screen Control identity
-  aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
-  aglit server init|validate|check|start|deploy [ENV] [--config FILE]
-  aglit rename --name "Computer name"
-  aglit console
-  aglit web                     Open this environment with account and device verification
-  aglit codex [CODEX_ARGUMENTS...] Run Codex with shared native memories
-  aglit update [--check] [--channel latest|embedded|staging] [--json]
-  aglit update --application /absolute/path/application.runtime.gz [--json]
-  aglit update --build /absolute/path/to/built-package-receipt.json [--json]
-  aglit updates status [--json]
-  aglit enable | disable
-  aglit access status|enable|disable [--json]
-  aglit employees list [--capacity] [--json]
-  aglit soul get [--employee EMPLOYEE_ID] [--json]
-  aglit soul set --file UTF8_FILE [--employee EMPLOYEE_ID] [--json]
-  aglit tasks list [--employee EMPLOYEE_ID] [--status STATUS] [--search TEXT]
-    [--limit 1..100] [--cursor CURSOR] [--json]
-  aglit tasks get TASK_ID [--employee EMPLOYEE_ID] [--json]
-  aglit messages send --employee EMPLOYEE_ID --task TASK_ID
-    (--message TEXT | --file UTF8_FILE) [--source-session SESSION_ID] [--json]
-  aglit projects list [--team TEAM_ID] [--json]
-  aglit projects init|register [DIRECTORY] [--name NAME] [--team TEAM_ID] [--json]
-  aglit projects rename DIRECTORY --name NAME [--team TEAM_ID] [--json]
-  aglit projects remove DIRECTORY [--team TEAM_ID] [--json]
-                                Register a project and sync it across your devices
-  aglit teams list
-  aglit teams init --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
-  aglit teams enroll --team TEAM_ID [--codes-file PRIVATE_JSON_FILE]
-  aglit teams invite EMAIL --team TEAM_ID
-  aglit pipelines list | devices
-  aglit pipelines init [--repo GIT_URL] [--branch BRANCH]
-  aglit pipelines promote PIPELINE_ID --to STAGE [--run RUN_ID] [--source COMMIT] [--request-id UUID] [--json]
-                                Approve this candidate once; saved gates stay unchanged
-  aglit browser setup|status [--json]
-  aglit models import codex --home ABSOLUTE_CODEX_HOME --name NAME
-  aglit models proxying on|off
-  aglit models accounts
-  aglit models list | setup | choose
-  aglit models login copilot [--reauth] [--json]
-  aglit models login-status copilot --attempt ATTEMPT_ID [--json]
-  aglit models publish | unpublish --connection CONNECTION_ID --model MODEL_ID
-  aglit models register --device DEVICE_ID --fingerprint SHA256 [--name NAME]
-  aglit models prefer CONNECTION_ID|auto
-  aglit models remove CONNECTION_ID
-  aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B
-  aglit models test --model MODEL_ID [--connection CONNECTION_ID] [--harness]
-  aglit models unserve
-  aglit uninstall
-
-Aglit runs in the background. Use aglit ui to open the Desktop window.
-Use --json with install, init, ui or status for non-interactive JSON output.
-Uninstall revokes access and purges only this installation. Mini Computer,
-VMs, shared browser profiles and original provider logins remain separate.
-Local setup does not require an Aglit account. Anywhere Access and teams require sign-in.
-`;
-
 async function finishUninstall(receipt) {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
@@ -138,10 +55,14 @@ async function main() {
       parsedArguments.serverArguments, require('../src/environment.cjs').current().name);
     return;
   }
-  const delegated = installation.development || parsedArguments.values.build ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parsedArguments;
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
-  if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
+  if (values.help || !positionals.length && !interactive) {
+    process.stdout.write(documentationHelp(values.help ? positionals[0] : undefined, { optional: true }));
+    return;
+  }
+  const delegated = installation.development || values.build ? null : updates.delegate(__filename);
+  if (delegated !== null) { process.exitCode = delegated; return; }
   const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
@@ -150,25 +71,22 @@ async function main() {
     'devices-discover': ['json'], 'devices-attached': ['json'], 'devices-interfaces': ['json'],
     'devices-attach': ['json'], 'devices-detach': ['json'], 'devices-register': ['file','json'],
     codex: [],
-    'capture-display': [],
-    'screen-control': ['json'],
+    'desktop-capture': [],
+    'desktop-status': ['json'], 'desktop-setup': ['json'],
     'account-server':['server','auth-provider','json'],
     'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
-    ssh: ['command', 'json'], 'devices-list': ['json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], enable: ['two-factor','json'], disable: ['json'], rename: ['name', 'json'], console: ['json'], web: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
+    ssh: ['command', 'json'], 'devices-list': ['json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['json'], web: ['json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['pipelines-promote','tasks-get', 'invite', 'updates', 'browser', 'ssh', 'screen-control', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['pipelines-promote','tasks-get','tasks-send', 'invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   const management = Object.hasOwn(require('../src/management.cjs').options,command);
   if (management) require('../src/management.cjs').validate(command,email,values);
   if (values['allow-ssh'] !== undefined) throw Error('SSH follows Anywhere Access. Remove --allow-ssh and change Anywhere Access in local user settings.');
   if (command === 'ssh' && ['on','off'].includes(email)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || values.json))) throw Error('Use aglit ssh status|list or aglit ssh DEVICE_ID [--command COMMAND].');
-  if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
-    throw Error('Security codes are required and cannot be disabled.');
-  if (installation.development && !management && !['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','capture-display','screen-control','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
+  if (installation.development && !management && !['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register','desktop-capture','desktop-status','desktop-setup','codex','projects-list','projects-register','projects-rename','projects-remove','account-server','ssh','devices-list','models','status','init','models-accounts','ui','browser','teams','team','team-enroll','invite','console','web','pipelines','pipelines-list','pipelines-init'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'projects-rename' && !values.name) throw Error('Provide --name for the project');
-  if (command === 'screen-control' && !['status','setup'].includes(email)) throw Error('Use aglit screen-control status|setup [--json].');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && email !== 'status') throw Error('Use aglit updates status');
   if (values.channel !== undefined && !['latest', 'embedded', 'staging'].includes(values.channel)) throw Error('Update channel must be latest, embedded or staging');
@@ -180,7 +98,7 @@ async function main() {
   if (recipient && !validEmail(recipient)) throw Error('An individual invitation email address is required');
   if (values.account !== undefined && !validEmail(values.account)) throw Error('An individual account email address is required');
   if (command === 'invite' && (!recipient || !values.team)) throw Error('Invitations require an email address and --team TEAM_ID');
-  if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Project' : 'Computer') + ' name must contain 1–100 printable characters');
+  if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Repository' : command === 'tasks-create' ? 'Task' : 'Computer') + ' name must contain 1–100 printable characters');
   if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
   const ui = await createUi(interactive && !management && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
@@ -241,23 +159,28 @@ async function main() {
   if (!installation.development && ['ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
+  const modelQuestion = interactive ? async text => {
+    const prompt = createInterface({ input: process.stdin, output: process.stderr });
+    try { return await prompt.question(text); } finally { prompt.close(); }
+  } : undefined;
   if (management) {
-    const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values);
+    const result = await require('../src/management.cjs').managementCommand(configPath,control,command,email,values,modelQuestion);
+    if (result.forwarded) return;
     if (command === 'soul-get' && !values.json) process.stdout.write(result.systemPrompt);
     else if (values.json) ui.result(result);
     else process.stdout.write(require('../src/management.cjs').format(command,result));
-    if (command === 'messages-send' && !result.queued) process.exitCode = 1;
+    if (['messages-send','tasks-send'].includes(command) && !result.queued) process.exitCode = 1;
     if (command === 'tasks-get' && !result.task && result.tasks?.length !== 1) process.exitCode = 1;
     return;
   }
-  if (command === 'screen-control') {
-    const result = await require('../src/screen-control.cjs').screenControlCommand(control, email, {environment: installation.development ? 'dev' : installation.environment.name});
+  if (['desktop-status','desktop-setup'].includes(command)) {
+    const result = await require('../src/screen-control.cjs').screenControlCommand(control, command.slice('desktop-'.length), {environment: installation.development ? 'dev' : installation.environment.name});
     ui.result(result);
     ui.finish(result.ready ? 'Screen Control ready' : result.supported ? 'Screen Control setup required' : 'Screen Control platform status');
     if (result.supported && !result.ready) process.exitCode = 1;
     return;
   }
-  if (command === 'capture-display') {
+  if (command === 'desktop-capture') {
     const result = await control('capture-display');
     if (typeof result?.jpeg !== 'string') throw Error('Desktop capture returned no image');
     const frame = Buffer.from(result.jpeg, 'base64');
@@ -298,10 +221,6 @@ async function main() {
       try { updates.ensureWorker(state.pid); } catch { /* An updater restart must not block the command. */ }
     }
   }
-  const modelQuestion = interactive ? async text => {
-    const prompt = createInterface({ input: process.stdin, output: process.stderr });
-    try { return await prompt.question(text); } finally { prompt.close(); }
-  } : undefined;
   if (command === 'ssh') {
     const result = await require('../src/ssh.cjs').sshCommand(control,email,values,modelQuestion);
     if (['on','off','status','list'].includes(email)) { ui.result(result); ui.finish('SSH settings'); }
@@ -464,14 +383,7 @@ async function main() {
       ui.finish('Uninstalled'); return;
     } finally { unlock(); }
   }
-  try {
-    ui.result(await control(command, command === 'enable' && values['two-factor'] !== undefined
-      ? { requireTwoFactor: String(values['two-factor'] === 'on') } : {}));
-  } catch (error) {
-    if (command === 'enable' && values['two-factor'] !== undefined && /Unknown Computer Use command or field/.test(error.message))
-      throw Error('This Desktop runtime needs an update to change two-factor settings. Run aglit update, then retry.');
-    throw error;
-  }
+  ui.result(await control(command));
   ui.finish('Done');
 }
 

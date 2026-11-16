@@ -1125,13 +1125,6 @@ export function WebChatDock({
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
   const hasUserScrollIntentRef = useRef(false);
-  const previousChatIdsRef = useRef(new Set(layoutChats.map(miniChatWindowKey)));
-  const previousLastChatIdRef = useRef(
-    layoutChats.length ? miniChatWindowKey(layoutChats[layoutChats.length - 1]) : null
-  );
-  const previousMinimizedRef = useRef(
-    new Map(layoutChats.map(chat => [miniChatWindowKey(chat), chat.minimized === true]))
-  );
   // Even a small dock can hold expensive transcripts and remote subscriptions. Keep
   // offscreen cards lightweight; MiniChat still preserves active runs and approvals.
   const virtualizeRuntime = true;
@@ -1154,32 +1147,12 @@ export function WebChatDock({
     (chat: MiniChatDescriptor) => {
       void useWebChatDockStore.getState().viewChatUpdate(chat);
       setPriorityChat({ accountScopeKey, identityKey: miniChatIdentityKey(chat) });
-      updateChat(chat, { minimized: false });
+      useWebChatDockStore.getState().openChat(chat);
     },
-    [accountScopeKey, updateChat]
+    [accountScopeKey]
   );
 
   useLayoutEffect(() => {
-    const previousChatIds = previousChatIdsRef.current;
-    const hasNewChat = layoutChats.some(chat => !previousChatIds.has(miniChatWindowKey(chat)));
-    const lastChatId = layoutChats.length
-      ? miniChatWindowKey(layoutChats[layoutChats.length - 1])
-      : null;
-    const hasReorderedRightmostChat =
-      layoutChats.length === previousChatIds.size && lastChatId !== previousLastChatIdRef.current;
-    const restoredChat = [...layoutChats]
-      .reverse()
-      .find(
-        chat =>
-          previousMinimizedRef.current.get(miniChatWindowKey(chat)) === true &&
-          chat.minimized !== true
-      );
-    previousChatIdsRef.current = new Set(layoutChats.map(miniChatWindowKey));
-    previousLastChatIdRef.current = lastChatId;
-    previousMinimizedRef.current = new Map(
-      layoutChats.map(chat => [miniChatWindowKey(chat), chat.minimized === true])
-    );
-
     const scrollContainer = scrollContainerRef.current;
     if (
       !floatingChatViewport ||
@@ -1230,39 +1203,8 @@ export function WebChatDock({
       }
       return;
     }
-    if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
-      return;
-    }
-
-    // Passive updates must not move a chat while someone is typing in its composer.
-    // A deliberate reveal is handled above and still scrolls the requested chat into view.
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement.closest('.pasted-content-input[contenteditable="true"]')
-    ) {
-      return;
-    }
-
-    if (hasNewChat || hasReorderedRightmostChat) {
-      scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
-      return;
-    }
-    const targetId = restoredChat ? miniChatIdentityKey(restoredChat) : null;
-    const target = Array.from(
-      scrollContainer?.querySelectorAll<HTMLElement>('[data-chat-identity]') ?? []
-    ).find(element => element.dataset.chatIdentity === targetId);
-    if (scrollContainer && target) {
-      const viewport = scrollContainer.getBoundingClientRect();
-      const card = target.getBoundingClientRect();
-      const delta =
-        card.right > viewport.right
-          ? card.right - viewport.right
-          : card.left < viewport.left
-            ? card.left - viewport.left
-            : 0;
-      if (delta)
-        scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
-    }
+    // Only explicit opens/restores create a reveal request. History hydration,
+    // background attention and saved-layout reordering preserve the user's place.
   }, [
     accountScopeKey,
     chats,

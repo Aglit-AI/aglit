@@ -12,12 +12,12 @@ export function directoryCompletionQuery(input: string) {
   return { parent: value.slice(0, Math.max(index, rootLength)), prefix: value.slice(index + 1) };
 }
 export async function browseProject(employeeId: string, path?: string): Promise<ProjectDirectory> {
-  const result = await p1_fileTools.file({ action: 'browse', ...(path ? { path } : {}) }, 'UI: Browse project folders', {
+  const result = await p1_fileTools.file({ action: 'browse', ...(path ? { path } : {}) }, 'Browse project folders from Console', {
     employeeId, sessionId: 'hidden', source: 'user', userInitiated: true, userHidden: true,
   });
   if (!result.success) throw Error(result.error || 'Couldn’t open this folder.');
   const data = result.data;
   if (!data || !('directories' in data) || !Array.isArray(data.directories) || !('path' in data) || typeof data.path !== 'string' || !('parent' in data) || typeof data.parent !== 'string')
-    throw Error('This computer needs an update to browse project folders.');
+    throw Error('This computer needs an update to browse repo folders.');
   return data as ProjectDirectory;
 }

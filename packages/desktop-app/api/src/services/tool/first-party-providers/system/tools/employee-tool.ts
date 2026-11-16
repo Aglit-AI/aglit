@@ -168,8 +168,33 @@ export class EmployeeTool extends BaseTool {
       );
     }
     if (action === 'list_devices') {
-      return this.createSuccessResult(await listEmployeeDevices(context,
-        typeof args.employee_id === 'string' ? args.employee_id : undefined));
+      const inventory = await listEmployeeDevices(context,
+        typeof args.employee_id === 'string' ? args.employee_id : undefined);
+      const installed = await container.resolve(EmployeeManagementService).getInstalledEmployee();
+      // Only inspect the executing runtime, never fan out native setup checks
+      // across the team. Device-bound discovery may omit the employee selector.
+      if ((args.employee_id && args.employee_id !== installed.id) || !inventory.employees.some(employee => employee.employee_id === installed.id && employee.device_id))
+        return this.createSuccessResult(inventory);
+      const { callLocalSdkIpc } = await import('@aglit-ai/sdk');
+      const read = async (action: string) => {
+        const result = await callLocalSdkIpc({ method: 'POST', path: '/computer-use/control', body: { action } });
+        if (!result || typeof result !== 'object' || (result as { success?: boolean }).success === false) throw Error('Native setup status unavailable');
+        return result;
+      };
+      const [native, browser] = await Promise.allSettled([read('status'), read('browser-status')]);
+      const permissions = native.status === 'fulfilled' ? (native.value as {
+        permissions?: { supported?: boolean; screenRecording?: string; accessibility?: string };
+      }).permissions : undefined;
+      const extension = browser.status === 'fulfilled' ? browser.value as {
+        installed?: boolean; enabled?: boolean; connected?: boolean; detectionAvailable?: boolean;
+      } : undefined;
+      return this.createSuccessResult({ ...inventory, employees: inventory.employees.map(employee => employee.employee_id !== installed.id ? employee : {
+        ...employee,
+        setup: {
+          permissions: permissions && { supported: permissions.supported, screenRecording: permissions.screenRecording, accessibility: permissions.accessibility },
+          browser: extension && { installed: extension.installed, enabled: extension.enabled, connected: extension.connected, detectionAvailable: extension.detectionAvailable },
+        },
+      }) });
     }
     if (action === 'list') {
       const roster = await listManagedEmployees(context, args.include_capacity === true);

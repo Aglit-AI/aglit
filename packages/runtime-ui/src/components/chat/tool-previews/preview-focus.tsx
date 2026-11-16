@@ -103,7 +103,7 @@ export const focusLiveStreamPreviewTarget = async ({
     // canonical capture path; only a new exact-window receipt may authorize focus.
     const observed = await p1_desktopTools.desktop(
       { action: 'capture', appId: stream.appId },
-      'UI: Refresh app thumbnail target before focus',
+      'Refresh app thumbnail target before focus from Console',
       context
     );
     assertToolSucceeded(observed);
@@ -114,7 +114,7 @@ export const focusLiveStreamPreviewTarget = async ({
         !Number.isSafeInteger(Number(target.windowId))) return false;
     const focused = await p1_computer_useTools.computer(
       { action: 'focus', stream_id: target.streamId },
-      'UI: Focus freshly verified app thumbnail target',
+      'Focus freshly verified app thumbnail target from Console',
       context
     );
     assertNativeFocusSucceeded(focused, target.streamId);
@@ -127,7 +127,7 @@ export const focusLiveStreamPreviewTarget = async ({
       : p1_computer_useTools.computer;
     const result = await focus(
       { action: 'focus', stream_id: stream.streamId },
-      'UI: Focus saved native stream from thumbnail',
+      'Focus saved native stream from thumbnail from Console',
       context
     );
     assertNativeFocusSucceeded(result, stream.streamId);
@@ -144,7 +144,7 @@ export const focusLiveStreamPreviewTarget = async ({
         tabId: browserTabId,
         focus_window: true,
       },
-      'UI: Focus exact browser tab from live stream thumbnail',
+      'Focus exact browser tab from live stream thumbnail from Console',
       context
     );
     assertToolSucceeded(result);
@@ -160,7 +160,7 @@ export const focusLiveStreamPreviewTarget = async ({
             windowId: nativeWindowId,
             ...(stream.appId ? { appId: stream.appId } : {}),
           },
-          'UI: Bring browser window to the front from live stream thumbnail',
+          'Bring browser window to the front from live stream thumbnail from Console',
           context
         );
       } catch {
@@ -180,7 +180,7 @@ export const focusLiveStreamPreviewTarget = async ({
       windowId: numericWindowId,
       ...(stream.appId ? { appId: stream.appId } : {}),
     },
-    'UI: Focus exact app or window from live stream thumbnail',
+    'Focus exact app or window from live stream thumbnail from Console',
     context
   );
   assertToolSucceeded(result);

@@ -94,7 +94,7 @@ export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMe
         const response = await executeTool({
           toolName: 'p1_system',
           args: { action: 'computer_metrics' } as any,
-          x_aglit_ai_tool_reason: 'UI: Fetch home computer metrics card snapshot',
+          x_aglit_ai_tool_reason: 'Fetch home computer metrics card snapshot from Console',
         });
 
         if (!cancelled && response.success && response.data) {

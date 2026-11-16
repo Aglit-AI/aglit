@@ -128,15 +128,6 @@ const belongsToChatDevice = (conversation: SessionConversation): boolean => {
 };
 
 const MAX_CACHED_CONVERSATIONS = 16;
-const MAX_PERSISTED_CONVERSATIONS = MAX_CACHED_CONVERSATIONS;
-const MAX_PERSISTED_MESSAGES = 24;
-// v3 drops the unbounded v2 sessionStorage payload that JSON.stringified every
-// live transcript on the chat/stream tab and eventually overflowed the stack.
-const CONVERSATION_CACHE_STORAGE_KEY = 'aglit:session-conversation-cache:v4:';
-const conversationCacheStorageKey = (): string | null => {
-  const account = useWebChatDockStore.getState().accountScopeKey;
-  return account ? CONVERSATION_CACHE_STORAGE_KEY + account : null;
-};
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
@@ -210,189 +201,36 @@ const getConversationActivityTimestamp = (
   return normalizeDialogTimestamp(conversation.lastActivity);
 };
 
-const reviveDate = (value: unknown, fallback = new Date()): Date => {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return new Date(value);
-  }
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value);
-    if (!Number.isNaN(parsed)) {
-      return new Date(parsed);
-    }
-  }
-  return fallback;
-};
-
-const reviveConversation = (value: unknown): SessionConversation | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as SessionConversation;
-  const sessionId = typeof record.id === 'string' ? record.id.trim() : '';
-  if (!sessionId) {
-    return null;
-  }
-  const messages = Array.isArray(record.messages)
-    ? record.messages
-        .filter(message => message && typeof message === 'object')
-        .map(message => ({
-          ...message,
-          timestamp: reviveDate(message.timestamp),
-        }))
-        .slice(-MAX_PERSISTED_MESSAGES)
-    : [];
-  const toolExecutions = Array.isArray(record.toolExecutions)
-    ? record.toolExecutions
-        .filter(execution => execution && typeof execution === 'object')
-        .map(execution =>
-          stripToolExecutionFullData({
-            ...execution,
-            timestamp: reviveDate(execution.timestamp),
-          })
-        )
-        .slice(-MAX_PERSISTED_MESSAGES)
-    : [];
-  return {
-    ...record,
-    id: sessionId,
-    startTime: reviveDate(record.startTime),
-    lastActivity: reviveDate(record.lastActivity),
-    messages: sortMessagesByCausalOrder(messages),
-    toolExecutions,
-  };
-};
-
-type PersistedConversationCache = {
-  conversations: Record<string, SessionConversation>;
-  hydratedAtBySessionId: Record<string, number>;
-};
-
-const readPersistedConversationCache = (): PersistedConversationCache => {
-  if (typeof window === 'undefined') {
-    return { conversations: {}, hydratedAtBySessionId: {} };
-  }
-  try {
-    const storageKey = conversationCacheStorageKey();
-    const raw = storageKey ? window.sessionStorage.getItem(storageKey) : null;
-    if (!raw) {
-      return { conversations: {}, hydratedAtBySessionId: {} };
-    }
-    const parsed = JSON.parse(raw) as PersistedConversationCache;
-    const conversations: Record<string, SessionConversation> = {};
-    Object.entries(parsed.conversations ?? {}).forEach(([sessionId, conversation]) => {
-      const revived = reviveConversation(conversation);
-      if (revived && belongsToChatDevice(revived)) {
-        conversations[sessionId] = revived;
-        const owner = readConversationScope(revived);
-        if (owner.deviceId && owner.employeeId) {
-          conversations[scopedConversationKey(revived.id, owner)] = revived;
-        }
-      }
-    });
-    const safeConversations = removeUnsafeLegacyAliases(conversations);
-    const hydratedAtBySessionId: Record<string, number> = {};
-    Object.entries(parsed.hydratedAtBySessionId ?? {}).forEach(([sessionId, timestamp]) => {
-      if (
-        typeof timestamp === 'number' &&
-        Number.isFinite(timestamp) &&
-        safeConversations[sessionId]
-      ) {
-        hydratedAtBySessionId[sessionId] = timestamp;
-      }
-    });
-    return { conversations: safeConversations, hydratedAtBySessionId };
-  } catch {
-    return { conversations: {}, hydratedAtBySessionId: {} };
-  }
-};
-
 let persistConversationCacheTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingConversationCache: PersistedConversationCache | null = null;
+let pendingConversationCache: {
+  account: string;
+  conversations: Record<string, SessionConversation>;
+} | null = null;
 
-const persistConversationCache = (
-  conversations: Record<string, SessionConversation>,
-  hydratedAtBySessionId: Record<string, number>
-): void => {
-  if (typeof window === 'undefined' || !conversationCacheStorageKey()) {
-    return;
-  }
-  const account = useWebChatDockStore.getState().accountScopeKey;
-  if (account) void persistRecentChatSnapshots(account, Object.values(conversations));
-  const rankedSessionIds = Object.keys(conversations)
-    .filter(sessionId => (conversations[sessionId]?.messages?.length ?? 0) > 0)
-    .sort(
-      (left, right) =>
-        getConversationActivityTimestamp(conversations[right]) -
-        getConversationActivityTimestamp(conversations[left])
-    )
-    .slice(0, MAX_PERSISTED_CONVERSATIONS);
-  const persistedConversations: Record<string, SessionConversation> = {};
-  const persistedHydratedAt: Record<string, number> = {};
-  rankedSessionIds.forEach(sessionId => {
-    const conversation = conversations[sessionId];
-    if (!conversation) {
-      return;
-    }
-    persistedConversations[sessionId] = stripConversationHeavyToolData(
-      stripConversationSnapshots({
-        ...conversation,
-        messages: (conversation.messages ?? []).slice(-MAX_PERSISTED_MESSAGES),
-        toolExecutions: (conversation.toolExecutions ?? []).slice(-MAX_PERSISTED_MESSAGES),
-      })
-    );
-    const hydratedAt = hydratedAtBySessionId[sessionId];
-    if (typeof hydratedAt === 'number' && Number.isFinite(hydratedAt)) {
-      persistedHydratedAt[sessionId] = hydratedAt;
-    }
-  });
-  try {
-    window.sessionStorage.setItem(
-      conversationCacheStorageKey()!,
-      JSON.stringify({
-        conversations: persistedConversations,
-        hydratedAtBySessionId: persistedHydratedAt,
-      })
-    );
-  } catch {
-    // Session persistence is best-effort; in-memory cache remains usable.
+const flushConversationCache = (): void => {
+  if (persistConversationCacheTimer) clearTimeout(persistConversationCacheTimer);
+  persistConversationCacheTimer = null;
+  const pending = pendingConversationCache;
+  pendingConversationCache = null;
+  if (pending && pending.account === useWebChatDockStore.getState().accountScopeKey) {
+    void persistRecentChatSnapshots(pending.account, Object.values(pending.conversations));
   }
 };
 
 const schedulePersistConversationCache = (
-  conversations: Record<string, SessionConversation>,
-  hydratedAtBySessionId: Record<string, number>
+  conversations: Record<string, SessionConversation>
 ): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  pendingConversationCache = { conversations, hydratedAtBySessionId };
-  // Continuous token/tool events must not postpone the checkpoint indefinitely.
-  // Coalesce writes while retaining the newest snapshot, rather than resetting
-  // the deadline on every event.
-  if (persistConversationCacheTimer) return;
-  persistConversationCacheTimer = setTimeout(() => {
-    persistConversationCacheTimer = null;
-    const pending = pendingConversationCache;
-    pendingConversationCache = null;
-    if (pending) {
-      persistConversationCache(pending.conversations, pending.hydratedAtBySessionId);
-    }
-  }, 250);
+  if (typeof window === 'undefined') return;
+  const account = useWebChatDockStore.getState().accountScopeKey;
+  if (!account) return;
+  pendingConversationCache = { account, conversations };
+  // Keep one recent paint hint per chat; stream events only replace the pending snapshot.
+  if (!persistConversationCacheTimer)
+    persistConversationCacheTimer = setTimeout(flushConversationCache, 250);
 };
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => {
-    if (persistConversationCacheTimer) clearTimeout(persistConversationCacheTimer);
-    persistConversationCacheTimer = null;
-    const pending = pendingConversationCache;
-    pendingConversationCache = null;
-    if (pending) {
-      persistConversationCache(pending.conversations, pending.hydratedAtBySessionId);
-    }
-  });
+  window.addEventListener('pagehide', flushConversationCache);
 }
 
 const pruneHydratedAt = (
@@ -1156,11 +994,9 @@ const buildMinimalConversation = (
   sessionContext: sessionContext ?? {},
 });
 
-const persistedConversationCache = readPersistedConversationCache();
-
 export const useSessionConversationStore = create<SessionConversationState>()((set, get) => ({
-  conversations: persistedConversationCache.conversations,
-  hydratedAtBySessionId: persistedConversationCache.hydratedAtBySessionId,
+  conversations: {},
+  hydratedAtBySessionId: {},
   updateConversation: (sessionId, conversation) => {
     // Reject stale responses from another device, while retaining explicitly owned dock chats.
     if (conversationDeviceId(conversation) && !belongsToChatDevice(conversation)) return;
@@ -1178,7 +1014,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         }
         const conversations = upsertConversation(state.conversations, key, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-        schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+        schedulePersistConversationCache(conversations);
         return { conversations, hydratedAtBySessionId };
       } catch (error) {
         console.warn('[sessionConversationStore] updateConversation failed', error);
@@ -1200,7 +1036,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         messages,
       });
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return { conversations, hydratedAtBySessionId };
     });
   },
@@ -1244,7 +1080,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
           };
         const conversations = upsertConversation(state.conversations, cacheKey, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-        schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+        schedulePersistConversationCache(conversations);
         return {
           conversations,
           hydratedAtBySessionId,
@@ -1285,7 +1121,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       };
       const conversations = upsertConversation(state.conversations, cacheKey, nextConversation);
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return {
         conversations,
         hydratedAtBySessionId,
@@ -1310,7 +1146,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         );
         const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-        schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+        schedulePersistConversationCache(conversations);
         return {
           conversations,
           hydratedAtBySessionId,
@@ -1344,7 +1180,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       };
       const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return {
         conversations,
         hydratedAtBySessionId,
@@ -1387,7 +1223,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         );
         const conversations = upsertConversation(state.conversations, cacheKey, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-        schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+        schedulePersistConversationCache(conversations);
         return {
           conversations,
           hydratedAtBySessionId,
@@ -1401,7 +1237,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       };
       const conversations = upsertConversation(state.conversations, cacheKey, nextConversation);
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return {
         conversations,
         hydratedAtBySessionId,
@@ -1412,7 +1248,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
     set(state => {
       const { [sessionId]: _removed, ...conversations } = state.conversations;
       const { [sessionId]: _hydrated, ...hydratedAtBySessionId } = state.hydratedAtBySessionId;
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return { conversations, hydratedAtBySessionId };
     });
   },
@@ -1439,7 +1275,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
           ? { [scopedConversationKey(conversation!.id, scope)]: hydratedAt }
           : {}),
       };
-      schedulePersistConversationCache(state.conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(state.conversations);
       return { hydratedAtBySessionId };
     });
   },
@@ -1458,7 +1294,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         messages,
       });
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return {
         conversations,
         hydratedAtBySessionId,
@@ -1487,7 +1323,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         messages,
       });
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations);
       return {
         conversations,
         hydratedAtBySessionId,
@@ -1513,7 +1349,7 @@ useRemoteScopeStore.subscribe((scope, previous) => {
   );
   const hydratedAtBySessionId = pruneHydratedAt(conversations, current.hydratedAtBySessionId);
   useSessionConversationStore.setState({ conversations, hydratedAtBySessionId });
-  schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+  schedulePersistConversationCache(conversations);
 });
 
 // Account switches invalidate both scoped snapshots and pending persistence work.
@@ -1534,11 +1370,11 @@ useWebChatDockStore.subscribe?.((state, previous) => {
     if (Object.keys(conversations).length === Object.keys(current.conversations).length) return;
     const hydratedAtBySessionId = pruneHydratedAt(conversations, current.hydratedAtBySessionId);
     useSessionConversationStore.setState({ conversations, hydratedAtBySessionId });
-    schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+    schedulePersistConversationCache(conversations);
     return;
   }
   if (persistConversationCacheTimer) clearTimeout(persistConversationCacheTimer);
   persistConversationCacheTimer = null;
   pendingConversationCache = null;
-  useSessionConversationStore.setState(readPersistedConversationCache());
+  useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
 });

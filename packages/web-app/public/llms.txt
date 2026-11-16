@@ -1,0 +1,7 @@
+# Aglit
+
+> Install Aglit Computer Use, set up an employee device, and use the CLI to work with repos, tasks, and chats.
+
+## Docs
+
+- [Install and use Aglit](https://aglit.ai/docs/index.md): Installers, agent-assisted setup, self hosting, and command examples from the CLI guide.

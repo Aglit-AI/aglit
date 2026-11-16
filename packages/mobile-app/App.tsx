@@ -972,22 +972,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (orientationViewTag === null) return;
     // Fullscreen desktop viewing must not turn the phone. The WebView offers an
     // explicit Rotate control for the stream when the viewer wants it sideways.
-    const orientationUpdate = shouldShowNativeLogin
-      ? OrientationLockModule?.lockPortraitForView
-        ? OrientationLockModule.lockPortraitForView(orientationViewTag)
-        : OrientationLockModule?.lockPortrait?.()
-      : OrientationLockModule?.unlockAllForView
-        ? OrientationLockModule.unlockAllForView(orientationViewTag)
-        : OrientationLockModule?.unlockAll();
+    const orientationUpdate = OrientationLockModule?.lockPortraitForView
+      ? OrientationLockModule.lockPortraitForView(orientationViewTag)
+      : OrientationLockModule?.lockPortrait?.();
     void orientationUpdate?.catch(error => {
-      console.warn(
-        shouldShowNativeLogin
-          ? '[mobile orientation] Failed to reset portrait for login'
-          : '[mobile orientation] Failed to unlock authenticated app rotation',
-        error
-      );
+      console.warn('[mobile orientation] Failed to lock portrait', error);
     });
-  }, [orientationViewTag, shouldShowNativeLogin]);
+  }, [orientationViewTag]);
 
   const mobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (!hasSession || !initialLinkHydrationReady || !initialScopedLaunchHydratedRef.current || !mobileWebChatDeviceId) {

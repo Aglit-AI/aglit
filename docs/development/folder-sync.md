@@ -67,7 +67,7 @@ paths move, and no driver, service, mount or additional transport is installed.
 
 1. Copy a project folder into `~/aglit-ai` to register it and enable synchronization
    automatically. Alternatively, register an existing directory with
-   `aglit projects register`, or initialize a named project through `p1_system`.
+   `aglit repos register`, or initialize a named project through `p1_system`.
    The project picker discovers the shared catalog. Each device remembers its
    own selected project and otherwise selects the first available project.
    The authenticated account registry stores the stable group ID, pinned source

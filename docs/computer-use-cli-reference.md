@@ -49,8 +49,8 @@ Use its tray or menu bar icon to quit.
 ```sh
 aglit ui
 aglit status
-aglit disable
-aglit enable
+aglit access disable
+aglit access enable
 aglit uninstall
 aglit models accounts
 aglit rename --name "Office Mac"
@@ -306,26 +306,26 @@ Copy a project folder into `~/aglit-ai` to register it and sync it across your
 authorized devices automatically. Sign in for account sync; team projects retain
 team enrollment requirements.
 
-`aglit projects init [DIRECTORY] [--name NAME] [--team TEAM_ID]` creates the directory
+`aglit repos init [DIRECTORY] [--name NAME] [--team TEAM_ID]` creates the directory
 when needed and registers it. `register` is an alias for `init`. Omitting DIRECTORY
 registers the current directory; `--name` sets its shared project name. Explicit
 initialization enables sync, including when resuming a paused project. Selecting
 a project in the UI preserves its existing pause setting.
 
 ```sh
-aglit projects register
-aglit projects register . --name "My project"
+aglit repos register
+aglit repos register . --name "My project"
 cd ~/aglit-ai
-aglit projects init NewProject
-aglit projects rename NewProject --name RenamedProject
-aglit projects remove /absolute/path/to/project
+aglit repos init NewProject
+aglit repos rename NewProject --name RenamedProject
+aglit repos remove /absolute/path/to/project
 ```
 
-`aglit projects list [--team TEAM_ID] --json` lists shared projects and their local
+`aglit repos list [--team TEAM_ID] --json` lists shared projects and their local
 paths. Each UI remembers its own last project and chooses its first available
 project when it has no saved selection.
 
-`aglit projects rename DIRECTORY --name NAME [--team TEAM_ID]` changes the shared
+`aglit repos rename DIRECTORY --name NAME [--team TEAM_ID]` changes the shared
 name and the flat `aglit-ai` folder entry across devices while preserving the
 group ID and files. A linked project's original directory outside the drive
 stays in its original location.
@@ -361,7 +361,7 @@ accepted complete native harness and uses its private memory backend.
 
 Explicit project removal
 
-Use `aglit projects remove DIRECTORY` or the project’s **Remove project** action to remove its account registration on all devices. Local files and recovery copies are retained. MCP clients use `p1_system` action `remove_project` with the stable `project_id` (or its exact local `path`) and optional `team_id`. Removing a filesystem directory while it is unavailable does not implicitly delete the account project.
+Use `aglit repos remove DIRECTORY` or the project’s **Remove project** action to remove its account registration on all devices. Local files and recovery copies are retained. MCP clients use `p1_system` action `remove_project` with the stable `project_id` (or its exact local `path`) and optional `team_id`. Removing a filesystem directory while it is unavailable does not implicitly delete the account project.
 
 ### Open authenticated Aglit web
 

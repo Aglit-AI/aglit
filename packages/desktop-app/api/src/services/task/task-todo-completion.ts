@@ -1,5 +1,14 @@
 import type { Task, SessionTodoItem, UpdateTaskRequest } from "@aglit-ai/types";
 
+/** Match the legacy file formats used by the task progress reader. */
+export function taskTodoItems(value: unknown): SessionTodoItem[] | null {
+  const record = value as { items?: unknown; todos?: unknown } | null;
+  const items = Array.isArray(value) ? value : record?.items ?? record?.todos;
+  return Array.isArray(items) && items.every(item =>
+    item && typeof item === 'object' && !Array.isArray(item)
+  ) ? items : null;
+}
+
 /** A resolved queue is not necessarily successful work: cancelled todos do not count. */
 export function completedTodoTaskUpdate(
   task: Task,
@@ -19,6 +28,8 @@ export function completedTodoTaskUpdate(
   // Manager records require review of the original employee evidence. The owning
   // employee task can finish independently; standup accepts the manager record.
   if (task.delegatedExecution?.role === "manager") return null;
+  // A smaller current checklist must not erase unfinished original acceptance work.
+  if (task.progress?.scopeRevision && task.progress.percentageComplete !== 100) return null;
   const todos = items.filter((item) => !item.type || item.type === "todo");
   if (!todos.length || todos.some((item) => item.status !== "completed"))
     return null;

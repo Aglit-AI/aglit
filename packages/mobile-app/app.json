@@ -4,7 +4,7 @@
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
     "version": "1.4.16331",
-    "orientation": "default",
+    "orientation": "portrait",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "splash": {

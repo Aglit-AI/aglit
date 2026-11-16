@@ -8,7 +8,7 @@ import UserNotifications
 
 @UIApplicationMain
 public class AppDelegate: ExpoAppDelegate {
-  static var orientationLock: UIInterfaceOrientationMask = .all
+  static var orientationLock: UIInterfaceOrientationMask = .portrait
   var window: UIWindow?
 
   var reactNativeDelegate: ExpoReactNativeFactoryDelegate?

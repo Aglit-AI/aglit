@@ -155,3 +155,19 @@ test('canonical password tool rejects ambiguous writes and routes metadata/delet
   assert.equal(calls[2].at(-1), 'create');
   assert.deepEqual([...tool.isReadOnly], ['get', 'get_shared', 'list']);
 });
+
+test('owner settings edit preserves the grant and rejects a stale team', async t => {
+  const { api, storage, context, records } = fixture(t);
+  await api.shareFileCredential(storage, context, 'example.test', 'one', 'fixture-first', 'create');
+  const ownerSettings = { employeeId: 'employee', userId: 'owner' };
+  const verify = async () => {};
+  const grant = structuredClone([...records.values()][0]);
+  await assert.rejects(api.updateSharedPassword(storage, ownerSettings, 'example.test', 'one',
+    'other-team', 'fixture-rejected', verify), /scope changed/);
+  await assert.rejects(api.updateSharedPassword(storage, { ...ownerSettings, userId: 'another-owner' },
+    'example.test', 'one', 'team', 'fixture-rejected', verify), /owner required/);
+  await api.updateSharedPassword(storage, ownerSettings, 'example.test', 'one', 'team', 'fixture-updated', verify);
+  assert.deepEqual([...records.values()], [grant]);
+  assert.equal((await api.readLocalSharedDeviceCredential(storage, ownerSettings,
+    'example.test', 'team', 'one')).password, 'fixture-updated');
+});

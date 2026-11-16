@@ -66,6 +66,10 @@ const canonicalDirectory = (directory: string) => {
 
 const DEVICE_NATIVE_SOURCE = 'device-native-codex';
 const deviceNativeResumeSupported = process.platform === 'darwin' && process.arch === 'arm64';
+const canResumeNativeHistory = (scope: NativeSessionHistoryScope, ownsDelivery: boolean) =>
+  scope.deviceNative ? deviceNativeResumeSupported : ownsDelivery;
+const isRolloutInHome = (home: string, rollout: unknown): rollout is string =>
+  typeof rollout === 'string' && path.normalize(rollout) === rollout && rollout.startsWith(home + path.sep);
 const sameBinding = (a: any, b: any) => ['version', 'originalDeviceId', 'employeeId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'].every(key => a?.[key] === b?.[key]);
 async function nativeHistoryOwner(storage: FileStorageManager, employeeId: string,
   profileRoot: string, originalDeviceId: string, config: Record<string, any> = {}) {
@@ -372,6 +376,27 @@ async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, ope
         await owner.assertCurrent(); const result = await original.reader.request(method, params); await owner.assertCurrent(); return result;
       } };
       cold = entry;
+    }
+    if (scope.deviceNative) {
+      // The app server can use the same shared index as Recent Chats. Enforce
+      // the original home also for cold and live RPCs and already saved pointers.
+      const admittedOwner = owner;
+      owner = { ...admittedOwner, request: async (method, params) => {
+        const result = await admittedOwner.request(method, params);
+        if (method === 'thread/list' && Array.isArray(result?.data)) return { ...result,
+          data: result.data.filter((thread: { path?: string }) => isRolloutInHome(scope.originalCodexHome, thread.path)) };
+        if (method === 'thread/read') {
+          const rollout = result?.thread?.path;
+          let canonicalRollout: string | undefined;
+          if (isRolloutInHome(scope.originalCodexHome, rollout)) {
+            try { canonicalRollout = fs.realpathSync(rollout); }
+            catch { /* The original rollout is unavailable. */ }
+          }
+          if (!canonicalRollout || canonicalRollout !== rollout)
+            throw scopeDenied('Original native thread is unavailable in this runtime');
+        }
+        return result;
+      } };
     }
     try {
       const result = await operation(new CodexHistory(owner), owner);
@@ -728,7 +753,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
             summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
               nativeSourceSessionId: scope.sourceSessionId,
               nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
-              nativeHistoryReadOnly: scope.deviceNative ? !deviceNativeResumeSupported : metadata.nativeCodexHistory?.threadId !== summary.id,
+              nativeHistoryReadOnly: !canResumeNativeHistory(scope, metadata.nativeCodexHistory?.threadId === summary.id),
               ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
               ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
           }
@@ -766,9 +791,11 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
   const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.employeeId, conversation.id);
   if (!prepared.binding) return conversation;
   const { scope, binding } = prepared;
-  const readOnly = !isNativeHistoryDeliveryTarget(scope, binding);
-  // A fork does not own the source alias's pending approvals, tools or activity.
-  if (readOnly) conversation = { id: conversation.id, employeeId: conversation.employeeId,
+  const ownsDelivery = isNativeHistoryDeliveryTarget(scope, binding);
+  // A catalogue read can describe a resumable thread before a delivery session
+  // exists. It must still never inherit another chat's receipts or activity.
+  const readOnly = !canResumeNativeHistory(scope, ownsDelivery);
+  if (!ownsDelivery) conversation = { id: conversation.id, employeeId: conversation.employeeId,
     agentName: conversation.agentName, title: conversation.title, messages: [], toolExecutions: [],
     sessionContext: { deviceId: scope.originalDeviceId } };
   const hydrated = await withNativeSessionHistory(scope, async (history, owner) => {
@@ -784,7 +811,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     // The original delivery session can already contain a verified final reply
     // while the native index reports an empty thread. Keep that saved page for
     // the delivery owner only; a fork must never inherit another chat's messages.
-    if (!readOnly && !options.messageCursor && !read.hasMore && all.length === 0 && conversation.messages?.length) {
+    if (ownsDelivery && !options.messageCursor && !read.hasMore && all.length === 0 && conversation.messages?.length) {
       return { ...conversation, sessionContext: { ...conversation.sessionContext,
         nativeHistory: true, nativeHistoryReadOnly: false, nativeThreadId: binding.threadId } };
     }
@@ -796,7 +823,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     // same receipt. Join only an exact client message ID, never parsed prose,
     // text/timestamps or another source alias's identity/media.
     const savedReceipts = new Map<string, any>();
-    if (!readOnly) {
+    if (ownsDelivery) {
       for (const saved of conversation.messages ?? []) {
         if (saved.role === 'user' && saved.clientMessageId) {
           savedReceipts.set(saved.clientMessageId, saved);
@@ -812,7 +839,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       } : message;
     });
     const creation = await readNativeTaskCreationMessage(scope.sessionPath, scope.employeeId,
-      conversation.id, readOnly, bindings.resolveTaskCreationActor);
+      conversation.id, !ownsDelivery, bindings.resolveTaskCreationActor);
     return { ...conversation, ...read.conversation, id: conversation.id,
       agentName: conversation.agentName || read.conversation.agentName,
       messages: creation ? [creation, ...messages] : messages,

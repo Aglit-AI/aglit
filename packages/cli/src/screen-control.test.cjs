@@ -55,7 +55,7 @@ test('invalid action fails before any runtime request',async()=>{
 function entryFixture(action, development=false) {
  const vm=require('node:vm'),calls=[],results=[];
  const installation={root:'/original/root',profile:'/original/profile',environment:{name:'staging'},development,readInstallation:()=>({})};
- const processFixture={argv:['node','aglit','screen-control',action,'--json'],stdin:{isTTY:false},stderr:{isTTY:false,write(){}},stdout:{write(){}},env:{},platform:'darwin'};
+ const processFixture={argv:['node','aglit','desktop',action,'--json'],stdin:{isTTY:false},stderr:{isTTY:false,write(){}},stdout:{write(){}},env:{},platform:'darwin'};
  const imports={
   '../src/installation.cjs':installation,
   '../src/updates.cjs':{delegate:()=>null},

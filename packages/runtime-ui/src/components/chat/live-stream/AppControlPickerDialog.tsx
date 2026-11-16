@@ -387,7 +387,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
 
   const fetchApplicationsViaDesktopTool = useCallback(async () => {
     const result = await withTimeout(
-      p1_desktopTools.desktop({ action: 'list_apps' }, 'UI: List apps for stream app control', {
+      p1_desktopTools.desktop({ action: 'list_apps' }, 'List apps for stream app control from Console', {
         employeeId: employeeId ?? undefined,
         sessionId: sessionId ?? undefined,
         source: 'user',
@@ -408,7 +408,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
     const result = await withTimeout(
       p1_browserTools.browser(
         { action: 'list_tabs' } as any,
-        'UI: List browser tabs for stream app control',
+        'List browser tabs for stream app control from Console',
         {
           employeeId: employeeId ?? undefined,
           sessionId: sessionId ?? undefined,

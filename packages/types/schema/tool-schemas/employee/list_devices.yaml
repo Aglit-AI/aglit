@@ -26,6 +26,26 @@ $defs:
             employee_id: {type: string}
             device_id: {type: string, description: Optional original primary employee computer; omitted for peripheral-only employees}
             name: {type: string}
+            setup:
+              type: object
+              description: Read-only setup facts for an explicitly selected original employee computer. Missing fields mean its native runtime could not check them.
+              additionalProperties: false
+              properties:
+                permissions:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    supported: {type: boolean}
+                    screenRecording: {type: string}
+                    accessibility: {type: string}
+                browser:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    installed: {type: boolean}
+                    enabled: {type: boolean}
+                    connected: {type: boolean}
+                    detectionAvailable: {type: boolean}
             devices:
               type: array
               description: Assigned physical devices and registered existing virtual runtimes. Metadata and capabilities confer no access; availability may be unknown. Discovery never boots a simulator.

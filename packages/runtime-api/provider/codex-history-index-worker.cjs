@@ -28,17 +28,22 @@ function readIndex(home, method, input) {
       ${columns.has('preview') ? 'preview' : columns.has('first_user_message') ? 'first_user_message AS preview' : 'title AS preview'}`;
     const thread = row => ({ id: row.id, path: row.rollout_path, createdAt: row.created_at,
       updatedAt: row.updated_at, name: row.name, preview: row.preview });
+    // The OS user's index can also contain rollouts owned by other Aglit profiles.
+    // Scope both selectors before returning rows or counting them against a page.
+    const prefix = home + path.sep;
+    const inHome = 'substr(rollout_path, 1, length(?)) = ? AND instr(rollout_path, ?) = 0';
+    const homeValues = [prefix, prefix, path.sep + '..' + path.sep];
     if (method === 'thread/read') {
-      const row = db.prepare(`SELECT ${projection} FROM threads WHERE id = ?`).get(input.threadId);
+      const row = db.prepare(`SELECT ${projection} FROM threads WHERE id = ? AND ${inHome}`).get(input.threadId, ...homeValues);
       if (!row) throw Error('Original native thread unavailable');
       return { thread: thread(row) };
     }
     if (method !== 'thread/list' || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 50 ||
         input.sortKey !== 'updated_at' || input.sortDirection !== 'desc' || typeof input.archived !== 'boolean')
       throw Error('Invalid native index page');
-    const predicates = ['archived = ?', `(source IN ('cli', 'vscode', 'exec', 'appServer', 'unknown') OR
+    const predicates = [inHome, 'archived = ?', `(source IN ('cli', 'vscode', 'exec', 'appServer', 'unknown') OR
       CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') IS NOT NULL ELSE 0 END)`];
-    const values = [Number(input.archived)];
+    const values = [...homeValues, Number(input.archived)];
     if (input.searchTerm !== undefined) {
       if (typeof input.searchTerm !== 'string' || !input.searchTerm.trim() || input.searchTerm.length > 1024)
         throw Error('Invalid native history search');

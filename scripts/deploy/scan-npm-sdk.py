@@ -25,6 +25,7 @@ MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'LICENSE', 'browser.js', 'browser.d.ts', 'site-worker.js',
     'dist/index.js', 'dist/index.d.ts', 'dist/browser.js', 'dist/browser.d.ts',
     'dist/schema/api.openapi.yaml', 'dist/schema/tools-api.openapi.yaml')}
+VIRTUAL_PREVIEW_EXAMPLE = b'aglit-workspace://preview/home/mobile/<project>/index.html'
 RULES = (
     ('credential', rb'\bnpm_[A-Za-z0-9]{36,}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b|\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b|\bAKIA[A-Z0-9]{16}\b'),
     ('private-key', rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----\s+[A-Za-z0-9+/=\r\n]{64,}'),
@@ -77,7 +78,8 @@ def main():
         normalized = view.decode('utf8', 'replace').casefold().encode('utf8')
         scanner.need(not any(literal in normalized for literal in scanner.PRIVATE_LITERALS), 'private-identity')
         for category, pattern in RULES:
-            scanner.need(not re.search(pattern, view), category)
+            inspected = view.replace(VIRTUAL_PREVIEW_EXAMPLE, b' ') if category == 'private-profile' else view
+            scanner.need(not re.search(pattern, inspected), category)
     scanner.need(stamp(before) == stamp(file.lstat()), 'sdk-archive-changed')
     print(json.dumps({'kind': 'aglit-sdk-npm-privacy-v1', 'name': manifest['name'], 'version': manifest['version'],
                       'sha256': hashlib.sha256(data).hexdigest(),

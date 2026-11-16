@@ -1,5 +1,36 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
+function documentationHelp(section, { optional = false } = {}) {
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+  let markdown = readme;
+  if (section) {
+    const headings = Array.from(readme.matchAll(/^(#{2,3}) (.+)$/gm));
+    const match = headings.find(heading => heading[2].toLowerCase() === section.toLowerCase());
+    if (match) {
+      const next = headings.find(heading => heading.index > match.index && heading[1].length <= match[1].length);
+      markdown = readme.slice(match.index, next?.index);
+    } else if (!optional) throw Error('CLI help section is missing: ' + section);
+  }
+  let inCode = false;
+  const lines = [];
+  for (const line of markdown.split('\n')) {
+    if (line.startsWith('```')) {
+      inCode = !inCode;
+    } else if (inCode) {
+      lines.push('  ' + line);
+    } else {
+      lines.push(line.replace(/^#{1,3} /, '')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)'));
+    }
+  }
+  return lines.join('\n').trimEnd() + '\n';
+}
+
 const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
@@ -123,4 +154,4 @@ async function createUi(interactive, prompts) {
   };
 }
 
-module.exports = { createUi, teamsFromRoles };
+module.exports = { createUi, teamsFromRoles, documentationHelp };
