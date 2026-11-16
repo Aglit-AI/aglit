@@ -131,6 +131,8 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       return {
         ...current,
         deviceId,
+        // Readiness belongs to the old device until this device authenticates.
+        authReady: false,
         // A context without scope fields is not portable between employees. Wait for
         // the new scope's authenticated response instead of retaining its old agent.
         activeContext: null,

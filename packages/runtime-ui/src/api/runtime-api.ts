@@ -2373,9 +2373,11 @@ const makeRequest = async <T>(
   }
 
   assertRequestScope();
-  if (chatRead && readAccount && [401, 403, 404, 410].includes(response.status)) {
-    revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);
-  }
+  const revokeRejectedChatRead = () => {
+    if (chatRead && readAccount && [401, 403, 404, 410].includes(response.status)) {
+      revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);
+    }
+  };
   if (
     isRemoteSessionContext &&
     response.ok &&
@@ -2482,11 +2484,15 @@ const makeRequest = async <T>(
       if (!remoteDecryptRecoveryAttempted) {
         dispatchRemoteSessionAuthRequired('runtime-api', 'e2e_decrypt_failed');
       }
+      assertRequestScope();
+      revokeRejectedChatRead();
       const authError = new Error('Encryption key missing or invalid - please re-authenticate');
       (authError as any).status = 401;
       (authError as any).body = { reason: 'e2e_decrypt_failed' };
       throw authError;
     }
+    assertRequestScope();
+    revokeRejectedChatRead();
     throw parseError;
   }
 
@@ -2722,6 +2728,10 @@ const makeRequest = async <T>(
     ) {
       errorMessage = 'Could not confirm whether the chat was created. Check Recent Chats before sending again.';
     }
+    // A recoverable response cannot revoke a chat while a replacement credential
+    // or transport is still being tried. A final denied read still revokes it.
+    assertRequestScope();
+    revokeRejectedChatRead();
     const error = new Error(errorMessage);
     (error as any).status = response.status;
     (error as any).body = parsedBody;
