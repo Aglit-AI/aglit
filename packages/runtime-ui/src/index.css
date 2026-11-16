@@ -2571,12 +2571,12 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
 }
 
 .aglit-new-chat-main-shell-padded {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
 }
 
 @media (min-width: 640px) {
   .aglit-new-chat-main-shell-padded {
-    padding-bottom: max(1.75rem, env(safe-area-inset-bottom));
+    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
   }
 }
 
