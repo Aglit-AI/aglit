@@ -1,6 +1,6 @@
 .home-landing-hero {
   --hero-gutter: clamp(24px, 5.3vw, 96px);
-  --hero-top: clamp(24px, 3vw, 54px);
+  --hero-top: clamp(20px, 2.1vw, 36px);
   width: calc(100% + 2rem);
   overflow: clip;
   background:
@@ -19,7 +19,8 @@
   width: min(100%, 1760px);
   min-height: min(55rem, 100svh);
   align-items: center;
-  gap: clamp(20px, 3vw, 52px) clamp(20px, 4vw, 64px);
+  column-gap: clamp(20px, 4vw, 64px);
+  row-gap: clamp(16px, 3svh, 28px);
   margin-inline: auto;
   padding: var(--hero-top) var(--hero-gutter) 0;
 }
@@ -102,7 +103,7 @@
   min-width: 0;
   align-items: center;
   gap: 10px;
-  margin-top: clamp(28px, 4vw, 58px);
+  margin-top: clamp(24px, 4svh, 38px);
   padding: 8px 10px 8px 16px;
   border: 1px solid #303640;
   border-radius: 12px;
@@ -153,7 +154,7 @@
 
 .home-hero-navigation {
   grid-area: navigation;
-  width: min(100%, 29rem);
+  width: min(100%, 25rem);
   align-self: start;
   justify-self: end;
 }
@@ -161,12 +162,12 @@
 .home-hero-action-row {
   display: grid;
   grid-template-columns: minmax(0, .86fr) minmax(0, 1.32fr);
-  gap: clamp(10px, 1.5vw, 20px);
+  gap: clamp(10px, 1vw, 16px);
 }
 
 .home-page .home-hero-action-button {
   display: inline-flex;
-  min-height: clamp(46px, 3.7vw, 58px);
+  min-height: 44px;
   align-items: center;
   justify-content: center;
   gap: 9px;
@@ -175,7 +176,7 @@
   border-radius: 12px;
   background: #ffffff8c;
   color: #111219;
-  font-size: clamp(14px, 1.25vw, 19px);
+  font-size: clamp(14px, 1vw, 16px);
   font-weight: 750;
   letter-spacing: -.04em;
   text-align: center;
@@ -202,7 +203,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  margin-top: 12px;
+  margin-top: 8px;
   color: #222633;
   font-size: clamp(11px, 1vw, 14px);
   font-weight: 650;
@@ -226,7 +227,6 @@
 .home-hero-scene {
   grid-area: scene;
   min-width: 0;
-  margin-inline: clamp(-45px, -2vw, -10px);
 }
 
 .home-hero-horizon {
@@ -234,17 +234,17 @@
   position: relative;
   grid-area: horizon;
   width: 100vw;
-  height: clamp(136px, 11.5vw, 196px);
+  height: clamp(120px, 18svh, 184px);
   justify-self: center;
   overflow: clip;
-  mask-image: linear-gradient(transparent, #000 33%);
+  mask-image: linear-gradient(transparent, #000 25%);
   pointer-events: none;
 }
 
 .home-hero-horizon::before {
   position: absolute;
   inset: 0;
-  background: url('/home-earth-horizon.webp') center calc(var(--horizon-width) * -.378)
+  background: url('../assets/home-earth-horizon.webp') center calc(var(--horizon-width) * -.378)
     / var(--horizon-width) auto no-repeat;
   content: '';
   animation: home-hero-horizon-rise 2300ms cubic-bezier(.2, .72, .2, 1) both;
@@ -259,8 +259,19 @@
   .home-landing-hero { width: calc(100% + 3rem); }
 }
 
+@media (min-width: 901px) {
+  .home-hero-copy { align-self: start; padding-top: clamp(16px, 4svh, 36px); }
+
+  .home-hero-scene {
+    width: min(calc(100% + 2rem), max(30rem, 88svh));
+    justify-self: center;
+  }
+
+  .home-hero-scene .home-product-preview { padding-block: 0; }
+}
+
 @media (max-width: 900px) {
-  .home-landing-hero { --hero-top: clamp(28px, 10.25vw, 42px); }
+  .home-landing-hero { --hero-top: clamp(18px, 6vw, 28px); }
 
   .home-hero-layout {
     display: block;
@@ -280,7 +291,7 @@
     gap: clamp(17px, 5vw, 28px);
   }
 
-  .home-landing-brand { margin-bottom: clamp(28px, 10vw, 48px); }
+  .home-landing-brand { margin-bottom: clamp(8px, 3vw, 20px); }
   .home-hero-kicker { margin-bottom: 18px; }
 
   .home-hero-title {
@@ -292,14 +303,13 @@
 
   .home-hero-command {
     width: 100%;
-    margin-top: 40px;
+    margin-top: 28px;
     padding: 6px 7px 6px 11px;
   }
 
   .home-hero-navigation { width: 100%; }
   .home-hero-action-row { grid-template-columns: minmax(0, 1fr); gap: 11px; }
-  .home-page .home-hero-action-button { min-height: 52px; }
-  .home-hero-store-links { margin-top: 16px; }
+  .home-hero-store-links { margin-top: 12px; }
 
   .home-hero-horizon {
     --horizon-width: max(40rem, 100vw);
