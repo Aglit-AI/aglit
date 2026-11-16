@@ -4077,6 +4077,9 @@ export class SystemToolsProvider {
       linkedTaskId = taskMetadata?.taskId;
       linkedTicketId = taskMetadata?.ticketId;
       linkedTicketNumber = taskMetadata?.ticketNumber;
+      if (linkedTaskId && (await this.taskService.getTaskForLifecycle(linkedTaskId))?.kind === 'chat') {
+        await this.taskService.updateTask(linkedTaskId, { kind: 'task' });
+      }
     } else {
       const linkedTask = await this.taskService.resolveTaskBySessionId(sessionId);
       linkedTaskId = linkedTask?.id;

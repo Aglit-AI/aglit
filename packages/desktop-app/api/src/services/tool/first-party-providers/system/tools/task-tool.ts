@@ -943,7 +943,7 @@ export class TaskTool extends BaseTool {
         : null);
 
     if (
-      !task ||
+      !task || options?.requireExecutable === true && task.kind === 'chat' ||
       args._nativeConsoleAuthority && !args._nativeConsoleAuthority.canReadTask(task) ||
       !this.canReadTask(task, args)
     ) {
@@ -2235,6 +2235,7 @@ this.notifyTaskCreated(
     if (!scopedTasks) {
       scopedTasks = tasks.filter(
         task =>
+          task.kind !== 'chat' &&
           this.canReadTask(task, args) &&
           (!args.kind || (task.kind ?? 'task') === args.kind) &&
           (args.needs_attention !== true || Boolean(task.attentionReason?.trim())) &&

@@ -40,6 +40,7 @@ import {
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
+import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from './utils/toolPreview';
 
 interface ToolDetailDialogProps {
   approvalNavigation?: ReactNode;
@@ -552,6 +553,27 @@ function ToolDetailDialogComponent({
     };
   }, [derivedSessionId]);
 
+  const detailSessionStreams = useLiveStreamStore(state =>
+    derivedSessionId ? state.streams[derivedSessionId] : undefined
+  );
+  const detailPreviewStreamId = useMemo(() => {
+    if (streamPreview?.streamId) return streamPreview.streamId;
+    if (!detailExecution) return undefined;
+    const framePaths = new Set([beforeFrame?.path, afterFrame?.path].filter(Boolean));
+    const frameMatches = Object.values(detailSessionStreams ?? {}).filter(stream =>
+      stream.frames?.some(frame => frame.type === 'visual' && framePaths.has(frame.path))
+    );
+    if (frameMatches.length === 1) return frameMatches[0].streamId;
+    return resolveToolPreviewFrame({
+      normalizedToolId: rawToolName,
+      args: detailExecution.arguments ?? {},
+      metadata: resolveToolPreviewMetadata(detailExecution),
+      executionId: detailExecution.id,
+      streams: Object.values(detailSessionStreams ?? {}),
+      resolveStreamById: effectiveResolveStreamById,
+    })?.streamId;
+  }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
+
   useEscapeToClose(true, onClose, 100015);
 
   const handleApproveClick = () => {
@@ -823,7 +845,7 @@ function ToolDetailDialogComponent({
                                 : t('common.toolDetail.stream.before')
                             }
                             streamIcon={streamPreview?.streamIcon ?? undefined}
-                            streamId={streamPreview?.streamId}
+                            streamId={detailPreviewStreamId}
                             streamSessionId={streamPreview?.streamSessionId ?? derivedSessionId}
                             terminalSessionId={streamPreview?.terminalSessionId}
                             resolveStreamById={effectiveResolveStreamById}
@@ -889,7 +911,7 @@ function ToolDetailDialogComponent({
                                 : t('common.toolDetail.stream.after')
                             }
                             streamIcon={streamPreview?.streamIcon ?? undefined}
-                            streamId={streamPreview?.streamId}
+                            streamId={detailPreviewStreamId}
                             streamSessionId={streamPreview?.streamSessionId ?? derivedSessionId}
                             terminalSessionId={streamPreview?.terminalSessionId}
                             resolveStreamById={effectiveResolveStreamById}

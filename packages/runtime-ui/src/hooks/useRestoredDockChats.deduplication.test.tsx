@@ -108,3 +108,31 @@ it('bounds reads per device and drops queued reads when the restore is unmounted
   await act(async () => { releases.forEach(release => release()); });
   expect(mockGetChat).toHaveBeenCalledTimes(3);
 });
+
+it('retries a failed restore without authorizing the cached chat before a successful read', async () => {
+  useWebChatDockStore.getState().replaceSavedChats([{
+    sessionId: 'saved', employeeId: 'employee', deviceId: 'device',
+    title: 'Saved chat', participants: [], openReason: 'restored',
+  }]);
+  mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Timed out'), { name: 'TimeoutError' }));
+  const { result, unmount } = renderHook(() => {
+    const chats = useWebChatDockStore(state => state.chats);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+  });
+  await waitFor(() => expect(result.current.restoring).toBe(false));
+  expect(result.current.authorizedChatKeys).toEqual([]);
+  expect(useWebChatDockStore.getState().chats).toHaveLength(1);
+  let resolveRetry!: (value: unknown) => void;
+  mockGetChat.mockImplementation(() => new Promise(resolve => { resolveRetry = resolve; }));
+  act(() => result.current.retry());
+  expect(result.current.restoring).toBe(true);
+  expect(result.current.authorizedChatKeys).toEqual([]);
+  await act(async () => resolveRetry({ success: true, conversation: {
+    id: 'saved', employeeId: 'employee', sessionContext: { deviceId: 'device' },
+  } }));
+  await waitFor(() => expect(result.current.authorizedChatKeys).toEqual([
+    JSON.stringify(['device', 'employee', 'saved']),
+  ]));
+  expect(mockGetChat).toHaveBeenCalledTimes(2);
+  unmount();
+});

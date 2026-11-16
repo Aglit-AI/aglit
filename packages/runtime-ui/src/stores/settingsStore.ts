@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { crossWindowSync } from './crossWindowSync';
 
 export type SettingsTab =
   | 'menu'
@@ -20,20 +19,16 @@ interface SettingsState {
   closeSettings: () => void;
 }
 
-export const useSettingsStore = create<SettingsState>()(
-  crossWindowSync<SettingsState>('settings-store', {
-    include: ['isOpen', 'defaultTab', 'defaultSection'],
-    debounceMs: 50,
-  })(set => ({
-    isOpen: false,
-    defaultTab: 'menu',
-    defaultSection: null,
-    openSettings: (tab?: SettingsTab, section?: string | null) =>
-      set({
-        isOpen: true,
-        defaultTab: tab ?? 'menu',
-        defaultSection: section ?? null,
-      }),
-    closeSettings: () => set({ isOpen: false, defaultSection: null }),
-  }))
-);
+// A Settings dialog belongs to the window that opened it.
+export const useSettingsStore = create<SettingsState>()(set => ({
+  isOpen: false,
+  defaultTab: 'menu',
+  defaultSection: null,
+  openSettings: (tab?: SettingsTab, section?: string | null) =>
+    set({
+      isOpen: true,
+      defaultTab: tab ?? 'menu',
+      defaultSection: section ?? null,
+    }),
+  closeSettings: () => set({ isOpen: false, defaultSection: null }),
+}));

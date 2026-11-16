@@ -4,6 +4,7 @@ const options = {
   'pipelines-promote':['to','run','source','request-id','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
+  'devices-list':['employee','json'],
   'soul-get':['employee','json'], 'soul-set':['employee','file','json'],
   'messages-send':['employee','task','message','file','source-session','json'],
   'chats-list':['employee','limit','json'],
@@ -108,6 +109,7 @@ function unwrap(response, requestId) {
 async function managementCommand(configPath, control, command, argument, values, question) {
   validate(command,argument,values);
   if (command.startsWith('access-')) return control(command === 'access-status' ? 'status' : command.slice(7));
+  if (command === 'devices-list' && !values.employee) return control('devices-list');
   // Explicitly reuse the CLI's authenticated native SDK transport. No fallback,
   // arbitrary endpoint selection, credential output, or mutation replay.
   const request = input => require('./control.cjs').control(configPath,'sdk-request',{},input);
@@ -181,6 +183,7 @@ async function managementCommand(configPath, control, command, argument, values,
     await ensureSourceSession('CLI task creation');
     return call('p1_employee',{...args,employee_id:target,delegation_message:description},60);
   }
+  if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') return call('p1_employee',{action:'list',...(values.capacity ? {include_capacity:true} : {})});
   if(command==='pipelines-promote'){
     const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
@@ -246,6 +249,11 @@ function format(command,value) {
     const seen = new Set();
     lines = ['EMPLOYEE ID\tNAME\tDEVICE',...rows.filter(row => !seen.has(row.employee_id) && seen.add(row.employee_id))
       .map(row => [row.employee_id,row.name,row.device_id || 'unassigned'].map(clean).join('\t'))];
+  } else if (command === 'devices-list') {
+    const rows = value.devices ?? (value.employees ?? []).flatMap(employee =>
+      employee.devices.map(device => ({device_id:device.deviceId, employee_id:employee.employee_id, name:device.displayName})));
+    lines = ['DEVICE ID\tEMPLOYEE ID\tNAME', ...rows.map(row =>
+      [row.device_id,row.employee_id,row.name || row.employee_name].map(clean).join('\t'))];
   } else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME',...(value.tasks || []).map(row =>
     [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name].map(clean).join('\t'))];
   else if (command === 'tasks-get') {

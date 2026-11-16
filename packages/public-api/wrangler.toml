@@ -263,3 +263,5 @@ new_sqlite_classes = ["PasskeyState"]
 [[migrations]]
 tag = "retire-cloud-pipeline-storage-v1"
 deleted_classes = ["PipelineDeviceState"]
+
+# HostedRelayState binding and migration require explicit resource approval.

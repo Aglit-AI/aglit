@@ -41,7 +41,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], 'open-console': ['environment', 'employee_id', 'device_id'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
     'models-list': [], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
@@ -58,7 +58,15 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   }
   if (['projects-register','projects-rename','projects-remove'].includes(input.action) && (typeof input.path !== 'string' || !input.path || input.path.length > 4096 || /[\u0000\r\n]/.test(input.path))) throw Error('A project directory is required');
   if (input.action === 'projects-rename' && input.name === undefined || ['projects-register','projects-rename'].includes(input.action) && input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name))) throw Error('A printable project name is required');
-  if (input.action === 'open-web' && !['production','dev','staging'].includes(input.environment)) throw Error('CLI environment required');
+  if (['open-web', 'open-console'].includes(input.action) && !['production','dev','staging'].includes(input.environment))
+    throw Error('CLI environment required');
+  if (input.action === 'open-console') {
+    for (const field of ['employee_id', 'device_id']) {
+      const id = input[field];
+      if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id)))
+        throw Error('An exact employee or device ID is required');
+    }
+  }
   if (input.action.startsWith('ssh-')) {
     if (Object.values(input).some(value => typeof value !== 'string')) throw Error('SSH control fields must be strings');
     if (input.action === 'ssh-configure')

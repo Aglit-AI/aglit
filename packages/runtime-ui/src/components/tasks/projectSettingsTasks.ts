@@ -8,7 +8,7 @@ export function projectSettingsTasks(
   employeeId: string
 ): P1ChatConversationSummary[] {
   const summaries: P1ChatConversationSummary[] = tasks
-    .filter(task => task.kind !== 'project')
+    .filter(task => task.kind !== 'project' && task.kind !== 'chat')
     .map(task => ({
       id: task.id,
       employeeId: task.chatTarget?.employeeId || employeeId,

@@ -6014,8 +6014,8 @@ components:
           $ref: '#/components/schemas/WorkProgress'
         kind:
           type: string
-          enum: [task, project]
-          description: Project tasks share task identity, chat, and lifecycle. Omitted on legacy tasks means task.
+          enum: [chat, task, project]
+          description: Conversation type. Chat retains its task identity and history but is excluded from the Tasks board. Omitted on legacy tasks means task.
         icon:
           type: string
           enum: [folder, meeting, briefcase, rocket, code, chart, task]
@@ -6384,7 +6384,7 @@ components:
           description: Record an actionable acceptance or review gap without pausing the task; null clears it. Completion clears existing attention.
         kind:
           type: string
-          enum: [task, project]
+          enum: [chat, task, project]
         icon:
           type: string
           nullable: true

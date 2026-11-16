@@ -40,6 +40,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   onClose,
 }: ActivityStreamDialogProps) {
   const [focusing, setFocusing] = useState(false);
+  const [focusError, setFocusError] = useState<string | null>(null);
   const title =
     stream?.displayName?.trim() ||
     stream?.windowName?.trim() ||
@@ -56,19 +57,23 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       return;
     }
     setFocusing(true);
+    setFocusError(null);
     try {
-      await focusLiveStreamPreviewTarget({
+      const focused = await focusLiveStreamPreviewTarget({
         stream,
         employeeId: stream.employeeId ?? employeeId,
         sessionId: stream.sessionId ?? sessionId,
         deviceId,
       });
+      if (!focused) throw new Error('Saved target is unavailable.');
+      onClose();
     } catch (error) {
+      setFocusError('Unable to focus this target. It may have closed.');
       console.warn('[ActivityStreamDialog] Failed to focus stream target:', error);
     } finally {
       setFocusing(false);
     }
-  }, [employeeId, deviceId, focusing, sessionId, stream,]);
+  }, [employeeId, deviceId, focusing, onClose, sessionId, stream]);
 
   if (!stream) {
     return null;
@@ -96,6 +101,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         </button>
       ) : undefined}
     >
+      {focusError ? <p role="alert" className="bg-white px-4 py-2 text-sm text-red-700">{focusError}</p> : null}
       <LiveStreamWindow
         event={stream}
         interactionBlocked={interactionBlocked || savedAuditOnly}

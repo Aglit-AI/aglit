@@ -31,7 +31,7 @@ $defs:
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
       kind:
         type: string
-        enum: [task, project]
+        enum: [chat, task, project]
       icon:
         type: [string, 'null']
         enum: [folder, meeting, briefcase, rocket, code, chart, task, null]

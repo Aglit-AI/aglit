@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isHostedEnvironmentAppHostname } from '@aglit-ai/types';
 type Handoff = { version: 1; origin: string; expiresAt: number; deviceId: string; account: string;
   clientInstanceId: string; challengeId: string; code: string; identityFingerprint: string;
-  sessionId?: string; csrfToken?: string };
+  sessionId?: string; csrfToken?: string; destination?: string };
 const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') +
   '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
 const valid = (v: Handoff, origin: string): boolean => v?.version === 1 && v.origin === origin &&
@@ -64,6 +64,11 @@ export function DesktopWebPage() {
           typeof handoff.sessionId !== 'string' || !handoff.sessionId || handoff.sessionId.length > 16384 ||
           typeof handoff.csrfToken !== 'string' || !handoff.csrfToken || handoff.csrfToken.length > 8192)
         throw Error('Browser authorization does not match this environment.');
+      const localDevicePath = '/devices/' + encodeURIComponent(handoff.deviceId);
+      const destination = new URL(handoff.destination ?? localDevicePath, location.origin);
+      if (destination.origin !== location.origin || destination.username || destination.password ||
+          !/^\/(?:devices\/[^/]+|employees\/[^/]+\/chats)\/?$/.test(destination.pathname))
+        throw Error('Invalid Console destination.');
       step = 'restore the account session';
       // This endpoint sets cookies for the same session on each call. Retry a
       // transient transport failure without redeeming the one-use ticket again.
@@ -78,7 +83,7 @@ export function DesktopWebPage() {
       delete handoff.sessionId; delete handoff.csrfToken;
       // Set the device route for the runtime client without reloading the app
       // while the short-lived browser approval is still being redeemed.
-      history.replaceState(history.state, '', '/devices/' + encodeURIComponent(handoff.deviceId) + '?desktopWeb=1');
+      history.replaceState(history.state, '', localDevicePath + '?desktopWeb=1');
       const [{ runtimeAPI }, auth, { authenticateRemoteSurface }, identity] = await Promise.all([
         import('../api/runtime-api'), import('../config/api-auth-storage'),
         import('../utils/remoteSurfaceAuthApi'), import('@aglit-ai/public-api-client/browser-device-identity'),
@@ -120,14 +125,14 @@ export function DesktopWebPage() {
       step = 'establish the encrypted connection';
       const ready = await runtimeAPI.ensureRemoteSessionEncryptionReady({ source: 'desktop-web' });
       if (!ready.ready) throw Error('Encrypted browser connection is unavailable.');
-      location.replace('/devices/' + encodeURIComponent(handoff.deviceId));
+      location.replace(destination.href);
     })().catch(error => {
       const identityChanged = error instanceof Error &&
         error.message === 'Computer identity changed. Connection refused; verify the replacement on the original computer.';
       setFailed(true);
       setMessage(identityChanged
         ? 'This browser has a different saved identity for this computer. Verify the replacement on the original computer.'
-        : `Could not ${step}. Run aglit web again.`);
+        : `Could not ${step}. Run aglit console again.`);
     });
   }, []);
   return <main className="flex min-h-screen items-center justify-center p-8">
