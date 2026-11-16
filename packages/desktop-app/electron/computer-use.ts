@@ -288,7 +288,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         };
       }
       case 'ssh-status': return sshTunnels(storage).status();
-      case 'ssh-configure': throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings with OS authentication.');
+      case 'ssh-configure': throw Error('SSH follows Anywhere Access. Change Anywhere Access instead of configuring SSH separately.');
       case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });
       case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
@@ -407,26 +407,24 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       case 'register-local-device':
         return require('./computer-use-local-device-registration.cjs').registerLocalDevice({ account, settings, storage, status });
       case 'enable': {
-        const actor = await account();
+        await account();
         const config = await settings.getSettings();
         if (!config.providerSettings?.chatProvider && !selectedAccountServerOrigin())
           throw new Error('Complete aglit init before enabling Anywhere Access');
         const permissions = await setup.permissions() as { supported?: boolean; screenRecording?: string; accessibility?: string };
         if (permissions.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
           throw new Error('Screen Recording and Accessibility permissions are required');
-        await settings.updateSettings({ enableAnywhereAccess: true });
-        try {
-          await remote.updateUserRemoteAccessSetting(actor.userId, true);
-        } catch (error) {
-          await settings.updateSettings({ enableAnywhereAccess: config.enableAnywhereAccess === true });
-          throw error;
-        }
-        await storage.put('computer-use', 'registration-owner', {
-          userId: actor.userId, deviceId: await remote.getRegisteredDeviceId(),
-        });
+        const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
+          body: { enableAnywhereAccess: true, ...(input.requireTwoFactor === 'true' ? { requireTwoFactor: true } : {}) } }, { isIpc: true }) as { success?: boolean; error?: string };
+        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
         return status();
       }
-      case 'disable': return disable();
+      case 'disable': {
+        const result = await BaseRouter.handleApiRequest({ method: 'PUT', path: '/system/settings/anywhere-access',
+          body: { enableAnywhereAccess: false } }, { isIpc: true }) as { success?: boolean; error?: string };
+        if (result?.success !== true) throw Error(result?.error || 'Anywhere Access change failed');
+        return status();
+      }
       case 'models-login': return loginComputerUseCopilot(storage,input.reauth==='true');
       case 'models-login-status': return computerUseCopilotLoginState(storage,input.attempt_id);
       case 'models-setup': return setupModel(input.connection_id, input.provider, input.model_id);
@@ -670,7 +668,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       case 'uninstall': {
         const config = await settings.getSettings();
         if (config.enableAnywhereAccess)
-          throw new Error('Disable Anywhere Access in local user settings with OS authentication before uninstalling.');
+          throw new Error('Disable Anywhere Access before uninstalling.');
         // Require the cloud revocation receipt before destroying credentials. On
         // network failure leave the installation available for a safe retry.
         await disable();

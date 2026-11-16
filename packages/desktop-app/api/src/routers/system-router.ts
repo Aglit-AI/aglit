@@ -1,6 +1,5 @@
 import { broadcastClientKeyRevocation, pendingClientKeyRevocations } from '../services/remote/device-trust-revocation';
 import { requireApplicationAuthorization } from '../services/user/account-server-service';
-import { consumeLocalSettingsApproval } from '../services/sdk/local-settings-approval';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -1831,68 +1830,26 @@ export function createSystemRouter(
   const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
     async (req, res) => {
       try {
-        if (!consumeLocalSettingsApproval(req))
-          return res.status(403).json({ success: false, error: 'local_os_authentication_required' });
-        if (!req.body || Array.isArray(req.body) ||
-            Object.keys(req.body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
-          return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });
-        const { enableAnywhereAccess, requireTwoFactor } = req.body;
-        if (requireTwoFactor !== undefined && requireTwoFactor !== true)
-          return res.status(400).json({ success: false, error: 'Security codes are required and cannot be disabled' });
-
-        if (typeof enableAnywhereAccess !== 'boolean') {
-          return res.status(400).json({
-            success: false,
-            error: 'Invalid enableAnywhereAccess. Must be a boolean',
-          });
-        }
-
-        let session;
+        const { changeAnywhereAccessSetting, AnywhereAccessSettingError } = await import('../services/remote/anywhere-access-setting');
+        const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
         try {
-          session = await resolveAnywhereAccessSession();
-        } catch (sessionError) {
-          return res.status(401).json({
-            success: false,
-            error: 'Aglit account session expired. Sign in again.',
+          const result = await changeAnywhereAccessSetting(req.body, {
+            account: resolveAnywhereAccessSession,
+            computerUse: process.argv.includes('--computer-use'),
+            deviceId: () => container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId(),
+            owner: () => storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner'),
+            rememberOwner: owner => storage.put('computer-use', 'registration-owner', owner),
+            apply: applyAnywhereAccessSetting,
           });
+          res.json(result);
+        } catch (error) {
+          if (error instanceof AnywhereAccessSettingError)
+            return res.status(error.status).json({ success: false, error: error.message });
+          throw error;
         }
-
-        const userId = session.userId;
-        console.log(
-          `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${session.email || 'unknown'})`
-        );
-
-        if (process.argv.includes('--computer-use') && enableAnywhereAccess) {
-          const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-          const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
-          const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
-          if (owner && (owner.userId !== userId || owner.deviceId !== deviceId))
-            return res.status(403).json({ success: false, error: 'Sign in as this Computer Use installation owner before changing remote access.' });
-          await storage.put('computer-use', 'registration-owner', { userId, deviceId });
-        }
-        const applyResult = await applyAnywhereAccessSetting(
-          userId,
-          enableAnywhereAccess,
-          requireTwoFactor
-        );
-
-        console.log(
-          `✅ [SystemSettings] Anywhere access ${enableAnywhereAccess ? 'enabled' : 'disabled'} for ${userId}`
-        );
-
-        res.json({
-          success: true,
-          message: 'Anywhere access setting updated successfully',
-          enableAnywhereAccess,
-          publicUrl: applyResult.publicUrl,
-          requireTwoFactor: applyResult.requireTwoFactor,
-        });
       } catch (error: any) {
         console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
-        res.status(500).json({
-          success: false,
-          error: error.message || 'Failed to update anywhere access',
-        });
+        res.status(500).json({ success: false, error: error.message || 'Failed to update anywhere access' });
       }
     }
   );

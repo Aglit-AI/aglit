@@ -70,7 +70,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action.startsWith('ssh-')) {
     if (Object.values(input).some(value => typeof value !== 'string')) throw Error('SSH control fields must be strings');
     if (input.action === 'ssh-configure')
-      throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings with OS authentication.');
+      throw Error('SSH follows Anywhere Access. Change Anywhere Access instead of configuring SSH separately.');
     if (input.action === 'ssh-connect' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input.device_id ?? '') ||
         input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) || Boolean(input.challenge_id) !== Boolean(input.code) ||
         input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('A registered SSH device and valid challenge are required');
@@ -190,7 +190,5 @@ async function dispatch(request: ControlRequest, permissionSignal?: AbortSignal)
         (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 0)))
     throw new Error('Invalid native Computer Use request');
   const input = validateComputerUseInput(request.body);
-  if (input.action === 'enable' || input.action === 'disable')
-    throw new Error('Change Anywhere Access in local user settings with OS authentication.');
   return nativeControl(input, permissionSignal);
 }
