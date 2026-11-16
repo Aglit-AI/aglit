@@ -36,6 +36,7 @@ import { randomUUID } from 'crypto';
 import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
 import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
 import { TaskTool } from './task-tool';
+import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 // Extract variant types from discriminated union
@@ -4392,7 +4393,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!tasks) return this.createErrorResult('Task settings are unavailable.');
     if (args.project_id && args.type !== 'task')
       return this.createErrorResult('Only Tasks can be linked to a Project.');
-    const taskTool = container.resolve(TaskTool);
+    const taskTool = new TaskTool(tasks, container.resolve(TaskWebhookService), container.resolve(EmployeeManagementService));
     // Reuse the task tool's current-principal checks for both sides of the link.
     if (args.project_id) {
       const projectResult = await taskTool.execute({ action: 'get', taskId: args.project_id }, context);
