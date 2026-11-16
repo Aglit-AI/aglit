@@ -28,6 +28,7 @@ async function start() {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private development signing keys required');
   const packageRoot = path.join(root, 'packages/public-api');
   const original = parse(fs.readFileSync(path.join(packageRoot, 'wrangler.toml'), 'utf8'));
+  const development = parse(fs.readFileSync(path.join(packageRoot, 'wrangler.public-api.dev.toml'), 'utf8'));
   const httpConfig = original.vars.PUBLIC_API_HTTP_CONFIG ?? original.vars;
   const config = {
     name: 'aglit-private-development-api',
@@ -51,7 +52,8 @@ async function start() {
     assets: {...original.assets, directory: path.join(packageRoot, 'remote-access-dev-dist')},
     kv_namespaces: original.kv_namespaces.map(({binding}) => ({binding, id: crypto.createHash('md5').update('aglit-private-development:' + binding).digest('hex'), remote: false})),
     r2_buckets: (original.r2_buckets || []).map(({binding}) => ({binding, bucket_name: 'aglit-private-dev-' + binding.toLowerCase().replaceAll('_', '-'), remote: false})),
-    durable_objects: original.durable_objects,
+    // Local Dev uses its authored class set, independently of production pilots.
+    durable_objects: development.durable_objects,
     d1_databases: [{
       binding: 'SESSION_AUTHORITY',
       database_name: 'aglit-private-dev-sessions',
@@ -59,7 +61,7 @@ async function start() {
       migrations_dir: path.join(packageRoot, 'migrations/session-authority'),
       remote: false,
     }],
-    migrations: original.migrations,
+    migrations: development.migrations,
     vars: {
       ENVIRONMENT: 'development', LOG_LEVEL: 'debug', DOMAIN_NAME: origins.domainRoot,
       AGLIT_APP_ORIGIN: origins.appOrigin,
