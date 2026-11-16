@@ -16,6 +16,8 @@ import {
   TeamPolicyError,
   requestTeamPolicy,
   requestTeamRealtimeVoicePreference,
+  requestTeamTaskIds,
+  type TeamTaskIdOperation,
 } from './team-access-state';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import {
@@ -142,6 +144,19 @@ app.get('/me/team-invitations', async c => {
     if (invitation) invitations.push(invitation);
   }
   return c.json({ invitations });
+});
+app.post('/teams/:teamId/task-ids', async c => {
+  const body = await c.req.json().catch(() => null);
+  if (!body || Array.isArray(body) || !['read', 'write', 'reserve'].includes(body.action))
+    return c.json({ error: 'Invalid task ID inputs' }, 400);
+  if (body.action !== 'read' && c.get('authContext')?.isImpersonating)
+    return c.json({ error: 'Use your own team account' }, 403);
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
+  if (!team) return c.json({ error: 'Forbidden' }, 403);
+  const email = c.get('authenticatedUser')!.email;
+  await requestTeamPolicy(c.env, team, { action: 'view', email });
+  if (Object.hasOwn(body, 'email')) return c.json({ error: 'Invalid task ID inputs' }, 400);
+  return c.json(await requestTeamTaskIds(c.env, team, { ...body, email } as TeamTaskIdOperation));
 });
 app.post('/teams/:teamId/voice-preference', async c => {
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;

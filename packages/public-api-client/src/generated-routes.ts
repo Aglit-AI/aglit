@@ -82,6 +82,28 @@ export interface GeneratedPublicApiRoutes {
 });
     output: components['schemas']['PublicApiTeamAccess'];
   };
+  '/companies/teams/:teamId/task-ids': {
+    input: {
+  "teamId": string;
+} & ({
+  "action": "read";
+} | {
+  "action": "write";
+  "prefix": string;
+  "expectedRevision": number;
+} | {
+  "action": "reserve";
+  "taskId": string;
+});
+    output: {
+  "prefix": string;
+  "nextNumber": number;
+  "revision": number;
+  "canManage": boolean;
+  "ticketId"?: string;
+  "ticketNumber"?: number;
+};
+  };
   '/companies/teams/:teamId/voice-preference': {
     input: {
   "teamId": string;
@@ -1071,6 +1093,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/task-ids': {
+    pathTemplate: '/companies/teams/:teamId/task-ids',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","prefix","expectedRevision","taskId"],
   },
   '/companies/teams/:teamId/voice-preference': {
     pathTemplate: '/companies/teams/:teamId/voice-preference',

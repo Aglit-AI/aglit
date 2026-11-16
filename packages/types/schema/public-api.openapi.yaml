@@ -785,6 +785,57 @@ paths:
         '401': { description: Registered device signature required }
         '403': { description: Human requests and non-team devices cannot check other senders }
         '503': { description: Consistent policy unavailable }
+  /api/companies/teams/{teamId}/task-ids:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: team_task_ids
+      summary: Read or configure team task IDs and reserve an idempotent team-wide ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action: { type: string, enum: [read] }
+                - type: object
+                  additionalProperties: false
+                  required: [action, prefix, expectedRevision]
+                  properties:
+                    action: { type: string, enum: [write] }
+                    prefix: { type: string, pattern: '^[A-Z][A-Z0-9]{1,9}$' }
+                    expectedRevision: { type: integer, minimum: 0 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, taskId]
+                  properties:
+                    action: { type: string, enum: [reserve] }
+                    taskId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current settings and optional stable reservation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [prefix, nextNumber, revision, canManage]
+                properties:
+                  prefix: { type: string }
+                  nextNumber: { type: integer, minimum: 1 }
+                  revision: { type: integer, minimum: 0 }
+                  canManage: { type: boolean }
+                  ticketId: { type: string }
+                  ticketNumber: { type: integer, minimum: 1 }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Accepted membership required; only administrators may change the prefix }
+        '409': { description: Settings changed or task sequence unavailable }
+        '503': { description: Consistent team storage unavailable }
   /api/companies/teams/{teamId}/voice-preference:
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }
@@ -6098,6 +6149,14 @@ components:
         teamName: { type: string }
         revision: { type: integer, minimum: 0 }
         invitationWarning: { type: string }
+        taskIds:
+          type: object
+          additionalProperties: false
+          required: [prefix, nextNumber, revision]
+          properties:
+            prefix: { type: string, pattern: '^[A-Z][A-Z0-9]{1,9}$' }
+            nextNumber: { type: integer, minimum: 1 }
+            revision: { type: integer, minimum: 0 }
         agents:
           type: array
           maxItems: 50

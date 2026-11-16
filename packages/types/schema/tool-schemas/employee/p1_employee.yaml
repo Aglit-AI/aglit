@@ -23,6 +23,7 @@ p1_employee:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityStatusInput
       - $ref: ./team_security.yaml#/$defs/TeamSecurityApplyInput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamInput
+      - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsInput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
@@ -55,6 +56,7 @@ p1_employee:
         team_security_status: ./team_security.yaml#/$defs/TeamSecurityStatusInput
         apply_team_security: ./team_security.yaml#/$defs/TeamSecurityApplyInput
         create_team: ./team_setup.yaml#/$defs/CreateTeamInput
+        team_task_ids: ./team_setup.yaml#/$defs/TeamTaskIdsInput
         remove_registration: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationInput
         list_device_interfaces: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesInput
         register_device: ./device_settings.yaml#/$defs/P1EmployeeRegisterDeviceInput
@@ -85,6 +87,7 @@ p1_employee:
     oneOf:
       - $ref: ./team_security.yaml#/$defs/TeamSecurityOutput
       - $ref: ./team_setup.yaml#/$defs/CreateTeamOutput
+      - $ref: ./team_setup.yaml#/$defs/TeamTaskIdsOutput
       - $ref: ./registration.yaml#/$defs/P1EmployeeRemoveRegistrationOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeListDeviceInterfacesOutput
       - $ref: ./device_settings.yaml#/$defs/P1EmployeeDeviceSettingsOutput
