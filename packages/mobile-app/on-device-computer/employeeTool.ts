@@ -194,9 +194,11 @@ export function createMobileEmployeeTool(
     },
     async reserveTicket(taskId) {
       const initial = getContext();
-      if (!initial.accountId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(taskId)) return null;
+      if (!initial.accountId) return null;
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(taskId)) throw Error('Invalid team task identity');
       const managed = roster().filter(entry => entry.teamId && initial.deviceIds.includes(entry.id));
-      if (new Set(managed.map(entry=>entry.teamId)).size !== 1 || !managed.length) return null;
+      if (new Set(managed.map(entry=>entry.teamId)).size !== 1 || !managed.length)
+        throw Error('Current enrolled team unavailable. Reconnect before creating a task.');
       const target = managed[0];
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
