@@ -17,7 +17,7 @@ export type AuthenticatedEmployeeRequest = {
   byteCount?: number;
 };
 
-async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledTeamEnv & { AGLIT_ARTIFACTS?: R2Bucket },
+async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledTeamEnv,
   envelope: ReturnType<typeof parseManagedDeviceEnvelope>, rawBody: string): Promise<AuthenticatedEmployeeRequest | Response> {
   const deny = (status: number, error: string) => Response.json({ error }, { status });
   const [source, target] = await Promise.all([
@@ -34,16 +34,9 @@ async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledT
   if (signed.deviceId !== source.deviceId) return deny(403, 'Pipeline signing source mismatch');
   if (!await currentSharedDeviceTeam(env, source, target))
     return deny(403, 'Pipeline endpoints are not in the same team');
-  // Readiness is a coalesced hint. The destination verifies the original
-  // receipt separately. Duplicates do not apply it again or start work.
-  if (envelope.path === '/remote-access/api/pipelines/native/receipt-ready')
-    return { kind: 'pipeline', targetDeviceId: target.deviceId, rawBody };
-  if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
-  const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
-  const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
-  if (!claimed) return deny(409, 'Employee request nonce consumed');
-  // This is opaque transport only. The target must still decrypt and authorize
-  // the exact native grant, source, node, configuration and command custody.
+  // The relay cannot open the envelope. The destination authorizes the native
+  // grant and deduplicates admission and cancellation against the original
+  // attempt. Receipt hints coalesce there, and responses are sealed to the caller.
   return { kind: 'pipeline', targetDeviceId: target.deviceId, rawBody };
 }
 

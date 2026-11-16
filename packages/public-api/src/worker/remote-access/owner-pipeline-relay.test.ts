@@ -70,20 +70,20 @@ test('same-owner enabled endpoints relay only a signed opaque Pipeline envelope'
   assert.equal(result.kind, 'pipeline'); assert.equal(result.targetDeviceId, targetId);
   assert.equal(result.rawBody, await request.clone().text());
   assert.equal(result.rawBody.includes('administrator'), false);
-  assert.equal(f.consumed.size, 1);
-  const replay = await authenticateEmployeeRequest(f.request(), f.env);
-  assert.ok(replay && !(replay instanceof Response));
+  assert.equal(f.consumed.size, 0);
   const duplicate = await authenticateEmployeeRequest(request.clone(), f.env);
-  assert.equal((duplicate as Response).status, 409);
+  assert.deepEqual(duplicate, result);
+  assert.equal(f.consumed.size, 0);
 });
 
-test('cancellation envelopes retain owner, signature, route and replay protection', async () => {
+test('cancellation envelopes retain owner, signature and route checks without R2', async () => {
   const path = '/remote-access/api/pipelines/native/cancellations';
   const f = fixture(), request = f.request(path);
   const accepted = await authenticateEmployeeRequest(request.clone(), f.env);
   assert.ok(accepted && !(accepted instanceof Response));
   assert.equal(accepted.kind, 'pipeline');
-  assert.equal((await authenticateEmployeeRequest(request.clone(), f.env) as Response).status, 409);
+  assert.deepEqual(await authenticateEmployeeRequest(request.clone(), f.env), accepted);
+  assert.equal(f.consumed.size, 0);
   const denied = fixture(); denied.records.get(targetId).ownerUserId = 'other-owner';
   assert.equal((await authenticateEmployeeRequest(denied.request(path), denied.env) as Response).status, 403);
   assert.equal(denied.consumed.size, 0);
@@ -135,9 +135,15 @@ test('personal enrollment does not extend task/file routes or arbitrary agent se
   }
 });
 
-test('missing replay protection and unavailable enrollment fail closed', async () => {
-  const f = fixture(); delete f.env.AGLIT_ARTIFACTS;
-  assert.equal((await authenticateEmployeeRequest(f.request(), f.env) as Response).status, 503);
+test('all owner Pipeline routes work without R2 and fail closed when enrollment is unavailable', async () => {
+  const f = fixture();
+  delete f.env.AGLIT_ARTIFACTS;
+  for (const operation of ['authorizations', 'admissions', 'cancellations', 'receipts', 'logs', 'cli-acceptance', 'receipt-ready']) {
+    const request = f.request('/remote-access/api/pipelines/native/' + operation);
+    const result = await authenticateEmployeeRequest(request, f.env);
+    assert.ok(result && !(result instanceof Response), operation);
+    assert.deepEqual(await authenticateEmployeeRequest(request.clone(), f.env), result);
+  }
   f.env.SCOPED_REMOTE_DEVICES.get = async () => { throw Error('fixture unavailable'); };
   assert.equal((await authenticateEmployeeRequest(f.request(), f.env) as Response).status, 503);
 });
@@ -155,14 +161,15 @@ test('owner catalog enrollment is explicit and bounded while legacy lookup seman
   assert.equal(await enrolledComputerIdentity(f.env, targetId, { requireEnabled: true }), undefined);
 });
 
-test('CLI acceptance readback requires signed same-owner enabled endpoints and rejects replay', async () => {
+test('CLI acceptance readback requires signed same-owner enabled endpoints', async () => {
   const route = '/remote-access/api/pipelines/native/cli-acceptance';
   const f = fixture(), request = f.request(route);
   const accepted = await authenticateEmployeeRequest(request, f.env);
   assert.ok(accepted && !(accepted instanceof Response));
   assert.equal(accepted.kind, 'pipeline');
   assert.equal(accepted.targetDeviceId, targetId);
-  assert.equal((await authenticateEmployeeRequest(request.clone(), f.env) as Response).status, 409);
+  assert.deepEqual(await authenticateEmployeeRequest(request.clone(), f.env), accepted);
+  assert.equal(f.consumed.size, 0);
   for (const mutation of [
     (g: ReturnType<typeof fixture>) => { g.records.get(sourceId).enabled = false; },
     (g: ReturnType<typeof fixture>) => { g.records.get(targetId).ownerUserId = 'other-owner'; },
