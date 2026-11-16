@@ -15,7 +15,14 @@ function target(){
  }else if(value.mode!=='ssh'||!/^[-a-zA-Z0-9_.]+@[-a-zA-Z0-9_.]+$/.test(value.sshTarget))throw Error('Existing authorized staging SSH target required');
  return value;
 }
-function command(executable,args,input='inherit',timeout=180000){const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout});if(result.status!==0)throw Error('Staging '+path.basename(executable)+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
+function command(executable,args,input='inherit',timeout=180000){
+ const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout});
+ if(result.status!==0){
+  const error=Error('Staging '+path.basename(executable)+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');
+  error.exitCode=result.status;
+  throw error;
+ }
+}
 function targetCommand(selected,script){
  if(selected.mode==='local')return ['/bin/sh',['-c',script]];
  if(selected.mode==='aglit-ssh')return [path.join(os.homedir(),'.local/bin/aglit-staging'),['ssh',selected.deviceId,'--command',script]];
@@ -27,7 +34,7 @@ function onTarget(selected,script,input=selected.mode==='aglit-ssh'?'ignore':'in
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
- if(!['identity','inspect','reserve','abortUpload','recover'].includes(operation))throw Error('Unsupported staging custody operation');
+ if(!['identity','inspect','reserve','abortUpload','recover','installed'].includes(operation))throw Error('Unsupported staging custody operation');
  const source=fs.readFileSync(path.join(__dirname,'transfer-custody.cjs'),'utf8');
  return "const custody=(()=>{const module={exports:{}};"+source+";return module.exports.createCustody();})();const state=require('path').join(require('os').homedir(),'.aglit-ai/staging');"+
   'const result=custody.'+operation+'(state,...'+JSON.stringify(args)+');console.log(JSON.stringify(result||null));';
@@ -35,6 +42,24 @@ function receiverScript(operation,args){
 function readOnTarget(selected,script){
  const [executable,args]=targetCommand(selected,script);
  return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:1024*1024}).trim();
+}
+async function confirmInstallAfterDisconnect(selected,binding,hash){
+ const script=quote(selected.nodeBinary)+' -e '+quote(receiverScript('installed',[binding.owner,hash]));
+ for(let attempt=0;attempt<5;attempt++){
+  try{
+   // The API restart can close its own SSH tunnel before returning the exit
+   // status. Reconnect to read the original receipt without starting an installer.
+   if(JSON.parse(readOnTarget(selected,script))===true){
+    const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)});
+    if(response.ok){
+     const revision=await response.json();
+     if(revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
+    }
+   }
+  }catch{/* The original endpoint may still be restarting. */}
+  if(attempt<4)await new Promise(resolve=>setTimeout(resolve,2000));
+ }
+ return false;
 }
 async function recoverTransfer(owner,hash){
  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(owner||'')||!/^[a-f0-9]{64}$/.test(hash||''))throw Error('Exact original transfer owner and binding digest required');
@@ -78,7 +103,12 @@ async function deploy(reuseOnly=false){
    }
   }
   installStarted=true;
-  onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
+  try{
+   onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
+  }catch(error){
+   if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash))throw error;
+   console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
+  }
  }catch(error){
   // Fence a failed copy before installer admission. All failed transfers keep
   // custody until explicit recovery validates the original native exit receipt.

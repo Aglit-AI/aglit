@@ -198,6 +198,16 @@ function createCustody({hardwareUuid,processIdentity}={}){
   exclusive(path.join(root,'recovery.json'),{version:1,owner,bindingSha256:hash,status:'installed-transfer-closed',sourceSha,artifactSha256});
   fs.renameSync(root,path.join(archive,owner));syncDirectory(archive);syncDirectory(state);
  }
+ function installed(state,owner,hash){
+  host(state);need(uuid.test(owner)&&hex.test(hash));
+  const archive=path.join(state,'closed-transfers',owner);
+  if(!fs.existsSync(archive))return false;
+  const saved=load(state,owner,hash,archive).value;
+  const receipt=read(path.join(archive,'recovery.json')).value;
+  return receipt.version===1&&receipt.owner===owner&&receipt.bindingSha256===hash&&
+   receipt.status==='installed-transfer-closed'&&receipt.sourceSha===saved.sourceSha&&
+   receipt.artifactSha256===saved.artifactSha256;
+ }
  function publicResult(value){return {version:value.version,owner:value.owner,bindingSha256:value.bindingSha256,status:value.status,receiptSha256:value.proof?.receiptSha256};}
  function recover(state,owner,hash,proof){
   host(state);need(uuid.test(owner)&&hex.test(hash));
@@ -220,6 +230,6 @@ function createCustody({hardwareUuid,processIdentity}={}){
   fs.renameSync(root,closed);syncDirectory(archive);syncDirectory(state);
   return publicResult(result);
  }
- return {identity,inspect,reserve,claim,candidate,abortUpload,complete,recover};
+ return {identity,inspect,reserve,claim,candidate,abortUpload,complete,recover,installed};
 }
 module.exports={createCustody,currentProducer,nativeProducer,sha};
