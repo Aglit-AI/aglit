@@ -1,6 +1,6 @@
 # Agent execution and hourly task auditing
 
-Ordinary replies end the current provider turn and preserve the task's status. Open intermediate steps do not restart a cleanly exited provider or block a reply. An explicit `response_intent: complete_task` records a completion claim. Managers may reconcile task status through the authorized task API independently of replying.
+Replies end the current provider turn. A task completes when its nonempty todo checklist is completed; a reply has no separate completion intent. Open todos keep the work unfinished without blocking a reply or restarting a cleanly exited provider. Explicit task status, pause and cancellation actions remain available through the authorized task API.
 
 Intermediate todo steps remain in the session timeline. Completing a step requires a summary; evidence is optional. Supplied evidence retains session provenance checks. A successful nonvisual tool execution can be recorded directly without rendering a preview image. Existing screenshots, clips, and tool results remain available for auditing. There is no hidden completion-proof reviewer or title-based requirement for video, screenshots, or crops.
 

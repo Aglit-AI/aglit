@@ -2031,23 +2031,12 @@ export class TaskService {
           resolutionNote: null,
         });
       case 'respond_to_user': {
-        const currentTask = await this.resolveTaskBySessionId(sessionId);
-        if (
-          currentTask?.trigger?.some(
-            trigger =>
-              trigger.type === 'email' || (trigger.type === 'time' && trigger.frequency !== 'once')
-          )
-        ) {
-          // The scheduler owns repeat delivery for time and email triggers. A chat reply
-          // finishes this run without terminating the task or undoing an explicit pause.
-          return this.syncChatSessionTaskMetadata(sessionId, { latestUpdate });
-        }
-        return this.syncChatSessionTaskMetadata(sessionId, {
-          latestUpdate,
-          status: 'completed',
-          resolution: 'completed',
-          resolutionNote: latestUpdate ?? 'The agent delivered its final response.',
-        });
+        // A reply delivers text. Only the task's completed checklist closes its work.
+        const task = await this.syncChatSessionTaskMetadata(sessionId, { latestUpdate });
+        const employeeId = task && getTaskDefinitionEmployeeId(task);
+        return task && employeeId
+          ? (await this.reconcileTaskTodos(task, sessionId, employeeId)) ?? task
+          : task;
       }
       case 'session_stopped': {
         const currentTask = await this.resolveTaskBySessionId(sessionId);
@@ -2373,44 +2362,6 @@ export class TaskService {
     });
   }
 
-  private async reopenBlockedSucceededTaskRun(
-    task: Task,
-    sessionUseCount: ReadonlyMap<string, number>
-  ): Promise<number> {
-    if (isTaskExpired(task) || task.status !== 'active') {
-      return 0;
-    }
-    const hydrated = await this.attachLatestRun(task);
-    const hydratedRecord = hydrated as Record<string, unknown>;
-    const latestRun = asRecord(hydratedRecord.latestRun) as TaskRunDetail | null;
-    const todoSummary = asRecord(hydratedRecord.todoSummary);
-    const latestRunSessionId =
-      toTrimmedString(hydratedRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
-    const resultMetadata = getTaskRunResultMetadata(latestRun);
-    const hasTaskScopedSession = Boolean(latestRunSessionId?.startsWith(`task-${task.id}-`));
-    const blockedByUnresolvedTodos = Boolean(
-      resultMetadata?.awaitFinalMessageBlockedByUnresolvedTodos === true ||
-      resultMetadata?.await_final_message_blocked_by_unresolved_todos === true
-    );
-    if (
-      latestRun?.status !== 'succeeded' ||
-      todoSummary?.allResolved !== false ||
-      !blockedByUnresolvedTodos ||
-      (latestRunSessionId &&
-        !hasTaskScopedSession &&
-        (sessionUseCount.get(latestRunSessionId) ?? 0) > 1)
-    ) {
-      return 0;
-    }
-    const { finishedAt: _discardedFinishedAt, ...runningRun } = latestRun;
-    await this.recordTaskRun(task.id, {
-      ...runningRun,
-      status: 'running',
-      summary: `Task "${task.name || task.id}" is recovering its unresolved todos.`,
-    });
-    return 1;
-  }
-
   async runTaskTruthReconciliationMaintenance(options?: { limit?: number }): Promise<{
     processed: number;
     reconciled: number;
@@ -2500,14 +2451,6 @@ export class TaskService {
     );
     const startAfter = checkpoint.lastTaskKey ?? '';
     const batch = entries.filter(([key]) => key > startAfter).slice(0, limit);
-    const sessionUseCount = new Map<string, number>();
-    for (const [, task] of entries) {
-      const sessionId = getTaskChatSessionId(task);
-      if (sessionId) {
-        sessionUseCount.set(sessionId, (sessionUseCount.get(sessionId) ?? 0) + 1);
-      }
-    }
-
     let reconciled = 0;
     let lastTaskKey = startAfter;
     for (let batchIndex = 0; batchIndex < batch.length; batchIndex += 1) {
@@ -2551,7 +2494,6 @@ export class TaskService {
         dedupedSystemTaskIds.has(task.id) &&
         task.status === 'active'
       ) {
-        reconciled += await this.reopenBlockedSucceededTaskRun(task, sessionUseCount);
       }
       await this.storageManager.put(TASK_MAINTENANCE_DATABASE, TASK_TRUTH_RECONCILIATION_KEY, {
         version: TASK_TRUTH_RECONCILIATION_VERSION,

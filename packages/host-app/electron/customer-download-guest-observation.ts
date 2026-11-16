@@ -150,7 +150,7 @@ for(const message of candidateReplies){
   // the completion row. The private artifact's completedAt is the terminal
   // observation; the delivered message must lie inside that real execution.
   need(Number.isFinite(time)&&Number.isFinite(began)&&time===completed&&began>=latestUserAt&&began>=proof.validatedAt&&began<=Date.parse(message.timestamp)&&time>=Date.parse(message.timestamp)&&time<=Date.now());
-  need(['reply','complete_task'].includes(meta.responseIntent)&&meta.responseIntent===m.responseIntent&&meta.finalMessage===message.content.trim()&&canonical(ledger.response._meta)===canonical(meta)&&canonical(ledger.request)===canonical(a.request)&&ledger.timestamp===a.timestamp&&ledger.metadata?.completedAt===a.metadata.completedAt);
+  need(meta.finalMessage===message.content.trim()&&canonical(ledger.response._meta)===canonical(meta)&&canonical(ledger.request)===canonical(a.request)&&ledger.timestamp===a.timestamp&&ledger.metadata?.completedAt===a.metadata.completedAt);
   replyArtifacts.set(relative,artifactSha256);matches.push({toolId:tool.id,artifactSha256,responseSha256:digest(canonical(response)),dispatchSha256});
  }
  need(matches.length===1);replies.push({message,producer:'canonical-respond-to-user',receipt:matches[0]});
