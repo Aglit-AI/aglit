@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispat
 
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { getMessageIdentityKeys } from '../../../stores/dedupeSessionMessages';
@@ -321,10 +322,7 @@ export const useSessionHistory = ({
           deviceId ?? undefined,
           requiresReadReceipt ? { revalidateAuthorization: true } : undefined
         );
-        olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
-          ? ((runtimeResult as { conversation?: SessionConversation | null })
-              .conversation as SessionConversation)
-          : undefined;
+        olderChunk = runtimeResult.success === false ? undefined : resolveRuntimeChatConversation(runtimeResult);
         if ((requiresReadReceipt || isCustomerHostGuestView()) && olderChunk) {
           responseCurrent = captureWarmChatRead(accountScopeKey, deviceId, olderChunk);
           // Older native bridges and fresh setup retain their normal authorized

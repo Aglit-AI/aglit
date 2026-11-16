@@ -1,11 +1,9 @@
 import { AgentHintCard, toolReminderText } from './AgentHintCard';
 import {
   Fragment,
-  createContext,
   type ReactNode,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -86,7 +84,6 @@ import {
 import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
-import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 import { isTimelineAtBottom, resolveTimelineFollowing } from './timelineScrollPosition';
 import { timelineScrollRestoration } from './timelineScrollRestoration';
@@ -228,26 +225,6 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
 
 const isAssistantFinalMessage = (message: SessionMessage | null | undefined): boolean =>
   Boolean(message && isAgentOutputCard(getChatCardKind(message)));
-
-/** Limit only the displayed conversation. Drafts, approvals, and history stay with ChatDialog. */
-export const ChatTimelineMessageLimit = createContext<number | null>(null);
-
-function buildRecentTimelineItems(session: SessionConversation, limit: number): TextChatTimelineItem[] {
-  const visible = (session.messages ?? []).filter(
-    message => !message.hidden && !isCompletionProofNagMessage(message)
-  );
-  const hideAssistantUntilInput = session.sessionContext?.hiddenUntilUserMessage ||
-    session.sessionContext?.awaitingUserMessage;
-  const showAssistant = !hideAssistantUntilInput || visible.some(message => message.role === 'user');
-  const messages = visible.filter(message =>
-    !message.toolUseId &&
-    (message.role === 'user' ||
-      (showAssistant && message.role === 'assistant' && isAssistantFinalMessage(message)))
-  );
-  return sortTimelineRecordsByTimestamp(messages)
-    .slice(-limit)
-    .map(message => ({ type: 'message', timestamp: new Date(message.timestamp), data: message }));
-}
 
 const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): boolean =>
   Boolean(message && getChatCardKind(message) === 'thought');
@@ -2376,7 +2353,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   analyticsContext,
 }: TextChatTimelineProps) {
   const { t } = useTypedTranslation();
-  const requestedMessageLimit = useContext(ChatTimelineMessageLimit);
   // ============================================================================
   // Store reads - session data
   // ============================================================================
@@ -2408,7 +2384,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       sessionContext: {},
     };
   }, [sessionProp, storeConversation, sessionId, employeeId]);
-  const messageLimit = session.pausedAction ? null : requestedMessageLimit;
 
   // ============================================================================
   // Store reads - agent data
@@ -2571,8 +2546,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     voiceSessionState?.textTimelinePendingApprovalOverride ??
     undefined;
   const effectiveRequestInFlight = isRequestInFlight ?? Boolean(voiceSessionState?.isLoading);
-  const effectiveHasOlderHistory = messageLimit === null &&
-    (hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false);
+  const effectiveHasOlderHistory =
+    hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false;
   const effectiveLoadingOlderHistory =
     loadingOlderHistory ?? voiceSessionState?.textTimelineLoadingOlderHistory ?? false;
   const requestTextTimelineLoadOlderHistory = useVoiceSessionStore(
@@ -2620,7 +2595,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     timelineToolCacheRef.current = { sessionId: timelineSessionId, tools: [] };
   }
   const stableToolExecutions = useMemo(() => {
-    if (messageLimit !== null) return [];
     const tools = mergeTimelineToolExecutions(
       timelineToolCacheRef.current.tools,
       session.toolExecutions ?? []
@@ -2630,7 +2604,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       tools: boundTimelineToolExecutions(tools),
     };
     return tools;
-  }, [messageLimit, session.toolExecutions, timelineSessionId]);
+  }, [session.toolExecutions, timelineSessionId]);
   const timelineSession = useMemo(
     () =>
       stableToolExecutions === session.toolExecutions
@@ -2642,17 +2616,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Build timeline items internally from session. lastActivity and live-stream
   // snapshot churn must not rebuild the message/tool tree.
   const items = useMemo(
-    () => {
-      if (messageLimit !== null) return buildRecentTimelineItems(timelineSession, messageLimit);
-      return getMemoizedBuiltTimelineItems(timelineSession, {
+    () =>
+      getMemoizedBuiltTimelineItems(timelineSession, {
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
         todos,
         hasOlderHistory: effectiveHasOlderHistory,
-      });
-    },
+      }),
     [
-      messageLimit,
       effectiveHasOlderHistory,
       effectiveShowHiddenMessages,
       shouldHidePrewarmGreeting,
@@ -2738,6 +2709,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     previousScrollHeight: number;
     previousScrollTop: number;
     preserveReceiptPosition: boolean;
+    anchor: { key: string; offset: number } | null;
     pending: boolean;
   } | null>(null);
   const isFinalizationApproval = useMemo(() => {
@@ -2789,7 +2761,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const pendingNativeInput = getPendingNativeInput(session.pausedAction, sessionId, employeeId);
   const pendingNativeRequest = pendingNativeInput?.userInputRequest;
   const displayItems = useMemo(() => {
-    if (messageLimit !== null) return items;
     const baseTimeline = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
@@ -2831,7 +2802,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   }, [
     items,
-    messageLimit,
     stableToolExecutions,
     session?.employeeId,
     pendingNativeRequest,
@@ -2920,7 +2890,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const isAtBottomRef = useRef(isAtBottom);
   const timelineTouchYRef = useRef<number | null>(null);
-  const scrollUpdateFrameRef = useRef<number | null>(null);
+  const olderHistoryBoundaryRef = useRef<HTMLDivElement | null>(null);
   const contentResizeFrameRef = useRef<number | null>(null);
   const smoothScrollFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
@@ -2957,10 +2927,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const lastRenderedAssistantKeyRef = useRef<string | null>(null);
   const streamingPreviewVisibleRef = useRef(false);
   useEffect(() => {
-    if (!effectiveLoadingOlderHistory) {
+    if (!effectiveLoadingOlderHistory && !onLoadOlderHistory) {
       olderHistoryLoadPendingRef.current = false;
     }
-  }, [effectiveLoadingOlderHistory]);
+  }, [effectiveLoadingOlderHistory, onLoadOlderHistory]);
   useEffect(() => {
     const isOpen = Boolean(assistantDialogPayload);
     if (isOpen && !assistantDialogOpenRef.current) {
@@ -3641,7 +3611,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   const liveActivity = useMemo(
-    () => messageLimit !== null ? [] : [
+    () => [
       ...(session.messages ?? []).map((message, index) => ({
         key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
         timestamp: toTimestampValue(message.timestamp) ?? 0,
@@ -3651,7 +3621,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         timestamp: resolveToolTimelineTimestamp(tool),
       })),
     ],
-    [messageLimit, session.messages, stableToolExecutions]
+    [session.messages, stableToolExecutions]
   );
   useTimelineActivityFollow({
     sessionId: session.id,
@@ -3689,6 +3659,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   useEffect(() => {
     didInitialScrollRef.current = false;
     initialViewportReadyRef.current = false;
+    olderHistoryRestoreRef.current = null;
     const followsEnd = timelineScrollRestoration.followsEnd(session.id || sessionId || '');
     isAtBottomRef.current = followsEnd;
     setIsAtBottom(followsEnd);
@@ -3703,10 +3674,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
-    if (messageLimit !== null) {
-      scrollToTimelineEnd('auto');
-      return;
-    }
     didInitialScrollRef.current = true;
 
     const frameIds: number[] = [];
@@ -3774,7 +3741,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         clearTimeout(timeoutHandle);
       }
     };
-  }, [displayItems.length, messageLimit, scrollToTimelineEnd, session.id, sessionId]);
+  }, [displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
 
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
@@ -3785,11 +3752,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const heightDelta = container.scrollHeight - restoreState.previousScrollHeight;
     if (restoreState.preserveReceiptPosition) {
-      // Receipts precede paginated messages. Loading older messages adds content below
-      // this anchor, so applying the message-height delta would hide the handoff cards.
       container.scrollTop = restoreState.previousScrollTop;
-    } else if (heightDelta > 0) {
-      container.scrollTop = restoreState.previousScrollTop + heightDelta;
+    } else {
+      const anchor = restoreState.anchor;
+      const row = anchor && container.querySelector<HTMLElement>(
+        `[data-timeline-entry-key="${CSS.escape(anchor.key)}"]`
+      );
+      if (row && anchor) {
+        const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        container.scrollTop += offset - anchor.offset;
+      } else if (heightDelta > 0) {
+        container.scrollTop = restoreState.previousScrollTop + heightDelta;
+      }
     }
     olderHistoryRestoreRef.current = null;
   }, [displayItems.length, effectiveLoadingOlderHistory]);
@@ -3943,12 +3917,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   };
 
   const handleLoadOlderHistory = useCallback(async () => {
-    if (effectiveLoadingOlderHistory) {
-      return;
-    }
-    if (!onLoadOlderHistory && !sessionId) {
-      return;
-    }
+    if (!effectiveHasOlderHistory || !canRequestOlderHistory ||
+        effectiveLoadingOlderHistory || olderHistoryLoadPendingRef.current) return;
+    olderHistoryLoadPendingRef.current = true;
     // Loading history expresses reading intent even when the current page fits.
     // Pause before layout effects can follow the newly loaded page's tail.
     pauseTimelineFollowing();
@@ -3956,14 +3927,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const container = scrollContainerRef.current;
     if (container) {
+      const top = container.getBoundingClientRect().top;
       const receipts = container.querySelector('[data-employee-task-receipts]');
+      const row = Array.from(container.querySelectorAll<HTMLElement>('[data-timeline-entry-key]'))
+        .find(entry => entry.getBoundingClientRect().bottom > top);
+      const key = row?.dataset.timelineEntryKey;
       olderHistoryRestoreRef.current = {
         previousScrollHeight: container.scrollHeight,
         previousScrollTop: container.scrollTop,
-        preserveReceiptPosition: Boolean(
-          receipts &&
-          receipts.getBoundingClientRect().bottom > container.getBoundingClientRect().top
-        ),
+        preserveReceiptPosition: Boolean(receipts && receipts.getBoundingClientRect().bottom > top),
+        anchor: row && key ? { key, offset: row.getBoundingClientRect().top - top } : null,
         pending: true,
       };
     }
@@ -3978,6 +3951,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     requestTextTimelineLoadOlderHistory(sessionId);
   }, [
+    effectiveHasOlderHistory,
+    canRequestOlderHistory,
     effectiveLoadingOlderHistory,
     onLoadOlderHistory,
     requestTextTimelineLoadOlderHistory,
@@ -3986,14 +3961,26 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     pauseTimelineFollowing,
   ]);
   const requestOlderHistoryAtStart = useCallback(() => {
-    if (
-      !effectiveHasOlderHistory || !canRequestOlderHistory ||
-      effectiveLoadingOlderHistory || olderHistoryLoadPendingRef.current
-    ) return;
-    olderHistoryLoadPendingRef.current = true;
     void handleLoadOlderHistory();
-  }, [effectiveHasOlderHistory, canRequestOlderHistory, effectiveLoadingOlderHistory,
-    handleLoadOlderHistory]);
+  }, [handleLoadOlderHistory]);
+  const requestOlderHistoryRef = useRef(requestOlderHistoryAtStart);
+  requestOlderHistoryRef.current = requestOlderHistoryAtStart;
+  const hasHistoryRows = displayItems.length > 0;
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    const boundary = olderHistoryBoundaryRef.current;
+    if (!root || !boundary || !hasHistoryRows || !effectiveHasOlderHistory ||
+        typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting) || smoothScrollFrameRef.current !== null) return;
+      // Let the initial bottom/reading-position restoration finish before
+      // interpreting a transient top-of-list intersection as a request.
+      if (!initialViewportReadyRef.current && root.scrollHeight > root.clientHeight) return;
+      requestOlderHistoryRef.current();
+    }, { root, rootMargin: `${TIMELINE_OLDER_HISTORY_TRIGGER_PX}px 0px 0px` });
+    observer.observe(boundary);
+    return () => observer.disconnect();
+  }, [effectiveHasOlderHistory, hasHistoryRows, session.id]);
 
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
@@ -4025,10 +4012,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       if (scrollContainerRef.current && updateIsAtBottomRef.current) {
         scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
       }
-      if (scrollUpdateFrameRef.current !== null) {
-        cancelAnimationFrame(scrollUpdateFrameRef.current);
-        scrollUpdateFrameRef.current = null;
-      }
 
       scrollContainerRef.current = node;
 
@@ -4039,8 +4022,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       let previousScrollTop = node.scrollTop;
       let previousScrollHeight = node.scrollHeight;
       let previousClientHeight = node.clientHeight;
-      let pendingUpwardScroll = false;
-      const updateScrollState = (allowOlderHistoryRequest = false) => {
+      const updateScrollState = () => {
         const currentScrollTop = node.scrollTop;
         // Minimized panes may have zero-height layout by the time they unmount.
         // Retain the last visible position as well as the cleanup snapshot.
@@ -4053,18 +4035,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             isAtBottomRef.current
           );
         }
-        // The synchronous update consumes the scroll delta before the RAF may request
-        // history. Retain the latest actual direction until that request check runs.
-        if (currentScrollTop !== previousScrollTop) {
-          pendingUpwardScroll = currentScrollTop < previousScrollTop;
-        }
-        const isScrollingTowardStart = pendingUpwardScroll;
-        if (allowOlderHistoryRequest) pendingUpwardScroll = false;
-        const nextIsAtBottom = isTimelineAtBottom(
-          node.scrollHeight,
-          currentScrollTop,
-          node.clientHeight
-        );
         const nextFollowing = resolveTimelineFollowing(
           isAtBottomRef.current,
           currentScrollTop,
@@ -4083,66 +4053,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           setIsAtBottom(nextFollowing);
           if (!nextFollowing) cancelSmoothTimelineScroll();
         }
-
-        if (
-          smoothScrollFrameRef.current === null &&
-          shouldRequestOlderTimelineHistory({
-            allowRequest: allowOlderHistoryRequest,
-            scrollTop: currentScrollTop,
-            triggerOffset: TIMELINE_OLDER_HISTORY_TRIGGER_PX,
-            hasOlderHistory: effectiveHasOlderHistory,
-            canRequestOlderHistory,
-            isLoadingOlderHistory: effectiveLoadingOlderHistory,
-            isRequestPending: olderHistoryLoadPendingRef.current,
-            isAtBottom: nextIsAtBottom,
-            isScrollingTowardStart,
-          })
-        ) {
-          olderHistoryLoadPendingRef.current = true;
-          void handleLoadOlderHistory();
-        }
       };
 
-      const handleScroll = () => {
-        // Hidden browser tabs can suspend animation frames. Update the follow
-        // position immediately so incoming messages cannot overwrite a scroll
-        // performed by a user or a background browser action.
-        updateScrollState(false);
-        if (scrollUpdateFrameRef.current !== null) {
-          return;
-        }
-        scrollUpdateFrameRef.current = requestAnimationFrame(() => {
-          scrollUpdateFrameRef.current = null;
-          updateScrollState(true);
-        });
-      };
-
-      updateIsAtBottomRef.current = handleScroll;
-      node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
+      updateIsAtBottomRef.current = updateScrollState;
+      node.addEventListener('scroll', updateScrollState, { passive: true });
 
       requestAnimationFrame(() => {
         updateScrollState();
       });
     },
-    [
-      canRequestOlderHistory,
-      effectiveHasOlderHistory,
-      effectiveLoadingOlderHistory,
-      handleLoadOlderHistory,
-      session.id,
-      sessionId,
-      cancelSmoothTimelineScroll,
-    ]
+    [session.id, sessionId, cancelSmoothTimelineScroll]
   );
 
   useEffect(() => {
     return () => {
       if (scrollContainerRef.current && updateIsAtBottomRef.current) {
         scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
-      }
-      if (scrollUpdateFrameRef.current !== null) {
-        cancelAnimationFrame(scrollUpdateFrameRef.current);
-        scrollUpdateFrameRef.current = null;
       }
       if (contentResizeFrameRef.current !== null) {
         cancelAnimationFrame(contentResizeFrameRef.current);
@@ -4584,7 +4510,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           className={`flex flex-col min-h-full ${timelineConversationPaddingClass}`}
         >
           {effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
-            <div className="flex w-full justify-center pb-3">
+            <div ref={olderHistoryBoundaryRef} className="flex w-full justify-center pb-3">
               <button
                 type="button"
                 onClick={() => {

@@ -60,7 +60,6 @@ import {
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
-import { ChatTimelineMessageLimit } from '../text/TextChatTimeline';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
@@ -437,7 +436,7 @@ const MiniChat = memo(function MiniChat({
       deniedAttemptRef.current === hydrationAttempt) return;
     if (!canReadHistory || pendingHistoryRead.current === hydrationScopeKey) return;
     // A new approval still needs a fresh snapshot, even if the card is offscreen.
-    if (hasAuthoritativeConversation && !hasPendingApproval) return;
+    if ((hasAuthoritativeConversation || hasWarmHistory) && !hasPendingApproval) return;
     const isCurrentScope = () => historyAdmission.current?.scope === hydrationScopeKey;
     const launchMatchesReadScope = () => {
       const launch = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
@@ -680,24 +679,11 @@ const MiniChat = memo(function MiniChat({
   const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
       (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
-  const [retainedRuntimeScopeKey, setRetainedRuntimeScopeKey] = useState<string | null>(null);
-  // Limit the initial timeline of a card scrolling into view. A previously
-  // opened card keeps its reading position, draft, and real composer.
-  const showRecentMessagesOnly = isRuntimeInRange && !isViewportRuntimeActive &&
-    retainedRuntimeScopeKey !== hydrationScopeKey &&
-    !hasActiveVoice && !hasPendingLaunch && !hasPendingApproval;
-  useEffect(() => {
-    if (shouldActivateRuntimeSurface && hasRenderableConversation && !showRecentMessagesOnly) {
-      setRetainedRuntimeScopeKey(hydrationScopeKey);
-    }
-  }, [shouldActivateRuntimeSurface, hasRenderableConversation, hydrationScopeKey, showRecentMessagesOnly]);
-  // Scroll visibility controls effects, not the lifetime of an opened transcript.
-  // Activity preserves drafts, pagination and scroll state while suspending the
-  // offscreen dialog's subscriptions. Unvisited cards remain unmounted, and an
-  // account/device/authorization change cannot reuse a retained dialog.
-  const shouldMountRuntimeSurface =
-    shouldActivateRuntimeSurface || retainedRuntimeScopeKey === hydrationScopeKey;
-  const desktopPreviewParticipants = !shouldActivateRuntimeSurface || showRecentMessagesOnly
+  // React can prepare nearby dialogs without starting their live effects.
+  // Once a card leaves this range, the ordinary timeline and draft stores own restoration.
+  const shouldMountRuntimeSurface = shouldActivateRuntimeSurface ||
+    (isDocumentVisible && shouldPrefetch && !minimized);
+  const desktopPreviewParticipants = !isViewportRuntimeActive && !hasActiveVoice && !hasPendingApproval && !hasPendingLaunch
     ? []
     : participantInventory.participants.length > 0
       ? participantInventory.participants
@@ -799,11 +785,7 @@ const MiniChat = memo(function MiniChat({
         ) : null}
         {shouldMountRuntimeSurface && hasRenderableConversation ? (
           <Activity key={hydrationScopeKey} mode={shouldActivateRuntimeSurface ? 'visible' : 'hidden'}>
-          <div
-            className="min-h-0 flex-1"
-            onFocusCapture={showRecentMessagesOnly ? () => setRuntimeOpenedInViewport(true) : undefined}
-          >
-            <ChatTimelineMessageLimit.Provider value={showRecentMessagesOnly ? 2 : null}>
+            <div className="min-h-0 flex-1">
               <ChatDialog
                 isOpen={true}
                 onClose={() => {
@@ -837,8 +819,7 @@ const MiniChat = memo(function MiniChat({
                 additionalStreamPreview={additionalStreamPreview}
                 onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
               />
-            </ChatTimelineMessageLimit.Provider>
-          </div>
+            </div>
           </Activity>
         ) : null}
         {!minimized && isRuntimeInRange && !hasRenderableConversation ? (
@@ -1046,7 +1027,6 @@ export function WebChatDock({
         const left = event.currentTarget.scrollLeft;
         const motion = scrollMotion.current;
         if (motion.lastLeft === left) return;
-        if (motion.lastLeft !== null) dockViewport.setDirection(left > motion.lastLeft ? 1 : -1);
         motion.lastLeft = left;
         // Do not overwrite a saved position with a clamp during initial restoration.
         if (!reservePendingPositions || hasUserScrollIntentRef.current) motion.pendingLeft = left;

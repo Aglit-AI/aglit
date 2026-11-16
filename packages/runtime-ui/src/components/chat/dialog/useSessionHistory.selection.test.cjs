@@ -9,6 +9,11 @@ const compiled = ts.transpileModule(readFileSync(join(__dirname, 'useSessionHist
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
+const responseExports = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(join(__dirname, 'runtimeChatResponse.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: responseExports });
+
 function fixture(deviceId = 'agle-device') {
   const state = { cacheEpoch: 0 };
   let account = 'email:allen@aglit.ai', invalidation = '0', selected = 'agle-device', publicSession = null;
@@ -25,6 +30,7 @@ function fixture(deviceId = 'agle-device') {
   vm.runInNewContext(compiled, {
     exports: api, console,
     require(name) {
+      if (name === './runtimeChatResponse') return responseExports;
       if (name === 'react') return { useCallback: fn => fn, useRef: value => ({ current: value }),
         useLayoutEffect: fn => fn(), useSyncExternalStore: (_subscribe, read) => read() };
       if (name.endsWith('/remoteScopeStore')) return { useRemoteScopeStore: scopeStore };
@@ -59,7 +65,7 @@ function fixture(deviceId = 'agle-device') {
     switchPage() { selected = 'brian-device'; publicSession = 'brian-page-session'; },
     revokeAccount() { state.cacheEpoch++; account = null; },
     revokeChat() { invalidation = '1'; },
-    finish() { resolve({ conversation: { ...current,
+    finish(responseKey = 'conversation') { resolve({ [responseKey]: { ...current,
       messages: [{ id: 'older', role: 'user', content: 'Older', timestamp: new Date(1) }],
       sessionContext: { ...current.sessionContext, loadedMessageCount: 2, hasOlderMessages: false },
     } }); },
@@ -70,7 +76,7 @@ test('switching selected employee retains an open chat older-history response', 
   const f = fixture();
   const pending = f.load();
   f.switchPage();
-  f.finish();
+  f.finish('chat');
   await pending;
   assert.equal(f.updates.length, 1);
   assert.deepEqual(Array.from(f.updates[0].messages, message => message.id), ['older', 'latest']);

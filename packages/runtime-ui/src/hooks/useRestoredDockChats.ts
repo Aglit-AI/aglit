@@ -7,6 +7,8 @@ import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation }
 import { isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
+import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
@@ -166,8 +168,17 @@ export function useRestoredDockChatState(
       verifiedRef.current = next;
       setVerified(next);
     };
+    // The dock normally opens at its recent end. Seed a small first page
+    // in the same authenticated read for those initially visible cards.
+    const initialPages = new Set(
+      chatsRef.current.filter(chat => !chat.minimized).slice(-4).map(miniChatIdentityKey)
+    );
+    const prioritized = [
+      ...missing.filter(chat => initialPages.has(miniChatIdentityKey(chat))),
+      ...missing.filter(chat => !initialPages.has(miniChatIdentityKey(chat))),
+    ];
     void (async () => {
-      await Promise.all(missing.map(chat => {
+      await Promise.all(prioritized.map(chat => {
         // Keep a small bounded lane per device across effects. A slow saved chat
         // must not prevent another chat on that device from becoming visible.
         const deviceKey = chat.deviceId!;
@@ -180,6 +191,7 @@ export function useRestoredDockChatState(
         return (async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
+          const includeFirstPage = initialPages.has(key) && !keys.has(key);
           try {
             const result = await deviceQueue.run(
               JSON.stringify([accountScopeKey, key, requestGeneration]),
@@ -189,7 +201,12 @@ export function useRestoredDockChatState(
                   : getRuntimeAPI().getChat(
                       chat.sessionId,
                       chat.employeeId,
-                      { includeMessages: false, includeToolExecutions: false, includeFullToolData: false },
+                      {
+                        includeMessages: includeFirstPage,
+                        includeToolExecutions: false,
+                        includeFullToolData: false,
+                        ...(includeFirstPage ? { messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE } : {}),
+                      },
                       chat.deviceId,
                       { revalidateAuthorization: true, timeoutMs: 8_000, signal: controller.signal }
                     )
@@ -220,6 +237,12 @@ export function useRestoredDockChatState(
               checkedKeys.add(key);
               revoke(key);
               return;
+            }
+            if (includeFirstPage) {
+              useSessionConversationStore.getState().updateConversation(chat.sessionId, {
+                ...conversation,
+                sessionContext: { ...conversation.sessionContext, deviceId: chat.deviceId },
+              });
             }
             // Account layouts omit task metadata. Recover the binding from this
             // authorized read before showing the card, including minimized/offscreen
