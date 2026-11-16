@@ -15,6 +15,7 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolRequestProps } from '../../shared';
+import { describeSearchQuery, truncatePathPrefix } from '../../searchPreviewText';
 
 const FILE_REQUEST_SURFACE_CLASS = 'flex min-w-0 flex-col gap-1 py-1 text-neutral-900';
 const FILE_REQUEST_TITLE_CLASS = 'text-xs font-medium';
@@ -45,15 +46,7 @@ function FileActionRequest({
 
 function formatPath(path: string | undefined): string {
   const redactedPath = sanitizeDiffDisplayText(redactSessionPathForDisplay(path) ?? '').trim();
-  if (!redactedPath) return '';
-  if (redactedPath.length <= 64) {
-    return redactedPath;
-  }
-  const segments = redactedPath.split(/[\\/]/u).filter(Boolean);
-  if (segments.length >= 3) {
-    return `…/${segments.slice(-3).join('/')}`;
-  }
-  return `…${redactedPath.slice(-61)}`;
+  return truncatePathPrefix(redactedPath);
 }
 
 function isLikelyLocalAbsolutePath(path: string | undefined): boolean {
@@ -237,6 +230,9 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const displayPath = redactSessionPathForDisplay(
     typeof args.path === 'string' ? args.path : undefined
   );
+  const searchDescription = displayQuery
+    ? describeSearchQuery(displayQuery, action === 'search_content' || typeof args.pattern === 'string')
+    : null;
   const label =
     action === 'search_content'
       ? 'Searching file contents'
@@ -248,11 +244,13 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
       <ToolPreviewHeader icon={<Search size={12} />} title={label} hideReason />
       <div className="min-w-0 space-y-1 rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[10px] leading-[14px]">
         {displayQuery ? (
-          <div className="break-words font-mono text-neutral-700">
-            Searching for “{displayQuery}”
+          <div className="break-words text-neutral-700" title={displayQuery}>
+            Searching for {searchDescription}
           </div>
         ) : null}
-        <div className="break-words text-neutral-500">in {displayPath || 'the current folder'}</div>
+        <div className="break-words text-neutral-500" title={displayPath}>
+          in {displayPath ? `“${formatPath(displayPath)}”` : 'the current folder'}
+        </div>
         {action === 'search_content' && typeof args.glob === 'string' ? (
           <div className="break-words text-neutral-500">
             Files: {redactSessionPathsInText(args.glob)}

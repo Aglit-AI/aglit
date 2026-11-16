@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { type ReactNode, Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { LiveStream, type VisualFrame } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
@@ -417,28 +417,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   // Archived ANSI frames are a replay fallback; live PTY/store content remains primary.
   const [archivedTerminalContent, setArchivedTerminalContent] = useState<string | null>(null);
   const [archivedTerminalLoading, setArchivedTerminalLoading] = useState(false);
-  const [isImageLoading, setIsImageLoading] = useState(false);
   const [hasLoadedImage, setHasLoadedImage] = useState(false);
   const [failedFrameSrc, setFailedFrameSrc] = useState<string | null>(null);
-  const lastDisplayedFrameSrcRef = useRef<string | null>(null);
 
   useEffect(() => {
     setHasLoadedImage(false);
-    setIsImageLoading(false);
     setFailedFrameSrc(null);
-    lastDisplayedFrameSrcRef.current = null;
   }, [streamId, preferredSessionId]);
-
-  useEffect(() => {
-    if (!displayFrameSrc) {
-      setIsImageLoading(false);
-      return;
-    }
-    if (displayFrameSrc !== lastDisplayedFrameSrcRef.current) {
-      lastDisplayedFrameSrcRef.current = displayFrameSrc;
-      setIsImageLoading(!hasLoadedImage);
-    }
-  }, [displayFrameSrc, hasLoadedImage]);
 
   useEffect(() => {
     if (!displayTerminalFramePath && !archivedTerminalContent) {
@@ -635,6 +620,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   );
   const loadedFrameSrc =
     displayFrameSrc && failedFrameSrc !== displayFrameSrc ? displayFrameSrc : null;
+  const visualTargetKey = streamId && preferredSessionId
+    ? JSON.stringify([preferredSessionId, streamId, liveStreamEntry?.employeeId, liveStreamEntry?.registeredDeviceId])
+    : undefined;
   const proofImageSrc = useMemo(() => {
     if (!proofImagePath || failedFrameSrc === proofImagePath) {
       return null;
@@ -673,7 +661,8 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }
 
   return (
-    <div className={`space-y-2 text-black ${className}`}>
+    <div className={`space-y-2 text-black ${className}`}
+      data-tool-preview-loading={Boolean(loadedFrameSrc || proofImageSrc) && !hasLoadedImage || undefined}>
       {!hideHeader && !isArtifactBody ? (
         <div className={headerClassName}>
           <ToolPreviewHeader
@@ -738,8 +727,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         ) : loadedFrameSrc ? (
           <div className="relative h-full w-full overflow-hidden bg-zinc-100 [&>button]:h-full [&>button]:w-full">
             <ExpandableSecureImage
+              key={visualTargetKey ?? loadedFrameSrc}
               src={loadedFrameSrc}
               assetId={displayFrameAssetId ?? undefined}
+              retainPreviousImageFor={visualTargetKey}
               alt={t('liveStream.preview.imageAlt')}
               dialogTitle={title}
               onActivate={activateSavedTarget}
@@ -748,7 +739,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               draggable={false}
               onLoad={() => {
                 setHasLoadedImage(true);
-                setIsImageLoading(false);
                 logPreview('image-loaded', {
                   streamId: streamId ?? null,
                   src: loadedFrameSrc,
@@ -757,21 +747,12 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               onError={() => {
                 setFailedFrameSrc(loadedFrameSrc);
                 setHasLoadedImage(false);
-                setIsImageLoading(false);
                 logPreview('image-error', {
                   streamId: streamId ?? null,
                   src: loadedFrameSrc,
                 });
               }}
             />
-            {isImageLoading && !hasLoadedImage ? (
-              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/50">
-                <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
-                  <Loader2 size={14} className="animate-spin text-slate-200/85" />
-                  <span>{t('liveStream.preview.loadingFrame')}</span>
-                </div>
-              </div>
-            ) : null}
             {overlay ? (
               <div
                 className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
@@ -796,12 +777,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             draggable={false}
             onLoad={() => {
               setHasLoadedImage(true);
-              setIsImageLoading(false);
             }}
             onError={() => {
               setFailedFrameSrc(proofImagePath ?? null);
               setHasLoadedImage(false);
-              setIsImageLoading(false);
             }}
           />
         ) : hasTerminalContent ? (
