@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
+import { APP_SURFACE_BACKGROUND } from '../../styles/mobileAppStyles';
 import type { createMobilePublicApiClient } from '../../lib/publicApiClient';
 
 type Invitation = PublicApiSchema.components['schemas']['PublicApiTeamInvitation'];
@@ -80,7 +81,7 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onCo
   );
 }
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#f8f8f5' },
+  page: { flex: 1, backgroundColor: APP_SURFACE_BACKGROUND },
   content: { flexGrow: 1, justifyContent: 'center', padding: 28, gap: 20 },
   brand: { fontSize: 20, fontWeight: '700', color: '#171717' },
   title: { fontSize: 28, fontWeight: '600', color: '#171717' },
