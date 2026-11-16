@@ -480,7 +480,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         const service = await modelService(), view = await service.snapshot();
         const request = { device_id: input.device_id, name: input.name, identity_fingerprint: input.identity_fingerprint, ...(input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : {}), expected_revision: view.revision };
         validateModelOperation('registerModelEndpoint', request);
-        if (input.device_id === (await settings.getSettings()).remoteAccessDeviceId) throw Error('Use aglit models publish --connection CONNECTION_ID --model MODEL_ID on this device');
+        if (input.device_id === (await settings.getSettings()).remoteAccessDeviceId) throw Error('This computer’s connected provider accounts are available automatically. Run aglit models setup to choose one.');
         try { const result = await service.register(request); await prepareUserModelConnectionBroker(storage); return result; }
         catch (error) { if ((error as any)?.code === 'MODEL_AUTHENTICATION_REQUIRED') return { authentication_required: true, challenge_id: (error as any).challengeId, console_url: (error as any).consoleUrl }; throw error; }
       }

@@ -191,36 +191,34 @@ its outcome is uncertain. The saved progression gates keep their settings.
 ### Models
 
 ```sh
+aglit models setup
 aglit models list --json
 aglit models accounts
-aglit models setup
-aglit models choose
-aglit models import codex --home "/absolute/path/to/codex-home" --name "Work"
-aglit models import grok --home "/absolute/path/to/grok-home" --name "Work Grok"
-aglit models login copilot
-aglit models login-status copilot --attempt ATTEMPT_ID
-aglit models test --model MODEL_ID --connection CONNECTION_ID
-aglit models proxying on
-aglit models proxying off
-aglit models register --device DEVICE_ID --fingerprint SHA256 --name "Office"
-aglit models prefer CONNECTION_ID
-aglit models prefer auto
-aglit models pool work --name "Work accounts" --connections local:ACCOUNT_A,local:ACCOUNT_B
-aglit models publish --connection local:ACCOUNT_ID --model MODEL_ID
-aglit models unpublish --connection local:ACCOUNT_ID --model MODEL_ID
-aglit models remove remote:CONNECTION_ID
-aglit models unserve
 aglit codex
 ```
 
-Use model and connection IDs from `aglit models list`.
-`models setup` and `models choose` open the same selection flow.
-Use `models login copilot --reauth` to replace a Copilot login and
-`models test --harness --model MODEL_ID` to test through the provider harness.
-`models register` can ask for a pairing code. Provide `--challenge` and
-`--code` together when completing it from the CLI.
-`models unserve` unpublishes all shared models on this device.
-Pass Codex arguments after `aglit codex` to run Codex with shared memories.
+Use `models setup` to choose the provider account and model for this
+computer’s assistant. To add an account or API key, follow the setup
+prompt to Desktop’s AI Models settings. `models list` shows model
+connections, including those available through enrolled devices.
+`models accounts` shows the connected local accounts.
+
+Aglit discovers a signed-in Codex account from the usual local Codex home.
+To add a custom model endpoint, open **Model proxying → Custom models →
+Add endpoint** in Desktop. Pass Codex arguments after `aglit codex` to run
+Codex with shared memories.
+
+**Account pools**
+
+```sh
+aglit models pool work --name "Work accounts" --connections local:ACCOUNT_A,local:ACCOUNT_B
+```
+
+Use the local connection IDs from `aglit models accounts`. Pool members
+must use the same provider. To use a pool for an employee, select the pool
+as the model connection in that employee’s AI Model settings. Aglit
+distributes requests among eligible accounts and keeps related requests
+on the same account when possible.
 
 ### Employees
 

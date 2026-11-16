@@ -159,9 +159,13 @@ Repository registration starts eligible Pipeline stages as soon as the native co
 
 Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Teams use `aglit teams list`, `aglit teams init`, and `aglit teams invite`. These commands do not open browser pages.
 
-Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.
+Use `aglit models setup` to choose a provider account and model for the root assistant. `aglit models accounts` lists connected local accounts. Detected accounts are automatically available for proxying through authorized Anywhere Access.
 
-Connect an existing private Codex home explicitly with `aglit models import codex --home /absolute/path/to/codex-home --name Brian`. Importing another account preserves connected accounts and pools. The selected home remains the credential and refresh owner; passive discovery never scans homes or starts login. Create or update a pool with `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B`. Native account setup and repository operations require a compatible updated runtime.
+Aglit discovers signed-in Codex accounts at `CODEX_HOME` and `~/.codex` on supported Desktop builds. Connect an additional existing private home with `aglit models import codex --home /absolute/path/to/codex-home --name Work`. Aglit associates the original home with its provider account ID and refreshes the credential there. To add a custom endpoint, open Desktop’s **Model proxying → Custom models → Add endpoint**.
+
+Use `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B` to group local connections from the same provider. Select that pool in the employee’s AI Model settings to use it. `aglit models prefer CONNECTION_ID` sets the account owner’s default model connection. `aglit models prefer auto` clears that preference so the runtime can select an eligible connection. Agent-specific selections are saved separately.
+
+For a host that needs manual pairing, run `aglit models register --device DEVICE_ID --fingerprint SHA256`. The CLI verifies the pinned device through Anywhere Access and can prompt for that device’s security code. Combine `--challenge` and `--code` to complete an existing challenge. Use `aglit models remove remote:CONNECTION_ID` to remove a saved remote connection. Native account setup and repository operations require a compatible updated runtime.
 
 ### Windows unsigned release acceptance
 
