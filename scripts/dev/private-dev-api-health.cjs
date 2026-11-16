@@ -1,6 +1,9 @@
 'use strict';
 const {performance} = require('node:perf_hooks');
 
+// Cold or busy workerd has returned healthy after the old five-second budget.
+const PRIVATE_DEV_API_HEALTH_TIMEOUT_MS = 30_000;
+
 // Readiness is not liveness during a cold compile or an HMR replacement.
 // Keep the original watcher while it can recover; bound genuinely stuck startup.
 function createPrivateDevApiHealthPolicy({
@@ -32,4 +35,4 @@ function createPrivateDevApiHealthPolicy({
     },
   };
 }
-module.exports = {createPrivateDevApiHealthPolicy};
+module.exports = {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS};
