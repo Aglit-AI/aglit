@@ -276,27 +276,32 @@ const upsertConversation = (
   } else {
     delete nextConversations[conversation.id];
   }
-  const sessionIds = Object.keys(nextConversations);
-  if (sessionIds.length <= MAX_CACHED_CONVERSATIONS) {
+  // Legacy aliases and scoped keys refer to the same transcript. Count and evict
+  // whole identities, and retain open dock chats even when newer reads arrive.
+  const identities = new Map<string, SessionConversation>();
+  for (const cached of Object.values(nextConversations)) {
+    identities.set(scopedConversationKey(cached.id, readConversationScope(cached)), cached);
+  }
+  if (identities.size <= MAX_CACHED_CONVERSATIONS) {
     return nextConversations;
   }
-  const removableSessionIds = sessionIds
-    .filter(candidateSessionId => candidateSessionId !== sessionId)
-    .sort((left, right) => {
-      return (
-        getConversationActivityTimestamp(nextConversations[left]) -
-        getConversationActivityTimestamp(nextConversations[right])
-      );
-    });
-  while (
-    Object.keys(nextConversations).length > MAX_CACHED_CONVERSATIONS &&
-    removableSessionIds.length > 0
-  ) {
-    const oldestSessionId = removableSessionIds.shift();
-    if (!oldestSessionId) {
-      break;
+  const retained = new Set(
+    useWebChatDockStore.getState().chats.map(chat => scopedConversationKey(chat.sessionId, chat))
+  );
+  retained.add(scopedConversationKey(conversation.id, scope));
+  const removable = [...identities.entries()]
+    .filter(([identity]) => !retained.has(identity))
+    .sort(([, left], [, right]) =>
+      getConversationActivityTimestamp(left) - getConversationActivityTimestamp(right)
+    );
+  for (const [identity] of removable) {
+    if (identities.size <= MAX_CACHED_CONVERSATIONS) break;
+    for (const [cachedKey, cached] of Object.entries(nextConversations)) {
+      if (scopedConversationKey(cached.id, readConversationScope(cached)) === identity) {
+        delete nextConversations[cachedKey];
+      }
     }
-    delete nextConversations[oldestSessionId];
+    identities.delete(identity);
   }
   return nextConversations;
 };
