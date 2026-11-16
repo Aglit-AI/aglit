@@ -5417,34 +5417,38 @@ configEnv.OPENAI_MODEL = requestedModel;
               input: nativeInput,
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
-                const initialConfig = readSessionConfig(sessionPath);
-                const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
-                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
-                const { PausedToolService } = await import('../../runtime/desktop-approvals');
-                // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
-                const config = readSessionConfig(sessionPath);
-                const entry = Array.from(activeProviderInvocations.values()).find(value =>
-                  value.employeeId === employeeId && value.sessionId === sessionId && value.pid === handle.pid);
-                // Inspect approvals directly before queueing a new native input turn.
-                const pendingApproval = container.resolve(PausedToolService)
-                  .listPendingApprovalSessionIds().includes(sessionId);
-                if (!canQueuePendingTodoFollowUp({
-                  userStopped: wasSessionUserCancelled(sessionId) ||
-                    isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
-                  released: entry?.status !== 'active' || isSessionProviderExplicitlyReleased(sessionId),
-                  paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
-                    (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
-                      (run.providerPid !== null && run.providerPid !== handle.pid) ||
-                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
-                    config?.taskRunId !== initialConfig?.taskRunId,
-                  awaitingInput: entry?.awaitingUserMessage === true ||
-                    wasSessionClarificationRequested(sessionId),
-                  pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
-                  pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
-                  subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
-                })) return;
-                queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
+                const { getFollowUpDispatcher } = await import('./follow-up-dispatch-runtime');
+                await queuePendingTodoFollowUp({ employeeId, sessionId, sessionPath,
                   mailbox: container.resolve(PendingUserMessageService),
+                  dispatcher: getFollowUpDispatcher(),
+                  canContinue: async () => {
+                    const initialConfig = readSessionConfig(sessionPath);
+                    const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
+                    const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                    const { PausedToolService } = await import('../../runtime/desktop-approvals');
+                    // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
+                    const config = readSessionConfig(sessionPath);
+                    const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                      value.employeeId === employeeId && value.sessionId === sessionId && value.pid === handle.pid);
+                    // Inspect approvals directly before queueing a new native input turn.
+                    const pendingApproval = container.resolve(PausedToolService)
+                      .listPendingApprovalSessionIds().includes(sessionId);
+                    return canQueuePendingTodoFollowUp({
+                      userStopped: wasSessionUserCancelled(sessionId) ||
+                        isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
+                      released: entry?.status !== 'active' || isSessionProviderExplicitlyReleased(sessionId),
+                      paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
+                        (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
+                          (run.providerPid !== null && run.providerPid !== handle.pid) ||
+                          (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
+                        config?.taskRunId !== initialConfig?.taskRunId,
+                      awaitingInput: entry?.awaitingUserMessage === true ||
+                        wasSessionClarificationRequested(sessionId),
+                      pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
+                      pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+                      subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
+                    });
+                  },
                   emit: event => emitEventToSession(sessionId, event),
                 });
               },
