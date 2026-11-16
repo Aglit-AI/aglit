@@ -2450,7 +2450,7 @@ function ResolvedRemoteChatPage({
     const nextUrl = `${window.location.pathname}${newQuery ? `?${newQuery}` : ''}${
       window.location.hash ?? ''
     }`;
-    window.history.replaceState(null, '', nextUrl);
+    window.history.replaceState(window.history.state, '', nextUrl);
     setUrlRewriteRevision(current => current + 1);
   }, [chatModeParam]);
 
@@ -2503,7 +2503,7 @@ function ResolvedRemoteChatPage({
     if (nextUrl === currentUrl) {
       return;
     }
-    window.history.replaceState(null, '', nextUrl);
+    window.history.replaceState(window.history.state, '', nextUrl);
     setUrlRewriteRevision(current => current + 1);
   }, []);
 
@@ -2525,7 +2525,7 @@ function ResolvedRemoteChatPage({
     if (!mutated) {
       return;
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
     window.dispatchEvent(
       new CustomEvent('aglit:remote-url-changed', {
         detail: {
