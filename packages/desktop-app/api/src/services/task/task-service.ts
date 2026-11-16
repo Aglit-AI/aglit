@@ -38,7 +38,7 @@ import {
   recordDelegatedRepairProviderQuota,
 } from './delegated-repair-monitor';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
-import { attachCanonicalProgress, captureOriginalAcceptanceScope } from './canonical-work-progress';
+import { attachCanonicalProgress } from './canonical-work-progress';
 import { recordAcceptanceEvidence } from './delegated-acceptance-evidence';
 import {
   getTaskDefinitionEmployeeId,
@@ -2010,17 +2010,9 @@ export class TaskService {
           resolutionNote: null,
         });
       case 'todo_added': {
-        const task = await this.syncChatSessionTaskMetadata(sessionId, {
+        return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate, status: 'active', waitingReason: null, resolution: null, resolutionNote: null,
         });
-        if (task) {
-          const employeeId = getTaskDefinitionEmployeeId(task);
-          if (employeeId) {
-            await captureOriginalAcceptanceScope(this.storageManager, task, sessionId, employeeId,
-              resolveSessionPath(this.storageManager, { sessionId, employeeId }));
-          }
-        }
-        return task;
       }
       case 'request_clarification':
         return this.syncChatSessionTaskMetadata(sessionId, {

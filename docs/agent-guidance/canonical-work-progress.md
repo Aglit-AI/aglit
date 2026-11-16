@@ -4,7 +4,8 @@ Task retrieval through `p1_task get` and bounded `p1_task list` returns
 `percentageComplete: number | null` and `progress`. The percentage equals
 `progress.percentageComplete`. The generated shared tool client carries the same
 nullable contract; web and mobile consumers must not replace null with a status
-label, a mutable todo-summary ratio, or an average of child-task percentages.
+label or an average of child-task percentages. Task progress derives from the
+current todo list at the existing authorized backend boundary.
 
 Exact task get reads the same local canonical record as list, including historical
 definitions that cannot execute under today's schema. Manager records remain
@@ -13,45 +14,39 @@ employee's run evidence; its state never replaces manager acceptance.
 
 Each measure includes `completed`, `total`, `basis`, `reason`, `asOf`,
 `sourceAsOf`, and `scopeRevision`. Counts can be null when the canonical source
-is unavailable. A known empty original scope has counts 0/0 and a null
-percentage with `empty_original_scope`; it is neither 0% nor 100%.
+is unavailable. An empty task checklist has counts 0/0 and a null percentage
+with `empty_todo_list`; it is neither 0% nor 100%.
 
 ## Task acceptance
 
-The first todo batch in a new session is preserved in `originalAcceptance`
-inside `todo-list.json`. The existing task-bound `todo_added` lifecycle mutation
-captures that identity set once in the workspace/task-scoped
-`canonical-work-progress` database. Reads never create or backfill a baseline.
-Later review steps, new todos, retries and native-session continuations do not
-replace the original denominator. A reused session cannot assign its older
-baseline to a later task or a second recorded task owner.
-
-Only original todos in `completed` state earn completion credit. Cancelled todos
-remain in the denominator and earn none. Missing originals, ambiguous duplicate
-states or unrecognized states return null with an explicit reason. Historical
-mutable-only checklists remain `original_acceptance_scope_unavailable`.
+Read `todo-list.json` from the task's persisted employee/session binding.
+`completed` todos are the numerator and current noncancelled todos are the
+denominator. Added todos increase the total; reopened todos reduce the completed
+count; cancelled work drops out. Queued messages are excluded. No first-batch
+snapshot or task progress ledger is needed, including for historical checklists.
+Missing files, ambiguous duplicate IDs and invalid states remain unavailable.
 
 Task acceptance-todo completion is implementation evidence. It does not establish
 manager review acceptance or deployment; those measures remain unavailable until
 there is separate canonical evidence.
 
 An authenticated employee detail read can return response-only
-`acceptanceEvidence` for its persisted original scope and exact latest run.
+`acceptanceEvidence` for its current checklist and exact latest run.
 The existing signed delegation synchronization validates configured team,
-canonical task and employee/manager owners, device, original session and run
+canonical task and employee/manager owners, device, session and run
 before storing a manager-local snapshot. Unknown fields, oversized evidence,
-substituted original scope, conflicting receipts and stale states are rejected
+substituted identities, conflicting receipts and stale states are rejected
 before evidence or delegation-receipt writes. An exact repeated receipt is
 idempotent. Ordinary dispatch receipts retain their existing durability order.
 
 Manager get/list derives progress from that validated local snapshot and never
 fetches an employee while reading a page. Detail evidence is not exported by
-employee lists or manager reads. Missing historical original scope remains
-unknown; an old run cannot supply evidence for a different current run/session.
-The snapshot contains original item identities and states, never an asserted
+employee lists or manager reads. An old run cannot supply evidence for a
+different current run/session. The snapshot contains current item identities and states, never an asserted
 percentage or inferred manager acceptance/deployment. A subsequent explicit
-authenticated employee detail synchronization refreshes the item states without
-changing the original denominator.
+authenticated employee detail synchronization refreshes item membership and
+states. Older immutable-scope snapshots are replaced by a fresh authenticated
+current-checklist observation; they are not used as current progress.
 
 ## Project delivery
 
@@ -91,7 +86,7 @@ access. Get projects and list filters reuse the existing canonical task identity
 and pagination contracts; no new remote HTTP routes are introduced.
 
 Only the returned page is enriched, with at most 100 task rows, 100 deliverable
-lookups across the page, 1,000 original todo identities per task, and 256 KiB of
+lookups across the page, 1,000 current todo identities per task, and 256 KiB of
 todo evidence per read. Reads are serial and never fan out to employee devices,
 historical runs or session timelines. Over-bound evidence returns an unavailable
 measure rather than inferring a value.

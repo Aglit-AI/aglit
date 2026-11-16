@@ -46,20 +46,17 @@ class SessionTodoService {
             return {
                 items: sanitizedItems,
                 nextOrder: parsed.nextOrder ?? sanitizedItems.length,
-                ...(parsed.originalAcceptance ? { originalAcceptance: parsed.originalAcceptance } : {}),
-                canCaptureOriginal: !parsed.originalAcceptance && !sanitizedItems.some(item => item.type === 'todo'),
             };
         }
         catch (error) {
             if (error.code !== 'ENOENT') {
                 console.warn('⚠️ [SessionTodo] Failed to load todo file:', error);
             }
-            return { items: [], nextOrder: 0, canCaptureOriginal: error.code === 'ENOENT' };
+            return { items: [], nextOrder: 0 };
         }
     }
     async saveTodoList(todoPath, todoList) {
-        const { canCaptureOriginal: _captureState, ...persisted } = todoList;
-        const serialized = JSON.stringify(persisted, null, 2);
+        const serialized = JSON.stringify(todoList, null, 2);
         await this.persistence.write(todoPath, serialized);
     }
     /**
@@ -141,9 +138,6 @@ class SessionTodoService {
             const item = createTodoItem(this.uuid(), trimmed, todoList.nextOrder++, now);
             todoList.items.push(item);
             addedItems.push(item);
-        }
-        if (todoList.canCaptureOriginal && addedItems.length > 0) {
-            todoList.originalAcceptance = { itemIds: addedItems.map(item => item.id), capturedAt: now };
         }
         await this.saveTodoList(todoPath, todoList);
         return {
@@ -237,9 +231,6 @@ class SessionTodoService {
             ...(metadata ? { metadata } : {}),
         };
         todoList.items.push(item);
-        if (type === 'todo' && todoList.canCaptureOriginal) {
-            todoList.originalAcceptance = { itemIds: [item.id], capturedAt: now };
-        }
         await this.saveTodoList(todoPath, todoList);
         return {
             item,

@@ -2358,7 +2358,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return () => window.clearInterval(timer);
   }, []);
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
-  const taskStatusScope = cycleFilter.status ?? 'active';
+  const taskStatusScope = cycleFilter.status ?? 'all';
   const setTaskStatusScope = (status: 'active' | 'completed' | 'all') =>
     setCycleFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);

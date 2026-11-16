@@ -80,7 +80,7 @@ export const measure = (
 
 export const unavailableProgress = (task: Task, asOf: string, reason: string): WorkProgress => ({
   ...measure(
-    task.kind === 'project' ? 'accepted_canonical_deliverables' : 'original_acceptance_todos',
+    task.kind === 'project' ? 'accepted_canonical_deliverables' : 'current_todos',
     asOf,
     null,
     null,
@@ -91,30 +91,24 @@ export const unavailableProgress = (task: Task, asOf: string, reason: string): W
   deployment: measure('deployment', asOf, null, null, 'deployment_evidence_unavailable'),
 });
 
-/** Pure canonical projection: frozen identity set; later additions cannot shrink or expand it. */
-export function projectAcceptanceTodos(
+/** Task progress follows the current checklist; cancelled work is no longer in scope. */
+export function projectCurrentTodos(
   task: Task,
-  scope: OriginalProgressScope,
   todos: Todo[],
   asOf: string
 ): WorkProgress {
-  if (!validScope(task, scope) || scope.basis !== 'original_acceptance_todos') {
-    return unavailableProgress(task, asOf, 'original_acceptance_scope_unavailable');
-  }
-  const ids = new Set(scope.itemIds);
+  const items = todos.filter(todo => (!todo.type || todo.type === 'todo') && todo.status !== 'cancelled');
+  if (items.length > MAX_SCOPE_ITEMS) return unavailableProgress(task, asOf, 'todo_limit_exceeded');
   const byId = new Map<string, Todo>();
-  for (const todo of todos) {
-    if (!todo.id || !ids.has(todo.id) || (todo.type && todo.type !== 'todo')) continue;
-    if (byId.has(todo.id)) return unavailableProgress(task, asOf, 'ambiguous_original_items');
+  for (const todo of items) {
+    if (!todo.id || byId.has(todo.id)) return unavailableProgress(task, asOf, 'ambiguous_todo_items');
     byId.set(todo.id, todo);
   }
   const sourceAsOf = [...byId.values()]
     .map(todo => todo.updatedAt)
     .filter(validDate)
-    .concat(scope.capturedAt)
     .sort((a, b) => Date.parse(a) - Date.parse(b))
-    .at(-1)!;
-  const missing = byId.size !== ids.size;
+    .at(-1) ?? null;
   const invalidState = [...byId.values()].some(
     todo =>
       !['pending', 'in_progress', 'processing', 'completed', 'cancelled'].includes(
@@ -125,13 +119,12 @@ export function projectAcceptanceTodos(
     ? 0
     : [...byId.values()].filter(todo => todo.status === 'completed').length;
   const main = measure(
-    'original_acceptance_todos',
+    'current_todos',
     asOf,
-    missing || invalidState ? null : completed,
-    ids.size,
-    missing ? 'original_items_missing' : invalidState ? 'original_item_state_unavailable' : null,
-    sourceAsOf,
-    scope.revision
+    invalidState ? null : completed,
+    items.length,
+    invalidState ? 'todo_state_unavailable' : items.length === 0 ? 'empty_todo_list' : null,
+    sourceAsOf
   );
   return {
     ...main,
@@ -140,19 +133,17 @@ export function projectAcceptanceTodos(
       'review',
       asOf,
       null,
-      ids.size,
+      items.length,
       'manager_acceptance_unavailable',
-      null,
-      scope.revision
+      null
     ),
     deployment: measure(
       'deployment',
       asOf,
       null,
-      ids.size,
+      items.length,
       'deployment_evidence_unavailable',
-      null,
-      scope.revision
+      null
     ),
   };
 }
@@ -452,7 +443,6 @@ export async function recordProjectProgress(
 
 async function readTodoFile(sessionPath: string): Promise<{
   items: Todo[];
-  originalAcceptance?: { itemIds: string[]; capturedAt: string };
 } | null> {
   const filename = path.join(sessionPath, 'todo-list.json');
   let handle;
@@ -476,52 +466,6 @@ async function readTodoFile(sessionPath: string): Promise<{
   }
 }
 
-/** Called only at the existing task-bound todo mutation boundary; GET never creates a baseline. */
-export async function captureOriginalAcceptanceScope(
-  storage: FileStorageManager,
-  task: Task,
-  sessionId: string,
-  employeeId: string,
-  sessionPath: string
-): Promise<void> {
-  if (task.kind === 'project' || task.delegatedExecution?.role === 'manager')
-    return;
-  await serialized(
-    storage,
-    JSON.stringify(['capture', employeeId, sessionId]),
-    async () => {
-      const read = progressLedger(storage);
-      const existing = await read<OriginalProgressScope>([task.id]);
-      if (existing) return;
-      const file = await readTodoFile(sessionPath);
-      const baseline = file?.originalAcceptance;
-      if (!baseline || !validDate(baseline.capturedAt) || !Array.isArray(baseline.itemIds)) return;
-      // An old session checklist cannot become a new task's original acceptance scope.
-      if (
-        !validDate(task.createdAt) ||
-        Date.parse(baseline.capturedAt) < Date.parse(task.createdAt)
-      )
-        return;
-      const sessionKey = JSON.stringify(['session-owner', employeeId, sessionId]);
-      const claimedTaskId = await read<string>(['session-owner', employeeId, sessionId], 1);
-      if (claimedTaskId && claimedTaskId !== task.id) return;
-      const scope: OriginalProgressScope = {
-        taskId: task.id,
-        revision: baseline.capturedAt,
-        capturedAt: baseline.capturedAt,
-        basis: 'original_acceptance_todos',
-        itemIds: baseline.itemIds,
-        sessionId,
-        employeeId,
-      };
-      if (validScope(task, scope)) {
-        await storage.put(DATABASE, sessionKey, task.id);
-        await storage.put(DATABASE, key(task), scope);
-      }
-    }
-  );
-}
-
 /** Per-page bounded reads; no employee/device fan-out, run scans, or timeline hydration. */
 export async function attachCanonicalProgress(
   storage: FileStorageManager,
@@ -537,13 +481,12 @@ export async function attachCanonicalProgress(
   const read = progressLedger(storage);
   for (const task of tasks) {
     let acceptanceEvidence: AcceptanceEvidence | undefined;
-    const scope = await read<OriginalProgressScope>([task.id]);
     let progress = unavailableProgress(
       task,
       asOf,
       task.kind === 'project'
         ? 'original_delivery_scope_unavailable'
-        : 'original_acceptance_scope_unavailable'
+        : 'todo_list_unavailable'
     );
     if (task.kind !== 'project' && task.delegatedExecution?.role === 'manager') {
       const received = await storage.get<AcceptanceEvidence>(DATABASE, receivedEvidenceKey(task.id));
@@ -551,13 +494,14 @@ export async function attachCanonicalProgress(
         try {
           validateAcceptanceEvidence(received, task, (await getConfiguredTeamId(storage)) ?? null,
             task.delegatedExecution.runId, task.delegatedExecution.sessionId);
-          progress = projectAcceptanceTodos(task, received.scope, received.items, asOf);
+          progress = projectCurrentTodos(task, received.items, asOf);
         } catch {
           progress = unavailableProgress(task, asOf, 'delegated_acceptance_evidence_unavailable');
         }
       }
-    } else if (validScope(task, scope)) {
-      if (task.kind === 'project' && scope.basis === 'accepted_canonical_deliverables') {
+    } else if (task.kind === 'project') {
+      const scope = await read<OriginalProgressScope>([task.id]);
+      if (validScope(task, scope) && scope.basis === 'accepted_canonical_deliverables') {
         if (new Set(scope.itemIds).size > remainingDeliverableReads) {
           progress = unavailableProgress(task, asOf, 'delivery_scope_exceeds_read_bound');
         } else {
@@ -572,25 +516,31 @@ export async function attachCanonicalProgress(
           }
           progress = projectAcceptedDeliverables(task, scope, children, evidence, asOf);
         }
-      } else if (scope.basis === 'original_acceptance_todos' && scope.sessionId && scope.employeeId) {
-        const file = await readTodoFile(resolveSession(scope.sessionId, scope.employeeId));
+      }
+    } else {
+      const sessionId = typeof task.chatSessionId === 'string' ? task.chatSessionId.trim() : '';
+      const employeeId = getTaskDefinitionEmployeeId(task);
+      if (sessionId && employeeId) {
+        const file = await readTodoFile(resolveSession(sessionId, employeeId));
         progress = file
-          ? projectAcceptanceTodos(task, scope, file.items, asOf)
-          : unavailableProgress(task, asOf, 'original_acceptance_evidence_unavailable');
+          ? projectCurrentTodos(task, file.items, asOf)
+          : unavailableProgress(task, asOf, 'todo_list_unavailable');
         const execution = task.delegatedExecution;
         const teamId = evidenceRun && await getConfiguredTeamId(storage);
         if (file && teamId && execution?.role === 'employee' &&
             getTaskDefinitionEmployeeId(task) === execution.employeeId &&
-            scope.employeeId === execution.employeeId &&
-            evidenceRun?.chatSessionId === scope.sessionId &&
-            (progress.reason === null || progress.reason === 'empty_original_scope')) {
-          const ids = new Set(scope.itemIds);
+            employeeId === execution.employeeId &&
+            evidenceRun?.chatSessionId === sessionId &&
+            (progress.reason === null || progress.reason === 'empty_todo_list')) {
+          const items = file.items.filter(item => (!item.type || item.type === 'todo') && item.status !== 'cancelled');
+          const scope: OriginalProgressScope = { taskId: task.id, revision: asOf, capturedAt: asOf,
+            basis: 'current_todos', itemIds: items.map(item => item.id!), sessionId, employeeId };
           const candidate = {
             teamId, taskId: task.id, employeeId: execution.employeeId,
             deviceId: execution.employeeDeviceId, managerEmployeeId: execution.managerEmployeeId,
-            sessionId: scope.sessionId, runId: evidenceRun.id, observedAt: asOf,
+            sessionId, runId: evidenceRun.id, observedAt: asOf,
             scope,
-            items: file.items.filter(item => item.id && ids.has(item.id)).map(item => ({
+            items: items.map(item => ({
               id: item.id!, status: item.status!, updatedAt: item.updatedAt ?? scope.capturedAt,
             })),
           };
