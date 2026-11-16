@@ -947,6 +947,12 @@ export class CodexNativeConversation {
     }
   }
 
+  private reply(message: RpcMessage): void {
+    if (this.stopped) return;
+    try { this.options.write(message); }
+    catch (error) { this.fail(error); }
+  }
+
   receive(message: RpcMessage): void {
     if (this.stopped) return;
     if (this.voiceLease) void this.voiceTranscript?.(message)?.catch(() => {
@@ -990,11 +996,11 @@ export class CodexNativeConversation {
           const callId = randomUUID();
           this.pendingMcpCalls.add(callId);
           void backend(params.tool, params.arguments, this.toolsAbort.signal).then(result => {
-            if (!this.stopped) this.options.write({ id: message.id, result: {
+            this.reply({ id: message.id, result: {
               contentItems: [{ type: 'inputText', text: JSON.stringify(result) }], success: true,
             } });
           }).catch(() => {
-            if (!this.stopped) this.options.write({ id: message.id, result: {
+            this.reply({ id: message.id, result: {
               contentItems: [{ type: 'inputText', text: 'Native memory retrieval unavailable' }], success: false,
             } });
           }).finally(() => {
@@ -1015,7 +1021,7 @@ export class CodexNativeConversation {
           }
           this.pendingMcpCalls.add(callId);
           void this.options.tools.execute(params.tool, params.arguments, callId, this.toolsAbort.signal).then(result => {
-            if (!this.stopped) this.options.write({ id: message.id, result: {
+            this.reply({ id: message.id, result: {
               contentItems: (Array.isArray(result.content) ? result.content : []).flatMap((item: any): Array<{ type: 'inputText'; text: string } | { type: 'inputImage'; imageUrl: string }> => {
                 if (item.type === 'text') return [{ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) }];
                 // Preserve authorized MCP image pixels; never fetch a tool-supplied URL.
@@ -1027,7 +1033,7 @@ export class CodexNativeConversation {
               }), success: !result.isError,
             } });
           }).catch(error => {
-            if (!this.stopped) this.options.write({ id: message.id, result: {
+            this.reply({ id: message.id, result: {
               contentItems: [{ type: 'inputText', text: formatUntrustedToolData(error instanceof Error ? error.message : 'Tool failed') }], success: false,
             } });
           }).finally(() => {
@@ -1066,9 +1072,9 @@ export class CodexNativeConversation {
               employeeId: this.options.employeeId, sessionId: this.options.sessionId, request, signal,
             }),
           }).then(result => {
-            if (!this.stopped && !question.resolved) this.options.write({ id: message.id, result });
+            if (!question.resolved) this.reply({ id: message.id, result });
           }).catch(() => {
-            if (!this.stopped && !question.resolved) this.options.write({ id: message.id, error: {
+            if (!question.resolved) this.reply({ id: message.id, error: {
               code: -32000, message: 'User input request was cancelled or could not be resolved',
             } });
           }).finally(() => {
@@ -1133,9 +1139,9 @@ export class CodexNativeConversation {
             sessionId: this.options.sessionId, request: params, threadId: this.threadId!,
             turnId: this.turnId!, signal: approval.controller.signal,
           }).then(result => {
-            if (!this.stopped && !approval.resolved) this.options.write({ id: message.id, result });
+            if (!approval.resolved) this.reply({ id: message.id, result });
           }).catch(() => {
-            if (!this.stopped && !approval.resolved) this.options.write({ id: message.id, error: {
+            if (!approval.resolved) this.reply({ id: message.id, error: {
               code: -32000, message: 'MCP approval unavailable or cancelled; no user decision was made',
             } });
           }).finally(() => {
@@ -1757,6 +1763,15 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
       }
       else nativeStdin.end();
     },
+  });
+  // Pipe errors are emitted asynchronously and are not child-process errors.
+  // Keep them scoped to this connection rather than an uncaught host exception.
+  nativeStdin.on('error', error => {
+    if (closed) return;
+    conversation.stop();
+    failed = true;
+    turn.error(error);
+    terminate();
   });
   nativeStdout.setEncoding('utf8');
   nativeStdout.on('data', chunk => {

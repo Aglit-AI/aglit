@@ -1,5 +1,6 @@
 const { codexTextInput, resolveCodexUserInput, submitCodexFollowUp } = require('./codex-adapter.cjs');
 const { projectCodexResponse } = require('./codex-response-stream.cjs');
+const { formatUntrustedToolData } = require('./prompt.cjs');
 
 /** One native turn. Transport, tool policy/execution and UI persistence are supplied by the host. */
 async function runCodexTurn(options) {
@@ -65,6 +66,13 @@ async function runCodexTurn(options) {
             .finally(() => { tools.signal.removeEventListener('abort', abortQuestion); questions.delete(key); });
         } else {
           void Promise.resolve().then(() => options.handleServerRequest?.(envelope, tools.signal, publish))
+            .catch(error => {
+              // Execution failures belong to the tool result. Only a failed
+              // transport/reply or an explicit stop may end the native turn.
+              // Never retry a potentially partially executed action here.
+              if (envelope.method !== 'item/tool/call' || tools.signal.aborted) throw error;
+              return { contentItems: [{ type: 'inputText', text: formatUntrustedToolData(error instanceof Error ? error.message : 'Tool execution failed') }], success: false };
+            })
             .then(result => options.reply(envelope.id, result)).catch(error => finish(error));
         }
         return;
