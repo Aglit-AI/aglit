@@ -38,10 +38,15 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  // Validate against this request's account catalog. Another connection may be
-  // refreshing concurrently; shared last-read state is not account authority.
+  // When selection supplies a catalog, use that request's snapshot. Execution
+  // with an already explicit model does not require discovery to be available.
   if (hasCustomerModelCatalog()) {
-    if (!catalog) throw new Error('Connected account model catalog unavailable');
+    if (!catalog) {
+      // Execution preserves an explicit model even when discovery is unavailable.
+      // Default resolution and selection against a supplied catalog stay strict.
+      if (!isProviderDefaultModelSelection(trimmed) && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(trimmed)) return trimmed;
+      throw new Error('Connected account model catalog unavailable');
+    }
     if (isProviderDefaultModelSelection(trimmed)) return catalog.defaultModel;
     if (!catalog.models.some(value => value.id === trimmed))
       throw new Error('Selected model is unavailable for the connected account');

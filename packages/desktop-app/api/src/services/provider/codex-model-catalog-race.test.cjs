@@ -82,8 +82,25 @@ test('a failed refresh does not erase another request catalog or grant its model
     assert.equal(f.compat.normalizeCodexCompatibleModel('codex', 'gpt-6.1-sol', admitted), 'gpt-6.1-sol');
     assert.throws(() => f.compat.normalizeCodexCompatibleModel('codex', 'gpt-6-sol', admitted),
       /Selected model is unavailable/);
-    assert.throws(() => f.compat.normalizeCodexCompatibleModel('codex', 'gpt-6.1-sol'),
+    assert.equal(f.compat.normalizeCodexCompatibleModel('codex', 'gpt-6.1-sol'), 'gpt-6.1-sol');
+    assert.throws(() => f.compat.normalizeCodexCompatibleModel('codex', 'default'),
       /catalog unavailable/);
+  } finally { f.close(); }
+});
+
+test('pinned Codex execution preserves its model without waiting for catalog discovery', async () => {
+  const f = fixture();
+  try {
+    for (const model of ['gpt-6.1-sol', 'gpt-6.1-terra', 'account-specific-model']) {
+      const selection = await f.catalog.resolveCustomerHarnessSelection({
+        provider: 'codex', model, connectionId: 'original-account',
+      });
+      assert.equal(selection.provider, 'codex');
+      assert.equal(selection.accountProvider, 'codex');
+      assert.equal(selection.model, model);
+      assert.equal(f.compat.normalizeCodexCompatibleModel('codex', model), model);
+    }
+    assert.equal(f.requests.length, 0);
   } finally { f.close(); }
 });
 
