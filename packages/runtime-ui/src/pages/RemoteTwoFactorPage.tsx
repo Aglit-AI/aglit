@@ -108,7 +108,7 @@ export function RemoteTwoFactorPage({ onComplete, onCancel, externalPublicKey }:
     const epoch = ++generation.current;
     const controller = new AbortController();
     const current = () => generation.current === epoch && !controller.signal.aborted;
-    setStage('loading'); setError('');
+    setStage('loading'); setChallenges([]); setError('');
     void (async () => {
       const email = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: current });
       if (!current()) return;
@@ -141,12 +141,22 @@ export function RemoteTwoFactorPage({ onComplete, onCancel, externalPublicKey }:
     } finally { if (current()) setBusy(false); }
   };
 
+  const teams = [...new Set(challenges.flatMap(challenge => challenge.teamLabel ? [challenge.teamLabel] : []))];
+  const hasUnlabeledDevices = challenges.some(challenge => !challenge.teamLabel);
+
   return <div className="safe-area-container flex min-h-screen items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
       className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8"
       onSubmit={event => { event.preventDefault(); void submit(); }}>
       <TwoFactorHeader title={stage === 'complete' ? 'Device verified' : 'Verify this device'}
-        description="Approve sign-in on any available device, then enter its security code. Aglit connects to the device that approved." />
+        description="Approve sign-in on an available computer, then enter its security code. Aglit connects to the computer that approved." />
+      {teams.length > 0 && <section className="space-y-1 text-sm text-neutral-600" aria-label="Teams receiving approval requests">
+        <p className="font-medium text-neutral-950">{teams.length === 1 ? 'Team receiving the request' : 'Teams receiving the request'}</p>
+        <ul className="space-y-1 break-words">
+          {teams.map(team => <li key={team}>{team}</li>)}
+          {hasUnlabeledDevices && <li>Other eligible computers</li>}
+        </ul>
+      </section>}
       {stage === 'entry' && <OneTimeCodeField inputId="device-approval-code" label="Security code" value={code}
         onChange={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
         disabled={busy} resendDisabled={busy} resending={busy}

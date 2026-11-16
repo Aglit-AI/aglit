@@ -3,16 +3,26 @@ import type { RemoteSessionService } from '../api/src/services/remote/remote-ses
 import type { RemoteSessionSummary } from '@aglit-ai/types';
 
 type Challenge = RemoteSessionSummary['challenges'][number] & { clientInstanceId?: string };
-type ApprovalWindow = { window: BrowserWindow; challenge: Challenge; documentUrl: string; loaded?: boolean; approvedChallengeId?: string };
+type ApprovalWindow = { window: BrowserWindow; challenge: Challenge; documentUrl: string; teamLabel?: string; loaded?: boolean; approvedChallengeId?: string };
 
 /** Each requesting identity owns its window. Codes remain on the original native IPC boundary. */
 let initialized = false;
-export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, preload: string) {
+export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, preload: string, readTeamLabel?: () => Promise<string | undefined>) {
   if (initialized) return;
   initialized = true;
   const windows = new Map<string, ApprovalWindow>();
   const opening = new Set<string>();
   const hidden = new Set<string>();
+  let teamLookup: Promise<string | undefined> | undefined;
+  const refreshTeamLabel = (entry: ApprovalWindow) => {
+    if (!readTeamLabel) return;
+    const challengeId = entry.challenge.challengeId;
+    entry.teamLabel = undefined;
+    teamLookup ??= readTeamLabel().catch(() => undefined).finally(() => { teamLookup = undefined; });
+    void teamLookup.then(label => {
+      if (!entry.window.isDestroyed() && entry.challenge.challengeId === challengeId) entry.teamLabel = label;
+    });
+  };
   const key = (challenge: Challenge) => JSON.stringify([
     challenge.userEmail.trim().toLowerCase(),
     challenge.clientInstanceId || challenge.deviceFingerprint,
@@ -47,9 +57,9 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
     if (!found) throw Error('Original security window required');
     const [identity, entry] = found;
     const challenge = entry.challenge;
-    if (action === 'get') return valid(challenge) ? { ...challenge, code: entry.approvedChallengeId === challenge.challengeId ? challenge.code : undefined } : null;
+    if (action === 'get') return valid(challenge) ? { ...challenge, teamLabel: entry.teamLabel, code: entry.approvedChallengeId === challenge.challengeId ? challenge.code : undefined } : null;
     if (!valid(challenge) || selectedId !== challenge.challengeId) throw Error('Sign-in request expired or changed');
-    if (action === 'approve') { entry.approvedChallengeId = challenge.challengeId; return challenge; }
+    if (action === 'approve') { entry.approvedChallengeId = challenge.challengeId; return { ...challenge, teamLabel: entry.teamLabel }; }
     if (action === 'copy' && entry.approvedChallengeId === challenge.challengeId) { clipboard.writeText(challenge.code || ''); return; }
     if (action === 'cancel') { await sessions.cancelChallenge(challenge.userEmail, challenge.challengeId); return; }
     if (action === 'hide') { hidden.add(challenge.challengeId); close(identity, entry); return; }
@@ -70,7 +80,10 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
         const replaced = entry.challenge.challengeId !== challenge.challengeId;
         if (replaced) entry.approvedChallengeId = undefined;
         entry.challenge = challenge;
-        if (replaced) showApproval(entry);
+        if (replaced) {
+          refreshTeamLabel(entry);
+          showApproval(entry);
+        }
       }
     }
     for (const [identity, challenge] of pending) {
@@ -97,6 +110,7 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService, p
       }
       const entry: ApprovalWindow = { window: created, challenge, documentUrl };
       windows.set(identity, entry);
+      refreshTeamLabel(entry);
       if (process.platform === 'darwin') created.setWindowButtonVisibility(false);
       // Separate requesting identities retain separate, explicitly bound dialogs.
       const [x, y] = created.getPosition();

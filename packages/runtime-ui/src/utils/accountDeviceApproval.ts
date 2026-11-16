@@ -4,6 +4,7 @@ import {
 } from '@aglit-ai/public-api-client/browser-device-identity';
 import { getNativeRemoteBootstrapKeys, getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { createRemoteBootstrapNonce } from '@aglit-ai/public-api-client/browser-remote-session-manager';
+import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE } from '@aglit-ai/types';
 import { getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -11,7 +12,7 @@ import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from './remoteSurfaceAuthApi';
 
-export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number };
+export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number; teamLabel?: string };
 export type AcceptedDeviceApproval = {
   account: string; deviceId: string; challengeId: string; clientInstanceId: string;
   signingPublicKey: string; encryptionPublicKey: string;
@@ -64,19 +65,25 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
   const ids = [...new Set([currentDeviceId, ...devices.map(device => device.deviceId)]
     .filter((id): id is string => typeof id === 'string' && !!id.trim()))];
+  const teamLabels = new Map(devices.flatMap(device => {
+    const team = device.employeeTeam;
+    return typeof team?.name === 'string' && team.name.trim() ? [[device.deviceId, formatTeamDisplayName(team.name, team.ownerEmail)] as const] : [];
+  }));
+  const labelChallenges = (challenges: DeviceApprovalChallenge[]) =>
+    challenges.map(challenge => ({ ...challenge, teamLabel: teamLabels.get(challenge.deviceId) }));
   const key = JSON.stringify([account, identity.clientInstanceId, identity.signingPublicKey,
     identity.encryptionPublicKey, [...ids].sort()]);
   const existing = approvalRequests.get(key);
   if (existing) {
-    await existing.promise;
+    const pending = await existing.promise;
     if (!current()) return [];
     // A normal read can join a resend. A resend must still rotate a normal read's
     // pending challenges, but concurrent resends must perform that rotation once.
     if (reset && !existing.reset) return requestAccountDeviceApprovals(account, currentDeviceId, current, true);
-    return current() ? existing.promise : [];
+    return current() ? labelChallenges(pending) : [];
   }
   const cached = pendingChallengeSets.get(key);
-  if (!reset && cached && cached.expiresAt > Date.now()) return cached.challenges;
+  if (!reset && cached && cached.expiresAt > Date.now()) return labelChallenges(cached.challenges);
   pendingChallengeSets.delete(key);
   const epoch = approvalRequestEpoch;
   const scopeCurrent = () => epoch === approvalRequestEpoch &&
@@ -148,7 +155,7 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   });
   approvalRequests.set(key, request);
   const result = await request.promise;
-  return current() ? result : [];
+  return current() ? labelChallenges(result) : [];
 }
 
 export async function findAcceptedDevice(account: string, challenges: DeviceApprovalChallenge[], code: string,

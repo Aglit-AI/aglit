@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -169,7 +169,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         toggle.onchange = async () => {
           if(!snapshot||!navigation?.changeSecurity)return;
           const required=toggle.checked;toggle.checked=snapshot.requireTwoFactor;toggle.disabled=true;
-          try {const value=await navigation.changeSecurity(snapshot,required);if(current()&&details.isConnected)showSecurity(value);}
+          try {const value=await navigation.changeSecurity(snapshot,required,team.teamName);if(current()&&details.isConnected)showSecurity(value);}
           catch(error){if(current()&&details.isConnected){securityStatus.textContent=error instanceof Error?error.message:'Unable to confirm the security change.';await loadSecurity();}}
         };
         details.ontoggle=()=>{if(details.open){personalOpen.add(team.teamId);void loadSecurity();}else personalOpen.delete(team.teamId);};
@@ -236,7 +236,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         picker.onchange = () => { move.disabled = !picker.value; };
         append(ai, picker, move);
       }
-      if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
+      if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId, team.teamName); }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
       let sending = false;

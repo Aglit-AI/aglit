@@ -6,6 +6,7 @@ import { RemoteDesktopHostService } from '../api/src/services/core/desktop/remot
 
 import {initializeMiniComputerCli} from './mini-computer-cli';
 import { initializeRemoteSecurityWindow } from './remote-security-window';
+import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
 import { registerNativeChatReads } from './native-chat-read';
@@ -11780,7 +11781,16 @@ if (shouldRunRuntimeSupervisor) {
       }
       servicesInitialized = true;
       initializeMiniComputerCli();
-      initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'));
+      initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'), async () => {
+        const settings = container.resolve(SystemSettingsService);
+        const { remoteAccessDeviceId } = await settings.getSettings();
+        if (!remoteAccessDeviceId) return;
+        const { readEnrolledAccountDevices } = await import('../api/src/services/remote/personal-device-enrollment');
+        const devices = await readEnrolledAccountDevices(container.resolve<FileStorageManager>('StorageManager'));
+        if ((await settings.getSettings()).remoteAccessDeviceId !== remoteAccessDeviceId) return;
+        const team = devices.find(device => device.deviceId === remoteAccessDeviceId)?.employeeTeam;
+        if (typeof team?.name === 'string' && team.name.trim()) return formatTeamDisplayName(team.name, team.ownerEmail);
+      });
       initializeComputerUse({
         permissions: getComputerUsePermissionStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
