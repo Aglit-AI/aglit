@@ -76,7 +76,12 @@ export function groupChatCards(
       ...first,
       data: {
         ...(thoughtMessage ?? first.data),
-        id: `reasoning-${first.data.id ?? first.timestamp.toISOString()}`,
+        id: `reasoning-${
+          first.data.id ??
+          (tools[0]
+            ? resolveToolExecutionKey(tools[0], first.timestamp.toISOString())
+            : first.timestamp.toISOString())
+        }`,
         role: 'assistant',
         messageType: 'thought',
         // Synthetic reasoning cards are represented by their compact duration link.
