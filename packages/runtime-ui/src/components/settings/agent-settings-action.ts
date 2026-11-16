@@ -1,6 +1,6 @@
 import { createContext, useContext, useCallback } from 'react';
 import type { ApiAgent } from '../../types/api';
-import type { RuntimeApi, ToolInput } from '@aglit-ai/types';
+import type { RuntimeApi, ToolInput, AgentHint } from '@aglit-ai/types';
 import { p1_systemTools } from '../../generated/tool-client';
 
 type Values=Omit<Extract<ToolInput<'p1_system'>,{action:'get_agent_settings'|'update_agent_settings'}>,'action'|'employee_id'|'section'>;
@@ -15,13 +15,16 @@ type Responses={
   name:{success:boolean;employeeId:string;name:string;voiceGender?:'female'|'male'};
   prompt:{success:boolean;employeeId:string;systemPrompt:string};
   approvals:{success:boolean;employeeId:string;settings:{enableAutopilotByDefault:boolean;riskInstructions:string}};
+  hints:{success:boolean;employeeId:string;hints:AgentHint[];defaults:AgentHint[]};
   skills:RuntimeApi.GetAgentSkillOverviewOutput;
   skill:RuntimeApi.GetAgentSkillOverviewOutput;
   memories:AgentMemoryView;
 };
 export async function agentSettingsAction<S extends keyof Responses>(section:S,employeeId:string,values?:Values,deviceId?:string,readOnly=false):Promise<Responses[S]> {
   const result=await p1_systemTools.system(
-    {action:values&&!readOnly?'update_agent_settings':'get_agent_settings',employee_id:employeeId,section,...values},
+    section==='hints' && values && !readOnly
+      ? {action:'update_agent_hints',employee_id:employeeId,hints:values.hints!}
+      : {action:values&&!readOnly?'update_agent_settings':'get_agent_settings',employee_id:employeeId,section,...values},
     values&&!readOnly?'Save agent settings':'Read agent settings',
     {employeeId,deviceId,persistExecution:!!values&&!readOnly});
   if(!result.success||result.isError||!result.data||(result.data as {employeeId?:string}).employeeId!==employeeId)throw Error(result.error||'Agent settings unavailable');

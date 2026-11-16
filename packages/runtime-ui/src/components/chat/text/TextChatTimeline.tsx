@@ -1,3 +1,4 @@
+import { AgentHintCard, toolReminderText } from './AgentHintCard';
 import {
   Fragment,
   type ReactNode,
@@ -253,7 +254,7 @@ export const buildTimelineItemKey = (
 ): string => {
   void _index;
   const timestampKey = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
-  const keyPrefix = item.type === 'message' ? 'message' : 'tool';
+  const keyPrefix = item.type === 'message' ? 'message' : item.type === 'agent-hint' ? 'hint' : 'tool';
   const data =
     item.data && typeof item.data === 'object' ? (item.data as Record<string, unknown>) : {};
   const metadata =
@@ -1667,7 +1668,7 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message' | 'task-assignment' | 'task-message';
+  type: 'message' | 'task-assignment' | 'task-message' | 'agent-hint';
   timestamp: Date;
   data: any;
 }
@@ -2760,11 +2761,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const pendingNativeInput = getPendingNativeInput(session.pausedAction, sessionId, employeeId);
   const pendingNativeRequest = pendingNativeInput?.userInputRequest;
   const displayItems = useMemo(() => {
-    const timeline = getMemoizedCollapsedTimelineItems(
+    const baseTimeline = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
       session?.employeeId
     );
+    const reminderItems: TextChatTimelineItem[] = stableToolExecutions.flatMap(tool => {
+      const text = toolReminderText(tool);
+      if (!text || tool.result == null) return [];
+      const timestamp = new Date(tool.timestamp.getTime() + (tool.duration ?? 0));
+      return Number.isFinite(timestamp.getTime()) ? [{ type: 'agent-hint' as const, timestamp, data: { ...tool, reminderText: text } }] : [];
+    });
+    const timeline = [...baseTimeline, ...reminderItems].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     const collapsed = pendingNativeRequest
       ? timeline.filter(item => {
           if (item.type !== 'message' || item.data.role !== 'assistant') return true;
@@ -3820,6 +3828,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
+    if (item.type === 'agent-hint') return <AgentHintCard text={item.data.reminderText} />;
     if (item.type === 'task-message') {
       const tool = item.data as ToolExecutionRecord;
       return (

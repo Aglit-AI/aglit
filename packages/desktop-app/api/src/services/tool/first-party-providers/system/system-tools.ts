@@ -519,17 +519,19 @@ export class SystemToolsProvider {
             } catch (error) { return this.createErrorResult(error instanceof Error ? error.message : 'Project preferences unavailable',{action:args.action}); }
           }
           case 'get_agent_settings':
+          case 'update_agent_hints':
           case 'update_agent_settings': {
             try {
               const storage = container.resolve<FileStorageManager>('StorageManager');
               const owner = await currentModelOwner(storage);
               let sharedMemoryOwner=false;
               try {sharedMemoryOwner=projectPreferencePrincipal(owner,context).ownerId===owner.ownerId;} catch { /* Existing local-summary access remains unchanged. */ }
-              const result = await agentSettings(storage,args,async()=>{
+              const result = await agentSettings(storage,args.action === 'update_agent_hints' ? {...args,action:'update_agent_settings',section:'hints'} : args,async()=>{
                 const current = await currentModelOwner(storage);
                 if(current.ownerId!==owner.ownerId || current.sessionId!==owner.sessionId) throw Error('Agent settings owner changed');
               },sharedMemoryOwner);
-              return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
+              const output = {...result,action:args.action};
+              return {content:[{type:'text',text:JSON.stringify(output)}],_meta:{result:output}};
             } catch(error) {
               return this.createErrorResult(error instanceof Error ? error.message : 'Agent settings unavailable',{action:args.action});
             }
