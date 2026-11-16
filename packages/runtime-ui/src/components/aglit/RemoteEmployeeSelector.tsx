@@ -141,7 +141,13 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     useState<PendingEmployeeSelection | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [menuPosition, setMenuPosition] = useState({ left: 16, top: 0, maxHeight: 480 });
+  const menuListRef = useRef<HTMLDivElement | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  }>();
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
   const pendingEmployeeSelectionTimerRef = useRef<number | null>(null);
   const selectorRefreshInFlightRef = useRef(false);
@@ -152,16 +158,44 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
 
   useLayoutEffect(() => {
     if (!isOpen) return;
+    const anchor = containerRef.current;
+    const menu = menuRef.current;
+    const list = menuListRef.current;
+    if (!anchor || !menu || !list) return;
+
     const update = () => {
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const width = Math.min(384, window.innerWidth - 32);
-      setMenuPosition({ left: Math.max(16, Math.min(rect.left, window.innerWidth - width - 16)), top: rect.bottom + 10, maxHeight: Math.max(120, Math.min(480, window.innerHeight - rect.bottom - 26)) });
+      const rect = anchor.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const edge = 16;
+      const gap = 10;
+      const top = Math.max(edge, rect.bottom + gap);
+      const bottom = Math.max(edge, clientHeight - rect.top + gap);
+      const spaceBelow = Math.max(0, clientHeight - top - edge);
+      const spaceAbove = Math.max(0, clientHeight - bottom - edge);
+      const preferredHeight = Math.min(480, menu.offsetHeight + list.scrollHeight - list.clientHeight);
+      const openAbove = preferredHeight > spaceBelow && spaceAbove > spaceBelow;
+      setMenuPosition({
+        left: Math.max(edge, Math.min(rect.left, clientWidth - menu.offsetWidth - edge)),
+        top: openAbove ? undefined : top,
+        bottom: openAbove ? bottom : undefined,
+        maxHeight: Math.min(480, openAbove ? spaceAbove : spaceBelow),
+      });
     };
+    const handleScroll = (event: Event) => {
+      if (!(event.target instanceof Node) || !menu.contains(event.target)) update();
+    };
+
     update();
+    const observer = new ResizeObserver(update);
+    observer.observe(anchor);
+    observer.observe(menu);
     window.addEventListener('resize', update);
-    window.addEventListener('scroll', update, true);
-    return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -477,7 +511,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               </button>
               <span className="text-base font-semibold">Employees</span>
             </div>
-            <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
+            <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{actionError}</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
               <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
