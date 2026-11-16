@@ -46,7 +46,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
@@ -100,6 +100,13 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))
     throw new Error('Invalid team ID');
+  if (input.action === 'register-team' &&
+      (!input.teamId || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.deviceId || '') ||
+       input.sourceTeamId !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(input.sourceTeamId) ||
+       typeof input.accountEmail !== 'string' || input.accountEmail.length > 254 ||
+       !/^[^\s@]+@[^\s@]+$/.test(input.accountEmail))) {
+    throw Error('A team, this computer and its signed-in account are required');
+  }
   if (input.action === 'enroll-team') {
     if (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId) ||
       typeof input.codes !== 'string' || input.codes.length > 8192) throw Error('Team and bounded security codes required');
@@ -119,7 +126,7 @@ export function executeComputerUseControl(request: ControlRequest, clientSignal?
   // Status and discovery can run independently of commands that change desktop
   // settings. Catalog discovery can wait on providers and remote devices.
   const action = (request.body as { action?: string })?.action;
-  if (action === 'status' || action === 'update-status' || action === 'models-list') {
+  if (action === 'status' || action === 'update-status' || action === 'models-list' || action === 'teams') {
     if (state.retiring) return Promise.reject(new Error('Computer Use is uninstalling'));
     return dispatch(request);
   }

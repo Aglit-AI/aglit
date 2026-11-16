@@ -132,8 +132,9 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     return { userId: current.user.id, email: current.user.email, headers };
   }
 
-  async function publicRequest(route: string, input: Record<string, unknown>, method: 'GET' | 'POST' | 'DELETE' = 'GET') {
+  async function publicRequest(route: string, input: Record<string, unknown>, method: 'GET' | 'POST' | 'DELETE' = 'GET', expectedUserId?: string) {
     const { headers, userId } = await account();
+    if (expectedUserId && userId !== expectedUserId) throw Error('The setup account changed during team registration.');
     if (method === 'DELETE' && route === '/users/me/devices/:deviceId') {
       const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
       if (!owner || owner.userId !== userId || owner.deviceId !== input.deviceId)
@@ -158,7 +159,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     let email: string | null = null;
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
-      product: 'Aglit Computer Use', setupVersion: 2, permissionStepsVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
+      product: 'Aglit Computer Use', setupVersion: 2, permissionStepsVersion: 1, teamRegistrationVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
       email, name: (await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).name, deviceId: config.remoteAccessDeviceId || null,
@@ -520,7 +521,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         if (input.provider && !input.model_connection_id) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION, useModelProxy: false } });
         // Selection is invitation context only. It cannot enroll a host in a team
         // or grant team members access to an independently owned computer.
-        await storage.put('computer-use', 'team', { teamId: input.teamId || null });
+        if (input.teamId) await storage.put('computer-use', 'team', { teamId: input.teamId });
         if (!development) setComputerUseStartup(true);
         return status();
       }
@@ -530,6 +531,31 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         return { opened: true, url: `${getAppBaseUrl()}/?settings=teams` };
       }
       case 'teams': return createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET')).list();
+      case 'register-team': {
+        const actor = await account();
+        const config = await settings.getSettings();
+        if (actor.email !== input.accountEmail || config.remoteAccessDeviceId !== input.deviceId || !config.enableAnywhereAccess)
+          throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
+        const client = createTeamAccessClient(body => publicRequest('/team/access', body ?? {}, body ? 'POST' : 'GET', actor.userId));
+        const { teams, partial } = await client.list();
+        const assigned = teams.filter(team => team.agents.some(agent => agent.deviceId === input.deviceId));
+        const [source] = assigned;
+        const target = teams.find(team => input.teamId === 'personal'
+          ? team.canManageDevices && team.teamId.startsWith('personal:')
+          : team.teamId === input.teamId);
+        if (partial || assigned.length !== 1 || !source?.canManageDevices || !target?.canManageDevices)
+          throw Error('Could not verify team registration and current device administration. Rerun aglit init to retry.');
+        if (source.teamId !== target.teamId) {
+          if (input.sourceTeamId ? source.teamId !== input.sourceTeamId : !source.teamId.startsWith('personal:'))
+            throw Error('The computer changed teams during setup. Rerun aglit init to review its registration.');
+          const moved = await client.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: target.teamId, deviceId: input.deviceId });
+          if (moved.teamId !== target.teamId || !moved.agents.some(agent => agent.deviceId === input.deviceId))
+            throw Error('Team registration could not be confirmed. Rerun aglit init to check the assignment.');
+        }
+        if ((await account()).userId !== actor.userId) throw Error('The setup account changed during team registration.');
+        await storage.put('computer-use', 'team', { teamId: target.teamId });
+        return { teamId: target.teamId, teamName: target.teamName };
+      }
       case 'setup-team': {
         const actor = await account();
         const { createAccountTeam } = await import('../api/src/services/remote/account-team-setup');

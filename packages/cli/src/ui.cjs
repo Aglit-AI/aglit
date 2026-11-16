@@ -60,6 +60,11 @@ async function createUi(interactive, prompts) {
     account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
         [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
+    registrationTeam: (teams, initialValue) => answer(p.select({
+      message: 'Team for this computer',
+      initialValue,
+      options: teams.map(({ id, label }) => ({ value: id, label: clean(label) })),
+    })),
     anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');
@@ -102,6 +107,7 @@ async function createUi(interactive, prompts) {
         p.note([
           value.name && `Computer  ${clean(value.name)}`,
           value.email && `Account   ${clean(value.email)}`,
+          value.registrationTeam && `Team      ${clean(value.registrationTeam.teamName)}`,
           `Runtime   ${value.running ? 'running' : value.installed ? 'stopped' : 'not installed'}`,
           value.mode && `Window    ${value.windowVisible ? 'open' : 'hidden'}`,
           `Access    ${value.connected ? 'connected' : value.enabled ? 'connecting' : 'disabled'}`,

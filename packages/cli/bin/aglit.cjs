@@ -374,6 +374,7 @@ async function main() {
   if (command === 'init') {
     assertSetupRuntime(state);
     state = await require('../src/setup-account.cjs').setupAccount(control, ui, state, { interactive, expectedEmail: values.account });
+    const teamSelection = await require('../src/setup-team.cjs').chooseSetupTeam(control, ui, state, interactive);
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
@@ -416,6 +417,17 @@ async function main() {
     }
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    let registrationTeam;
+    if (useAnywhereAccess && teamSelection) {
+      if (teamSelection.accountEmail !== state.email || teamSelection.deviceId && teamSelection.deviceId !== state.deviceId)
+        throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
+      const { teamId, sourceTeamId, accountEmail } = teamSelection;
+      registrationTeam = await ui.step('Verify computer team registration', () => control('register-team', {
+        teamId, deviceId: state.deviceId, accountEmail, ...(sourceTeamId ? { sourceTeamId } : {}),
+      }));
+    } else if (teamSelection && teamSelection.teamId !== 'personal' && !teamSelection.teamId.startsWith('personal:')) {
+      ui.info('Enable Anywhere Access to register this computer with the selected team.');
+    }
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     await control('window', { mode });
@@ -425,7 +437,7 @@ async function main() {
     });
     if (state.setup.modelStatus === 'deferred')
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
-    state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
+    state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
   }
