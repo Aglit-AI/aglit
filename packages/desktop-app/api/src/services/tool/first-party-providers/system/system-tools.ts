@@ -1907,20 +1907,10 @@ export class SystemToolsProvider {
     try {
       hidden ||= JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')).hiddenUntilUserMessage === true;
     } catch { /* Missing config does not grant notification recipients; existing relay/agent gates apply. */ }
-    const isInternalEmployee = employeeId === 'hidden' || employeeId.startsWith('agent-learning-');
-    if (!hidden && targetAgent.hidden !== true && !isInternalEmployee) {
-      try {
-        await this.agentService.publishSessionReplyAttention({
-          employeeId, sessionId, eventId: context.id,
-          createdAt: finalItem.timestamp, text,
-        });
-      } catch (error) {
-        console.warn('[SystemTools] Failed to publish native reply attention:', error);
-      }
-    }
     const eligibility = await this.sessionTodoService.checkCanFinalize(employeeId, sessionId);
     await this.completeResponseEffects({
       context, targetEmployeeId: employeeId, targetAgent, resolvedFinalMessage: text,
+      replyEvent: { id: context.id, createdAt: finalItem.timestamp },
       completesTask: eligibility.canFinalize, deferTodoReply: !eligibility.canFinalize,
       normalizedAttachments: attachments,
       proofImageForRelays: proof ? { path: proof.thumbnailPath, url: proof.thumbnailAssetUri } : {},
@@ -1935,13 +1925,14 @@ export class SystemToolsProvider {
     targetEmployeeId: string;
     targetAgent: Awaited<ReturnType<EmployeeManagementService['getAgent']>> | null;
     resolvedFinalMessage: string;
+    replyEvent: { id: string; createdAt: string };
     completesTask: boolean;
     deferTodoReply: boolean;
     proofImageForRelays: { path?: string; url?: string };
     normalizedAttachments: { emailAttachments: EmailRelayAttachment[] };
     hideFinalMessageInConversation: boolean;
   }): Promise<void> {
-    const { context, targetEmployeeId, targetAgent, resolvedFinalMessage, completesTask,
+    const { context, targetEmployeeId, targetAgent, resolvedFinalMessage, replyEvent, completesTask,
       deferTodoReply, proofImageForRelays, normalizedAttachments,
       hideFinalMessageInConversation } = input;
     await this.runBoundedResponseRelay('Slack', context.sessionId, () =>
@@ -2011,9 +2002,9 @@ export class SystemToolsProvider {
       );
     }
 
-    // Send push notification for session completion with the final message
+    // A persisted native final is a reply even when the task still has open todos.
+    // Task reconciliation above alone decides whether the work is complete.
     if (
-      completesTask &&
       context?.sessionId &&
       targetEmployeeId !== 'unknown' &&
       !shouldSkipNotifications
@@ -2040,8 +2031,7 @@ export class SystemToolsProvider {
       // context rather than a visible user turn. A linked task is sufficient
       // notification context; requiring a user message silently drops the
       // audited completion handoff for those runs.
-      if ((initialUserMessage || linkedTask) &&
-          (!linkedTask || linkedTask.status === 'completed')) {
+      if (initialUserMessage || linkedTask) {
         const linkedTaskRecord = linkedTask as (typeof linkedTask & { ticketId?: string }) | null;
         const isRecurringTask = Array.isArray(linkedTask?.trigger)
           ? linkedTask.trigger.some(trigger => {
@@ -2067,13 +2057,15 @@ export class SystemToolsProvider {
             }
           );
         }
-        void this.agentService.sendSessionCompletedPushNotification(
+        await this.agentService.sendSessionCompletedPushNotification(
           targetEmployeeId,
           agentName,
           context.sessionId,
           resolvedFinalMessage.trim(),
           initialUserMessage || linkedTask?.name || resolvedFinalMessage.trim(),
-          proofImageForRelays.url // Use HTTP URL for iOS push notification
+          proofImageForRelays.url, // Use HTTP URL for iOS push notification
+          'reply',
+          replyEvent
         );
       }
     }

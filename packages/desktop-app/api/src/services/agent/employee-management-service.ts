@@ -1070,9 +1070,10 @@ export class EmployeeManagementService {
     finalMessage: string,
     initialUserMessage: string,
     imageUrl?: string,
-    attentionKind: 'reply' | 'speak' = 'reply'
+    attentionKind: 'reply' | 'speak' = 'reply',
+    replyEvent?: { id: string; createdAt: string }
   ): Promise<void> {
-    return this.notifications.sendSessionCompletedPushNotification(employeeId, agentName, sessionId, finalMessage, initialUserMessage, imageUrl, attentionKind);
+    return this.notifications.sendSessionCompletedPushNotification(employeeId, agentName, sessionId, finalMessage, initialUserMessage, imageUrl, attentionKind, replyEvent);
   }
 
 
