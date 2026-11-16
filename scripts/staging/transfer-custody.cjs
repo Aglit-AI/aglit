@@ -120,7 +120,7 @@ function requireReplacement(previous,next){
  need(previous.pipelineId===next.pipelineId&&previous.deviceId===next.deviceId&&previous.attemptId!==next.attemptId,
   'A new attempt on the original Staging Pipeline runner is required');
 }
-function candidateFailure(stateRoot,previous,next){
+function candidateOutcome(stateRoot,previous,next){
  requireReplacement(previous,next);
  // A new run cannot be admitted while the prior run owns open work. Trusted
  // retries of an older run also require confirmed closure of the new run.
@@ -149,6 +149,10 @@ function candidateFailure(stateRoot,previous,next){
   if(stage)rows[stage].push(record);
  }
  const attempts=rows.acceptance.length?rows.acceptance:rows.readiness;
+ if(!attempts.length){
+  need(uuid.test(installation.sourceDeviceId)&&uuid.test(current.sourceAttemptId));
+  return {controllerId:installation.sourceDeviceId,installedAttemptId:installation.sourceAttemptId,nextAttemptId:current.sourceAttemptId};
+ }
  attempts.sort((a,b)=>Date.parse(b.value.completedAt)-Date.parse(a.value.completedAt));
  const [latest,prior]=attempts;
  need(latest?.value.status==='failed'&&latest.value.kind===(rows.acceptance.length?'agent':'command')&&
@@ -157,6 +161,33 @@ function candidateFailure(stateRoot,previous,next){
   'Original Staging acceptance or readiness has no confirmed failure');
  return {kind:'staging-candidate-failure-v1',producer:previous,receiptId:latest.value.id,
   nodeKey:latest.value.nodeKey,receiptSha256:latest.sha256,completedAt:latest.value.completedAt};
+}
+function supersededCandidate(stateRoot,previous,next,installedAttemptId,nextAttemptId){
+ requireReplacement(previous,next);
+ need(previous.runId!==next.runId&&uuid.test(installedAttemptId)&&uuid.test(nextAttemptId));
+ const readRun=id=>read(path.join(stateRoot,'runs',previous.pipelineId,id+'.json'));
+ const old=readRun(previous.runId),run=old.value,active=readRun(next.runId).value;
+ const state=read(path.join(stateRoot,'state.json')).value;
+ const pipeline=Object.values(state.pipelines).find(item=>item.id===previous.pipelineId);
+ const stage=run.commands?.find(command=>command.key==='staging'),installed=stage?.attempts.at(-1);
+ const replacement=active.commands?.find(command=>command.key==='staging')?.attempts.at(-1);
+ need(pipeline?.activeRunId===next.runId&&active.id===next.runId&&active.pipelineId===next.pipelineId&&
+  active.sourceCommit===next.sourceSha&&active.configRevision===next.configRevision&&
+  replacement?.id===nextAttemptId&&replacement.kind==='remote'&&replacement.admissionSubmitted===true,
+  'Original Staging controller has not admitted this replacement');
+ need(run.id===previous.runId&&run.pipelineId===previous.pipelineId&&run.sourceCommit===previous.sourceSha&&
+  run.configRevision===previous.configRevision&&run.status==='interrupted'&&/^[a-f0-9]{40}$/.test(run.supersededBy)&&
+  Number.isFinite(Date.parse(run.completedAt))&&Date.parse(run.createdAt)<=Date.parse(active.createdAt)&&
+  stage?.status==='succeeded'&&installed?.id===installedAttemptId&&installed.execution?.receiptId===previous.attemptId&&
+  run.commands.every(command=>['succeeded','failed','skipped','interrupted'].includes(command.status)&&command.attempts.every(attempt=>attempt.closureConfirmed===true)),
+  'Original superseded Staging run has no confirmed closure');
+ for(const key of ['staging-readiness','staging-acceptance']){
+  const command=run.commands.find(command=>command.key===key);
+  need(command?.status==='skipped'&&command.reason==='Superseded by latest queued source'&&!command.attempts.length,
+   'Original Staging verification was not skipped before admission');
+ }
+ return {kind:'staging-candidate-superseded-v1',producer:previous,
+  receiptSha256:old.sha256,supersededBy:run.supersededBy,completedAt:run.completedAt};
 }
 function createCustody({hardwareUuid,processIdentity}={}){
  hardwareUuid??=()=>require('node:child_process').execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
@@ -216,21 +247,22 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(hex.test(leaseSha256)&&!fs.existsSync(path.join(state,'transfer.lock')),'Transfer custody must close before candidate recovery');
   const candidate=installedCandidate(state),previous=candidate.binding.producer;
   requireReplacement(previous,next);
-  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&
-   proof?.kind==='staging-candidate-failure-v1'&&same(proof.producer,previous)&&
-   ['staging-readiness','staging-acceptance'].includes(proof.nodeKey)&&uuid.test(proof.receiptId)&&
-   hex.test(proof.receiptSha256)&&Number.isFinite(Date.parse(proof.completedAt)),
-   'Matching original Staging candidate failure required');
+  const failed=proof?.kind==='staging-candidate-failure-v1'&&
+   ['staging-readiness','staging-acceptance'].includes(proof.nodeKey)&&uuid.test(proof.receiptId);
+  const superseded=proof?.kind==='staging-candidate-superseded-v1'&&/^[a-f0-9]{40}$/.test(proof.supersededBy);
+  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&(failed||superseded)&&
+   same(proof.producer,previous)&&hex.test(proof.receiptSha256)&&Number.isFinite(Date.parse(proof.completedAt)),
+   'Matching original Staging candidate outcome required');
   const archive=path.join(state,'closed-candidates');directory(archive,true);
   const lease=path.join(state,'candidate.lock'),closed=path.join(archive,leaseSha256);
  directory(closed,true);syncDirectory(archive);
  const journal=path.join(closed,'disposition.json');
-  const result={version:1,disposition:'superseded-with-failed-acceptance',leaseSha256,
+  const result={version:1,disposition:failed?'superseded-with-failed-acceptance':'superseded-with-closed-run',leaseSha256,
    artifactSha256:candidate.binding.artifactSha256,liveSlot:candidate.slot,transferOwner:candidate.binding.owner,proof};
   try{exclusive(journal,result);}catch(e){if(e.code!=='EEXIST'||!same(read(journal).value,result))throw e;}
   need(candidateHash(state)===leaseSha256&&!fs.existsSync(path.join(state,'transfer.lock')),'Staging custody changed before recovery');
   fs.renameSync(lease,path.join(closed,'lease'));syncDirectory(closed);syncDirectory(state);
-  return {leaseSha256,status:'failed-candidate-closed',nodeKey:proof.nodeKey};
+  return {leaseSha256,status:failed?'failed-candidate-closed':'superseded-candidate-closed',nodeKey:proof.nodeKey};
  }
  function reserve(state,value){
   host(state);binding(value);need(value.receiverHardwareUuid===hardwareUuid());
@@ -335,4 +367,4 @@ function createCustody({hardwareUuid,processIdentity}={}){
  }
  return {identity,inspect,pending,reserve,claim,candidate,abortUpload,complete,recover,recoverCandidate,installed};
 }
-module.exports={createCustody,currentProducer,nativeProducer,candidateFailure,requireReplacement,sha};
+module.exports={createCustody,currentProducer,nativeProducer,candidateOutcome,supersededCandidate,requireReplacement,sha};

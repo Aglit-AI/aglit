@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
-const {createCustody,nativeProducer,currentProducer,sha}=require('./transfer-custody.cjs');
+const {createCustody,nativeProducer,currentProducer,supersededCandidate,sha}=require('./transfer-custody.cjs');
 const uuid=()=>crypto.randomUUID(),copy=v=>JSON.parse(JSON.stringify(v));
 function json(file,value){fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});}
 function fixture(t){
@@ -186,4 +186,28 @@ test('the next deployment archives the failed candidate and preserves the live r
  assert.equal(f.custody.pending(f.state),null);
  const later={...pending,owner:uuid()};f.custody.reserve(f.state,later);
  assert.equal(f.custody.pending(f.state).transfer.binding.owner,later.owner);
+});
+
+test('a superseded candidate requires the original controller to close both unstarted checks',t=>{
+ const f=fixture(t),previous=f.binding.producer,state=f.state;
+ const next={...previous,runId:uuid(),attemptId:uuid(),sourceSha:'3'.repeat(40)};
+ const base=(p,createdAt)=>({id:p.runId,pipelineId:p.pipelineId,sourceCommit:p.sourceSha,configRevision:p.configRevision,createdAt});
+ const installedAttemptId=uuid(),nextAttemptId=uuid();
+ const stage={key:'staging',status:'succeeded',attempts:[{id:installedAttemptId,closureConfirmed:true,execution:{receiptId:previous.attemptId}}]};
+ const skipped=key=>({key,status:'skipped',reason:'Superseded by latest queued source',attempts:[]});
+ const old={...base(previous,'2026-11-13T16:30:00Z'),status:'interrupted',supersededBy:next.sourceSha,completedAt:f.proof.completedAt,
+  commands:[stage,skipped('staging-readiness'),skipped('staging-acceptance')]};
+ const replacement={...base(next,'2026-11-13T16:45:00Z'),commands:[{key:'staging',
+  attempts:[{id:nextAttemptId,kind:'remote',admissionSubmitted:true}]}]};
+ const file=id=>path.join(state,'runs',previous.pipelineId,id+'.json');
+ json(file(previous.runId),old);json(file(next.runId),replacement);
+ json(path.join(state,'state.json'),{pipelines:{[previous.pipelineId]:{id:previous.pipelineId,activeRunId:next.runId}}});
+ const check=()=>supersededCandidate(state,previous,next,installedAttemptId,nextAttemptId);
+ assert.equal(check().kind,'staging-candidate-superseded-v1');
+ const open=copy(old);open.commands[0].attempts[0].closureConfirmed=false;
+ json(file(previous.runId),open);assert.throws(check,/no confirmed closure/);
+ const attempted=copy(old);attempted.commands[2].attempts.push({id:uuid(),closureConfirmed:true});
+ json(file(previous.runId),attempted);assert.throws(check,/not skipped before admission/);
+ json(file(previous.runId),old);
+ assert.throws(()=>supersededCandidate(state,previous,next,installedAttemptId,uuid()),/not admitted/);
 });
