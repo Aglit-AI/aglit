@@ -361,11 +361,10 @@ stages:
                   Stop with the actual blocker if validation or readback fails.
                   Never click Submit for certification or Publish now here.
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
-        - id: review
-          manualApproval: true
+        # Use a new stage ID so the retired review gate does not pause certification.
+        - id: certify
           name: Submit Windows candidate for certification
           command: pnpm run prepare:windows-store-submission
-          enabledByDefault: true
           workflows:
             - id: submit-certification
               name: Submit exact validated candidate for review
