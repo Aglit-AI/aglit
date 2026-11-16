@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -32,6 +32,31 @@ export async function teamManagementBrowser(management: typeof managementCompone
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Team access update failed'; },
   });
   const personalOpen = new Set<string>();
+  const updateWarnings = () => {
+    for (const element of root.querySelectorAll<HTMLElement>('[data-team-warning-devices]')) {
+      const ids: string[] = JSON.parse(element.dataset.teamWarningDevices ?? '[]');
+      const warnings = [...new Set(ids.flatMap(id => navigation?.connectionWarning?.(id) ?? []))];
+      const message = warnings.join(' ');
+      element.hidden = !message;
+      element.textContent = message ? '!' : '';
+      element.title = message;
+      element.setAttribute('aria-label', message);
+    }
+  };
+  scope.addEventListener('aglit:team-connection-status', updateWarnings, { signal });
+  const connectionBadge = (devices: Team['agents']) => {
+    const badge = el('span');
+    badge.className = 'team-connection-warning';
+    badge.dataset.teamWarningDevices = JSON.stringify(devices.map(device => device.deviceId));
+    badge.setAttribute('role', 'img');
+    badge.hidden = true;
+    return badge;
+  };
+  const deviceRoster = (devices: Team['agents']) => devices.map(device => {
+    const label = el('span');
+    append(label, el('span', device.name), connectionBadge([device]));
+    return label;
+  });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
   const paginate = (rows: HTMLElement[], controls: HTMLElement, label: string) => {
     const pageSize = 8;
@@ -55,12 +80,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
     next.onclick = () => { if (!next.disabled) { page++; show(); } };
     show();
   };
-  const roster = (label: string, names: string[], empty: string) => {
+  const roster = (label: string, names: (string | HTMLElement)[], empty: string) => {
     const section = el('section'), list = el('ul'), controls = el('div');
     section.className = 'team-roster';
     append(section, el('h3', label));
     if (!names.length) { append(section, el('p', empty)); return section; }
-    const rows = names.map(name => el('li', name));
+    const rows = names.map(name => {
+      if (typeof name === 'string') return el('li', name);
+      const item = el('li');
+      append(item, name);
+      return item;
+    });
     append(list, ...rows);
     append(section, list, controls);
     paginate(rows, controls, label + ' pages');
@@ -121,6 +151,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     (scope.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
     root.replaceChildren();
+    queueMicrotask(updateWarnings);
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
 
     if (selectedId === null) {
@@ -140,13 +171,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const edit = el('a', '(Edit)'); edit.className = 'team-edit'; edit.href = '#team=' + encodeURIComponent(team.teamId);
         edit.setAttribute('aria-label', 'Edit ' + team.teamName);
         if (navigation) edit.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
-        append(name, el('strong', team.teamName), edit);
+        append(name, el('strong', team.teamName), connectionBadge(team.agents), edit);
         append(copy, name, el('small', counts(team)));
         const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
         append(summary, copy, arrow);
         const content = el('div'); content.className = 'team-personal-content';
         append(content,
-          roster('AI Team', team.agents.map(agent => agent.name), 'No AI employees yet.'),
+          roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.'),
           roster('Human Team', team.members.filter(member => member.status === 'accepted').map(member => member.email), 'No human members yet.'));
         const security = el('label'); security.className = 'team-security-control';
         const securityCopy = el('span'); append(securityCopy,el('strong','Require device 2FA'));
@@ -202,9 +233,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
       const countLabel = el('small', counts(team));
-      append(heading, el('h2', team.teamName), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
+      append(heading, el('h2', team.teamName), connectionBadge(team.agents), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       append(card, heading);
-      const people = el('section'), ai = roster('AI Team', team.agents.map(agent => agent.name), 'No AI employees yet.');
+      const people = el('section'), ai = roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.');
       people.className = 'team-roster';
       append(people, el('h3', 'Human Team'));
       append(card, people, ai);

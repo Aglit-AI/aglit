@@ -39,7 +39,11 @@ export function TeamDeviceEnrollment({ teamId, teamLabel, onClose }: { teamId: s
     try {
       const result = await enrollTeamComputers(proposal, requestCode ? '' : code, progress);
       setProgress(result);
-      if (result.complete) { setCode(''); setComplete(true); }
+      if (result.complete) {
+        setCode('');
+        setComplete(true);
+        window.dispatchEvent(new Event('aglit:team-device-verified'));
+      }
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to verify the code.'); }
     finally { setBusy(false); setRequesting(false); }
   };

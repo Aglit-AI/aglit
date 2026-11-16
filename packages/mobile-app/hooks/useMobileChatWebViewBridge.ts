@@ -367,14 +367,13 @@ export function useMobileChatWebViewBridge(props: any) {
         let result: unknown = null;
         let error: string | null = null;
         try {
-          if (parsed.operation === 'commitBootstrap' || parsed.operation === 'commitTeamBootstrap') {
-            const detached = parsed.operation === 'commitTeamBootstrap';
+          if (parsed.operation === 'commitBootstrap') {
             const scope = nativeSessionScopeRef?.current;
             if (!scope?.accountId || parsed.scopeId !== scope.scopeId || parsed.deviceId !== scope.deviceId ||
-                parsed.payload?.scopeId !== scope.scopeId || (!detached && parsed.payload?.deviceId !== scope.deviceId)) {
+                parsed.payload?.scopeId !== scope.scopeId || parsed.payload?.deviceId !== scope.deviceId) {
               throw new Error('native_crypto_scope_mismatch');
             }
-            if (!acceptWebSessionSnapshot || !await acceptWebSessionSnapshot(parsed.payload, detached)) {
+            if (!acceptWebSessionSnapshot || !await acceptWebSessionSnapshot(parsed.payload)) {
               throw new Error('native_crypto_bootstrap_rejected');
             }
             result = true;

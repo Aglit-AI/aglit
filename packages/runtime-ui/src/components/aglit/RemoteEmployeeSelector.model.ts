@@ -97,7 +97,7 @@ const formatDeviceLastSeen = (value: string | undefined): string | null => {
   return `Seen ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 };
 
-const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
+export const isDeviceOffline = (device: RemoteHeaderDeviceOption): boolean => {
   if (device.enabled === false || device.isHealthy === false) {
     return true;
   }

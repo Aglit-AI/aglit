@@ -172,7 +172,7 @@ export async function commitNativeRemoteBootstrap(
     identityVerifiedByUser?: boolean;
   },
   clientEncryptionPublicKey: string,
-  expected: { deviceId: string | null; accountId: string | null; detached?: boolean }
+  expected: { deviceId: string | null; accountId: string | null }
 ): Promise<void> {
   if (!isNativeRemoteSessionContext()) return;
   const target = window as any;
@@ -181,14 +181,12 @@ export async function commitNativeRemoteBootstrap(
     !expected.accountId ||
     bootstrap.authenticatedEmail?.trim().toLowerCase() !== expected.accountId ||
     !expected.deviceId ||
-    (!expected.detached && expected.deviceId !== getNativeRemoteDeviceId())
+    expected.deviceId !== getNativeRemoteDeviceId()
   ) {
     throw new Error('Native bootstrap account or device mismatch');
   }
   const bridge = target.__AGLIT_MOBILE_CRYPTO_REQUEST__;
   if (typeof bridge !== 'function') throw new Error('Native identity bridge is unavailable');
-  if (expected.detached && target.__AGLIT_NATIVE_TEAM_APPROVAL_VERSION__ !== 1)
-    throw new Error('The native app needs an update to verify multiple teams together.');
   const payload = {
     type: 'remoteSessionCommitted',
     version: 1,
@@ -208,10 +206,10 @@ export async function commitNativeRemoteBootstrap(
   if (target.__AGLIT_MOBILE_CRYPTO_REQUEST__ !== bridge)
     throw new Error('Native identity bridge changed');
   const accepted = await bridge({
-    operation: expected.detached ? 'commitTeamBootstrap' : 'commitBootstrap',
+    operation: 'commitBootstrap',
     payload,
   });
   assertCurrent();
   if (accepted !== true) throw new Error('Native device identity verification failed');
-  if (!expected.detached) target.__AGLIT_REMOTE_SESSION_ID__ = payload.sessionId;
+  target.__AGLIT_REMOTE_SESSION_ID__ = payload.sessionId;
 }

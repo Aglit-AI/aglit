@@ -4,6 +4,8 @@ import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
+import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
+import { EmployeeConnectionWarning } from '../aglit/EmployeeConnectionWarning';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import {
   LANGUAGE_METADATA,
@@ -567,6 +569,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
+  const teamConnectionWarning = useEmployeeConnectionWarnings().size ? 'Some computers need attention in Teams.' : undefined;
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const {
     user,
@@ -2075,8 +2078,8 @@ export const SettingsDialog = memo(function SettingsDialog({
 
             {onVerifyConnection ? <section className="space-y-2">
               <h3 className="text-sm font-semibold">Connection</h3>
-              <p className="text-sm text-neutral-600">Verify this device to access your teams.</p>
-              <button type="button" onClick={onVerifyConnection} className="min-h-11 rounded-xl bg-neutral-900 px-4 py-3 text-sm font-semibold text-white">Verify teams</button>
+              <p className="text-sm text-neutral-600">Verify this phone with the selected computer.</p>
+              <button type="button" onClick={onVerifyConnection} className="min-h-11 rounded-xl bg-neutral-900 px-4 py-3 text-sm font-semibold text-white">Verify connection</button>
             </section> : null}
 
             {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
@@ -3154,6 +3157,7 @@ export const SettingsDialog = memo(function SettingsDialog({
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="whitespace-nowrap sm:whitespace-normal">{label}</span>
+                {id === 'account-teams' && teamConnectionWarning && <EmployeeConnectionWarning message={teamConnectionWarning} />}
               </button>
             ))}
           </nav>

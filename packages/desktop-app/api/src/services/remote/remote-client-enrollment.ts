@@ -36,7 +36,7 @@ export async function issueClientEnrollment(input: {
 }): Promise<RemoteClientEnrollment | null> {
   if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
-  if (!trusted) return null;
+  if (!trusted || trusted.computers.length < (input.teamRequestId ? 1 : 2)) return null;
   const certificate: RemoteClientEnrollment = { version: 1, teamId: trusted.teamId, issuerDeviceId: input.deviceId,
     ...(input.teamRequestId ? { teamRequestId: input.teamRequestId } : {}),
     ...(input.security ? { security: input.security } : {}),

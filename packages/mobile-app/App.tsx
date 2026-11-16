@@ -156,7 +156,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
-import { verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
+import { readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
   matchesNotificationChatScope,
@@ -1373,13 +1373,29 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return target;
     };
     return { ...localComputers.computers,
-      async listRemote() {
+      async listRemote(input) {
         const current = mobileRosterRef.current;
         if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
         // Retry must refresh the authenticated inventory, not replay its cached error.
         const devices = await loadRemoteDevices();
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
-        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}), ...(device.lastDesktopFrameUrl ? { lastDesktopFrameUrl: device.lastDesktopFrameUrl } : {}), ...(device.lastDesktopFrameUpdatedAt ? { lastDesktopFrameUpdatedAt: device.lastDesktopFrameUpdatedAt } : {}), ...(device.platform ? { platform: device.platform } : {}) })) };
+        let paired: Set<string> | undefined;
+        if (input?.includeConnectionWarnings) {
+          paired = await readMobilePairedDevices(remoteEmployeeAccount, clientInstanceIdRef.current ?? '',
+            signingKeysRef.current?.publicKeyBase64, encryptionKeysRef.current?.publicKeyBase64);
+        }
+        if (mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        return { employees: devices.map(device => {
+          const session = remoteSessionByDeviceRef.current[device.deviceId];
+          const hasSession = session?.verifiedAccountId === remoteEmployeeAccount && Boolean(session.sessionToken);
+          let connectionWarning: 'disconnected' | 'pairing' | undefined;
+          if (paired) {
+            if (device.enabled === false || device.isHealthy === false) connectionWarning = 'disconnected';
+            else if (nativeVerificationRequiredRef.current.has(device.deviceId) ||
+                (device.employeeTeam && !hasSession && !paired.has(device.deviceId))) connectionWarning = 'pairing';
+          }
+          return { id: device.deviceId, name: device.deviceName, ...(connectionWarning ? { connectionWarning } : {}), ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}), ...(device.lastDesktopFrameUrl ? { lastDesktopFrameUrl: device.lastDesktopFrameUrl } : {}), ...(device.lastDesktopFrameUpdatedAt ? { lastDesktopFrameUpdatedAt: device.lastDesktopFrameUpdatedAt } : {}), ...(device.platform ? { platform: device.platform } : {}) };
+        }) };
       },
       async editRemote({ id }: { id: string }) {
         const { employeeId } = await inspectEmployee(id);
@@ -1705,30 +1721,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }, [externalLaunchRevision, isMobileWebViewRenderReady, isMobileWebDocumentLoaded, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteEmployeeId, mobileWebBridgeScript]);
 
   const acceptWebSessionSnapshot = useCallback(
-    async (value: unknown, detached = false): Promise<boolean> => {
+    async (value: unknown): Promise<boolean> => {
       const scope = nativeSessionScopeRef.current;
-      const requestedId = (value as { deviceId?: unknown } | null)?.deviceId;
-      const targetId = detached && typeof requestedId === 'string' ? requestedId : scope.deviceId;
-      const enrolledFingerprint = () => {
-        const roster = mobileRosterRef.current;
-        if (!roster.loaded || roster.error || roster.account !== scope.accountId || roster.owner !== scope.accountId)
-          return null;
-        return roster.devices.find(device => device.deviceId === targetId)?.publicKeyFingerprint ?? null;
-      };
-      const fingerprint = detached ? enrolledFingerprint() : null;
-      const entitled = () => detached ? Boolean(fingerprint && enrolledFingerprint() === fingerprint)
-        : activeRemoteDeviceIdRef.current === targetId;
       const snapshot = readMobileWebSessionSnapshot(value, {
-        ...scope, deviceId: targetId,
+        ...scope,
         clientEncryptionPublicKey: encryptionKeysRef.current?.publicKeyBase64 ?? null,
       });
-      if (!snapshot || !entitled() || (detached && snapshot.verifiedIdentityFingerprint !== fingerprint)) return false;
+      if (!snapshot || snapshot.deviceId !== activeRemoteDeviceIdRef.current) return false;
       const keys = encryptionKeysRef.current;
       const signingKeys = signingKeysRef.current;
       if (!keys?.privateKeyBase64 || !keys.publicKeyBase64 || !signingKeys?.publicKeyBase64 || !scope.accountId) return false;
       const scopeIsCurrent = () => nativeSessionScopeRef.current.scopeId === scope.scopeId &&
         nativeSessionScopeRef.current.accountId === scope.accountId &&
-        activeRemoteDeviceIdRef.current === scope.deviceId && entitled() &&
+        activeRemoteDeviceIdRef.current === snapshot.deviceId &&
         encryptionKeysRef.current?.privateKeyBase64 === keys.privateKeyBase64 &&
         signingKeysRef.current?.publicKeyBase64 === signingKeys.publicKeyBase64;
       const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
@@ -1762,15 +1767,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         verifiedIdentityPublicKey: snapshot.deviceIdentityProof.identityPublicKey,
         verifiedAccountId: scope.accountId,
       };
-      if (detached) {
-        const next = { ...remoteSessionByDeviceRef.current, [snapshot.deviceId]: session };
-        await SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(next));
-        if (!scopeIsCurrent()) return false;
-        persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [snapshot.deviceId]: session });
-        if (snapshot.deviceId !== scope.deviceId && nativeVerificationRequiredRef.current.delete(snapshot.deviceId))
-          setNativeVerificationRevision(value => value + 1);
-        return true;
-      }
       const committedEncryptionKeys = { ...keys, serverPublicKeyBase64: session.serverPublicKey };
       // Verification is complete only after the exact native identity and session
       // survive a cold launch. Never acknowledge a failed or pending vault write.

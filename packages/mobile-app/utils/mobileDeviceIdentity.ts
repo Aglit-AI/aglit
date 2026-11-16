@@ -70,7 +70,6 @@ const nativeIdentityCrypto = {
   verifyRsa: verifyMobileDeviceIdentitySignature,
 };
 
-const MAX_TEAM_ENROLLMENTS = 100;
 const enrollmentStorageKey = (account: string) => scopedMobileStorageKey(`aglit_client_enrollment_${hex(sha256(account))}`);
 async function cachedNativeEnrollments(account: string, storage: Pick<typeof SecureStore, 'getItemAsync'> = SecureStore): Promise<RemoteClientEnrollment[]> {
   try {
@@ -79,10 +78,19 @@ async function cachedNativeEnrollments(account: string, storage: Pick<typeof Sec
     const saved = JSON.parse(raw);
     // Read the original single-certificate format without discarding its grant.
     const values = Array.isArray(saved) ? saved : [saved];
-    return values.length <= MAX_TEAM_ENROLLMENTS ? values.filter(value => {
+    return values.length <= 4 ? values.filter(value => {
       try { enrollmentData(value); return value.account === account; } catch { return false; }
     }) : [];
   } catch { return []; }
+}
+
+/** A presentation hint from the phone's own saved, verified grants. */
+export async function readMobilePairedDevices(account: string, clientInstanceId: string,
+  signingPublicKey: string | undefined, encryptionPublicKey: string | undefined): Promise<Set<string>> {
+  const grants = await cachedNativeEnrollments(account);
+  return new Set(grants.filter(grant => grant.expiresAt > Date.now() && grant.clientInstanceId === clientInstanceId &&
+    grant.signingPublicKey === signingPublicKey && grant.encryptionPublicKey === encryptionPublicKey)
+    .flatMap(grant => grant.computers.map(device => device.deviceId)));
 }
 
 export async function verifyNativeClientEnrollment(certificate: RemoteClientEnrollment, input: {
@@ -170,11 +178,10 @@ export function createMobileDeviceIdentityVerifier(
           enrollmentData(input.clientEnrollment);
           const account = input.accountId.trim().toLowerCase();
           const previous = (await cachedNativeEnrollments(account, storage)).filter(value =>
-            value.teamId !== input.clientEnrollment!.teamId ||
-            value.clientInstanceId !== input.clientEnrollment!.clientInstanceId);
-          const values = [input.clientEnrollment, ...previous].slice(0, MAX_TEAM_ENROLLMENTS);
-          while (values.length > 1 && JSON.stringify(values).length > 1500000) values.pop();
-          await storage.setItemAsync(enrollmentStorageKey(account), JSON.stringify(values));
+            value.issuerDeviceId !== input.clientEnrollment!.issuerDeviceId ||
+            value.signingPublicKey !== input.clientEnrollment!.signingPublicKey);
+          await storage.setItemAsync(enrollmentStorageKey(account),
+            JSON.stringify([input.clientEnrollment, ...previous].slice(0, 4)));
         }
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
         return candidate;

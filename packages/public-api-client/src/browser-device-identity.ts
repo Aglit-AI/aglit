@@ -15,14 +15,13 @@ export { getOrCreateRemoteEnrollmentKeys, readBrowserEnrollmentKeys } from './br
 import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
-const MAX_TEAM_ENROLLMENTS = 100;
 const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
   try {
     const raw = localStorage.getItem(enrollmentKey(account));
     if (!raw || raw.length > 1500000) return [];
     const values = JSON.parse(raw);
-    return Array.isArray(values) && values.length <= MAX_TEAM_ENROLLMENTS ? values.filter(value => {
+    return Array.isArray(values) && values.length <= 4 ? values.filter(value => {
       try { enrollmentData(value); return value.account === account; } catch { return false; }
     }) : [];
   } catch { return []; }
@@ -77,21 +76,6 @@ export async function getRemoteClientEnrollmentKeys(deviceId: string, account: s
     } catch { /* No provider claim may select a client identity. */ }
   }
   return null;
-}
-
-/** Match this team's grant to the viewer keys and every current destination. */
-export async function hasVerifiedTeamEnrollment(account: string, teamId: string, deviceIds: readonly string[],
-  keys: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<boolean> {
-  for (const certificate of cachedEnrollments(account)) {
-    if (certificate.teamId !== teamId || certificate.clientInstanceId !== keys.clientInstanceId) continue;
-    try {
-      for (const targetDeviceId of deviceIds) {
-        await enrollmentFingerprint(certificate, { ...keys, account, targetDeviceId });
-      }
-      return true;
-    } catch { /* Moved devices and expired grants require fresh verification. */ }
-  }
-  return false;
 }
 
 /** Find an existing trusted issuer to ask when its saved roster predates the target. */
@@ -240,10 +224,8 @@ async function rememberClientEnrollment(value: unknown, expected: ExpectedDevice
       signingPublicKey: expected.clientSigningPublicKey, encryptionPublicKey: expected.clientEncryptionPublicKey,
       targetDeviceId: expected.deviceId, issuerFingerprint: fingerprint });
     const previous = cachedEnrollments(expected.authenticatedEmail).filter(item =>
-      item.teamId !== certificate.teamId || item.clientInstanceId !== certificate.clientInstanceId);
-    const values = [certificate, ...previous].slice(0, MAX_TEAM_ENROLLMENTS);
-    while (values.length > 1 && JSON.stringify(values).length > 1500000) values.pop();
-    localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify(values));
+      item.issuerDeviceId !== certificate.issuerDeviceId || item.signingPublicKey !== certificate.signingPublicKey);
+    localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify([certificate, ...previous].slice(0, 4)));
   } catch { /* Optional sharing cannot invalidate an existing verified connection. */ }
 }
 
