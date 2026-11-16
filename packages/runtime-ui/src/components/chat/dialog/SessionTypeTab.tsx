@@ -31,6 +31,7 @@ export function SessionTypeTab({
       const result = await executeTool({
         toolName: 'p1_chat',
         args: { action: 'set_type', session_id: sessionId, employee_id: employeeId, type },
+        sessionId,
         employeeId,
         ...(deviceId ? { deviceId } : {}),
         x_aglit_ai_tool_reason: 'Save conversation type from Settings',

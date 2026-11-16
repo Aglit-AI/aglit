@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, memo, useEffect, useState } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 
-import { Fullscreen, Maximize2, Play } from 'lucide-react';
+import { Focus, Loader2, Maximize2, Play } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import {
@@ -17,6 +17,7 @@ type OpenMediaDialogState = {
   src: string | undefined;
   kind: MediaAssetKind;
   title: string;
+  onFocus?: () => void | Promise<void>;
 } | null;
 
 const OPEN_MEDIA_HOST_ID = 'aglit-expandable-media-dialog-host';
@@ -58,18 +59,42 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
   src,
   kind,
   title,
+  onFocus,
 }: {
   isOpen: boolean;
   onClose: () => void;
   src: string | undefined;
   kind: MediaAssetKind;
   title: string;
+  onFocus?: () => void | Promise<void>;
 }) {
+  const [focusing, setFocusing] = useState(false);
+  const [focusError, setFocusError] = useState<string | null>(null);
+  useEffect(() => {
+    setFocusError(null);
+  }, [src, isOpen]);
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
       title={title}
+      headerContent={onFocus ? (
+        <div className="flex min-w-0 flex-none items-center justify-end gap-3 border-b border-neutral-200 bg-white px-4 py-3 text-neutral-950 sm:pr-14">
+          <span className="hidden min-w-0 flex-1 truncate text-sm font-semibold sm:block">{title}</span>
+          <button type="button" disabled={focusing}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm disabled:opacity-50"
+            onClick={async () => {
+              setFocusing(true);
+              setFocusError(null);
+              try { await onFocus(); onClose(); }
+              catch { setFocusError('Unable to focus this target. It may have closed.'); }
+              finally { setFocusing(false); }
+            }}>
+            {focusing ? <Loader2 size={15} className="animate-spin" /> : <Focus size={15} />}
+            Focus
+          </button>
+        </div>
+      ) : undefined}
       showHeaderIcon={false}
       maxWidth="7xl"
       className="h-[96vh] !max-w-[96vw]"
@@ -78,6 +103,7 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
       fullScreenOnCompact
       zIndex={100030}
     >
+      {focusError ? <p role="alert" className="absolute bottom-4 z-10 rounded-lg bg-black/80 px-3 py-2 text-sm text-white">{focusError}</p> : null}
       {isOpen ? (
         kind === 'video' ? (
           <SecureVideo
@@ -123,6 +149,7 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
       src={state?.src}
       kind={state?.kind ?? 'image'}
       title={state?.title ?? ''}
+      onFocus={state?.onFocus}
     />
   );
 });
@@ -130,8 +157,8 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
 export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
   containerClassName?: string;
-  /** Primary action for a saved native target. */
-  onActivate?: () => void;
+  /** Optional focus action in the enlarged preview dialog. */
+  onActivate?: () => void | Promise<void>;
 }
 
 export const ExpandableSecureImage = memo(function ExpandableSecureImage({
@@ -150,14 +177,13 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       type="button"
       data-prevent-assistant-dialog
       data-expandable-image
-      className={`group relative block max-w-full ${onActivate ? 'cursor-pointer' : 'cursor-zoom-in'} overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
+      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
       onClick={event => {
         event.preventDefault();
         event.stopPropagation();
-        if (onActivate) onActivate();
-        else openExpandableMediaDialog({ src, kind: 'image', title });
+        openExpandableMediaDialog({ src, kind: 'image', title, onFocus: onActivate });
       }}
-      aria-label={onActivate ? `Focus saved target: ${title}` : `Open ${title} in full screen`}
+      aria-label={`Expand preview: ${title}`}
     >
       <SecureImage
         src={src}
@@ -166,47 +192,12 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
         fallback={<span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />}
         {...props}
       />
-      {!onActivate && <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+      <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
         <Maximize2 size={15} />
-      </span>}
+      </span>
     </button>
   );
-  if (!onActivate) return image;
-  return (
-    <span className="group relative block h-full w-full [&>button:first-child]:h-full [&>button:first-child]:w-full">
-      {image}
-      <span className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-        <button
-          type="button"
-          data-prevent-assistant-dialog
-          className="rounded-md bg-black/65 p-1.5 text-white shadow hover:bg-black/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
-          aria-label={`Expand preview: ${title}`}
-          title="Expand preview"
-          onClick={event => {
-            event.preventDefault();
-            event.stopPropagation();
-            openExpandableMediaDialog({ src, kind: 'image', title });
-          }}
-        >
-          <Maximize2 size={15} />
-        </button>
-        <button
-          type="button"
-          data-prevent-assistant-dialog
-          className="rounded-md bg-black/65 p-1.5 text-white shadow hover:bg-black/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
-          aria-label={`Focus app and fullscreen device: ${title}`}
-          title="Focus app and fullscreen device"
-          onClick={event => {
-            event.preventDefault();
-            event.stopPropagation();
-            onActivate();
-          }}
-        >
-          <Fullscreen size={15} />
-        </button>
-      </span>
-    </span>
-  );
+  return image;
 });
 
 export interface ExpandableSecureVideoProps extends SecureVideoProps {
