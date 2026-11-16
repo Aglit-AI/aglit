@@ -1,4 +1,5 @@
 import {selectedAccountServerOrigin} from '../user/account-server-state';
+import { readInstalledEmployeeIdentity } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { startClientKeyRevocationRetries } from './device-trust-revocation';
 import { RemoteSessionService } from './remote-session-service';
 import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
@@ -7854,7 +7855,9 @@ export class RemoteAccessService extends EventEmitter {
     const { readDeviceDirectoryInventory } = await import('../devices/device-directory-publication');
     // Unavailable owner admission must not erase the last published inventory.
     const attachedDevices = await readDeviceDirectoryInventory(deviceId).catch(() => undefined);
+    const employeeId = readInstalledEmployeeIdentity(this.storageManager.userDataPath)?.employeeId;
     const registrationPayload = {
+      ...(employeeId ? { employeeId } : {}),
       ...(attachedDevices !== undefined ? { attachedDevices } : {}),
       publicKey: appKey.publicKey,
       deviceId,

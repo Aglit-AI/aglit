@@ -32,6 +32,7 @@ export type RegisteredDeviceSpecs = {
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
+  employeeId?: string;
   attachedDevices?: DeviceDirectoryEntry[];
   publicKey?: string;
   publicKeyFingerprint?: string;
