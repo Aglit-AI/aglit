@@ -2614,10 +2614,36 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
   padding-right: max(1rem, env(safe-area-inset-right));
 }
 
-/* Keep the whole composer above the lower mini-chat row. */
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
-  top: max(8rem, 33.333333%);
+  /* Use the same top anchor in both states so opening a mini chat can animate. */
+  top: calc(100% - max(0.75rem, env(safe-area-inset-bottom)));
+  bottom: auto;
   transform: translateY(-100%);
+  transition: top 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
+    transition: none;
+  }
+}
+
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-connection-feedback {
+  bottom: 9rem;
+}
+
+/* Lift the composer only when a mini chat occupies the lower row. */
+html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock :is(.aglit-web-mini-chat, [data-pending-chat-position='true']))
+    .aglit-new-chat-composer-dock {
+  top: max(8rem, 33.333333%);
+  bottom: auto;
+  transform: translateY(-100%);
+}
+
+html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock :is(.aglit-web-mini-chat, [data-pending-chat-position='true']))
+    .aglit-new-chat-connection-feedback {
+  top: max(8rem, 33.333333%);
+  bottom: 0;
 }
 
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-chat-open > .aglit-new-chat-composer-dock {
