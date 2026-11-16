@@ -506,6 +506,7 @@ const syncDemoSubdomainRegistration = async (
 };
 
 type ScopedRemoteDeviceListRow = {
+  employeeId?: string;
   attachedDevices?: import('@aglit-ai/types/device-registration').DeviceDirectoryEntry[];
   publicKey?: string;
   publicKeyFingerprint?: string;
@@ -635,6 +636,8 @@ const normalizeScopedRemoteDeviceListRow = (
   return {
     deviceId,
     deviceName,
+    ...(typeof record.employeeId === 'string' && record.employeeId.trim()
+      ? { employeeId: record.employeeId.trim() } : {}),
     ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     appVersion:
       typeof record.appVersion === 'string' && record.appVersion.trim().length > 0
@@ -719,6 +722,7 @@ const upsertGlobalRemoteDevice = async (
     DeviceRegistration,
     | 'deviceId'
     | 'deviceName'
+    | 'employeeId'
     | 'publicKey'
     | 'publicKeyFingerprint'
     | 'agentEmailBoxes'
@@ -749,6 +753,7 @@ const upsertGlobalRemoteDevice = async (
     publicKey: device.publicKey, publicKeyFingerprint: device.publicKeyFingerprint,
     deviceId: normalizedDeviceId,
     deviceName: normalizedDeviceName,
+    ...(device.employeeId ? { employeeId: device.employeeId } : {}),
     ...(device.attachedDevices !== undefined ? {attachedDevices:device.attachedDevices} : {}),
     ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     ...(typeof device.appVersion === 'string' && device.appVersion.trim().length > 0
@@ -5745,9 +5750,10 @@ app.post('/me/devices', requireAuth, async c => {
     if (!c.env.SCOPED_REMOTE_DEVICES) return c.json({ error: 'Device identity enrollment unavailable' }, 503);
     const body = (await c.req.json()) as Record<string, unknown>;
     if (!body || Array.isArray(body) || Object.keys(body).some(key =>
-      !['deviceId', 'deviceName', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'attachedDevices', 'enabled'].includes(key)))
+      !['deviceId', 'deviceName', 'employeeId', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'attachedDevices', 'enabled'].includes(key)))
       return c.json({ error: 'Invalid or unknown computer registration inputs' }, 400);
-    if ((body.attachedDevices !== undefined && !isDeviceDirectoryInventory(body.attachedDevices)) ||
+    if ((body.employeeId !== undefined && (typeof body.employeeId !== 'string' || !body.employeeId.trim() || body.employeeId.length > 128)) ||
+        (body.attachedDevices !== undefined && !isDeviceDirectoryInventory(body.attachedDevices)) ||
         (body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
         (body.appVersion !== undefined && (typeof body.appVersion !== 'string' || body.appVersion.length > 128)) ||
         (body.platform !== undefined && !['mac', 'win', 'linux'].includes(String(body.platform))) ||
@@ -5835,6 +5841,7 @@ app.post('/me/devices', requireAuth, async c => {
       return c.json({ error: 'Computer key differs; existing identity preserved' }, 409);
     const newDevice: DeviceRegistration = {
       ...(existingDevice ?? {}),
+      ...(typeof body.employeeId === 'string' ? { employeeId: body.employeeId.trim() } : {}),
       ...(body.attachedDevices !== undefined ? {attachedDevices:body.attachedDevices as import('@aglit-ai/types/device-registration').DeviceDirectoryEntry[]} : {}),
       ...(publicKey ? { publicKey, publicKeyFingerprint } : {}),
       deviceId,
@@ -6085,7 +6092,7 @@ app.get('/me/devices', requireAuth, async c => {
         ...(identity ? { publicKey: identity.publicKey, publicKeyFingerprint: identity.publicKeyFingerprint } : {}),
         employeeTeam: teamFor(d.deviceId),
         employeeId: teams.find(team => team.deviceIds.includes(d.deviceId))?.deviceEmployeeIds?.[d.deviceId] ??
-          teams.find(team => team.managerDeviceId === d.deviceId)?.managerEmployeeId,
+          teams.find(team => team.managerDeviceId === d.deviceId)?.managerEmployeeId ?? d.employeeId,
         deviceName: d.deviceName,
         desktopLabel: teamFor(d.deviceId)
           ? getEmployeeDesktopLabel(d.deviceName, d.platform)

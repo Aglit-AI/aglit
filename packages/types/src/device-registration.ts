@@ -380,6 +380,7 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
 export function remoteDeviceRegistrationSignature(device: {
   deviceId: string;
   deviceName: string;
+  employeeId?: string;
   platform?: string;
   appVersion?: string;
   specs?: object;
@@ -391,7 +392,8 @@ export function remoteDeviceRegistrationSignature(device: {
     .filter(([key]) => key !== 'battery' && key !== 'storageFreeGb')
     .sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify([device.deviceId, device.deviceName, device.platform, device.appVersion,
-    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.attachedDevices ?? null]);
+    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.attachedDevices ?? null,
+    device.employeeId ?? null]);
 }
 
 

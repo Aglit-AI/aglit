@@ -6842,6 +6842,7 @@ components:
       properties:
         deviceId: { type: string, minLength: 1, maxLength: 128 }
         deviceName: { type: string, minLength: 1, maxLength: 120 }
+        employeeId: { type: string, minLength: 1, maxLength: 128, description: Persisted employee identity on this enrolled computer. Routing metadata only; does not grant access. }
         publicKey: { type: string, maxLength: 8192, description: This computer's public signing key. The private key remains on the computer. Existing key pins cannot be overwritten. }
         appVersion: { type: string, maxLength: 128 }
         platform: { type: string, enum: [mac, win, linux] }
