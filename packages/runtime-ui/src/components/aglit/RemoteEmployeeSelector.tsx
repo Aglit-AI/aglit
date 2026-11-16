@@ -163,8 +163,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     const list = menuListRef.current;
     if (!anchor || !menu || !list) return;
 
-    const update = () => {
-      const rect = anchor.getBoundingClientRect();
+    let anchorRect = anchor.getBoundingClientRect();
+    const updatePosition = (rect: DOMRect) => {
+      anchorRect = rect;
       const { clientWidth, clientHeight } = document.documentElement;
       const edge = 16;
       const gap = 10;
@@ -181,20 +182,26 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         maxHeight: Math.min(480, openAbove ? spaceAbove : spaceBelow),
       });
     };
-    const handleScroll = (event: Event) => {
-      if (!(event.target instanceof Node) || !menu.contains(event.target)) update();
-    };
+    const update = () => updatePosition(anchor.getBoundingClientRect());
 
-    update();
+    // The chat layout can move the button without resizing it.
+    const followAnchor = () => {
+      const rect = anchor.getBoundingClientRect();
+      if (rect.left !== anchorRect.left || rect.top !== anchorRect.top || rect.bottom !== anchorRect.bottom) {
+        updatePosition(rect);
+      }
+      frame = window.requestAnimationFrame(followAnchor);
+    };
+    let frame = window.requestAnimationFrame(followAnchor);
+
+    updatePosition(anchorRect);
     const observer = new ResizeObserver(update);
-    observer.observe(anchor);
     observer.observe(menu);
     window.addEventListener('resize', update);
-    window.addEventListener('scroll', handleScroll, true);
     return () => {
+      window.cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', update);
-      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [isOpen]);
 
