@@ -103,6 +103,8 @@ test('human input always carries resource and tangential-task requirements witho
     assert.match(input, /related to the current task, add todos for new actionable work/);
     assert.match(input, /keep the same task and chat, and continue the task/);
     assert.equal(visibleUserMessage(input), message);
+    // The shared UI title fallback recognizes the final attribution footer.
+    assert.ok(query.slice(0, query.indexOf('\n\n')).endsWith('Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.'));
   }
   // Historical input remains readable; messages authored by agents or of unknown
   // provenance must not be turned into fresh human requests by the wrapper.
