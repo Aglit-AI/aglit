@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import {
   type PublicApiCreateUserWithOAuthResponse,
@@ -1886,7 +1886,11 @@ function MarketingHomePage() {
             </div>
             <div className="home-hero-copy">
               <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
-              <p className="home-hero-description">Connect your devices so agentic swarms can build, test, and run work where it belongs.</p>
+              <p className="home-hero-description">
+                <Link to="/docs" className="block underline underline-offset-4 hover:decoration-2">
+                  Connect your devices so agentic swarms can build, test, and run work where it belongs.
+                </Link>
+              </p>
               <HomeHeroInstallCommand />
             </div>
             <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
