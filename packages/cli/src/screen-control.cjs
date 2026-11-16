@@ -10,14 +10,14 @@ function inspectScreenControl(state,environment,platform=process.platform){
  const owner=permissions?.permissionOwner;
  const valid=permissions?.supported===true&&owner?.environment===identity.environment&&owner.appId===identity.appId&&owner.productName===identity.productName&&
   typeof owner.bundlePath==='string'&&path.posix.isAbsolute(owner.bundlePath)&&path.posix.basename(owner.bundlePath)===identity.productName+'.app'&&Number.isSafeInteger(owner.servicePid)&&owner.servicePid>1;
- if(!valid)return {...base,supported:true,ready:false,requiresUpdate:true,reason:'screen-control-identity-unavailable',nextAction:'Run aglit update for this environment, then aglit screen-control setup.'};
+ if(!valid)return {...base,supported:true,ready:false,requiresUpdate:true,reason:'screen-control-identity-unavailable',nextAction:'Run aglit update for this environment, then aglit desktop setup.'};
  const screenRecording=permissions.screenRecording,accessibility=permissions.accessibility;
  const ready=screenRecording==='granted'&&accessibility==='granted';
  return {...base,supported:true,ready,permissionOwner:{...identity,bundlePath:owner.bundlePath,servicePid:owner.servicePid},screenRecording,accessibility,
-  ...(ready?{}:{nextAction:'Run aglit screen-control setup and approve the displayed Screen Control permissions in System Settings.'})};
+  ...(ready?{}:{nextAction:'Run aglit desktop setup and approve the displayed Screen Control permissions in System Settings.'})};
 }
 async function screenControlCommand(control,action,{environment,platform=process.platform}={}){
- if(!['status','setup'].includes(action))throw Error('Use aglit screen-control status|setup [--json].');
+ if(!['status','setup'].includes(action))throw Error('Use aglit desktop status|setup [--json].');
  descriptor(environment);
  const before=await control('status'),initial=inspectScreenControl(before,environment,platform);
  if(action==='status'||!initial.supported||initial.requiresUpdate||initial.ready)return initial;

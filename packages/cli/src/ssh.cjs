@@ -15,7 +15,7 @@ async function setupSsh(control, ui) {
   return status;
 }
 
-async function sshCommand(control, command, values, question) {
+async function sshCommand(control, command, values, question, input) {
   if (command === 'list') return control('ssh-discover');
   if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
   if (command === 'status') return control('ssh-status');
@@ -41,7 +41,12 @@ async function sshCommand(control, command, values, question) {
   args.push(connection.username + '@' + connection.host);
   if (values.command) args.push(values.command);
   try {
-    const child = spawn('/usr/bin/ssh', args, { stdio: 'inherit' });
+    const child = spawn('/usr/bin/ssh', args, { stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'] });
+    if (input !== undefined) {
+      // The chat body stays out of the remote command and process arguments.
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
     const code = await new Promise((resolve,reject) => { child.once('error',reject);child.once('exit',(code,signal)=>resolve(code ?? (signal ? 130 : 1))); });
     process.exitCode = code;
     return { closed: true, exit_code: code };

@@ -37,6 +37,14 @@ installs Desktop if needed and opens it when setup finishes. An Aglit account is
 optional for local use. Sign in and approve Anywhere Access on this device to
 control it from another computer.
 
+### Set up with an AI agent
+
+Give your agent this prompt:
+
+```text
+Help me install and set up Aglit on this computer. Read https://aglit.ai/docs/index.md and use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and tell me whether the computer is ready.
+```
+
 ## Self hosting
 
 ### Start a server on this computer
@@ -143,35 +151,61 @@ company-published unsigned release you trust. Use `--migrate-existing-profile`
 only to migrate a stopped standalone development installation.
 `aglit uninstall` removes this installation and its local history.
 
-### Browser, Console, and remote access
+### Browser
 
 ```sh
 aglit browser setup
 aglit browser status --json
+```
+
+Browser setup installs or connects the Chrome extension.
+
+### Web
+
+```sh
 aglit web
 aglit console
 aglit account-server --json
+```
+
+`aglit web` opens the signed-in Console with device verification.
+`aglit console` prints the Console URL. Use `account-server` with the
+HTTPS origin of a self-hosted server to sign in there.
+
+### Access
+
+```sh
 aglit access status --json
 aglit access enable
 aglit access disable
-aglit enable
-aglit disable
-aglit screen-control status
-aglit screen-control setup
-aglit capture-display > screen.jpg
+```
+
+Anywhere Access controls whether other devices can reach this computer.
+Enabling it requires sign-in and local approval.
+
+### Desktop
+
+```sh
+aglit desktop status --json
+aglit desktop setup
+aglit desktop capture > screen.jpg
+```
+
+Check or grant screen-control permissions with `status` and `setup`.
+`capture` writes a JPEG from the running Desktop to standard output.
+
+### SSH
+
+```sh
 aglit ssh status
 aglit ssh list
 aglit ssh DEVICE_ID
 aglit ssh DEVICE_ID --command "hostname"
 ```
 
-`aglit web` opens the signed-in Console with device verification.
-`aglit console` returns the Console URL. Browser setup installs or connects
-the Chrome extension. Anywhere Access requires sign-in and local approval.
-`enable` and `disable` are aliases for `access enable` and `access disable`.
 Use SSH only for computers you’re authorized to access.
 
-### Devices, teams, and projects
+### Devices
 
 ```sh
 aglit devices list --json
@@ -182,25 +216,35 @@ aglit devices register --file device.json
 aglit devices register DEVICE_ID
 aglit devices attach DEVICE_ID
 aglit devices detach DEVICE_ID
+```
 
+`devices discover` finds local phones and virtual devices. Register from a
+device descriptor or attach an existing device by its ID.
+
+### Teams
+
+```sh
 aglit teams list
 aglit teams init --name "Operations"
 aglit teams invite EMAIL --team TEAM_ID
 aglit teams enroll --team TEAM_ID
 aglit teams enroll --team TEAM_ID --codes-file team-codes.json
-
-aglit projects list --team TEAM_ID
-aglit projects init --name "Website"
-aglit projects register ./website --team TEAM_ID
-aglit projects rename ./website --name "Company website"
-aglit projects remove ./website
 ```
 
-`devices discover` finds local phones and virtual devices. Register from a
-device descriptor or attach an existing device by its ID. For team enrollment,
-request a security code, then store the selected computer ID and its code in a
-private JSON file. Project initialization registers a folder for sync.
-Removing a project registration preserves the local files.
+For enrollment, request a security code, then save the selected computer ID
+and its code in a private JSON file.
+
+### Repos
+
+```sh
+aglit repos list --team TEAM_ID
+aglit repos init --name "Website"
+aglit repos register ./website --team TEAM_ID
+aglit repos rename ./website --name "Company website"
+aglit repos remove ./website
+```
+
+Register a folder for sync. Removing a registration preserves the local files.
 
 ### Pipelines
 
@@ -218,7 +262,7 @@ Use an exact stage ID, name, or `branch/stage` path. Keep the printed
 request ID so you can retry the same request with `--request-id UUID` if
 its outcome is uncertain. The saved progression gates keep their settings.
 
-### Model accounts and connections
+### Models
 
 ```sh
 aglit models list --json
@@ -252,23 +296,63 @@ Use `models login copilot --reauth` to replace a Copilot login and
 `models unserve` unpublishes all shared models on this device.
 Pass Codex arguments after `aglit codex` to run Codex with shared memories.
 
-### Employees, tasks, and messages
+### Employees
 
 ```sh
 aglit employees list --capacity --json
+```
+
+Use the employee ID in the result to target an employee in the task and chat
+commands.
+
+### Tasks
+
+```sh
+aglit tasks create --employee EMPLOYEE_ID --name "Review the release" --file task.md
 aglit tasks list --employee EMPLOYEE_ID --status active --limit 20 --json
 aglit tasks get TASK_ID --employee EMPLOYEE_ID --json
+aglit tasks send TASK_ID --employee EMPLOYEE_ID --message "Please review the saved result."
+```
+
+Tasks default to this computer. Create a draft with `--name` and one of
+`--message` or `--file`. Pass `--status active` to create an active
+task. Creating an employee task uses the enrolled device and the app’s
+delegation checks. Use `--search` to filter and pass the returned `--cursor`
+with the same filters for the next page.
+
+### Chats
+
+```sh
+aglit chats list --employee EMPLOYEE_ID --limit 20
+aglit chats send --employee EMPLOYEE_ID --message "Summarize this week’s activity."
+aglit chats send --employee EMPLOYEE_ID --chat CHAT_ID --file follow-up.md
+```
+
+Omit `--chat` to create a chat and send its first message. Use an exact chat
+ID to send a follow-up. Chat sends return a queued acknowledgement. Keep the
+printed request ID and use `--request-id UUID` to retry the same message after
+an uncertain response. A chat on another computer requires the latest CLI
+there and an existing authorized private SSH connection. Omit `--employee`
+to use the employee installed on this computer.
+
+### Soul
+
+```sh
 aglit soul get > soul.md
 aglit soul set --file soul.md
+```
+
+An employee’s soul is its saved system prompt. `soul get` writes the exact
+text. `soul set` accepts a regular UTF-8 file up to 16,000 characters.
+
+### Messages
+
+```sh
 aglit messages send --employee EMPLOYEE_ID --task TASK_ID --message "Please review the saved result."
 ```
 
-Tasks default to this computer. Use `--search` to filter and pass the returned
-`--cursor` with the same filters for the next page. An employee’s soul is its
-saved system prompt. `soul get` writes the exact text.
-`soul set` accepts a regular UTF-8 file up to 16,000 characters.
+`messages send` and `tasks send` queue a follow-up on an existing task.
 Use `--file` in place of `--message` for multiline follow-ups. Agents can
 pass their original `--source-session UUID` for audit context.
-A queued message has been accepted for delivery.
 
 [Aglit AI Terms of Service](https://aglit.ai/terms/)

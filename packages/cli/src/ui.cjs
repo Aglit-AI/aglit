@@ -3,12 +3,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-function documentationHelp(section) {
+function documentationHelp(section, { optional = false } = {}) {
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8').replace(/\r\n/g, '\n');
-  const markdown = section
-    ? readme.split(/(?=^## )/m).find(part => part.startsWith('## ' + section + '\n'))
-    : readme;
-  if (!markdown) throw Error('CLI help section is missing: ' + section);
+  let markdown = readme;
+  if (section) {
+    const headings = Array.from(readme.matchAll(/^(#{2,3}) (.+)$/gm));
+    const match = headings.find(heading => heading[2].toLowerCase() === section.toLowerCase());
+    if (match) {
+      const next = headings.find(heading => heading.index > match.index && heading[1].length <= match[1].length);
+      markdown = readme.slice(match.index, next?.index);
+    } else if (!optional) throw Error('CLI help section is missing: ' + section);
+  }
   let inCode = false;
   const lines = [];
   for (const line of markdown.split('\n')) {
