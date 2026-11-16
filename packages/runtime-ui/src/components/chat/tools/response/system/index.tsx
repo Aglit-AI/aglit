@@ -22,6 +22,7 @@ import {
   ToolPreviewHeader,
 } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { useIsToolPreviewBody } from '../../components/ToolPreviewHeader';
 
 export { AddTodosResponse } from './AddTodosResponse';
 export { CameraResponse } from './CameraResponse';
@@ -209,11 +210,13 @@ const TaskCard = ({
   accent = 'slate',
   showId = true,
   clampDescription = true,
+  compact = false,
 }: {
   task: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
   showId?: boolean;
   clampDescription?: boolean;
+  compact?: boolean;
 }) => {
   const sequence =
     task.sequence && typeof task.sequence === 'object'
@@ -258,12 +261,12 @@ const TaskCard = ({
 
   return (
     <div
-      className={`flex min-w-0 w-full flex-col gap-1 rounded border px-2 py-1.5 text-foreground ${accentClasses}`}
+      className={`flex min-w-0 w-full flex-col gap-1 text-foreground ${compact ? 'px-2.5 py-2' : `rounded border px-2 py-1.5 ${accentClasses}`}`}
     >
       <div className="break-words text-[11px] font-medium leading-[14px]">
         <TaskChatLink task={task}>{name}</TaskChatLink>
       </div>
-      {description ? (
+      {description && !compact ? (
         <div
           className={`${clampDescription ? 'line-clamp-3 ' : 'whitespace-pre-wrap '}min-w-0 break-words text-[10px] leading-[14px] text-muted-foreground`}
         >
@@ -1014,12 +1017,14 @@ InspectTaskRunsResponse.displayName = 'InspectTaskRunsResponse';
 
 export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
+  const isArtifactBody = useIsToolPreviewBody();
   const typedResult = extractTypedOutput<{ tasks?: unknown[]; success?: boolean }>(result, _meta);
   const hasLoadedTasks = Array.isArray(typedResult?.tasks);
   const tasks = hasLoadedTasks ? typedResult.tasks! : [];
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950">
+      {!isArtifactBody && <div className="border-b border-neutral-100 px-2.5 py-1.5">
       <ToolPreviewHeader
         icon={
           hasError ? (
@@ -1030,23 +1035,24 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
             <List size={12} />
           )
         }
-        title={hasError ? t('toolResponse.listFailed') : 'Task List'}
+        title={hasError ? t('toolResponse.listFailed') : hasLoadedTasks ? `Tasks (${tasks.length})` : 'Tasks'}
         tone={hasError ? 'error' : !hasLoadedTasks ? 'info' : 'default'}
       />
+      </div>}
       {!hasError && !hasLoadedTasks ? (
-        <div className="text-[10px] text-muted-foreground">Loading tasks…</div>
+        <div className="px-2.5 py-2 text-[10px] text-neutral-600">Loading tasks…</div>
       ) : null}
       {tasks.length > 0 && (
-        <div className="flex max-h-36 min-w-0 w-full flex-col gap-1.5 overflow-y-auto">
+        <div role="region" aria-label="Tasks" tabIndex={0} className="max-h-36 min-w-0 divide-y divide-neutral-100 overflow-y-auto">
           {tasks.map((task, index) => {
             const record = toTaskRecord(task);
             if (!record) return null;
-            return <TaskCard key={(record.id as string | undefined) || index} task={record} />;
+            return <TaskCard key={(record.id as string | undefined) || index} task={record} compact />;
           })}
         </div>
       )}
       {!hasError && hasLoadedTasks && tasks.length === 0 ? (
-        <div className="text-[10px] italic text-muted-foreground">No tasks found.</div>
+        <div className="px-2.5 py-2 text-[10px] text-neutral-600">No tasks found.</div>
       ) : null}
     </div>
   );

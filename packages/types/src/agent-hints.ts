@@ -15,6 +15,10 @@ export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
     id: 'proof-quality', title: 'Inspect useful proof', enabled: true,
     text: 'Proof reminder: For UI or visible bug fixes, exercise the original failing case in the tested app and capture the actual changed component and resulting state. Inspect the exact screenshot or short recording at about 390px wide; fix poor design or framing and recapture. Source files, diffs and PR receipts do not prove a UI fix. Caption the tested environment, action and observed result. Nonvisual bugs need actual reproducer/regression output. Files remain appropriate for reading/review. Attach that inspected evidence, then explicitly mark the todo done.',
   },
+  {
+    id: 'proactive-recovery', title: 'Repair blockers and continue', enabled: true,
+    text: 'Recovery reminder: If a tool, service or test environment breaks during authorized work, diagnose the actual failure and repair it through supported routes, or delegate a bounded repair through the task system to a capable available employee. Preserve the original task, ownership, active work and approvals. Verify the failed flow after recovery, then continue the original task through its acceptance checks; do not stop at a blocker report or treat the repair as the final deliverable. Continue independent authorized work while recovery is pending. Ask for input only when a concrete decision, approval or human-only action remains; retain unfinished work and resume after it is resolved.',
+  },
 ];
 
 /** Missing overrides retain defaults; explicit disabled entries remain disabled. */
