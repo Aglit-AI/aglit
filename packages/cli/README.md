@@ -163,30 +163,116 @@ and its code in a private JSON file.
 ### Repos
 
 ```sh
-aglit repos list --team TEAM_ID
-aglit repos init --name "Website"
+aglit repos list --json
+aglit repos init ./website --name "Website"
 aglit repos register ./website --team TEAM_ID
 aglit repos rename ./website --name "Company website"
 aglit repos remove ./website
 ```
 
-Register a folder for sync. Removing a registration preserves the local files.
+**Aglit Drive** is backed by `~/aglit-ai/`. Copy a folder directly into
+the drive to register it for sync, or use `aglit repos register DIRECTORY`
+to sync an existing folder in place. `aglit repos init` can create a new
+directory. Both commands use the current directory if you omit the path.
+Sign in on the participating devices. Use `--team TEAM_ID` for a specific
+team, and use the project chip’s **Sync** menu to pause or resume. Sync is
+two-way, including file deletions. Removing a registration preserves local
+files.
+
+**Sync rules** go at the project root. Files are included by default,
+including dotfiles and Git-ignored files. Put common exclusions in
+`.aglitignore` using Git ignore syntax. Add exclusions for local secrets
+before enabling sync. For example:
+
+```gitignore
+/.env
+/.env.*
+!/.env.example
+/node_modules/
+```
+
+Use `.aglit-config` (JSON) for per-OS rules. Supported keys under
+`sync.platforms` are `darwin`, `win32`, and `linux`. Rules use
+project-relative paths with forward slashes and are applied after
+`.aglitignore`. Aglit always synchronizes root `.git/`, `.aglitignore`,
+and `.aglit-config` across participants.
+
+```json
+{
+  "sync": {
+    "platforms": {
+      "darwin": { "exclude": ["/build/windows/"] },
+      "win32": { "exclude": ["/build/macos/"] }
+    }
+  }
+}
+```
 
 ### Pipelines
 
-```sh
-aglit pipelines list
-aglit pipelines devices
-aglit pipelines init
-aglit pipelines init --repo https://github.com/example/project.git --branch main
-aglit pipelines promote PIPELINE_ID --to production --run RUN_ID --source FULL_COMMIT
+Commit a `.aglit/pipelines.yaml` file at the repository root, or at each
+package root in a monorepo. Aglit reads those files from the registered Git
+branch and runs the version at the selected commit. The device controller’s
+default state and run history live under `~/.aglit-ai/pipelines/device/`.
+Keep that directory on the controller. Supply credentials through the
+authorized runner’s environment and keep them out of the repository.
+
+**A minimal pipeline** prints the Node version, then waits for approval
+before running the final command. Replace the commands with your own build
+and release steps.
+
+```yaml
+version: 1
+name: Website
+stages:
+  - id: verify
+    name: Verify Node
+    command: node --version
+  - id: approval-check
+    name: Approval check
+    manualApproval: true
+    command: echo "Release approved"
 ```
 
-`pipelines init` uses the current repository when you omit `--repo`.
-A promotion applies to one candidate and may require native approval.
-Use an exact stage ID, name, or `branch/stage` path. Keep the printed
-request ID so you can retry the same request with `--request-id UUID` if
-its outcome is uncertain. The saved progression gates keep their settings.
+**Pipeline YAML v1**
+
+- Top-level fields are `version: 1`, `name`, and `stages`. Optional fields
+  are `description` and `watch`. Use literal package-relative paths in
+  `watch` to limit which subsequent changes start a run.
+- Every stage has an `id` and one execution field. Use a shell `command`,
+  or a `task` with `employeeId` and `message`. Tasks can also specify
+  `model` with `provider`, `model`, and `reasoningEffort`.
+- Commands run from the package directory by default. Set `workingDirectory`
+  to a path relative to the repository root and `employeeId` to target a
+  registered employee for a command. Use `retry: automatic` to opt into
+  automatic retries.
+- Stages run in order. A `parallel` item maps branch names to stage lists.
+  The following stage waits for all branches. A stage’s `workflows`
+  start after that stage and all finish before the next stage starts.
+- Use `manualApproval: true` for a per-run approval gate and
+  `enabledByDefault: false` to start a stage disabled. A disabled terminal
+  stage can use `needs` to depend on earlier stages in its branch.
+- Display fields include `name`, `text`, `url`, and `metadata`. A
+  metadata item has a `label` and `text` or an HTTPS `url`. Task stages
+  can use an `acceptance` policy for CLI or native-runtime qualification.
+
+Register the repository after pushing its definition. Run each init
+example independently.
+
+```sh
+aglit pipelines init --branch main
+aglit pipelines init --repo https://github.com/example/project.git --branch main
+aglit pipelines list
+aglit pipelines devices
+aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FULL_COMMIT
+```
+
+`pipelines init` uses the current Git repository’s `origin` when you omit
+`--repo`, and defaults to the `master` branch when you omit `--branch`.
+Promote a specific run using its stage ID or `branch/stage` path. If the
+outcome is uncertain, retry with the same printed request ID via
+`--request-id UUID`. Promotion may require native approval and preserves
+the saved progression gates.
 
 ### Models
 
@@ -194,7 +280,6 @@ its outcome is uncertain. The saved progression gates keep their settings.
 aglit models setup
 aglit models list --json
 aglit models accounts
-aglit codex
 ```
 
 Use `models setup` to choose the provider account and model for this
@@ -204,9 +289,6 @@ connections, including those available through enrolled devices.
 `models accounts` shows the connected local accounts.
 
 Aglit discovers a signed-in Codex account from the usual local Codex home.
-To add a custom model endpoint, open **Model proxying → Custom models →
-Add endpoint** in Desktop. Pass Codex arguments after `aglit codex` to run
-Codex with shared memories.
 
 **Account pools**
 
@@ -219,6 +301,47 @@ must use the same provider. To use a pool for an employee, select the pool
 as the model connection in that employee’s AI Model settings. Aglit
 distributes requests among eligible accounts and keeps related requests
 on the same account when possible.
+
+**Custom chat endpoints**
+
+In Desktop, open **Model proxying → Custom models → Add endpoint**. Enter
+the base URL of a service running on that computer, such as
+`http://127.0.0.1:8000`. Desktop accepts HTTP or HTTPS with
+`localhost`, `127.0.0.1`, or `[::1]`. You can include a path prefix and
+an optional trailing `/v1`. Keep credentials, query strings, and
+fragments out of the URL. The local service handles upstream credentials.
+
+- **Discovery (optional)** · `GET /v1/models` returns JSON with unique,
+  nonempty model IDs of up to 128 characters. Return an OpenAI-style
+  catalog such as `{"object":"list","data":[{"id":"example"}]}` or an Aglit
+  catalog such as `{"models":{"chat":[{"id":"example","displayName":"Example"}]}}`.
+  Select a returned ID or type one manually. Discovery has a 15-second
+  deadline and a 256 KiB response limit.
+- **Inference** · `POST /v1/responses` accepts an OpenAI Responses JSON
+  request with the saved `model` ID. Return a Responses object for
+  non-streaming requests and typed server-sent events with content type
+  `text/event-stream` when `stream: true`. For text streaming, implement
+  `response.created`, `response.output_text.delta`, and `response.completed`.
+  Agent tool use also needs Responses function-call items and matching
+  `function_call_output` inputs. Serve both routes directly. A Chat
+  Completions server needs a Responses-compatible adapter.
+  [Responses streaming events](https://developers.openai.com/api/reference/resources/responses/streaming-events).
+  [Responses function calling](https://developers.openai.com/api/docs/guides/function-calling).
+
+Check the service from the original computer before saving the endpoint.
+Replace `example` with your server’s model ID.
+
+```sh
+curl -fsS http://127.0.0.1:8000/v1/models
+curl -fsSN http://127.0.0.1:8000/v1/responses \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"example","input":"Say hello.","stream":true,"store":false}'
+```
+
+**Optional Codex terminal** · `aglit codex` launches standalone Codex
+with shared memories. It requires a signed-in Aglit profile with its
+native Codex memory harness installed. Model setup and Aglit chats use
+their configured harness automatically.
 
 ### Employees
 
