@@ -21,11 +21,11 @@ export function writeCodexLifecycleHook(env: NodeJS.ProcessEnv, runtimeToolNames
   const directory = codexLifecycleDirectory(env);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const script = `const fs=require('fs'),path=require('path'),crypto=require('crypto');
-const directory=${JSON.stringify(directory)},limit=${MAX_HOOK_BYTES},runtimeToolNames=new Set(${JSON.stringify(runtimeToolNames)});
+const directory=${JSON.stringify(directory)},limit=${MAX_HOOK_BYTES},ownerPid=${process.pid},runtimeToolNames=new Set(${JSON.stringify(runtimeToolNames)});
 let raw='',bytes=0;
 process.stdin.setEncoding('utf8');
 process.stdin.on('data',chunk=>{bytes+=Buffer.byteLength(chunk);if(bytes>limit){process.stderr.write('Native hook exceeds the evidence limit');process.exit(2)}raw+=chunk});
-process.stdin.on('end',()=>{try{
+process.stdin.on('end',async()=>{try{
  const input=JSON.parse(raw);
  if(!['PreToolUse','PostToolUse'].includes(input.hook_event_name)||typeof input.tool_name!=='string'||typeof input.turn_id!=='string'||typeof input.tool_use_id!=='string'||typeof input.session_id!=='string')throw Error('Invalid native lifecycle event');
  // Aglit MCP calls already have their own canonical audit. Observe vendor tools only.
@@ -34,7 +34,25 @@ process.stdin.on('end',()=>{try{
  const id=crypto.randomUUID(),tmp=path.join(directory,id+'.tmp'),target=path.join(directory,id+'.json');
  fs.writeFileSync(tmp,JSON.stringify({hook_event_name:input.hook_event_name,session_id:input.session_id,turn_id:input.turn_id,tool_use_id:input.tool_use_id,tool_name:input.tool_name,tool_input:input.tool_input,tool_response:input.tool_response}),{flag:'wx',mode:0o600});
  fs.renameSync(tmp,target);
-}catch{process.stderr.write('Native lifecycle evidence could not be recorded');process.exitCode=2}});
+ // The original runtime owns the decision. Do not execute a connector while
+ // its Aglit risk/approval request is unresolved, even when Codex auto-approves.
+ if(input.hook_event_name==='PreToolUse'&&input.tool_name.startsWith('mcp__codex_apps__')){
+  const decisionFile=target+'.decision';
+  for(;;){
+   try{process.kill(ownerPid,0)}catch{throw Error('Original connector owner closed')}
+   if(fs.existsSync(decisionFile)){
+    const stat=fs.lstatSync(decisionFile);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>4096||
+      (process.platform!=='win32'&&((stat.mode&0o077)!==0||stat.uid!==process.getuid())))throw Error('Invalid connector admission');
+    const decision=JSON.parse(fs.readFileSync(decisionFile,'utf8'));fs.unlinkSync(decisionFile);
+    if(decision.toolUseId!==input.tool_use_id||decision.threadId!==input.session_id||decision.turnId!==input.turn_id)throw Error('Connector admission changed');
+    if(decision.allow!==true)console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'Aglit runtime did not approve this connector invocation'}}));
+    break;
+   }
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
+ }
+}catch{process.stderr.write('Native lifecycle admission or evidence unavailable');process.exitCode=2}});
 `;
   fs.writeFileSync(path.join(env.CODEX_HOME!, CODEX_LIFECYCLE_HOOK_FILENAME), script, { mode: 0o600 });
 }
@@ -81,7 +99,7 @@ function quarantineForeignHook(directory:string,file:string,name:string,input:Re
 
 /** Drain only this owned invocation's atomic receipts. Never scan session assets. */
 export function drainCodexLifecycleHooks(directory: string, threadId: string, turnId: string,
-  emit: (hook: Record<string, unknown>) => void): void {
+  emit: (hook: Record<string, unknown>, receiptPath: string) => void): void {
   for (const name of fs.readdirSync(directory).slice(0, 32)) {
     if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue;
     const file = path.join(directory, name);
@@ -95,7 +113,7 @@ export function drainCodexLifecycleHooks(directory: string, threadId: string, tu
     if (input.turn_id !== turnId) {
       throw new Error('Native lifecycle receipt does not belong to the active provider turn');
     }
-    emit(input);
+    emit(input, file);
     fs.unlinkSync(file);
   }
 }
