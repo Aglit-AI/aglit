@@ -5,7 +5,7 @@ import { getRemoteUserEmail } from '../config/api-auth-storage';
 import { isDeviceOffline } from '../components/aglit/RemoteEmployeeSelector.model';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
+import { DISCONNECTED_COMPUTER_WARNING, isEmployeeConnectionError } from '../utils/employeeConnectionError';
 import { isRemoteDeviceEnrollmentRequired } from '../utils/remoteBootstrapFailurePolicy';
 import { executeTool } from './useToolsAPI';
 
@@ -46,7 +46,7 @@ function readSetupWarning(deviceId: string, account: string | null) {
 }
 
 export const employeeConnectionWarnings = {
-  disconnected: 'This computer is disconnected.',
+  disconnected: DISCONNECTED_COMPUTER_WARNING,
   pairing: 'Pair this team in Teams to connect to this computer.',
 };
 

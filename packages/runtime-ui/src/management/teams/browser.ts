@@ -1,3 +1,4 @@
+import { DISCONNECTED_COMPUTER_WARNING } from '../../utils/employeeConnectionError';
 import type { TeamSecuritySnapshot } from './index';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -32,11 +33,22 @@ export async function teamManagementBrowser(management: typeof managementCompone
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Team access update failed'; },
   });
   const personalOpen = new Set<string>();
+  const warningDevices = new WeakMap<HTMLElement, Team['agents']>();
+  const deviceNames = new Intl.ListFormat('en', { type: 'conjunction' });
   const updateWarnings = () => {
-    for (const element of root.querySelectorAll<HTMLElement>('[data-team-warning-devices]')) {
-      const ids: string[] = JSON.parse(element.dataset.teamWarningDevices ?? '[]');
-      const warnings = [...new Set(ids.flatMap(id => navigation?.connectionWarning?.(id) ?? []))];
-      const message = warnings.join(' ');
+    for (const element of root.querySelectorAll<HTMLElement>('.team-connection-warning')) {
+      const disconnected: string[] = [];
+      const warnings = new Set<string>();
+      for (const device of warningDevices.get(element) ?? []) {
+        const warning = navigation?.connectionWarning?.(device.deviceId);
+        if (warning === DISCONNECTED_COMPUTER_WARNING) disconnected.push(device.name);
+        else if (warning) warnings.add(warning);
+      }
+      if (disconnected.length) {
+        const verb = disconnected.length === 1 ? 'is' : 'are';
+        warnings.add(`${deviceNames.format(disconnected)} ${verb} disconnected.`);
+      }
+      const message = [...warnings].join(' ');
       element.hidden = !message;
       element.textContent = message ? '!' : '';
       element.title = message;
@@ -47,7 +59,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
   const connectionBadge = (devices: Team['agents']) => {
     const badge = el('span');
     badge.className = 'team-connection-warning';
-    badge.dataset.teamWarningDevices = JSON.stringify(devices.map(device => device.deviceId));
+    warningDevices.set(badge, devices);
     badge.setAttribute('role', 'img');
     badge.hidden = true;
     return badge;
@@ -80,10 +92,15 @@ export async function teamManagementBrowser(management: typeof managementCompone
     next.onclick = () => { if (!next.disabled) { page++; show(); } };
     show();
   };
-  const roster = (label: string, names: (string | HTMLElement)[], empty: string) => {
+  const roster = (label: string, names: (string | HTMLElement)[], empty: string, button?: HTMLButtonElement) => {
     const section = el('section'), list = el('ul'), controls = el('div');
     section.className = 'team-roster';
-    append(section, el('h3', label));
+    const heading = el('h3', label);
+    if (button) {
+      const header = el('div', undefined, 'team-roster-heading');
+      append(header, heading, button);
+      append(section, header);
+    } else append(section, heading);
     if (!names.length) { append(section, el('p', empty)); return section; }
     const rows = names.map(name => {
       if (typeof name === 'string') return el('li', name);
@@ -170,6 +187,84 @@ export async function teamManagementBrowser(management: typeof managementCompone
     queueMicrotask(updateWarnings);
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
 
+    const aiRoster = (team: Team) => {
+      const canTransfer = team.canManage && team.canManageDevices && !snapshot.partial && team.agents.length < 50;
+      const transfer = canTransfer ? action('Transfer', async () => {
+        const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
+          .flatMap(source => source.agents.filter(agent => source.teamId.startsWith('personal:') || agent.deviceId !== source.managerDeviceId)
+            .map(agent => ({ source, agent })));
+        const { dialog, content } = dialogFrame('Transfer a computer');
+        const form = el('form'), picker = el('select');
+        picker.required = true;
+        const label = el('label', 'Computer to transfer');
+        append(label, picker);
+        const placeholder = el('option', 'Choose a computer'); placeholder.value = '';
+        append(picker, placeholder);
+        for (const { source, agent } of movable) {
+          const option = el('option', agent.name + ' · ' + source.teamName);
+          option.value = agent.deviceId;
+          append(picker, option);
+        }
+        const detail = el('p', 'Choose a computer to add to ' + team.teamName + '.');
+        detail.setAttribute('aria-live', 'polite');
+        const error = el('p'); error.setAttribute('role', 'alert');
+        const cancel = el('button', movable.length ? 'Cancel' : 'Close');
+        cancel.type = 'button'; cancel.onclick = () => dialog.close();
+        const submit = el('button', 'Transfer computer', 'primary'); submit.type = 'submit'; submit.disabled = true;
+        if (movable.length) {
+          append(form, label, detail, error, dialogActions(cancel, submit));
+          append(content, form);
+        } else {
+          append(content, el('p', 'There are no eligible computers to transfer to ' + team.teamName + '.'), dialogActions(cancel));
+        }
+        picker.onchange = () => {
+          const selected = movable.find(({ agent }) => agent.deviceId === picker.value);
+          submit.disabled = !selected;
+          detail.textContent = selected ? selected.agent.name + ' will leave ' + selected.source.teamName +
+            ' and join ' + team.teamName + '. Existing team access to this computer will end.'
+            : 'Choose a computer to add to ' + team.teamName + '.';
+          error.textContent = '';
+        };
+        let saving = false;
+        dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+        form.onsubmit = async event => {
+          event.preventDefault();
+          const selected = movable.find(({ agent }) => agent.deviceId === picker.value);
+          if (saving || !selected || !current()) return;
+          const { source, agent } = selected;
+          saving = true; submit.disabled = true; picker.disabled = true; cancel.disabled = true;
+          submit.textContent = 'Transferring…'; error.textContent = '';
+          try {
+            await access.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: team.teamId, deviceId: agent.deviceId });
+          } catch (failure) {
+            error.textContent = failure instanceof Error ? failure.message : 'Unable to confirm the transfer. Refresh Teams before trying again.';
+            return;
+          } finally {
+            saving = false; submit.disabled = false; picker.disabled = false; cancel.disabled = false;
+            submit.textContent = 'Transfer computer';
+          }
+          dialog.close();
+          try {
+            await load();
+            if (current()) message.textContent = agent.name + ' moved to ' + team.teamName + '.';
+          } catch {
+            if (current()) message.textContent = 'Computer transferred. Refresh Teams to see the updated roster.';
+          }
+        };
+        const dismiss = () => dialog.remove();
+        signal?.addEventListener('abort', dismiss, { once: true });
+        dialog.addEventListener('close', () => {
+          signal?.removeEventListener('abort', dismiss);
+          dismiss();
+        }, { once: true });
+        append(scope instanceof Document ? scope.body : scope, dialog);
+        dialog.showModal();
+        (movable.length ? picker : cancel).focus();
+      }) : undefined;
+      if (transfer) transfer.setAttribute('aria-label', 'Transfer a computer to ' + team.teamName);
+      return roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.', transfer);
+    };
+
     if (selectedId === null) {
       const managers = snapshot.partial ? [] : snapshot.teams
         .filter(team => team.teamId.startsWith('personal:') && team.canManageDevices).flatMap(team => team.agents);
@@ -194,7 +289,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         append(summary, copy, arrow);
         const content = el('div'); content.className = 'team-personal-content';
         append(content,
-          roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.'),
+          aiRoster(team),
           roster('Human Team', team.members.filter(member => member.status === 'accepted').map(member => member.email), 'No human members yet.'));
         const security = el('label'); security.className = 'team-security-control';
         const securityCopy = el('span'); append(securityCopy,el('strong','Require device 2FA'));
@@ -295,39 +390,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
         } else append(taskSettings, el('p', 'Task ID settings are unavailable on this server.'));
         append(card, taskSettings);
       }
-      const people = el('section'), ai = roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.');
+      const people = el('section');
       people.className = 'team-roster';
       append(people, el('h3', 'Human Team'));
-      append(card, people, ai);
+      append(card, people, aiRoster(team));
       mountPasswords(team, card, countLabel);
-      const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
-        .flatMap(source => source.agents.filter(agent => source.teamId.startsWith('personal:') || agent.deviceId !== source.managerDeviceId)
-          .map(agent => ({ source, agent })));
-      if (team.canManage && team.canManageDevices && !snapshot.partial && team.agents.length < 50 && movable.length) {
-        const picker = el('select');
-        picker.setAttribute('aria-label', 'Computer to move');
-        const placeholder = el('option', 'Choose a computer'); placeholder.value = '';
-        append(picker, placeholder);
-        movable.forEach(({ source, agent }, index) => {
-          const option = el('option', agent.name + ' · ' + source.teamName);
-          option.value = String(index);
-          append(picker, option);
-        });
-        const move = action('Move computer here', async () => {
-          const selected = movable[Number(picker.value)];
-          if (!picker.value || !selected) return;
-          const { source, agent } = selected;
-          if (!await confirm('Move computer?', el('p', agent.name + ' will leave ' + source.teamName +
-            ' and join ' + team.teamName + '. Existing team access to this computer will end.'), 'Move computer')) return;
-          if (!current()) return;
-          await access.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: team.teamId, deviceId: agent.deviceId });
-          await load();
-          if (current()) message.textContent = agent.name + ' moved to ' + team.teamName + '.';
-        });
-        move.disabled = true;
-        picker.onchange = () => { move.disabled = !picker.value; };
-        append(ai, picker, move);
-      }
       if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId, team.teamName); }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
