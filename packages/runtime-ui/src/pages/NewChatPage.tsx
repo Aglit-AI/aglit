@@ -4560,8 +4560,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!activeChatSessionId) return;
     const eventName = `aglit-session-event-${activeChatSessionId}`;
     const revealLinkedDesktop = (event: Event) => {
-      const type = (event as CustomEvent<{ type?: string }>).detail?.type;
+      const { type, streamId } = (event as CustomEvent<{ type?: string; streamId?: string }>).detail ?? {};
       if (type !== 'live_stream_expand' && type !== 'live_stream_focus') return;
+      const terminal = currentLiveStreams.find(stream =>
+        stream.streamId === streamId && stream.appId === WELL_KNOWN_APP_IDS.TERMINAL);
+      if (terminal) {
+        setParticipantDesktopOpenScope(null);
+        setFocusedLiveStreamId(terminal.streamId);
+        setFullscreenLiveStreamId(terminal.streamId);
+        return;
+      }
       if (openNativeMobileDesktop(compactDesktopStream)) return;
       setParticipantDesktopOpenScope(participantDesktopScope);
       if (compactDesktopStream) {
@@ -4575,6 +4583,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return () => window.removeEventListener(eventName, revealLinkedDesktop);
   }, [
     activeChatSessionId,
+    currentLiveStreams,
     participantDesktopScope,
     compactDesktopStream?.streamId,
     isCompactStreamViewport,
