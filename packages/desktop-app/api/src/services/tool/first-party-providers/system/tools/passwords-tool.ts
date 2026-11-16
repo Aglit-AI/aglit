@@ -10,6 +10,7 @@ import { isDeviceCredentialService, readLocalSharedDeviceCredential, readTeamDev
 import { currentEnrollmentTeam } from '../../../../remote/team-enrollment-trust';
 import { PathManager } from '../../../../../utils/path-manager';
 import { readPrivateCredentialFile } from '../../../../devices/private-credential-file';
+import { githubRepository, gitCredentialService, shareGitKey, useGitKey } from '../../../../devices/team-git-credentials';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeInventoryAssignments,
@@ -383,6 +384,7 @@ type SearchablePassword = {
 
 function passwordSearchMetadata(credential: SearchablePassword) {
   const labels: Record<string, { description: string; tags: string[] }> = {
+    'git-ssh:github.com': { description: 'GitHub repository SSH key', tags: ['git', 'github', 'ssh', 'push', 'repository'] },
     'chrome-remote-desktop': { description: 'Chrome Remote Desktop PIN', tags: ['remote desktop', 'pin', 'device access'] },
     'remotedesktop.google.com': { description: 'Chrome Remote Desktop PIN', tags: ['chrome-remote-desktop', 'remote desktop', 'pin', 'device access'] },
     'managed-vm-login': { description: 'Managed VM sign-in password', tags: ['virtual machine', 'login', 'device access'] },
@@ -477,6 +479,26 @@ export class PasswordsTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args?.action === 'share_git_key' || args?.action === 'git') {
+      const allowed = new Set(['action', 'repository',
+        ...(args.action === 'share_git_key' ? ['key_file'] : ['git_operation', 'repository_path', 'branch']),
+        'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
+        'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
+      if (!context?.employeeId || !context.sessionId || Object.keys(args).some(key => !allowed.has(key)))
+        return this.createErrorResult('Original employee session and exact Git credential inputs required');
+      try {
+        const repository = githubRepository(args.repository);
+        const storage = container.resolve(FileStorageManager);
+        const details = args.action === 'share_git_key'
+          ? await shareGitKey(storage, context, repository, args.key_file)
+          : await useGitKey(storage, context, repository, args.git_operation, args.repository_path, args.branch);
+        const result = { success: true, website: gitCredentialService, username: repository, ...details };
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+          _meta: { toolName: this.name, result } };
+      } catch {
+        return this.createErrorResult('Git credential action failed. Check the exact repository, current team grant, private key file, existing GitHub host trust and branch protections. Encrypted SSH keys require an SSH-agent integration. No key material or raw process error is returned.');
+      }
+    }
     const permittedKeys = new Set(['action', 'website', 'username', 'keychain_item', 'keychain_account', 'team_id', 'credential_source', 'source_username', 'query',
       'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
