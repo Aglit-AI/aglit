@@ -983,7 +983,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     (isFinalMessage ||
       hasAttachedResponseOnlyFinalization ||
       isResponseOnlySystemExecution(pendingResponseOnlyExecution));
-  const previousToolCountRef = useRef<number>(0);
+  const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
   const toolPillEntries = useMemo(
@@ -1087,82 +1087,24 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
       event.preventDefault();
       event.stopPropagation();
       container.scrollLeft += delta;
-      const maxScrollLeft = container.scrollWidth - container.clientWidth;
-      wasToolScrollAtEndRef.current =
-        maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
-      lastToolScrollLeftRef.current = container.scrollLeft;
     };
     container.addEventListener('wheel', wheelHandler, { passive: false });
     return () => {
       container.removeEventListener('wheel', wheelHandler as EventListener);
     };
   }, [toolPillEntries.length]);
-  const hasPendingToolPill = useMemo(() => {
-    const hasPendingApproval =
-      pendingToolApproval?.status === 'pending' && pendingToolApproval.type === 'tool';
-    const hasPendingExecution = toolPillDisplayTargets.some(tool => {
-      const executionStatus = tool.toolExecutionContext?.status;
-      return (
-        executionStatus === 'pending' ||
-        executionStatus === 'executing' ||
-        tool.approvalStatus === 'pending' ||
-        matchesPendingApproval(tool, pendingToolApproval)
-      );
-    });
-    return Boolean(hasPendingApproval || hasPendingExecution);
-  }, [matchesPendingApproval, pendingToolApproval, toolPillDisplayTargets]);
-
+  // Follow new tools only while the reader is already at the end. Restore
+  // synchronously before paint so a remounted strip never sweeps across old tools.
   useLayoutEffect(() => {
-    if (!isAssistantMessage) {
-      previousToolCountRef.current = toolPillEntries.length;
-      return;
-    }
     const container = toolScrollContainerRef.current;
-    if (!container) {
-      previousToolCountRef.current = toolPillEntries.length;
-      return;
-    }
-    const hasNewTool = toolPillEntries.length > previousToolCountRef.current;
-    if (hasNewTool) {
-      requestAnimationFrame(() => {
-        container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
-      });
-    }
-    previousToolCountRef.current = toolPillEntries.length;
-  }, [isAssistantMessage, toolPillEntries.length]);
+    if (!isAssistantMessage || !container) return;
+    const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+    container.scrollLeft = wasToolScrollAtEndRef.current
+      ? maxScrollLeft
+      : Math.min(lastToolScrollLeftRef.current, maxScrollLeft);
+    lastToolScrollLeftRef.current = container.scrollLeft;
+  }, [isAssistantMessage, pendingToolApproval, toolPillEntries]);
 
-  useLayoutEffect(() => {
-    if (!isAssistantMessage) {
-      return;
-    }
-    const container = toolScrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    if (wasToolScrollAtEndRef.current) {
-      container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
-      lastToolScrollLeftRef.current = container.scrollWidth;
-      return;
-    }
-    if (lastToolScrollLeftRef.current > 0 && container.scrollLeft === 0) {
-      container.scrollLeft = Math.min(lastToolScrollLeftRef.current, container.scrollWidth);
-    }
-  }, [hasPendingToolPill, isAssistantMessage, toolPillEntries.length]);
-
-  useEffect(() => {
-    if (!isAssistantMessage || !hasPendingToolPill) {
-      return;
-    }
-    const container = toolScrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    requestAnimationFrame(() => {
-      container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
-    });
-  }, [hasPendingToolPill, isAssistantMessage]);
-
-  const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isToolPillApproving = useCallback(
     (pillTool: ToolExecutionRecord, sourceTool: ToolExecutionRecord): boolean => {
       if (!approvingToolId) {
