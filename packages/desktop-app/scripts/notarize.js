@@ -117,10 +117,20 @@ function notarizationCredentials(env = process.env) {
   }
   return { keychainProfile };
 }
-exports.notarizationCredentials = notarizationCredentials;
+function withNotarizationCredentials(run, env = process.env) {
+  const { credentialNameForProfile, withAppleNotaryCredentials } = require('../../../scripts/deploy/apple-notary-credential.cjs');
+  const pipelineDesktop = env.AGLIT_PIPELINE_SOURCE_COMMIT && env.AGLIT_GITHUB_RELEASE === '1' &&
+    env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
+  const name = pipelineDesktop ? 'aglit-desktop-notarization' : credentialNameForProfile(env.APPLE_NOTARY_PROFILE);
+  return withAppleNotaryCredentials(name, () => notarizationCredentials(env), run);
+}
+exports.withNotarizationCredentials = withNotarizationCredentials;
 
-async function notarizeArtifact(appPath) {
-  const credentials = notarizationCredentials();
+function notarizeArtifact(appPath) {
+  return withNotarizationCredentials(credentials => submitNotarization(appPath, credentials));
+}
+
+async function submitNotarization(appPath, credentials) {
   let notarize;
   try {
     const importResult = await import('@electron/notarize');

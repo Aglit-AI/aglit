@@ -92,13 +92,19 @@ function withPrivateFile(project, name, contents, run) {
  assertOutsideSyncedDrive(storeDirectory());
  const directory = fs.mkdtempSync(location(project, 'native-input-', true) + '-');
  const file = path.join(directory, name);
+ const remove = () => fs.rmSync(directory, { recursive: true, force: true });
+ let result;
  try {
   acl(directory, true);
   writePrivateFile(file, contents);
-  return run(file);
- } finally {
-  fs.rmSync(directory, { recursive: true, force: true });
+  result = run(file);
+  if (result && typeof result.then === 'function') return Promise.resolve(result).finally(remove);
+ } catch (error) {
+  remove();
+  throw error;
  }
+ remove();
+ return result;
 }
 
 // Raw native consumers can restore an exact bound file under a private
