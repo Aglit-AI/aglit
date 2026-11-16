@@ -6,7 +6,20 @@ $defs:
     properties:
       action: {type: string, enum: [get_agent_settings, update_agent_settings]}
       employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
-      section: {type: string, enum: [overview, name, prompt, approvals, skills, skill, memories]}
+      section: {type: string, enum: [overview, name, prompt, approvals, hints, skills, skill, memories]}
+      hints:
+        type: array
+        maxItems: 50
+        description: 'Default reminder overrides and custom hints. Use get_agent_settings section hints to read effective hints and defaults; update_agent_settings section hints to save. An empty list restores defaults.'
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, title, text, enabled]
+          properties:
+            id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'}
+            title: {type: string, minLength: 1, maxLength: 120}
+            text: {type: string, minLength: 1, maxLength: 10000}
+            enabled: {type: boolean}
       name: {type: string}
       voice_gender: {type: string, enum: [female, male]}
       system_prompt: {type: string, maxLength: 16000}
@@ -31,11 +44,19 @@ $defs:
             description: {type: string}
             content: {type: string}
             tags: {type: array, items: {type: string}}
+  P1SystemUpdateAgentHintsInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id, hints]
+    properties:
+      action: {type: string, const: update_agent_hints}
+      employee_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'}
+      hints: {$ref: '#/$defs/P1SystemAgentSettingsInput/properties/hints'}
   P1SystemAgentSettingsOutput:
     type: object
     additionalProperties: true
     required: [action, success, employeeId]
     properties:
-      action: {type: string, enum: [get_agent_settings, update_agent_settings]}
+      action: {type: string, enum: [get_agent_settings, update_agent_settings, update_agent_hints]}
       success: {type: boolean}
       employeeId: {type: string}

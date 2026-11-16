@@ -699,9 +699,11 @@ export class ToolsProviderService extends ToolRegistry {
         enrichedContext.sessionId
       ) {
         const action = typeof args?.action === 'string' ? args.action.trim() : undefined;
+        const hints = (await this.employeeManagementService.getAgent(enrichedContext.employeeId, {skipProviderHydration:true}).catch(() => null))?.hints;
         finalResult = attachTodoProgressHints(finalResult, {
           toolId,
           action,
+          hints,
           hasUnresolvedTodos:
             this.sessionTodoService?.hasUnresolvedTodosSync(
               enrichedContext.employeeId,

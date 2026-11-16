@@ -397,6 +397,9 @@ export interface AgentConfig extends Omit<
    */
   riskInstructions?: string;
 
+  /** Saved default overrides and custom tool-result reminders. */
+  hints?: import('./agent-hints').AgentHint[];
+
   /**
    * Maximum number of assistant turns (thoughts) allowed before forcibly terminating the
    * provider invocation. This prevents runaway sessions that waste quota. The counter

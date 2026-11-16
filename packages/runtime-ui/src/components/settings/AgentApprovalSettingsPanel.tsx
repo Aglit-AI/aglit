@@ -46,7 +46,7 @@ export function AgentApprovalSettingsPanel({ employeeId, settings, onSaved }: {
       <label className="flex items-center gap-2 text-sm text-neutral-800">
         <input type="radio" name="agent-approval-mode" checked={!draft.enableAutopilotByDefault}
           onChange={() => { setDraft(value => ({ ...value, enableAutopilotByDefault: false })); setSaved(false); }} />
-        Workspace default
+        Approve for User
       </label>
       <label className="flex items-center gap-2 text-sm text-neutral-800">
         <input type="radio" name="agent-approval-mode" checked={draft.enableAutopilotByDefault}
