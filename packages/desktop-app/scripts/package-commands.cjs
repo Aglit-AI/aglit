@@ -125,6 +125,13 @@ async function main() {
     return;
   }
   if (action === 'build') {
+    if (platform === 'mac' && process.env.AGLIT_PIPELINE_SOURCE_COMMIT === source) {
+      const variant = environment?.environment ?? 'production';
+      const {installedMacEligibility} = require('./utils/mac-application-eligibility.cjs');
+      const eligibility = installedMacEligibility(root, source, variant);
+      console.log(JSON.stringify({kind: 'mac-application-update-eligibility-v1', environment: variant, source,
+        ...eligibility, delivery: 'paired-npm-native-zip'}));
+    }
     verifyWindowsStagingRevision(stagingIntent || channel === 'staging');
     let nativeAdmission;
     if (platform === 'win' && (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined || process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined)) {

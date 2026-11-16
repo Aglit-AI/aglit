@@ -34,7 +34,11 @@ pnpm --filter @aglit-ai/desktop-app build --application \
 The build checks committed source ancestry, the baseline key and exact controller
 and publisher bytes. Verify the signed archive on an enrolled staging target
 before promotion. The regular `pnpm build` and npm release route use full native
-artifacts.
+artifacts. In the combined Desktop and CLI Pipeline, each Mac variant logs
+`mac-application-update-eligibility-v1` against the runner's matching installed
+baseline. A candidate has passed source and native identity checks and still
+requires the compiled controller and publisher comparison. The paired npm stages
+consume a native ZIP for each variant.
 
 Apply an already delivered, signed artifact with:
 
