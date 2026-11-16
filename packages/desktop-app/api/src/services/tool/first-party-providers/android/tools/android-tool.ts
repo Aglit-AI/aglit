@@ -16,6 +16,7 @@ import { Readable } from 'node:stream';
 import { admitRegisteredDevice } from '../../../../devices/registered-device-admission';
 import { container } from 'tsyringe';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { androidVerificationEditor, fillRevealedAndroidVerification } from './android-verification-input';
 
 type AdbDevice = {
   serial: string;
@@ -226,7 +227,7 @@ export class AndroidTool extends BaseTool {
         if (action === 'install')
           throw Error('Android install requires a separately admitted lifecycle');
         const capability = action === 'screenshot' || action === 'source' || action === 'stream' ? 'screen_view' :
-          action === 'type' ? 'text_input' :
+          action === 'type' || action === 'fill_verification_code' ? 'text_input' :
             action === 'tap' || action === 'swipe' || (action === 'press' && (args.x !== undefined || args.y !== undefined))
               ? 'pointer_input' : ['press', 'lock', 'wake', 'unlock', 'launch'].includes(action) ? 'hardware_buttons' : null;
         if (!capability) throw Error(`Unsupported Android action: ${action}`);
@@ -240,7 +241,33 @@ export class AndroidTool extends BaseTool {
         if (JSON.stringify(await admitRegisteredDevice(context.employeeId, { androidSerial: serial }, capability)) !== binding)
           throw Error('Registered Android ownership or routing changed');
         await registered.assertRegisteredRuntime(connection);
-        if (action === 'stream') {
+        if (action === 'fill_verification_code') {
+          const allowed = new Set(['action', 'serial', 'source_app_id', 'source_window_id', 'allow_visible_input',
+            'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']);
+          if (Object.keys(args).some(key => !allowed.has(key)) || typeof args.source_window_id !== 'string' ||
+              !/^[1-9][0-9]{0,15}$/.test(args.source_window_id)) throw Error('Invalid protected verification input');
+          const assertCurrent = async () => {
+            context.abortSignal?.throwIfAborted();
+            if (JSON.stringify(await admitRegisteredDevice(context.employeeId!, { androidSerial: serial }, 'text_input')) !== binding)
+              throw Error('Registered Android ownership or routing changed');
+          };
+          const filled = await fillRevealedAndroidVerification({
+            sourceAppId: args.source_app_id, sourceWindowId: Number(args.source_window_id),
+            allowVisibleInput: args.allow_visible_input, context, assertCurrent,
+            readEditor: async packageName => {
+              try {
+                await assertCurrent();
+                const [method, windows] = await Promise.all([
+                  registered.runAdb(['-s', serial, 'shell', 'dumpsys', 'input_method'], {signal: context.abortSignal}),
+                  registered.runAdb(['-s', serial, 'shell', 'dumpsys', 'window'], {signal: context.abortSignal}),
+                ]);
+                return androidVerificationEditor(method.stdout.toString('utf8'), windows.stdout.toString('utf8'), packageName);
+              } catch { throw Error('verification_focused_numeric_editor_unavailable'); }
+            },
+            writeCode: code => registered.writeVerificationCode(serial, code, context.abortSignal),
+          });
+          result = { serial, ...filled };
+        } else if (action === 'stream') {
           // Publish the assigned screen, not a standalone scrcpy window. The
           // existing viewer owns the authenticated video lease and its encoder
           // teardown; requesting a stream must not start an unowned process.
@@ -501,6 +528,7 @@ export class AndroidTool extends BaseTool {
         '-s',
         serial,
         'shell',
+        '-t',
         'uiautomator',
         'dump',
         ...(args.compressed === false ? [] : ['--compressed']),
@@ -543,6 +571,31 @@ export class AndroidTool extends BaseTool {
 
   private async shellInput(serial: string, args: string[]): Promise<void> {
     await this.runAdb(['-s', serial, 'shell', 'input', ...args]);
+  }
+
+  /** Sensitive text is stdin-only; no captured stdout/stderr or raw process errors. */
+  private writeVerificationCode(serial: string, code: string, signal?: AbortSignal): Promise<void> {
+    if (!/^[0-9]{6}$/.test(code) || signal?.aborted) return Promise.reject(Error('verification_input_cancelled'));
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.adbPath(), [...this.resolveAdbHostPrefix(), '-s', serial, 'shell', '-T'],
+        {stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true});
+      let settled = false;
+      const finish = (success: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+        if (success) resolve(); else reject(Error('verification_input_unconfirmed'));
+      };
+      const cancel = () => { child.kill('SIGTERM'); finish(false); };
+      const timer = setTimeout(cancel, 15000);
+      signal?.addEventListener('abort', cancel, {once: true});
+      child.once('error', () => finish(false));
+      child.once('close', code => finish(code === 0));
+      child.stdin.on('error', cancel);
+      if (signal?.aborted) return cancel();
+      child.stdin.end(`set -e\ninput keyevent 123 67 67 67 67 67 67\ninput text ${code}\n`);
+    });
   }
 
   private async startScrcpy(
