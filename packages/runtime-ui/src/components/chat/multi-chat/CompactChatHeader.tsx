@@ -64,6 +64,7 @@ type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
   density?: CompactChatHeaderDensity;
   attention?: MiniChatAttention;
+  loadTaskMetadata?: boolean;
   active?: boolean;
   onExpand?: (chat: MiniChatDescriptor) => void;
   onMinimize?: (chat: MiniChatDescriptor) => void;
@@ -75,6 +76,7 @@ export function CompactChatHeader({
   chat,
   density = 'default',
   attention = null,
+  loadTaskMetadata = true,
   active = false,
   onExpand,
   onMinimize,
@@ -83,6 +85,7 @@ export function CompactChatHeader({
 }: CompactChatHeaderProps) {
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
+    enabled: loadTaskMetadata,
     taskId: chat.taskId,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
