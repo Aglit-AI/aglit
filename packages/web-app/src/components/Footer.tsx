@@ -113,6 +113,12 @@ export function Footer({ fixed = false }: FooterProps) {
             >
               {t('webApp.footer.terms')}
             </a>
+            <a
+              href={`${HOME_ORIGIN}/docs`}
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
+            >
+              Docs
+            </a>
           </div>
         </div>
       </div>

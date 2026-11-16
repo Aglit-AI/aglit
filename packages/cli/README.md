@@ -6,28 +6,7 @@ equipment such as 3D printers and robots.
 
 ## Initialize a device
 
-On an Apple silicon Mac or Windows x64 PC with Node.js 22 or later, open a
-terminal and run:
-
-```sh
-npm install -g @aglit-ai/cli
-aglit
-```
-
-`aglit` starts guided setup. If the CLI is already installed, you can also
-start setup explicitly:
-
-```sh
-aglit init
-```
-
-Follow the prompts to name the computer, choose an AI provider, and grant
-local permissions.
-Aglit installs Desktop if needed and opens it when setup finishes. An Aglit
-account is optional for local use. Sign in and approve Anywhere Access on this
-device to control it from another computer.
-
-The installers below set up the CLI and start the same guided setup.
+### Install Aglit
 
 **Apple silicon Mac**
 
@@ -41,8 +20,22 @@ curl -fsSL https://aglit.ai/install.sh | sh
 irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
 ```
 
-If PowerShell blocks npm’s script wrappers, use
-`npm.cmd install -g @aglit-ai/cli` and `aglit.cmd init`.
+The installer sets up the CLI for your user account and starts guided setup.
+If the terminal cannot find `aglit` after installation, open a new terminal.
+
+### Run device setup
+
+If Aglit is already installed, run:
+
+```sh
+aglit init
+```
+
+Running `aglit` by itself starts the same guided setup. Follow the prompts to
+name the computer, choose an AI provider, and grant local permissions. Aglit
+installs Desktop if needed and opens it when setup finishes. An Aglit account is
+optional for local use. Sign in and approve Anywhere Access on this device to
+control it from another computer.
 
 ## Self hosting
 
@@ -148,8 +141,7 @@ running guided setup. Install and update accept `--channel latest` or
 `--channel embedded`. On Windows, use `--accept-unsigned-windows` only for a
 company-published unsigned release you trust. Use `--migrate-existing-profile`
 only to migrate a stopped standalone development installation.
-`aglit uninstall` removes this installation and its local history. Run
-`npm uninstall -g @aglit-ai/cli` to remove the CLI as well.
+`aglit uninstall` removes this installation and its local history.
 
 ### Browser, Console, and remote access
 

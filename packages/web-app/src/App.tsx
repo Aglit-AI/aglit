@@ -44,6 +44,7 @@ const MobileOpenPage = lazy(() =>
 const TermsOfServicePage = lazy(() =>
   import('./pages/TermsOfServicePage').then(module => ({ default: module.TermsOfServicePage }))
 );
+const DocsPage = lazy(() => import('./pages/DocsPage'));
 const SubscriptionCancelledPage = lazy(() => import('./pages/SubscriptionCancelledPage'));
 const DownloadPage = lazy(() =>
   import('./pages/DownloadPage').then(module => ({ default: module.DownloadPage }))
@@ -302,6 +303,19 @@ function SeoListener() {
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
         ogImageAlt={t('webApp.seo.terms.ogImageAlt')}
+      />
+    );
+  }
+
+  if (path === '/docs' || path === '/docs/') {
+    return (
+      <LocalizedSeoHead
+        title="Aglit Docs | Aglit AI"
+        description="Install Aglit, initialize a device, self-host an Aglit server, and explore CLI commands with examples."
+        canonicalUrl={`${HOME_ORIGIN}/docs`}
+        robots={INDEX_ROBOTS}
+        ogImage={HOME_OG_IMAGE}
+        ogImageAlt="Aglit Docs"
       />
     );
   }
@@ -569,6 +583,7 @@ function App() {
               }
             />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
+            <Route path="/docs" element={<DocsPage />} />
             <Route path="/terms" element={<TermsOfServicePage />} />
             <Route path="*" element={<UnknownRouteRecovery />} />
           </Routes>
