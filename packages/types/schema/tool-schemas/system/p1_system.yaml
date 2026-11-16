@@ -56,6 +56,7 @@ p1_system:
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
       - $ref: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
       - $ref: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
+      - $ref: ./agent_settings.yaml#/$defs/P1SystemUpdateAgentHintsInput
       - $ref: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
@@ -109,6 +110,7 @@ p1_system:
         rebind_project: ./project_preferences.yaml#/$defs/P1SystemProjectPreferencesInput
         get_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
         update_agent_settings: ./agent_settings.yaml#/$defs/P1SystemAgentSettingsInput
+        update_agent_hints: ./agent_settings.yaml#/$defs/P1SystemUpdateAgentHintsInput
         model_proxy: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
         model_proxy_read: ./model_proxy.yaml#/$defs/P1SystemModelProxyInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput

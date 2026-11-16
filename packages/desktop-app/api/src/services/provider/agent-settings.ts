@@ -1,4 +1,4 @@
-import { normalizeEmployeeVoiceSettings } from '@aglit-ai/types';
+import { normalizeEmployeeVoiceSettings, DEFAULT_AGENT_HINTS, resolveAgentHints, validateAgentHints } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -12,7 +12,7 @@ import { validateModelOperation } from '../../routers/model-connections-router';
 
 const sections: Record<string,string[]> = {
   overview:[], name:['name','voice_gender'], prompt:['system_prompt'], approvals:['enable_autopilot_by_default','risk_instructions'],
-  skills:['text'], skill:['skill_id','name','description','content','actions'],
+  hints:['hints'], skills:['text'], skill:['skill_id','name','description','content','actions'],
   memories:['name','text','expected_text'],
 };
 export async function agentSettings(storage:FileStorageManager,args:Record<string,any>,assertCurrent:()=>Promise<unknown>,sharedMemoryOwner=false) {
@@ -43,12 +43,14 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
       section==='approvals'?{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}:
       section==='skills'?{text:args.text}:section==='memories'?{name:args.name,text:args.text,expectedText:args.expected_text}:
       {name:args.name,description:args.description,content:args.content,actions:args.actions};
-    validateModelOperation(operations[section as keyof typeof operations],payload);
+    if(section==='hints')validateAgentHints(args.hints);
+    else validateModelOperation(operations[section as keyof typeof operations],payload);
     await assertCurrent();
     if(section==='name')await agents.updateAgent(employeeId,{name:args.name.trim(),
       ...(args.voice_gender===undefined?{}:{providerSettings:normalizeEmployeeVoiceSettings({...original.providerSettings,voiceGender:args.voice_gender})})});
     else if(section==='prompt')await agents.updateAgent(employeeId,{systemPrompt:args.system_prompt});
     else if(section==='approvals')await agents.updateAgent(employeeId,{enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions});
+    else if(section==='hints')await agents.updateAgent(employeeId,{hints:args.hints});
     else if(section==='skills') {
       if(args.text.trim())await writeAgentSkills(employeeId,args.text);else await clearAgentSkills(employeeId);
     } else if(section==='memories')await updateAgentCodexMemory(storage,employeeId,payload as any);
@@ -67,6 +69,7 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
   else if(section==='name')value={name:agent.name,voiceGender:agent.providerSettings?.voiceGender};
   else if(section==='prompt')value={systemPrompt:agent.systemPrompt??''};
   else if(section==='approvals')value={settings:{enableAutopilotByDefault:agent.enableAutopilotByDefault===true,riskInstructions:agent.riskInstructions??''}};
+  else if(section==='hints')value={hints:resolveAgentHints(agent.hints),defaults:DEFAULT_AGENT_HINTS};
   else if(section==='skills'||section==='skill'){
     const overview=await getAgentSkillsOverview({employeeId});
     value={skills:{...overview.stored,text:overview.stored?.text??'',globalSkills:overview.globalSkills}};
@@ -78,6 +81,7 @@ export async function agentSettings(storage:FileStorageManager,args:Record<strin
     if(section==='name'&&(value.name!==args.name.trim()||args.voice_gender!==undefined&&value.voiceGender!==args.voice_gender)||section==='prompt'&&value.systemPrompt!==args.system_prompt)
       throw Error('Saved settings could not be verified');
     if(section==='approvals'&&JSON.stringify(value.settings)!==JSON.stringify({enableAutopilotByDefault:args.enable_autopilot_by_default,riskInstructions:args.risk_instructions}))throw Error('Saved approval settings could not be verified');
+    if(section==='hints'&&JSON.stringify(value.hints)!==JSON.stringify(resolveAgentHints(args.hints)))throw Error('Saved hints could not be verified');
     if(section==='skills'&&(value.skills as any).text!==args.text&&args.text.trim())throw Error('Saved skills could not be verified');
     if(section==='memories'){
       const actual=(value.documents as any[])?.find(document=>document.name===args.name);

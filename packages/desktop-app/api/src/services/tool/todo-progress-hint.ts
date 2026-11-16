@@ -1,12 +1,11 @@
 import type { CallToolResult } from '@aglit-ai/types';
+import { DEFAULT_AGENT_HINTS, resolveAgentHints, type AgentHint } from '@aglit-ai/types';
 
 const REMINDER_PROBABILITY = 0.2;
 
-export const TODO_PROGRESS_HINT =
-  'Todo reminder: When verified work finishes, explicitly call p1_todo with action="mark_done", completionSummary and matching inspected proof. Before your final reply, mark every verified finished todo done. Leave blocked or unverified work open.';
+export const TODO_PROGRESS_HINT = DEFAULT_AGENT_HINTS[0].text;
 
-export const PROOF_QUALITY_HINT =
-  'Proof reminder: For UI or visible bug fixes, exercise the original failing case in the tested app and capture the actual changed component and resulting state. Inspect the exact screenshot or short recording at about 390px wide; fix poor design or framing and recapture. Source files, diffs and PR receipts do not prove a UI fix. Caption the tested environment, action and observed result. Nonvisual bugs need actual reproducer/regression output. Files remain appropriate for reading/review. Attach that inspected evidence, then explicitly mark the todo done.';
+export const PROOF_QUALITY_HINT = DEFAULT_AGENT_HINTS[1].text;
 
 export const isTodoCompletionCheckpoint = (toolId: string, action?: string): boolean =>
   toolId === 'p1_todo' && ['add', 'view', 'mark_done'].includes(action ?? '');
@@ -30,16 +29,21 @@ export const appendTodoProgressHint = (
 
 export const attachTodoProgressHints = (
   result: CallToolResult,
-  options: { toolId: string; action?: string; hasUnresolvedTodos: boolean },
+  options: { toolId: string; action?: string; hasUnresolvedTodos: boolean; hints?: AgentHint[] },
   todoRandomValue = Math.random(),
   proofRandomValue = Math.random()
 ): CallToolResult => {
   const checkpoint = isTodoCompletionCheckpoint(options.toolId, options.action);
-  if (!checkpoint && !options.hasUnresolvedTodos) return result;
-  const hint = appendTodoProgressHint(
-    result._meta?.x_aglit_ai_hint,
-    checkpoint ? 0 : todoRandomValue,
-    checkpoint ? 0 : proofRandomValue
-  );
-  return hint ? { ...result, _meta: { ...result._meta, x_aglit_ai_hint: hint } } : result;
+  const selected = resolveAgentHints(options.hints).filter((hint, index) => {
+    if (!hint.enabled) return false;
+    const builtin = DEFAULT_AGENT_HINTS.some(value => value.id === hint.id);
+    if (builtin && !checkpoint && !options.hasUnresolvedTodos) return false;
+    return checkpoint || (index === 0 ? todoRandomValue : index === 1 ? proofRandomValue : Math.random()) < REMINDER_PROBABILITY;
+  });
+  if (!selected.length) return result;
+  const existing = typeof result._meta?.x_aglit_ai_hint === 'string' ? result._meta.x_aglit_ai_hint : '';
+  return { ...result, _meta: { ...result._meta,
+    x_aglit_ai_hint: [existing, ...selected.map(hint => hint.text).filter(text => !existing.includes(text))].filter(Boolean).join('\n\n'),
+    x_aglit_agent_hints: selected,
+  } };
 };

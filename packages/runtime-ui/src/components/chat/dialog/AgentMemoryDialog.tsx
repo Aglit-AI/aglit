@@ -27,6 +27,7 @@ import { Dialog } from '../../Dialog';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { AgentApprovalSettingsPanel } from '../../settings/AgentApprovalSettingsPanel';
+import { AgentHintsSettingsPanel } from '../../settings/AgentHintsSettingsPanel';
 import { AgentGlobalSkillSettingsPanel } from '../../settings/AgentGlobalSkillSettingsPanel';
 import { AgentSkillNotesSettingsPanel } from '../../settings/AgentSkillNotesSettingsPanel';
 import { AgentSystemPromptSettingsPanel } from '../../settings/AgentSystemPromptSettingsPanel';
@@ -68,6 +69,7 @@ export type AgentMemoryTab =
   | 'virtual-machine'
   | 'passwords'
   | 'approvals'
+  | 'hints'
   | 'models';
 
 type AgentMemoriesData = RuntimeApi.GetAgentMemoryOverviewOutput['memories'];
@@ -445,6 +447,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     { id: 'models', label: 'Models', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+    { id: 'hints', label: 'Hints', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Devices', icon: <Laptop className="h-3.5 w-3.5" /> },
     ...(localVmSettingsAvailable ? [{ id: 'virtual-machine' as const, label: 'Virtual machine', icon: <Laptop className="h-3.5 w-3.5" /> }] : []),
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
@@ -971,6 +974,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
             {activeTab === 'overview' && <AgentSystemPromptSettingsPanel key={skillsScope} employeeId={employeeId} systemPrompt={agentConfig?.systemPrompt} onSaved={systemPrompt => setAgentConfig(value => ({ ...value, systemPrompt }))} />}
             {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} employeeId={employeeId} /> : <><CodexMemorySettings key={skillsScope} employeeId={employeeId} sharedOnly />{renderLearningsTab()}</>)}
             {activeTab === 'skills' && renderSkillsTab()}
+            {activeTab === 'hints' && <AgentHintsSettingsPanel key={skillsScope} employeeId={employeeId} />}
             {activeTab === 'equipment' && renderEquipmentTab()}
             {isOpen && activeTab === 'passwords' && <AgentPasswordSettings key={skillsScope} employeeId={employeeId} deviceId={targetDeviceId} />}
             {activeTab === 'approvals' && renderApprovalSettingsTab()}
