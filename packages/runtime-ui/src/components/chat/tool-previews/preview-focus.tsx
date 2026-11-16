@@ -100,7 +100,7 @@ export const focusLiveStreamPreviewTarget = async ({
       context
     );
     assertToolSucceeded(result);
-    return true;
+    return revealFocusedDevice();
   }
 
   // Older publications replaced native receipt IDs with their Chrome tab ID.
