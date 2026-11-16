@@ -1,4 +1,3 @@
-import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import {browserAccountServerOrigin,browserAccountServerHeaders,clearBrowserAccountServerSession,accountServerFetch} from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { getPublicAppOrigin } from '../config/service-endpoints';
@@ -9,15 +8,14 @@ import { useCallback, useEffect } from 'react';
 
 import {
   createPublicApiClient,
-  type PublicApiMicrosoftClientConfigResponse,
   type PublicApiUserResponse,
-  type PublicApiXRequestTokenResponse,
 } from '@aglit-ai/public-api-client';
 import {
   getLocalAppPublicOrigin,
-  getLocalOAuthCallbackOrigin,
   getProductionAppOrigin,
+  isBrowserHostedAppHostname,
   isHostedEnvironmentAppHostname,
+  isProductionAppHostname,
   isLocalDevHostname,
   type User as UserType,
 } from '@aglit-ai/types';
@@ -30,7 +28,7 @@ import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useSubscriptionClear } from './useUser';
 import { createAuthObserver } from './auth-observer';
 import { getRemotePublicApiAuthHeaders } from '../config/api';
-import { normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
+import { buildRemoteWorkspaceHomepageLoginUrl, normalizeUserFacingRemoteRedirectTarget } from '../utils/remoteWorkspaceAuthRedirect';
 
 interface UseAuthResult {
   user: UserType | null;
@@ -98,18 +96,7 @@ const authObserver = createAuthObserver<UserType>({
   },
 });
 
-const GOOGLE_CLIENT_ID = privateDevAccountValue('googleLoginClientId',
-  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
-  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com');
-const APPLE_CLIENT_ID = privateDevAccountValue('appleClientId', import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin');
-const FACEBOOK_APP_ID =
-  import.meta.env.VITE_FACEBOOK_APP_ID || import.meta.env.VITE_META_APP_ID || '1457037565868722';
-const OAUTH_CALLBACK_PATH = '/oauth/callback';
-const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
-const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
-const OAUTH_STATE_TTL_SECONDS = 5 * 60;
-const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
-const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
+type BrowserLoginProvider = 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
 
 const resolvePublicApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
@@ -123,96 +110,16 @@ const browserPublicApiClient = () => {
  return createPublicApiClient({baseUrl:resolvePublicApiBaseUrl(),credentials:selected?'omit':'include',...(selected?{fetch:accountServerFetch(selected)}:{}),resolveHeaders:()=>selected?browserAccountServerHeaders(selected):getRemotePublicApiAuthHeaders()});
 };
 
-const writeCookie = (name: string, value: string, maxAgeSeconds?: number) => {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return;
-  }
-  const attributes = ['path=/', 'SameSite=Lax'];
-  if (typeof maxAgeSeconds === 'number') {
-    attributes.push(`Max-Age=${maxAgeSeconds}`);
-  }
-  if (window.location.protocol === 'https:') {
-    attributes.push('Secure');
-  }
-  document.cookie = `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
-};
-
-const storeOAuthState = (state: string) => {
-  writeCookie(OAUTH_STATE_COOKIE_NAME, state, OAUTH_STATE_TTL_SECONDS);
-};
-
-const readXRequestTokenSecrets = (): Record<string, string> => {
-  if (typeof window === 'undefined') {
-    return {};
-  }
-
-  try {
-    const rawValue = window.sessionStorage.getItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY);
-    if (!rawValue) {
-      return {};
-    }
-    const parsed = JSON.parse(rawValue) as Record<string, string> | null;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-};
-
-const storeXRequestTokenSecret = (oauthToken: string, oauthTokenSecret: string) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  const nextSecrets = {
-    ...readXRequestTokenSecrets(),
-    [oauthToken]: oauthTokenSecret,
-  };
-  window.sessionStorage.setItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY, JSON.stringify(nextSecrets));
-};
-
-const resolveRedirectBase = (): string => {
-  const privateDevOrigin = privateDevAccountValue('appOrigin', '');
-  if (privateDevOrigin) return privateDevOrigin;
-  if (typeof window === 'undefined') {
-    return getProductionAppOrigin();
-  }
-
-  if (isLocalDevHostname(window.location.hostname)) {
-    return getLocalOAuthCallbackOrigin();
-  }
-
-  return getPublicAppOrigin();
-};
-
-const getOAuthRedirectUri = (): string => {
-  const base = resolveRedirectBase();
-  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
-  return `${normalizedBase}${OAUTH_CALLBACK_PATH}`;
-};
-
-const getAppleOAuthRedirectUri = (): string => {
-  const base = resolveRedirectBase();
-  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
-  return `${normalizedBase}${APPLE_OAUTH_CALLBACK_PATH}`;
-};
-
-const buildBrowserHostedLoginUrl = (
-  provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft'
-): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  const hostname = window.location.hostname.trim().toLowerCase();
-  // Private environments serve the existing provider modal on this document.
-  if (isHostedEnvironmentAppHostname(hostname)) return null;
-  const isLocalBrowserShell = isLocalDevHostname(hostname);
-  const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getPublicAppOrigin();
-  const loginUrl = new URL('/', loginBaseUrl);
-  if (isRemoteBrowserContext() || customerHostBridge()) {
-    loginUrl.searchParams.set(
-      'redirectTo',
-      normalizeUserFacingRemoteRedirectTarget(window.location.href)
-    );
+const buildBrowserHostedLoginUrl = (provider: BrowserLoginProvider): string => {
+  const current = window.location;
+  const hostname = current.hostname.trim().toLowerCase();
+  const usesAccountWebsite =
+    isProductionAppHostname(hostname) || isHostedEnvironmentAppHostname(hostname);
+  const loginUrl = usesAccountWebsite
+    ? new URL(buildRemoteWorkspaceHomepageLoginUrl(current.href))
+    : new URL('/', isLocalDevHostname(hostname) ? getLocalAppPublicOrigin() : getPublicAppOrigin());
+  if (!usesAccountWebsite && (isRemoteBrowserContext() || customerHostBridge())) {
+    loginUrl.searchParams.set('redirectTo', normalizeUserFacingRemoteRedirectTarget(current.href));
   }
   loginUrl.searchParams.set('login', '1');
   loginUrl.searchParams.set('provider', provider);
@@ -312,151 +219,28 @@ export function useAuth(): UseAuthResult {
   const checkAuth = useCallback(() => authObserver.check(), []);
 
   const signInWithProvider = useCallback(
-    async (path: string, failureMessage: string) => {
+    async (provider: BrowserLoginProvider, failureMessage: string) => {
       try {
         setIsSigningIn(true);
 
         const nativeAccount = mobileNativeRuntimeBridge();
         if (nativeAccount) {
-          const provider = path === '/oauth/google/auth-url' ? 'google'
-            : path === '/oauth/apple/auth-url' ? 'apple'
-              : path === '/oauth/facebook/auth-url' ? 'facebook'
-                : path === '/oauth/x/auth-url' ? 'x' : null;
-          if (!provider) throw new Error('Unsupported mobile sign-in provider');
+          if (provider === 'microsoft') throw new Error('Unsupported mobile sign-in provider');
           if (nativeAccount.signInWithProvider) await nativeAccount.signInWithProvider(provider);
           else window.location.assign('aglit-mobile://close-chat?provider=' + provider);
-          setIsSigningIn(false);
           return;
         }
 
-        if (isBrowserHostedAppContext() || customerHostBridge() ||
-            (typeof window !== 'undefined' && !isElectronDesktopContext() &&
-              isHostedEnvironmentAppHostname(window.location.hostname))) {
-          const delegatedProvider =
-            path === '/oauth/google/auth-url'
-              ? 'google'
-              : path === '/oauth/apple/auth-url'
-                ? 'apple'
-                : path === '/oauth/facebook/auth-url'
-                  ? 'facebook'
-                  : path === '/oauth/x/auth-url'
-                    ? 'x'
-                    : path === '/oauth/microsoft/auth-url'
-                      ? 'microsoft'
-                      : null;
-          if (delegatedProvider) {
-            const delegatedLoginUrl = buildBrowserHostedLoginUrl(delegatedProvider);
-            if (delegatedLoginUrl) {
-              await openExternalUrl(delegatedLoginUrl);
-              return;
-            }
-          }
-
-          if (path === '/oauth/google/auth-url') {
-            const state =
-              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                ? crypto.randomUUID()
-                : Math.random().toString(36).slice(2, 15);
-            storeOAuthState(state);
-            const params = new URLSearchParams({
-              client_id: GOOGLE_CLIENT_ID,
-              redirect_uri: getOAuthRedirectUri(),
-              response_type: 'code',
-              scope: 'openid email profile',
-              state,
-              access_type: 'offline',
-              prompt: 'consent',
-            });
-            await openExternalUrl(
-              `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
-            );
-            return;
-          }
-
-          if (path === '/oauth/apple/auth-url') {
-            const state =
-              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                ? `apple::${crypto.randomUUID()}`
-                : `apple::${Math.random().toString(36).slice(2, 15)}`;
-            storeOAuthState(state);
-            const params = new URLSearchParams({
-              client_id: APPLE_CLIENT_ID,
-              redirect_uri: getAppleOAuthRedirectUri(),
-              response_type: 'code id_token',
-              scope: 'name email',
-              state,
-              response_mode: 'form_post',
-            });
-            await openExternalUrl(`https://appleid.apple.com/auth/authorize?${params.toString()}`);
-            return;
-          }
-
-          if (path === '/oauth/facebook/auth-url') {
-            const state =
-              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                ? `${FACEBOOK_WEB_STATE_PREFIX}${crypto.randomUUID()}`
-                : `${FACEBOOK_WEB_STATE_PREFIX}${Math.random().toString(36).slice(2, 15)}`;
-            storeOAuthState(state);
-            const params = new URLSearchParams({
-              client_id: FACEBOOK_APP_ID,
-              redirect_uri: getOAuthRedirectUri(),
-              response_type: 'code',
-              scope: 'email,public_profile',
-              state,
-            });
-            await openExternalUrl(
-              `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`
-            );
-            return;
-          }
-
-          if (path === '/oauth/x/auth-url') {
-            const data = (await browserPublicApiClient().invoke('/users/oauth/x/request-token', {
-              callbackUrl: getOAuthRedirectUri(),
-            })) as PublicApiXRequestTokenResponse;
-            const oauthToken = data.oauthToken?.trim();
-            const oauthTokenSecret = data.oauthTokenSecret?.trim();
-            const authUrl = data.authUrl?.trim();
-            if (!oauthToken || !oauthTokenSecret || !authUrl) {
-              throw new Error('X request token response was missing required fields');
-            }
-            storeXRequestTokenSecret(oauthToken, oauthTokenSecret);
-            await openExternalUrl(authUrl);
-            return;
-          }
-
-          if (path === '/oauth/microsoft/auth-url') {
-            const data = (await browserPublicApiClient().invoke(
-              '/users/oauth/microsoft/client-config',
-              {}
-            )) as PublicApiMicrosoftClientConfigResponse;
-            const redirectUri = getOAuthRedirectUri();
-            const state =
-              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                ? `microsoft::${crypto.randomUUID()}`
-                : `microsoft::${Math.random().toString(36).slice(2, 15)}`;
-            storeOAuthState(state);
-            const tenantId = data.tenantId?.trim() || 'common';
-            const params = new URLSearchParams({
-              client_id: data.clientId,
-              redirect_uri: redirectUri,
-              response_type: 'code',
-              scope: 'openid profile email offline_access User.Read',
-              state,
-              response_mode: 'query',
-            });
-            await openExternalUrl(
-              `https://login.microsoftonline.com/${encodeURIComponent(
-                tenantId
-              )}/oauth2/v2.0/authorize?${params.toString()}`
-            );
-            return;
-          }
+        if (typeof window !== 'undefined' && !isElectronDesktopContext() &&
+            (isBrowserHostedAppHostname(window.location.hostname) ||
+              isBrowserHostedAppContext() || customerHostBridge())) {
+          await openExternalUrl(buildBrowserHostedLoginUrl(provider));
+          return;
         }
 
         const response = await callAuthApi<{ authUrl?: string }>({
           method: 'GET',
-          path,
+          path: `/oauth/${provider}/auth-url`,
         });
 
         if (!response.authUrl) {
@@ -480,7 +264,7 @@ export function useAuth(): UseAuthResult {
 
   const signIn = useCallback(async () => {
     try {
-      await signInWithProvider('/oauth/google/auth-url', 'Failed to get authorization URL');
+      await signInWithProvider('google', 'Failed to get authorization URL');
     } catch (error) {
       console.error('Sign in failed:', error);
       setIsSigningIn(false);
@@ -490,7 +274,7 @@ export function useAuth(): UseAuthResult {
 
   const signInWithApple = useCallback(async () => {
     try {
-      await signInWithProvider('/oauth/apple/auth-url', 'Failed to get Apple authorization URL');
+      await signInWithProvider('apple', 'Failed to get Apple authorization URL');
     } catch (error) {
       console.error('Apple Sign in failed:', error);
       setIsSigningIn(false);
@@ -500,7 +284,7 @@ export function useAuth(): UseAuthResult {
 
   const signInWithX = useCallback(async () => {
     try {
-      await signInWithProvider('/oauth/x/auth-url', 'Failed to get X authorization URL');
+      await signInWithProvider('x', 'Failed to get X authorization URL');
     } catch (error) {
       console.error('X Sign in failed:', error);
       setIsSigningIn(false);
@@ -511,7 +295,7 @@ export function useAuth(): UseAuthResult {
   const signInWithFacebook = useCallback(async () => {
     try {
       await signInWithProvider(
-        '/oauth/facebook/auth-url',
+        'facebook',
         'Failed to get Facebook authorization URL'
       );
     } catch (error) {
@@ -524,7 +308,7 @@ export function useAuth(): UseAuthResult {
   const signInWithMicrosoft = useCallback(async () => {
     try {
       await signInWithProvider(
-        '/oauth/microsoft/auth-url',
+        'microsoft',
         'Failed to get Microsoft authorization URL'
       );
     } catch (error) {

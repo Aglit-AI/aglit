@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
+import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
+import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, useCustomerDownload } from '../hooks/useCustomerDownload';
 
 import { CLI_INSTALL_COMMAND as INSTALL_COMMAND } from '../publicWebEnvironment';
 
-export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void }) {
-  const download = useCustomerDownload();
+export function HomeHeroInstallCommand() {
   const [copyStatus, setCopyStatus] = useState('Copy install command');
   const copyCommand = async () => {
     try {
@@ -15,33 +17,100 @@ export function HomeHeroActions({ onConsoleClick }: { onConsoleClick: () => void
       setCopyStatus('Could not copy. Select the command to copy it.');
     }
   };
-  return <div className="home-hero-actions">
-    <div className="home-hero-action-row">
-      <div className="home-hero-command">
-        <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
-          <code><span className="home-hero-command-prompt" aria-hidden="true">$ </span>{INSTALL_COMMAND}</code>
-        </div>
-        <button type="button" onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="14" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/></svg>
-        </button>
-        <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>
+  return (
+    <div className="home-hero-command">
+      <Terminal size={21} aria-hidden="true" />
+      <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
+        <code>{INSTALL_COMMAND}</code>
       </div>
+      <button type="button" onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
+        {copyStatus === 'Copied' ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+      </button>
+      <span className="sr-only" role="status">{copyStatus === 'Copy install command' ? '' : copyStatus}</span>
     </div>
-    <div className="home-hero-action-row">
-      <span>Give your AI its own mini computer</span>
-      <div className="home-hero-download">
-        <CustomerDownloadButton state={download} className="home-hero-action-button home-hero-download-button" />
-        <nav className="home-hero-store-links" aria-label="Download for your platform">
-          <a href={CUSTOMER_STORE_LINKS.mac}>macOS</a><span aria-hidden="true">·</span>
-          <a href={CUSTOMER_STORE_LINKS.windows}>Windows</a><span aria-hidden="true">·</span>
-          <a href={CUSTOMER_STORE_LINKS.ios}>iOS</a><span aria-hidden="true">·</span>
-          <a href={CUSTOMER_STORE_LINKS.android}>Android</a>
-        </nav>
-      </div>
+  );
+}
+
+export function DownloadPlatformLinks() {
+  return (
+    <>
+      <a href={CUSTOMER_STORE_LINKS.mac}><DesktopPlatformIcon platform="apple" width={16} height={16} />macOS</a>
+      <a href={CUSTOMER_STORE_LINKS.windows}><DesktopPlatformIcon platform="windows" width={16} height={16} />Windows</a>
+      <a href={CUSTOMER_STORE_LINKS.android}><img src={androidPlatformIcon} alt="" width={16} height={16} />Android</a>
+      <a href={CUSTOMER_STORE_LINKS.ios}><DesktopPlatformIcon platform="apple" width={16} height={16} />iOS</a>
+    </>
+  );
+}
+
+export function HomeHeroNavigation({ consoleHref, onConsoleClick }: { consoleHref: string; onConsoleClick: () => void }) {
+  return (
+    <div className="home-hero-navigation">
+      <a href={consoleHref} className="home-hero-action-button" data-analytics-skip="true" onClick={event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onConsoleClick();
+      }}>
+        <Terminal size={16} aria-hidden="true" />
+        Control Console
+      </a>
+      <HomeSandboxDownload />
     </div>
-    <div className="home-hero-action-row">
-      <span>View &amp; control your devices</span>
-      <button type="button" className="home-hero-action-button" onClick={onConsoleClick} data-analytics-skip="true">Console</button>
+  );
+}
+
+export function HomeSandboxDownload() {
+  const download = useCustomerDownload();
+  const [platformsOpen, setPlatformsOpen] = useState(false);
+  const linksId = useId();
+  const downloadGroup = useRef<HTMLDivElement>(null);
+  const platformToggle = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!platformsOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!downloadGroup.current?.contains(event.target as Node)) setPlatformsOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [platformsOpen]);
+
+  return (
+    <div
+      className="home-hero-download"
+      ref={downloadGroup}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPlatformsOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !platformsOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setPlatformsOpen(false);
+        platformToggle.current?.focus();
+      }}
+    >
+      <CustomerDownloadButton
+        state={download}
+        fallbackHref="/download"
+        className="home-hero-action-button home-hero-download-button"
+        label={download.kind === 'store' ? 'Download Aglit' : 'Download Sandbox'}
+        leadingIcon={<Box size={16} aria-hidden="true" />}
+      />
+      <button
+        type="button"
+        ref={platformToggle}
+        className="home-hero-action-button home-hero-platform-toggle"
+        aria-label="Choose a download platform"
+        aria-expanded={platformsOpen}
+        aria-controls={linksId}
+        onClick={() => setPlatformsOpen((open) => !open)}
+      >
+        <ChevronDown size={17} aria-hidden="true" />
+      </button>
+      <nav id={linksId} className="home-hero-store-links" aria-label="Download for your platform" hidden={!platformsOpen}
+        onClick={() => setPlatformsOpen(false)}>
+        <DownloadPlatformLinks />
+      </nav>
     </div>
-  </div>;
+  );
 }

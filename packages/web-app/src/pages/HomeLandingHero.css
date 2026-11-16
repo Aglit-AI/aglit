@@ -1,0 +1,273 @@
+.home-landing-hero {
+  width: calc(100% + 2rem);
+  color: #111217;
+}
+
+.home-hero-layout {
+  display: grid;
+  grid-template:
+    "brand navigation" auto
+    "copy copy" 1fr
+    "terrain terrain" auto
+    / minmax(0, 1fr) max-content;
+  width: min(100%, var(--aglit-header-max-width));
+  min-height: min(56rem, 100svh);
+  align-items: center;
+  gap: 16px;
+  margin-inline: auto;
+  padding: var(--aglit-header-top) var(--aglit-header-gutter) 0;
+}
+
+.home-landing-brand {
+  grid-area: brand;
+  justify-self: start;
+}
+
+.home-landing-brand a {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+}
+
+.home-landing-brand img {
+  display: block;
+  width: var(--aglit-wordmark-width);
+  height: auto;
+}
+
+.home-landing-brand a:focus-visible,
+.home-hero-action-button:focus-visible,
+.home-hero-store-links a:focus-visible {
+  outline: 2px solid #1557db;
+  outline-offset: 3px;
+}
+
+.home-hero-copy {
+  grid-area: copy;
+  width: min(100%, 52rem);
+  justify-self: center;
+  padding-top: clamp(8px, 4svh, 36px);
+  text-align: center;
+}
+
+.home-hero-title {
+  max-width: 17ch;
+  margin: 0 auto clamp(16px, 2.3vw, 28px);
+  font-size: clamp(37px, 6vw, 76px);
+  font-weight: 350;
+  line-height: 1.02;
+  letter-spacing: -.065em;
+  text-wrap: balance;
+}
+
+.home-hero-description {
+  max-width: 49ch;
+  margin: 0 auto;
+  color: #535d6e;
+  font-size: clamp(16px, 1.6vw, 23px);
+  line-height: 1.45;
+  letter-spacing: -.025em;
+  text-wrap: pretty;
+}
+
+.home-hero-command {
+  display: flex;
+  width: min(100%, 35rem);
+  align-items: center;
+  gap: 10px;
+  margin: clamp(25px, 4.6svh, 46px) auto 0;
+  padding: 6px 8px 6px 15px;
+  border: 1px solid #292c34;
+  border-radius: 12px;
+  background: #151619;
+  color: #fafafa;
+  text-align: left;
+}
+
+.home-hero-command-scroll {
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #777 #151619;
+}
+
+.home-hero-command code {
+  display: block;
+  width: max-content;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: clamp(12px, 1.15vw, 17px);
+  line-height: 1.6;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.home-hero-command button {
+  display: grid;
+  min-width: 38px;
+  min-height: 38px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.home-hero-command button:hover { background: #303640; }
+
+.home-hero-command button:focus-visible,
+.home-hero-command-scroll:focus-visible {
+  outline: 2px solid #f5f5f5;
+  outline-offset: 2px;
+}
+
+.home-hero-navigation {
+  position: relative;
+  z-index: 1;
+  grid-area: navigation;
+  display: flex;
+  gap: 10px;
+  justify-self: end;
+}
+
+.home-page .home-hero-action-button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border: 1px solid #747d8b;
+  border-radius: 10px;
+  background: transparent;
+  color: #111217;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -.025em;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background .16s ease;
+  cursor: pointer;
+}
+
+.home-hero-download {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.home-page .home-hero-download-button,
+.home-page .home-hero-platform-toggle {
+  border-color: #151619;
+  background: #151619;
+  color: #fff;
+}
+
+.home-page .home-hero-download-button { border-radius: 10px 0 0 10px; }
+
+.home-page .home-hero-platform-toggle {
+  width: 40px;
+  padding-inline: 0;
+  border-inline-start-color: #ffffff38;
+  border-radius: 0 10px 10px 0;
+}
+
+.home-sandbox-call-to-action {
+  width: min(100%, 15rem);
+  align-self: center;
+  justify-self: end;
+}
+
+.home-hero-platform-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+.home-page .home-hero-action-button:hover { background: #f3f4f6; }
+.home-page .home-hero-download-button:hover,
+.home-page .home-hero-platform-toggle:hover { background: #282b31; }
+
+.home-hero-action-button svg,
+.home-hero-command > svg {
+  flex-shrink: 0;
+}
+
+.home-hero-store-links {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto auto;
+  width: max(100%, 10rem);
+  padding: 4px;
+  border: 1px solid #dce0e6;
+  border-radius: 10px;
+  background: var(--home-paper);
+  color: #222633;
+  box-shadow: 0 6px 20px #1418221a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.home-hero-store-links a {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 11px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+.home-hero-store-links a:hover { background: #f1f3f8; }
+.home-hero-store-links a:focus-visible { outline-offset: -2px; }
+
+.home-hero-terrain {
+  grid-area: terrain;
+  display: block;
+  width: 100vw;
+  height: clamp(126px, 22svh, 198px);
+  justify-self: center;
+  pointer-events: none;
+  animation: home-hero-terrain-rise 1200ms ease-out both;
+}
+
+@keyframes home-hero-terrain-rise {
+  from { transform: translateY(8px); opacity: .35; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@media (min-width: 640px) {
+  .home-landing-hero { width: calc(100% + 3rem); }
+}
+
+@media (max-width: 680px) {
+  .home-hero-layout {
+    grid-template:
+      "brand" auto
+      "copy" 1fr
+      "navigation" auto
+      "terrain" auto / minmax(0, 1fr);
+    min-height: min(47rem, 100svh);
+  }
+
+  .home-hero-copy { align-self: end; padding-top: 16px; }
+  .home-hero-title { font-size: clamp(34px, 10vw, 56px); }
+  .home-hero-description { max-width: 35ch; }
+  .home-hero-command { max-width: 29rem; padding-left: 10px; }
+
+  .home-hero-navigation {
+    display: grid;
+    width: min(100%, 29rem);
+    gap: 8px;
+    justify-self: center;
+  }
+
+  .home-page .home-hero-action-button { min-height: 44px; }
+  .home-page .home-hero-platform-toggle { width: 44px; }
+  .home-hero-terrain { height: clamp(116px, 20svh, 155px); }
+  .home-sandbox-call-to-action { justify-self: start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-hero-terrain { animation: none; }
+  .home-page .home-hero-action-button { transition: none; }
+}
