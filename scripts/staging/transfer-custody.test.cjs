@@ -170,9 +170,17 @@ test('the next deployment archives the failed candidate and preserves the live r
  assert.deepEqual(f.custody.pending(f.state).candidate,{binding:installed,leaseSha256:leaseHash,slot:'b'});
  assert.throws(()=>f.custody.recoverCandidate(f.state,leaseHash,next,{...proof,producer:next}));
  assert.throws(()=>f.custody.recoverCandidate(f.state,leaseHash,{...next,runId:installed.producer.runId},proof));
+ const rename=fs.renameSync;
+ const interrupted=t.mock.method(fs,'renameSync',(from,to)=>{
+  if(from===lease)throw Error('simulated interruption before lease move');
+  return rename(from,to);
+ });
+ assert.throws(()=>f.custody.recoverCandidate(f.state,leaseHash,next,proof),/simulated interruption/);
+ interrupted.mock.restore();
+ assert.deepEqual(fs.readdirSync(lease),['owner.json']);
  f.custody.recoverCandidate(f.state,leaseHash,next,proof);
  const archive=path.join(f.state,'closed-candidates',leaseHash);
- assert.deepEqual(fs.readFileSync(path.join(archive,'owner.json')),bytes);
+ assert.deepEqual(fs.readFileSync(path.join(archive,'lease/owner.json')),bytes);
  assert.equal(JSON.parse(fs.readFileSync(path.join(archive,'disposition.json'))).proof.receiptId,proof.receiptId);
  assert.equal(fs.readlinkSync(current),link);
  assert.equal(f.custody.pending(f.state),null);

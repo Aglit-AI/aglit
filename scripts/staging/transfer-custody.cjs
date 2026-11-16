@@ -222,12 +222,14 @@ function createCustody({hardwareUuid,processIdentity}={}){
    hex.test(proof.receiptSha256)&&Number.isFinite(Date.parse(proof.completedAt)),
    'Matching original Staging candidate failure required');
   const archive=path.join(state,'closed-candidates');directory(archive,true);
-  const lease=path.join(state,'candidate.lock'),journal=path.join(lease,'disposition.json');
+  const lease=path.join(state,'candidate.lock'),closed=path.join(archive,leaseSha256);
+ directory(closed,true);syncDirectory(archive);
+ const journal=path.join(closed,'disposition.json');
   const result={version:1,disposition:'superseded-with-failed-acceptance',leaseSha256,
    artifactSha256:candidate.binding.artifactSha256,liveSlot:candidate.slot,transferOwner:candidate.binding.owner,proof};
   try{exclusive(journal,result);}catch(e){if(e.code!=='EEXIST'||!same(read(journal).value,result))throw e;}
   need(candidateHash(state)===leaseSha256&&!fs.existsSync(path.join(state,'transfer.lock')),'Staging custody changed before recovery');
-  fs.renameSync(lease,path.join(archive,leaseSha256));syncDirectory(archive);syncDirectory(state);
+  fs.renameSync(lease,path.join(closed,'lease'));syncDirectory(closed);syncDirectory(state);
   return {leaseSha256,status:'failed-candidate-closed',nodeKey:proof.nodeKey};
  }
  function reserve(state,value){
