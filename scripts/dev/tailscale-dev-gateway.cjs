@@ -11,7 +11,6 @@ const {createGzip} = require('node:zlib');
 const {X509Certificate} = require('node:crypto');
 const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 const {serveEnvironment} = require('./private-web-environment.cjs');
-const {createHandler: createProductionWebsiteMirror} = require('./private-production-web-mirror.cjs');
 
 const deviceConsolePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*)?\/?$/i;
 const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*\/?$/i;
@@ -46,8 +45,28 @@ function browserConsoleRoute(request, host) {
   return null;
 }
 
+function routesToDevWebsite(request, url) {
+  const { pathname, searchParams } = url;
+  if (/^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname)) return true;
+  if (!['GET', 'HEAD'].includes(request.method)) return false;
+  if (pathname === '/oauth-callback-bridge.js') return true;
+  if (pathname === '/oauth/callback') {
+    const destination = request.headers['sec-fetch-dest'];
+    const accept = request.headers.accept;
+    if (destination && destination !== 'document' || accept && !accept.includes('text/html')) return false;
+    const state = searchParams.get('state') || '';
+    // Worker-owned native and desktop returns keep their original callbacks.
+    return !state.startsWith('aglit-native.') && !state.includes('::desktop-oauth::') &&
+      (state.length > 0 || !/(?:^|;\s*)aglit_native_google=/.test(request.headers.cookie || ''));
+  }
+  return (
+    (pathname === '/' || pathname === '/index.html') && !searchParams.has('settings') ||
+    /^\/(?:download|security|privacy|terms|docs|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname) ||
+    /^\/(?:product-previews\/[^/]+\.webp|favicon\.(?:ico|png)|logo(?:-icon(?:-white)?)?\.png|aglit-(?:splash-screen\.mp4|web-push-sw\.js)|robots\.txt|llms\.txt|sitemap\.xml)$/.test(pathname)
+  );
+}
+
 function start(filename) {
-  const serveProductionWebsiteMirror = createProductionWebsiteMirror();
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
   const stagingOnly = config.version === 4;
   const fields = stagingOnly ? ['tlsPort', 'version'] : 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,rendererPort,tlsPort,version,webPort'.split(',');
@@ -109,10 +128,9 @@ function start(filename) {
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
-    if (hostname === 'dev.aglit.ai' && (
-        pathname === '/' && !url.searchParams.has('login') && !url.searchParams.has('settings') ||
-        /^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname) ||
-        /^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname))) return {host: '127.0.0.1', port: config.webPort};
+    if (hostname === 'dev.aglit.ai' && routesToDevWebsite(request, url)) {
+      return {host: '127.0.0.1', port: config.webPort};
+    }
     if (isStagingHost(hostname)) {
       if (!stagingContext || !coversStaging(hostname) || /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$)/.test(pathname) || pathname.includes('__vite_hmr')) return null;
       return {host: '127.0.0.1', port: config.stagingPort};
@@ -124,8 +142,7 @@ function start(filename) {
       return {host: '127.0.0.1', port: config.desktopPort};
     }
     if (isConsoleHost(hostname) && ['/__vite_hmr_desktop', '/remote-access/__vite_hmr_desktop'].includes(pathname)) return {host: '127.0.0.1', port: config.desktopPort};
-    // Console routes keep their original Worker and sign-in listener. The
-    // verified production website may serve the public roots below.
+    // Console routes keep their original Worker and native sign-in listener.
     if (isConsoleHost(hostname)) {
       const signInDocument = pathname === '/' && url.searchParams.get('login') === '1';
       const signInAsset = /^\/(?:assets\/|bundledDevClient\.mjs$|@|src\/|node_modules\/|__vite_hmr_app$|__aglit_dev_startup_error$)/.test(pathname);
@@ -168,14 +185,13 @@ function start(filename) {
       return;
     }
     // Staging serves every route from its activated, source-bound artifact.
-    // The shared Dev mirror and environment file are independent of that release.
     // Dev pages and the Console both use the source checkout's public branding.
     const devBrandingAsset = ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(requestedHost) &&
       ['GET', 'HEAD'].includes(request.method) &&
       /^\/(?:favicon\.(?:ico|png)|logo-icon(?:-white)?\.png)(?:\?|$)/.test(request.url);
     if (devBrandingAsset) destination.port = config.webPort;
-    if (!devBrandingAsset && !browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
-        (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response))) return;
+    if (!browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
+        serveEnvironment(request, response)) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
       let body = '';
@@ -421,5 +437,5 @@ function start(filename) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => process.exit(0)));
   return server;
 }
-module.exports = {start, browserConsoleRoute};
+module.exports = {start, browserConsoleRoute, routesToDevWebsite};
 if (require.main === module) start(path.resolve(process.argv[2]));
