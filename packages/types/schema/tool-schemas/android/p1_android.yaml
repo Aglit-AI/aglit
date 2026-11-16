@@ -1,6 +1,6 @@
 p1_android:
   displayName: Android
-  description: Control an ADB-connected Android phone over USB or Wi-Fi debugging, not the Mac webcam. Call action=status before asking the user to reconnect USB or grant Camera. Camera TCC and p1_camera are unrelated. Zero adb devices means USB debugging is disconnected or unauthorized, not a Camera prompt. Screenshot proof URIs are /session-assets/<employeeId>/<sessionId>/android/....
+  description: Control an ADB-connected Android phone over USB or Wi-Fi debugging, not the Mac webcam. Use fill_verification_code for an already revealed original Aglit approval code and an observed focused numeric sign-in field; it transfers privately without code arguments, files, screenshots or form submission. Call action=status before asking the user to reconnect USB or grant Camera. Camera TCC and p1_camera are unrelated. Zero adb devices means USB debugging is disconnected or unauthorized, not a Camera prompt. Screenshot proof URIs are /session-assets/<employeeId>/<sessionId>/android/....
   x_aglit_ai_autoexecute:
     - status
     - list
@@ -18,6 +18,7 @@ p1_android:
       - $ref: '#/$defs/P1AndroidLaunchInput'
       - $ref: '#/$defs/P1AndroidTapInput'
       - $ref: '#/$defs/P1AndroidTypeInput'
+      - $ref: '#/$defs/P1AndroidVerificationInput'
       - $ref: '#/$defs/P1AndroidSwipeInput'
       - $ref: '#/$defs/P1AndroidPressInput'
       - $ref: '#/$defs/P1AndroidSourceInput'
@@ -35,6 +36,7 @@ p1_android:
         launch: '#/$defs/P1AndroidLaunchInput'
         tap: '#/$defs/P1AndroidTapInput'
         type: '#/$defs/P1AndroidTypeInput'
+        fill_verification_code: '#/$defs/P1AndroidVerificationInput'
         swipe: '#/$defs/P1AndroidSwipeInput'
         press: '#/$defs/P1AndroidPressInput'
         source: '#/$defs/P1AndroidSourceInput'
@@ -156,6 +158,30 @@ $defs:
           text:
             type: string
         required: [action, text]
+  P1AndroidVerificationInput:
+    type: object
+    additionalProperties: false
+    properties:
+      action:
+        type: string
+        const: fill_verification_code
+      serial:
+        type: string
+        minLength: 1
+        description: Exact assigned Android ADB serial on this original employee computer.
+      source_app_id:
+        type: string
+        enum: [ai.aglit.desktop, ai.aglit.desktop.staging, ai.aglit.desktop.dev]
+        description: Original Aglit native application whose approved device sign-in window is displaying the code. Its environment must match the focused Android app.
+      source_window_id:
+        type: string
+        pattern: '^[1-9][0-9]{0,15}$'
+        description: Exact current native approval window. The code must already have been revealed through its normal Approve control.
+      allow_visible_input:
+        type: boolean
+        const: true
+        description: Acknowledge authorized entry into the observed, focused numeric verification field. The destination can display the code; no screenshot is taken and the form is not submitted.
+    required: [action, serial, source_app_id, source_window_id, allow_visible_input]
   P1AndroidSwipeInput:
     allOf:
       - $ref: '#/$defs/P1AndroidDeviceSelector'

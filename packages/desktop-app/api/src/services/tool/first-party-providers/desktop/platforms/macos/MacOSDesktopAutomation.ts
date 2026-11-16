@@ -1563,7 +1563,7 @@ JSON.stringify(result);
     }
 
     const windowId = typeof request.windowId === 'number' ? request.windowId : 0;
-    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, request.systemPrompt ? 10 : 5));
+    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, request.systemPrompt ? 10 : 8));
     const includeAttributes = request.includeAttributes !== false;
 
     const script = buildAccessibilityTreeAppleScript({
@@ -1591,7 +1591,6 @@ JSON.stringify(result);
         appId,
         windowId: tree.windowId,
         tree: tree.node,
-        ...(localAccount ? { localAccount } : {}),
       };
     } catch (error) {
       return {
