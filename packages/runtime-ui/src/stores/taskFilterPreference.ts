@@ -15,6 +15,7 @@ export type TaskFilterPreference = {
 export const DEFAULT_TASK_FILTER: TaskFilterPreference = {
   cycleStartDate: 'current',
   includeCycleless: true,
+  status: 'all',
 };
 
 const STORAGE_KEY = 'aglit:tasks:sprint-filter:v1';

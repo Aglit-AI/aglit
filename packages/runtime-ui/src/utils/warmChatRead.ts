@@ -161,20 +161,21 @@ export function hasWarmChatRead(
   const receipt = receipts.get(key(email, device, conversation.employeeId, conversation.id));
   return Boolean(receipt && receipt.workspace === (conversation.sessionContext?.workspaceId ?? null) && receipt.current());
 }
+const connectionCredentialKey = /^aglit\.remoteSession\.(?:token|sessionId|binding\.v1)(?:\.scope\.v2\.|$)/;
 if (typeof window !== 'undefined') {
   window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, event => {
     const key = (event as CustomEvent<{ key?: string }>).detail?.key;
     // Session credentials belong to the selected connection. Their
     // rotation/navigation must not reset every independently authenticated chat.
     // Each receipt's current() still fences its original transport and account.
-    if (key != null && /^aglit\.remoteSession\.(?:token|sessionId)$/.test(key)) publish();
+    if (key != null && connectionCredentialKey.test(key)) publish();
     else clearWarmChatReads();
   });
   window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, clearWarmChatReads);
   window.addEventListener('storage', event => {
     if (!event.key || /^(aglit\.remoteUser\.|aglit\.publicChat\.)/.test(event.key)) clearWarmChatReads();
     else if (event.key.startsWith('aglit.remoteSession.')) {
-      if (/^aglit\.remoteSession\.(?:token|sessionId)(?:\.scope\.v2\.|$)/.test(event.key)) publish();
+      if (connectionCredentialKey.test(event.key)) publish();
       else clearWarmChatReads();
     }
   });

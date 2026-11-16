@@ -27,7 +27,7 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
   hasMeaningfulFormattedRequest,
-  isImageOnlySystemPromptRequest,
+  isSystemPromptRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { isTerminalTranscriptPath } from './live-stream/terminalAssetPath';
@@ -435,7 +435,7 @@ function ToolDetailDialogComponent({
     ['p1_computer_use', 'p1_codex_computer'].includes(detailPresentation.rawToolName);
   const showApprovalRequestFallback =
     isApprovalMode &&
-    (isNativeComputerApproval || !detailHasRenderableRequestContent);
+    ((isNativeComputerApproval && !isSystemPromptRequest(detailExecution)) || !detailHasRenderableRequestContent);
   const isVisualRequest = isStandardVisualAction(
     detailPresentation.rawToolName,
     detailToolArguments.action,
@@ -492,7 +492,7 @@ function ToolDetailDialogComponent({
   }, [responseExecution?.result]);
 
   const hasResult = !isApprovalMode && Boolean(toolResult);
-  const hasRequestTab = (isApprovalMode || !isImageOnlySystemPromptRequest(detailExecution)) && (
+  const hasRequestTab = (
     hasStreamPreview ||
     detailHasRenderableRequestContent ||
     showStructuredRequestFallback ||

@@ -138,9 +138,7 @@ export function TaskChecklistProgress(props: Props) {
   const outcome =
     progress?.basis === 'accepted_canonical_deliverables'
       ? 'delivered'
-      : progress?.basis === 'original_acceptance_todos'
-        ? 'implemented'
-        : 'complete';
+      : 'complete';
   const counts = acceptanceCounts ? `${acceptanceCounts.completed}/${acceptanceCounts.total} · ` : '';
   const label = `${counts}${percentage}% ${outcome}`;
   return (

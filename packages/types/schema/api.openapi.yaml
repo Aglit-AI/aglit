@@ -5821,7 +5821,7 @@ components:
         capturedAt: { type: string, format: date-time }
         basis:
           type: string
-          enum: [original_acceptance_todos, accepted_canonical_deliverables]
+          enum: [current_todos, accepted_canonical_deliverables]
         itemIds:
           type: array
           maxItems: 1000
@@ -5835,7 +5835,7 @@ components:
       type: object
       additionalProperties: false
       required: [teamId, taskId, employeeId, deviceId, managerEmployeeId, sessionId, runId, observedAt, scope, items]
-      description: Response-only original acceptance evidence from an authenticated employee detail read. Immutable scope; never caller-authored progress or manager acceptance.
+      description: Response-only current todo snapshot from an authenticated employee detail read. Never caller-authored progress or manager acceptance.
       properties:
         teamId: { type: string, minLength: 1, maxLength: 256 }
         taskId: { type: string, minLength: 1, maxLength: 256 }
@@ -5886,7 +5886,7 @@ components:
           type: [number, 'null']
           minimum: 0
           maximum: 100
-          description: Canonical completed divided by the frozen original total. Null when evidence or a nonempty denominator is unavailable.
+          description: Completed current todos divided by current noncancelled todos for tasks; accepted deliverables divided by declared scope for projects. Null when evidence or a nonempty denominator is unavailable.
         completed:
           type: [integer, 'null']
           minimum: 0
@@ -5897,7 +5897,7 @@ components:
           type: string
           enum:
             [
-              original_acceptance_todos,
+              current_todos,
               accepted_canonical_deliverables,
               implementation,
               review,
@@ -5916,7 +5916,7 @@ components:
           description: Latest timestamp of the canonical evidence used; null when unavailable.
         scopeRevision:
           type: [string, 'null']
-          description: Immutable original acceptance scope identity; scope additions never silently change its denominator.
+          description: Project delivery scope or delegated snapshot identity; null for current local todo progress.
     WorkProgress:
       type: object
       additionalProperties: false
@@ -5939,7 +5939,7 @@ components:
           type: [number, 'null']
           minimum: 0
           maximum: 100
-          description: Canonical completed divided by the frozen original total. Null when evidence or a nonempty denominator is unavailable.
+          description: Completed current todos divided by current noncancelled todos for tasks; accepted deliverables divided by declared scope for projects. Null when evidence or a nonempty denominator is unavailable.
         completed:
           type: [integer, 'null']
           minimum: 0
@@ -5950,7 +5950,7 @@ components:
           type: string
           enum:
             [
-              original_acceptance_todos,
+              current_todos,
               accepted_canonical_deliverables,
               implementation,
               review,
@@ -5969,7 +5969,7 @@ components:
           description: Latest timestamp of the canonical evidence used; null when unavailable.
         scopeRevision:
           type: [string, 'null']
-          description: Immutable original acceptance scope identity; scope additions never silently change its denominator.
+          description: Project delivery scope or delegated snapshot identity; null for current local todo progress.
         implementation:
           $ref: '#/components/schemas/ProgressMeasure'
         review:

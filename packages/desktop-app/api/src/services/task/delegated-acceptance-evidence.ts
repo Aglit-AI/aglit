@@ -76,7 +76,7 @@ export function validateAcceptanceEvidence(
     scope.taskId !== task.id ||
     scope.employeeId !== value.employeeId ||
     scope.sessionId !== value.sessionId ||
-    scope.basis !== 'original_acceptance_todos' ||
+    scope.basis !== 'current_todos' ||
     !date(scope.capturedAt) ||
     scope.revision !== scope.capturedAt ||
     !date(task.createdAt) ||
@@ -87,7 +87,7 @@ export function validateAcceptanceEvidence(
     new Set(scope.itemIds).size !== scope.itemIds.length ||
     scope.itemIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 256)
   )
-    throw new Error('Invalid immutable acceptance scope');
+    throw new Error('Invalid current todo snapshot');
   if (
     !Array.isArray(value.items) ||
     value.items.length !== scope.itemIds.length ||
@@ -108,7 +108,7 @@ export function validateAcceptanceEvidence(
       !date(item.updatedAt) ||
       Date.parse(item.updatedAt) > Date.parse(value.observedAt)
     )
-      throw new Error('Invalid original acceptance item');
+      throw new Error('Invalid current todo item');
     seen.add(item.id);
   }
   if (Buffer.byteLength(JSON.stringify(value), 'utf8') > 256 * 1024)
@@ -117,7 +117,7 @@ export function validateAcceptanceEvidence(
 }
 
 const locks = new WeakMap<FileStorageManager, Map<string, Promise<void>>>();
-/** Validate all input and the existing immutable scope/replay before the first write. */
+/** Validate the authenticated current snapshot and reject stale replays before writing. */
 export async function recordAcceptanceEvidence(
   storage: FileStorageManager,
   task: Task,
@@ -145,7 +145,9 @@ export async function recordAcceptanceEvidence(
   await prior;
   try {
     const existing = await storage.get<AcceptanceEvidence>(DATABASE, key);
-    if (existing) {
+    if (existing && Date.parse(incoming.observedAt) < Date.parse(existing.observedAt))
+      throw new Error('Stale acceptance replay');
+    if (existing?.scope.basis === 'current_todos') {
       // The stored snapshot may belong to the previous run of this same session.
       // Incoming evidence must match the persisted current run (validated above);
       // only the historical run binding changes when validating the prior snapshot.
@@ -153,19 +155,17 @@ export async function recordAcceptanceEvidence(
         ...task,
         delegatedExecution: { ...task.delegatedExecution!, runId: existing.runId },
       }, teamId, existing.runId, sessionId);
-      if (JSON.stringify(existing.scope) !== JSON.stringify(incoming.scope))
-        throw new Error('Original acceptance scope is immutable');
       if (JSON.stringify(existing) === JSON.stringify(incoming)) return;
       if (Date.parse(incoming.observedAt) <= Date.parse(existing.observedAt))
         throw new Error('Conflicting or stale acceptance replay');
       const states = new Map(existing.items.map(item => [item.id, item]));
       for (const item of incoming.items) {
-        const old = states.get(item.id)!;
+        const old = states.get(item.id);
         if (
-          Date.parse(item.updatedAt) < Date.parse(old.updatedAt) ||
-          (item.updatedAt === old.updatedAt && item.status !== old.status)
+          old && (Date.parse(item.updatedAt) < Date.parse(old.updatedAt) ||
+          (item.updatedAt === old.updatedAt && item.status !== old.status))
         )
-          throw new Error('Conflicting or stale original item replay');
+          throw new Error('Conflicting or stale todo item replay');
       }
     }
     await storage.put(DATABASE, key, incoming);
