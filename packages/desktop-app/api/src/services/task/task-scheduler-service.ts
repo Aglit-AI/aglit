@@ -7827,7 +7827,6 @@ export class TaskSchedulerService {
     handoff: {
       action: 'respond_to_user' | 'request_clarification';
       timestamp?: string;
-      responseIntent?: 'reply';
     } | null;
     latestUserMessageAtMs: number | null;
   } {
@@ -7837,7 +7836,6 @@ export class TaskSchedulerService {
       action: 'respond_to_user' | 'request_clarification';
       timestamp: string;
       timestampMs: number;
-      responseIntent?: 'reply';
     }> = [];
     for (const sessionId of this.getTaskRunSessionIds(run)) {
       for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
@@ -7896,11 +7894,6 @@ export class TaskSchedulerService {
               action,
               timestamp: event.timestamp,
               timestampMs: eventTimestampMs,
-              ...(action === 'respond_to_user' &&
-              args.response_intent !== 'complete_task' &&
-              args.responseIntent !== 'complete_task'
-                ? { responseIntent: 'reply' as const }
-                : {}),
             });
           }
         }
@@ -7916,9 +7909,6 @@ export class TaskSchedulerService {
         ? {
             action: latestHandoff.action,
             timestamp: latestHandoff.timestamp,
-            ...(latestHandoff.responseIntent
-              ? { responseIntent: latestHandoff.responseIntent }
-              : {}),
           }
         : null,
       latestUserMessageAtMs,
@@ -7928,7 +7918,6 @@ export class TaskSchedulerService {
   private readTaskRunUserHandoff(run: TaskRunDetail): {
     action: 'respond_to_user' | 'request_clarification';
     timestamp?: string;
-    responseIntent?: 'reply';
   } | null {
     return this.readTaskRunUserHandoffState(run).handoff;
   }
@@ -7982,7 +7971,7 @@ export class TaskSchedulerService {
         new Date()
       );
       if (handoffResult === 'pending') {
-        return terminalReason.type === 'final_message' || terminalReason.responseIntent === 'reply';
+        return true;
       }
       if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
         // Clarification is an awaiting-user state, not successful completion. Keep the same
@@ -8069,9 +8058,8 @@ export class TaskSchedulerService {
       if (!meta) {
         return false;
       }
-      // Waiting for any assistant message proves transport completion, not task success. Only
-      // the canonical respond_to_user handoff may complete a task from tool-result metadata;
-      // blocked/error prose from an ordinary assistant message remains non-terminal evidence.
+      // This recognizes delivery of a reply, never completion of the task's work.
+      // Task completion is read from the canonical checklist/status below.
       return isCanonicalTaskFinalMessageMetadata(meta);
     });
   }
@@ -8160,11 +8148,18 @@ export class TaskSchedulerService {
           type: 'handoff';
           action: 'respond_to_user' | 'request_clarification';
           timestamp?: string;
-          responseIntent?: 'reply';
         }
       | { type: 'final_message' },
     now: Date
   ): Promise<'completed' | 'paused' | 'pending'> {
+    // The checklist owns task completion, including after a generation handoff.
+    // Reply metadata only describes delivery of this provider turn.
+    const sessionId = run.chatSessionId;
+    const employeeId = getTaskDefinitionEmployeeId(task);
+    if (sessionId && employeeId) {
+      await this.taskService.reconcileChatSessionTaskTodos(sessionId, employeeId);
+    }
+    task = (await this.taskService.getTaskForLifecycle(task.id)) ?? task;
     const reconciledRun = this.reconcileLateChatHandoff(
       run,
       terminalReason.type === 'handoff' ? terminalReason.action : 'final_message'
@@ -8196,9 +8191,7 @@ export class TaskSchedulerService {
       if (
         !recurringReportHandoff &&
         !(await this.aideController.isLeaf(task)) &&
-        !(task.status === 'completed' && task.resolution === 'completed') &&
-        (terminalReason.type === 'final_message' ||
-          (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply'))
+        task.status !== 'completed'
       ) {
         const durableRun = await this.durableRuntime.get(reconciledRun.id);
         if (!durableRun) {
@@ -8249,7 +8242,8 @@ export class TaskSchedulerService {
       const next = recurring ? computeNextRunAt(timeTrigger, now) : null;
       await this.taskService.updateTask(task.id, {
         nextRunAt: next?.toISOString() ?? null,
-        status: recurring || retainsEmailTrigger ? 'active' : 'completed',
+        status: task.status === 'completed' ? 'completed' :
+          recurring || retainsEmailTrigger ? 'active' : task.status,
       });
       return 'completed';
     } finally {

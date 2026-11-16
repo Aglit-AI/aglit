@@ -5,14 +5,9 @@ export function isCanonicalTaskFinalMessageMetadata(value: unknown): boolean {
   if (!isRecord(value)) {
     return false;
   }
-  if (value['responseIntent'] !== undefined && value['responseIntent'] !== 'complete_task') {
-    return false;
-  }
   if (
     value['awaitFinalMessageTimedOut'] === true ||
     value['await_final_message_timed_out'] === true ||
-    value['awaitFinalMessageBlockedByUnresolvedTodos'] === true ||
-    value['await_final_message_blocked_by_unresolved_todos'] === true ||
     value['emailRelayFinalResponseMissing'] === true ||
     value['email_relay_final_response_missing'] === true
   ) {

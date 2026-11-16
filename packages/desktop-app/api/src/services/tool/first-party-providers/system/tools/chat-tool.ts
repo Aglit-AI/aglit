@@ -71,12 +71,8 @@ type AwaitFinalizedMessageResult = {
   finalMessage?: string;
   lastAssistantMessage?: string;
   finalMessageSource?: string;
-  responseIntent?: 'reply' | 'complete_task';
   partials: FinalMessagePartial[];
   timedOut: boolean;
-  unresolvedTodosPreventedFinalization?: boolean;
-  unresolvedTodosMessage?: string;
-  unresolvedTodosResumeHint?: string;
   dispatchTimelineBaseline: DispatchTimelineBaseline;
 };
 type DispatchTimelineBaseline = {
@@ -255,8 +251,6 @@ import {
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
   setSessionAutoApproveTools,
-  wasSessionClarificationRequested,
-  wasSessionFinalized,
 } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
@@ -270,7 +264,6 @@ import {
 } from '../../../../chat/chat-history-service';
 import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import {
@@ -1553,12 +1546,10 @@ export class ChatTool extends ChatInvocationTool {
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1581,17 +1572,12 @@ export class ChatTool extends ChatInvocationTool {
           ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
-          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
           emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
-          awaitFinalMessageBlockedByUnresolvedTodos:
-            finalization.unresolvedTodosPreventedFinalization === true,
-          awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
-          awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
           awaitFinalMessagePartials: finalization.partials,
           ...(taskMetadata ? { task: taskMetadata } : {}),
         },
@@ -1644,12 +1630,10 @@ export class ChatTool extends ChatInvocationTool {
         responseText: answer,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1672,17 +1656,12 @@ export class ChatTool extends ChatInvocationTool {
           ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
-          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
           emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
-          awaitFinalMessageBlockedByUnresolvedTodos:
-            finalization.unresolvedTodosPreventedFinalization === true,
-          awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
-          awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
           awaitFinalMessagePartials: finalization.partials,
           ...(taskMetadata ? { task: taskMetadata } : {}),
         },
@@ -1943,12 +1922,10 @@ export class ChatTool extends ChatInvocationTool {
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1969,17 +1946,12 @@ export class ChatTool extends ChatInvocationTool {
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
-          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
           emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
-          awaitFinalMessageBlockedByUnresolvedTodos:
-            finalization.unresolvedTodosPreventedFinalization === true,
-          awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
-          awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
           awaitFinalMessagePartials: finalization.partials,
         },
       };
@@ -2117,12 +2089,10 @@ export class ChatTool extends ChatInvocationTool {
       responseText: answer,
       finalMessage: finalization.finalMessage,
       finalMessageSource: finalization.finalMessageSource,
-      responseIntent: finalization.responseIntent,
     });
     const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
     const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
       finalMessageSource: finalization.finalMessageSource,
-      responseIntent: finalization.responseIntent,
       emailRelayFallbackSent,
     });
     const emailRelayFinalResponseMissing =
@@ -2146,17 +2116,12 @@ export class ChatTool extends ChatInvocationTool {
         focusError: focusResult.error,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
-        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
         emailRelayFinalResponseRequired,
         emailRelayFinalResponseDelivered,
         emailRelayFinalResponseMissing,
         awaitFinalMessage: true,
         awaitFinalMessageTimedOut: finalization.timedOut,
-        awaitFinalMessageBlockedByUnresolvedTodos:
-          finalization.unresolvedTodosPreventedFinalization === true,
-        awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
-        awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
         awaitFinalMessagePartials: finalization.partials,
       },
     };
@@ -2268,20 +2233,9 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage?: string;
       lastAssistantMessage?: string;
       finalMessageSource?: string;
-      responseIntent?: 'reply' | 'complete_task';
-      unresolvedTodosPreventedFinalization?: boolean;
-      unresolvedTodosResumeHint?: string;
     };
     persistedAssistantMessage?: string | null;
   }): string {
-    if (
-      options.finalization.unresolvedTodosPreventedFinalization &&
-      !options.finalization.finalMessage &&
-      !options.finalization.lastAssistantMessage &&
-      !options.persistedAssistantMessage
-    ) {
-      return options.finalization.unresolvedTodosResumeHint ?? AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT;
-    }
     return (
       options.finalization.finalMessage ||
       options.finalization.lastAssistantMessage ||
@@ -2305,7 +2259,6 @@ export class ChatTool extends ChatInvocationTool {
 
   private isEmailRelayFinalResponseDelivered(options: {
     finalMessageSource?: string;
-    responseIntent?: 'reply' | 'complete_task';
     emailRelayFallbackSent?: boolean;
   }): boolean {
     const finalMessageSource =
@@ -2343,7 +2296,6 @@ export class ChatTool extends ChatInvocationTool {
     responseText: string;
     finalMessage?: string;
     finalMessageSource?: string;
-    responseIntent?: 'reply' | 'complete_task';
   }): Promise<boolean> {
     const responseText = options.responseText.trim();
     const finalMessage =
@@ -2494,9 +2446,6 @@ export class ChatTool extends ChatInvocationTool {
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
     let finalMessageSource: string | undefined;
-    let responseIntent: 'reply' | 'complete_task' | undefined;
-    let unresolvedTodosPreventedFinalization = false;
-    let unresolvedTodosMessage: string | undefined;
     let timedOut = false;
 
     let resolveFinal: (() => void) | null = null;
@@ -2508,74 +2457,11 @@ export class ChatTool extends ChatInvocationTool {
     let deferredStopMessage: string | undefined;
     const startAbortController = new AbortController();
 
-    const buildUnresolvedTodosResumeHint = () =>
-      [
-        `The child session ${options.sessionId} stopped before a final response because unresolved todos still block finalization.`,
-        'The provider lifecycle owns same-session recovery; do not start a replacement session.',
-        unresolvedTodosMessage ? `\n${unresolvedTodosMessage}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-    const canResolveVisibleAssistantMessage = async () => {
-      if (wasSessionClarificationRequested(options.sessionId)) {
-        unresolvedTodosPreventedFinalization = false;
-        unresolvedTodosMessage = undefined;
-        return true;
-      }
-      if (wasSessionFinalized(options.sessionId)) {
-        unresolvedTodosPreventedFinalization = false;
-        unresolvedTodosMessage = undefined;
-        return true;
-      }
-      if (options.sessionPath) {
-        try {
-          const todoPath = path.join(options.sessionPath, 'todo-list.json');
-          if (fs.existsSync(todoPath)) {
-            const parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as {
-              items?: Array<{ status?: string }>;
-            };
-            const unresolvedTodos = (parsed.items ?? []).filter(item => {
-              const status = typeof item?.status === 'string' ? item.status.toLowerCase() : '';
-              return status !== 'done' && status !== 'completed' && status !== 'cancelled';
-            });
-            if (unresolvedTodos.length > 0) {
-              unresolvedTodosPreventedFinalization = true;
-              unresolvedTodosMessage = `Cannot finalize: ${unresolvedTodos.length} todo(s) are not resolved.`;
-              return false;
-            }
-          }
-        } catch {
-          // Fall back to the session todo service below if local file inspection fails.
-        }
-      }
-      try {
-        const todoService = container.resolve(SessionTodoService);
-        const todoCheck = await todoService.checkCanFinalize(options.employeeId, options.sessionId);
-        if (!todoCheck.canFinalize) {
-          unresolvedTodosPreventedFinalization = true;
-          unresolvedTodosMessage = todoCheck.unresolvedMessage ?? todoCheck.error;
-          return false;
-        }
-        unresolvedTodosPreventedFinalization = false;
-        unresolvedTodosMessage = undefined;
-        if (options.sessionId.startsWith('task-')) {
-          return false;
-        }
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
     const tryResolveFromAssistantMessage = async () => {
       if (finalMessage || !lastAssistantMessage) {
         return false;
       }
       if (this.hasActiveProviderInvocation(options.sessionId)) {
-        return false;
-      }
-      if (!(await canResolveVisibleAssistantMessage())) {
         return false;
       }
       finalMessage = lastAssistantMessage;
@@ -2610,14 +2496,12 @@ export class ChatTool extends ChatInvocationTool {
         options.sessionPath,
         dispatchTimelineBaseline,
         metadata => {
-          auditedReply =
-            metadata?.fromRespondToUserTool === true && metadata.responseIntent === 'reply';
+          auditedReply = metadata?.fromRespondToUserTool === true;
         }
       );
       if (auditedReply && timelineAssistantMessage) {
         finalMessage = timelineAssistantMessage;
         finalMessageSource = 'respond_to_user';
-        responseIntent = 'reply';
         resolveFinal?.();
         return true;
       }
@@ -2646,9 +2530,6 @@ export class ChatTool extends ChatInvocationTool {
       if (!timelineAssistantMessage) {
         return false;
       }
-      if (!(await canResolveVisibleAssistantMessage())) {
-        return false;
-      }
       lastAssistantMessage = timelineAssistantMessage;
       finalMessage = timelineAssistantMessage;
       finalMessageSource = 'assistant_message';
@@ -2668,7 +2549,7 @@ export class ChatTool extends ChatInvocationTool {
         if (await tryResolveFromTimeline(true)) {
           return;
         }
-        if (lastAssistantMessage && deferredStopMessage && !unresolvedTodosPreventedFinalization) {
+        if (lastAssistantMessage && deferredStopMessage) {
           finalMessage = lastAssistantMessage;
           finalMessageSource = 'assistant_message';
           resolveFinal?.();
@@ -2721,13 +2602,7 @@ export class ChatTool extends ChatInvocationTool {
           return;
         }
         if (lastAssistantMessage) {
-          void (async () => {
-            if (await canResolveVisibleAssistantMessage()) {
-              resolveFinal?.();
-              return;
-            }
-            scheduleAssistantMessageSettleCheck(1_000);
-          })();
+          scheduleAssistantMessageSettleCheck();
           return;
         }
         // Some providers now auto-finalize direct responses before the visible
@@ -2758,13 +2633,7 @@ export class ChatTool extends ChatInvocationTool {
           return;
         }
         if (lastAssistantMessage) {
-          void (async () => {
-            if (await canResolveVisibleAssistantMessage()) {
-              resolveFinal?.();
-              return;
-            }
-            scheduleAssistantMessageSettleCheck(1_000);
-          })();
+          scheduleAssistantMessageSettleCheck();
           return;
         }
         // Some providers emit session_stop just before the final assistant message is
@@ -2782,13 +2651,9 @@ export class ChatTool extends ChatInvocationTool {
         ).message;
         if (message?.role === 'assistant' && typeof message.content === 'string') {
           lastAssistantMessage = message.content;
-          if (
-            message.metadata?.fromRespondToUserTool === true &&
-            message.metadata.responseIntent === 'reply'
-          ) {
+          if (message.metadata?.fromRespondToUserTool === true) {
             finalMessage = message.content;
             finalMessageSource = 'respond_to_user';
-            responseIntent = 'reply';
             resolveFinal?.();
             return;
           }
@@ -2831,10 +2696,6 @@ export class ChatTool extends ChatInvocationTool {
         if (await tryResolveFromTimeline(true)) {
           return;
         }
-        if (!(await canResolveVisibleAssistantMessage())) {
-          lastAssistantMessage = undefined;
-          deferredStopMessage = undefined;
-        }
         timedOut = true;
         // A timeout must also release a fetch that is still waiting for the internal provider
         // route to produce response headers. Otherwise the task remains pending even though its
@@ -2871,11 +2732,6 @@ export class ChatTool extends ChatInvocationTool {
         finalMessageSource,
         partials,
         timedOut: true,
-        unresolvedTodosPreventedFinalization,
-        unresolvedTodosMessage,
-        unresolvedTodosResumeHint: unresolvedTodosPreventedFinalization
-          ? buildUnresolvedTodosResumeHint()
-          : undefined,
         dispatchTimelineBaseline,
       };
     }
@@ -2902,14 +2758,8 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage,
       lastAssistantMessage,
       finalMessageSource,
-      responseIntent,
       partials,
       timedOut,
-      unresolvedTodosPreventedFinalization,
-      unresolvedTodosMessage,
-      unresolvedTodosResumeHint: unresolvedTodosPreventedFinalization
-        ? buildUnresolvedTodosResumeHint()
-        : undefined,
       dispatchTimelineBaseline,
     };
   }
