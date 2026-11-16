@@ -131,8 +131,8 @@ async function saveCredential(storage: FileStorageManager, current: Awaited<Retu
 
 /** Metadata only, restricted to this owner's grants on this original device. */
 export async function listLocalCredentials(storage: FileStorageManager, context: ToolExecutionContext,
-  service?: string, username?: string) {
-  const current = await scope(storage, context);
+  service?: string, username?: string, ownerRead = false) {
+  const current = await scope(storage, context, ownerRead);
   const keys = await storage.list(database);
   if (keys.length > 128) throw Error('Bounded credential listing required');
   const credentials: { website: string; username: string; source_device_id: string }[] = [];
@@ -147,6 +147,28 @@ export async function listLocalCredentials(storage: FileStorageManager, context:
   }
   await current.assertCurrent();
   return { credentials, team_id: current.team.teamId, source_device_id: current.deviceId };
+}
+
+/** Owner-authenticated settings edit of an existing shared copy. */
+export async function updateSharedPassword(storage: FileStorageManager, context: ToolExecutionContext,
+  service: string, username: string | undefined, expectedTeamId: string, password: string,
+  assertOwner: () => Promise<void>) {
+  const current = await scope(storage, context, true);
+  if (current.team.teamId !== expectedTeamId || !password.trim() || password.length > 8192 ||
+      !isDeviceCredentialService(service) && !username) throw Error('Shared password scope changed');
+  const key = grantKey(current.owner.ownerId, current.team.teamId, service, username);
+  await withCredentialWrite(key, async () => {
+    const existing = await readLocalSharedDeviceCredential(storage, context, service, expectedTeamId, username);
+    if (!existing) throw Error('The shared password is no longer available');
+    const grant = await storage.get<Grant>(database, key);
+    if (!grant || grant.ownerId !== current.owner.ownerId || grant.teamId !== current.team.teamId ||
+        grant.deviceId !== current.deviceId || grant.service !== service ||
+        grant.username?.toLowerCase() !== username?.toLowerCase()) throw Error('Shared password grant changed');
+    await current.assertCurrent();
+    await assertOwner();
+    writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, service, username),
+      { version: 1, ...grant, password } satisfies SavedCredential);
+  });
 }
 
 /** Revoke this source's shared copy; never modify the original account or Keychain. */

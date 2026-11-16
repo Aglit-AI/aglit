@@ -940,6 +940,8 @@ type ConversationSearchDeepLinkEventDetail = {
   employeeId?: string;
 };
 
+const NO_CUSTOM_ENTRIES: CustomConversationEntry[] = [];
+
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   employeeId,
   onConversationClick,
@@ -947,7 +949,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   isConversationHighlighted,
   title,
   emptyStateMessage,
-  customEntries = [],
+  customEntries = NO_CUSTOM_ENTRIES,
   includeRecentHistory = true,
   includeActiveSessions = true,
   includeTaskConversations = true,
@@ -1194,7 +1196,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           toolName: 'p1_task',
           args: { action: 'get', taskId },
           persistExecution: false,
-          x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
+          x_aglit_ai_tool_reason: 'Resolve recent task title from Console',
           x_aglit_ai_risk_score: 10,
           ...(summary.employeeId ? { employeeId: summary.employeeId } : {}),
           ...(deviceId ? { deviceId } : {}),
@@ -1213,19 +1215,31 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return result ? { sessionId, ...result } : null;
     })).then(resolved => {
       if (cancelled) return;
+      // Cached reads return the same metadata objects. Reapplying them must
+      // not schedule another render when the list's inputs are unchanged.
       setTaskFilterState(previous => {
-        const next = previous.scope === taskFilterScope ? { ...previous.value } : {};
-        for (const item of resolved) if (item) next[item.sessionId] = item.filters;
-        return { scope: taskFilterScope, value: next };
+        const sameScope = previous.scope === taskFilterScope;
+        const next = sameScope ? { ...previous.value } : {};
+        let changed = !sameScope;
+        for (const item of resolved) {
+          if (item && next[item.sessionId] !== item.filters) {
+            next[item.sessionId] = item.filters;
+            changed = true;
+          }
+        }
+        return changed ? { scope: taskFilterScope, value: next } : previous;
       });
       setTaskPresentationBySessionId(previous => {
         const next = { ...previous };
+        let changed = false;
         for (const item of resolved) {
-          if (item?.metadata.title || item?.metadata.ticketLabel) {
+          if ((item?.metadata.title || item?.metadata.ticketLabel) &&
+              next[item.sessionId] !== item.metadata) {
             next[item.sessionId] = item.metadata;
+            changed = true;
           }
         }
-        return next;
+        return changed ? next : previous;
       });
     });
     return () => {
@@ -1312,7 +1326,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const result = await executeTool({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId },
-        x_aglit_ai_tool_reason: 'UI: Stop chat session',
+        x_aglit_ai_tool_reason: 'Stop chat session from Console',
         employeeId: employeeId ?? undefined,
       });
       if (!result.success) {
@@ -2087,7 +2101,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           ...(employeeScope.employeeId ? { employeeId: employeeScope.employeeId } : {}),
           ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
           args: { action: 'search', query, limit: 20 },
-          x_aglit_ai_tool_reason: 'UI: Search conversations',
+          x_aglit_ai_tool_reason: 'Search conversations from Console',
         });
 
         if (!isCurrent()) return;

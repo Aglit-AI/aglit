@@ -1520,7 +1520,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (captureTransport === 'native-screenshot-frames' && streamId) {
         const focus = streamType === 'browser' ? p1_browser_useTools.browser : p1_computer_useTools.computer;
         const result = await focus({ action: 'focus', stream_id: streamId },
-          'UI: Focus native stream target', {
+          'Focus native stream target from Console', {
             employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
             source: 'user', userInitiated: true, userHidden: true,
           });
@@ -1536,14 +1536,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         const target = `focusTab_${Date.now()}`;
         await p1_browser_useTools.browser({action:'execute',
           code:`var ${target} = await cua.getTab(${JSON.stringify(String(browserTabId))},{browser:"chrome"});`,
-          title:'Bind exact browser tab for focus'}, 'UI: Bind exact browser tab', options);
+          title:'Bind exact browser tab for focus'}, 'Bind exact browser tab from Console', options);
         await p1_browser_useTools.browser({action:'execute',code:`await ${target}.markHandoff();`,
-          title:'Keep existing focus tab available'}, 'UI: Preserve existing focus tab', options);
+          title:'Keep existing focus tab available'}, 'Preserve existing focus tab from Console', options);
         const captured = await p1_browser_useTools.browser({action:'capture',target_variable:target},
-          'UI: Verify exact native browser focus target', options);
+          'Verify exact native browser focus target from Console', options);
         if (!captured.success || !captured.data?.streamId) throw new Error('Native tab focus binding failed.');
         await p1_browser_useTools.browser({action:'focus',stream_id:captured.data.streamId},
-          'UI: Focus exact browser tab', options);
+          'Focus exact browser tab from Console', options);
         return;
       }
       const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
@@ -1555,14 +1555,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       const target = `focusApp_${Date.now()}`;
       await p1_computer_useTools.computer({action:'execute',
         code:`var ${target} = await cua.getApp(${JSON.stringify(appId)});`,
-        title:'Bind app for exact window focus'}, 'UI: Bind app focus target', options);
+        title:'Bind app for exact window focus'}, 'Bind app focus target from Console', options);
       const captured = await p1_computer_useTools.computer({action:'capture',target_variable:target},
-        'UI: Verify exact native app focus target', options);
+        'Verify exact native app focus target from Console', options);
       if (!captured.success || !captured.data?.streamId || String(captured.data?.windowId) !== String(numericWindowId)) {
         throw new Error('Native app binding does not match the requested window.');
       }
       await p1_computer_useTools.computer({action:'focus',stream_id:captured.data.streamId},
-        'UI: Focus exact window', options);
+        'Focus exact window from Console', options);
 
     } catch (error) {
       console.error('[VisualLiveStreamWindow] Failed to focus window:', error);

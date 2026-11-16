@@ -147,7 +147,7 @@ export const useAutoApproveHandler = ({
           args: setAgentModeArgs,
           employeeId: 'root-agent',
           sessionId: targetSessionId,
-          x_aglit_ai_tool_reason: 'UI: Update autopilot',
+          x_aglit_ai_tool_reason: 'Update autopilot from Console',
         });
         if (!result.success) {
           throw new Error(result.error || 'Failed to update autopilot');
@@ -232,7 +232,7 @@ export const useAutoApproveHandler = ({
         args: setAgentModeArgs,
         employeeId: 'root-agent',
         sessionId: targetSessionId,
-        x_aglit_ai_tool_reason: 'UI: Enable autopilot for approve all',
+        x_aglit_ai_tool_reason: 'Enable autopilot for approve all from Console',
       });
       if (!modeResult.success || modeResult.isError) {
         throw new Error(modeResult.error || 'Failed to enable autopilot');
@@ -388,7 +388,7 @@ export const useAutoApproveSync = ({
       args: setAgentModeArgs,
       employeeId: 'root-agent',
       sessionId: activeSessionId,
-      x_aglit_ai_tool_reason: 'UI: Sync autopilot after session init',
+      x_aglit_ai_tool_reason: 'Sync autopilot after session init from Console',
     }).then(result => {
       if (!result.success) {
         console.warn('[ChatDialog] Failed to sync autopilot after session init:', result.error);

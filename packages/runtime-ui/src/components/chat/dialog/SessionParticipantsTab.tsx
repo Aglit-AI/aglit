@@ -40,7 +40,7 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
     setNotice('');
     try {
       const scope = { employeeId, deviceId: deviceId ?? undefined };
-      const reason = action === 'add_participant' ? 'UI: Invite chat participant' : 'UI: Remove chat participant';
+      const reason = action === 'add_participant' ? 'Invite chat participant from Console' : 'Remove chat participant from Console';
       const result = taskId && action === 'add_participant'
         ? await executeTool({ ...scope, toolName: 'p1_task',
             args: { action: 'add_participant', task_id: taskId, email: value },

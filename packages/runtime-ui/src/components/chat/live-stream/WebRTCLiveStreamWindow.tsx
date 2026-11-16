@@ -1100,7 +1100,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
                 sessionId,
                 displayId,
                 streamTransport: 'webrtc',
-                reason: 'UI: Control desktop from live stream app picker',
+                reason: 'Control desktop from live stream app picker from Console',
                 employeeId,
               },
             }
@@ -1141,7 +1141,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
               tabId: target.tab.tabId,
               focus_window: true,
             } as any,
-            'UI: Focus browser tab from live stream app picker',
+            'Focus browser tab from live stream app picker from Console',
             {
               employeeId,
               sessionId,
@@ -1185,7 +1185,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             windowId: targetWindowId,
             ...(target.window?.title ? { windowTitle: target.window.title } : {}),
           } as any,
-          'UI: Focus app from live stream app picker',
+          'Focus app from live stream app picker from Console',
           {
             employeeId,
             sessionId,
@@ -1212,7 +1212,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             fast: true,
             visionMode: 'skip',
           } as any,
-          'UI: Control desktop from live stream app picker',
+          'Control desktop from live stream app picker from Console',
           {
             employeeId,
             sessionId,
@@ -1242,7 +1242,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             tabId: target.tab.tabId,
             ...(target.tab.windowId ? { windowId: target.tab.windowId } : {}),
           } as any,
-          'UI: Start browser WebRTC control from live stream app picker',
+          'Start browser WebRTC control from live stream app picker from Console',
           {
             employeeId,
             sessionId,
@@ -1301,7 +1301,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       } as any;
 
       try {
-        await p1_desktopTools.desktop(focusArgs, 'UI: Focus app from live stream app picker', {
+        await p1_desktopTools.desktop(focusArgs, 'Focus app from live stream app picker from Console', {
           employeeId,
           sessionId,
           source: 'user',

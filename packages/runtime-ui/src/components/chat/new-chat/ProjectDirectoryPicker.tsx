@@ -16,15 +16,15 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
   useEffect(() => {
     const controller = new AbortController(); setTeamProjects([]); setTeamError('');
     const load = () => p1_systemTools.system({action:'get_team_projects',employee_id:employeeId,...(teamId?{team_id:teamId}:{})},
-      'UI: Load team projects', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
+      'Load team projects from Console', {employeeId,userInitiated:true,source:'user',userHidden:true,persistExecution:false})
       .then(result => {
         if (controller.signal.aborted) return;
         const data = result.data;
-        if (!result.success || !data || !('team_projects' in data) || !Array.isArray(data.team_projects)) throw Error('Team projects unavailable');
+        if (!result.success || !data || !('team_projects' in data) || !Array.isArray(data.team_projects)) throw Error('Team repos unavailable');
         setTeamProjects(data.team_projects);
-        if (data.sync_unavailable) setTeamError('Sync is temporarily unavailable. Retained team projects are still listed.');
+        if (data.sync_unavailable) setTeamError('Sync is temporarily unavailable. Saved team repos are still listed.');
       })
-      .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team projects. Retry by reopening the picker.'); });
+      .catch(() => { if (!controller.signal.aborted) setTeamError('Couldn’t load team repos. Retry by reopening the picker.'); });
     let loading = false, requested = false;
     const refresh = async () => {
       requested = true;
@@ -60,7 +60,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       if (!current) return;
       cache.current.set(result.path, result); setDirectory(result);
       setInput(result.path.endsWith(projectSeparator(result.path)) ? result.path : result.path + projectSeparator(result.path));
-    }).catch(failure => { if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read project folders.'); })
+    }).catch(failure => { if (current) setError(failure instanceof Error ? failure.message : 'Couldn’t read repo folders.'); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [employeeId, supported, creating]);
@@ -94,7 +94,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
       if (!alive.current) return;
       onSelect(resolved.path);
       if (!embedded) onClose();
-    } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this project.'); }
+    } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : 'Couldn’t add this repo.'); }
     finally { if (alive.current) setSaving(false); }
   };
   const matches = (path: string, name = projectName(path)) => `${name} ${path}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
@@ -105,24 +105,24 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
     className="flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-neutral-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">
     <Folder className="h-4 w-4 shrink-0 text-neutral-500" />
     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}{paused ? ' (paused)' : ''}</span><MiddleEllipsis text={path} className="block text-xs text-neutral-500" /></span>
-    {path === value && <Check className="h-4 w-4 shrink-0" aria-label="Current project" />}
+    {path === value && <Check className="h-4 w-4 shrink-0" aria-label="Current repo" />}
   </button>;
   const content = <div className="space-y-4 text-neutral-900">
-      {!creating && <label className="flex items-center gap-2 rounded-lg border border-neutral-300 px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-neutral-500" /><input aria-label="Search projects" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
-      {!creating && !!recent.length && <section aria-label="Recent projects" className="space-y-2"><p className="text-xs font-semibold">Recent projects</p><div>{recent.map(path => projectRow(path, projectName(path)))}</div></section>}
-      {!creating && !!shared.length && <section className="space-y-2" aria-label="Team synced projects"><p className="text-xs font-semibold">Team projects</p><div>{shared.map(folder => projectRow(folder.path, folder.name, !folder.enabled))}</div></section>}
-      {!creating && !recent.length && !shared.length && <p className="text-sm text-neutral-600">{search ? 'No matching projects.' : 'Add a project to see its changes here.'}</p>}
+      {!creating && <label className="flex items-center gap-2 rounded-lg border border-neutral-300 px-3 focus-within:ring-2 focus-within:ring-neutral-400"><Search size={16} className="shrink-0 text-neutral-500" /><input aria-label="Search repos" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search repos…" className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}
+      {!creating && !!recent.length && <section aria-label="Recent repos" className="space-y-2"><p className="text-xs font-semibold">Recent repos</p><div>{recent.map(path => projectRow(path, projectName(path)))}</div></section>}
+      {!creating && !!shared.length && <section className="space-y-2" aria-label="Team synced repos"><p className="text-xs font-semibold">Team repos</p><div>{shared.map(folder => projectRow(folder.path, folder.name, !folder.enabled))}</div></section>}
+      {!creating && !recent.length && !shared.length && <p className="text-sm text-neutral-600">{search ? 'No matching repos.' : 'Add a repo to see its changes here.'}</p>}
       {preferenceError && <p role="status" className="text-xs text-neutral-600">{preferenceError}</p>}
       {teamError && <p role="status" className="text-xs text-neutral-600">{teamError}</p>}
-      {!creating && !supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer with project-folder support to switch projects.</p>}
-      {!creating && saving && <p role="status" className="text-xs text-neutral-600">Opening project…</p>}
+      {!creating && !supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer that supports folder browsing to switch repos.</p>}
+      {!creating && saving && <p role="status" className="text-xs text-neutral-600">Opening repo…</p>}
       {!creating && error && <p role="alert" className="text-xs text-red-700">{error}</p>}
       {!creating && !embedded && <>
-        <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button type="button" className={`${button} bg-black text-white`} onClick={() => setCreating(true)}>New project</button></div>
+        <div className="flex justify-end gap-2"><button type="button" className={button} onClick={onClose}>Cancel</button><button type="button" className={`${button} bg-black text-white`} onClick={() => setCreating(true)}>Add repo</button></div>
       </>}
       {creating && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void choose(); }}>
-        <p className="text-sm text-neutral-600">Choose an existing folder to add as a project.</p>
-        <label htmlFor={listId + '-input'} className="block text-xs font-medium">Project directory</label>
+        <p className="text-sm text-neutral-600">Choose an existing folder to add as a repo.</p>
+        <label htmlFor={listId + '-input'} className="block text-xs font-medium">Repo folder</label>
         <input id={listId + '-input'} role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls={listId}
           aria-activedescendant={highlight >= 0 && suggestions[highlight] ? listId + '-' + highlight : undefined}
           autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus
@@ -136,7 +136,7 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
             }
           }} className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-base text-neutral-950 focus:outline-none focus:ring-2 focus:ring-neutral-400" />
         <p className="text-xs text-neutral-500">Type to find folders. Use ↑ ↓ and Tab to complete a path, or tap a folder.</p>
-        {!supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer with project-folder support to browse and add a project.</p>}
+        {!supported && <p role="status" className="text-xs text-neutral-600">Connect to a computer that supports folder browsing to add a repo.</p>}
         {error && <p role="alert" className="break-words text-xs text-red-700">{error}</p>}
         {directory && <button type="button" className={`${button} inline-flex items-center gap-2`} disabled={saving || directory.parent === directory.path} onClick={() => complete(directory.parent)}><ArrowUp className="h-3 w-3" />Parent folder</button>}
         <ul id={listId} role="listbox" aria-label="Folder suggestions" aria-busy={loading} className="max-h-56 overflow-y-auto rounded-lg border border-neutral-200">
@@ -148,9 +148,9 @@ export function ProjectDirectoryPicker({ employeeId, teamId, value, projects, pr
           {!loading && supported && !suggestions.length && <li role="presentation" className="p-3 text-xs text-neutral-500">No matching subfolders. You can still add the directory you entered.</li>}
         </ul>
         {directory?.truncated && <p className="text-xs text-neutral-500">Some folders are omitted. Type a more specific directory path.</p>}
-        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => embedded ? onClose() : setCreating(false)}>Back</button><button type="submit" className={`${button} bg-black text-white`} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add project'}</button></div>
+        <div className="flex justify-end gap-2"><button type="button" className={button} disabled={saving} onClick={() => embedded ? onClose() : setCreating(false)}>Back</button><button type="submit" className={`${button} bg-black text-white`} disabled={saving || !supported || !input.trim()}>{saving ? 'Adding…' : 'Add repo'}</button></div>
       </form>}
     </div>;
-  return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'New project' : 'Choose a project'} maxWidth="lg"
-    description={creating ? 'Choose the folder for your new project.' : 'Choose a recent or shared project. New chats use your last selected project.'}>{content}</Dialog>;
+  return embedded ? content : <Dialog isOpen onClose={() => { if (!saving) onClose(); }} title={creating ? 'Add repo' : 'Choose a repo'} maxWidth="lg"
+    description={creating ? 'Choose the folder to add as a repo.' : 'Choose a recent or shared repo. New chats start in your last selected repo.'}>{content}</Dialog>;
 }

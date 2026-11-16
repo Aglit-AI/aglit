@@ -56,23 +56,24 @@ export function TaskChecklistProgress(props: Props) {
   if (compact) {
     const isProject =
       task?.kind === 'project' || progress?.basis === 'accepted_canonical_deliverables';
-    const counts = isProject ? acceptanceCounts : (checklist ?? acceptanceCounts);
-    const percent = counts ? (counts.completed / counts.total) * 100 : percentage;
+    const counts = acceptanceCounts;
+    const percent = percentage ?? (counts ? (counts.completed / counts.total) * 100 : null);
     if (percent === null) return null;
-    const unit = isProject ? 'tasks' : 'todos';
+    const unit = isProject ? 'tasks' : 'items';
     const label = counts ? `${counts.completed}/${counts.total} ${unit}` : `${percent}%`;
     return (
       <span
         role="progressbar"
-        aria-label={isProject ? 'Project task progress' : 'Todo progress'}
+        aria-label={isProject ? 'Project task progress' : 'Task progress'}
         aria-valuemin={0}
         aria-valuemax={counts?.total ?? 100}
         aria-valuenow={counts?.completed ?? percent}
         aria-valuetext={
           counts
-            ? `${counts.completed} of ${counts.total} ${unit} ${isProject ? 'accepted' : 'resolved'}`
+            ? `${counts.completed} of ${counts.total} ${unit} ${isProject ? 'accepted' : 'completed'}`
             : `${percent}% complete`
         }
+        title={checklist ? `Checklist: ${checklist.completed}/${checklist.total} resolved. Task progress uses its original scope.` : undefined}
         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums text-neutral-600"
       >
         <svg aria-hidden="true" viewBox="0 0 56 6" className="h-1.5 w-14 shrink-0">

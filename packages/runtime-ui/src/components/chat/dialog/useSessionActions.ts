@@ -170,7 +170,7 @@ export function useSessionActions({
       await executeTool({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId: targetSessionId },
-        x_aglit_ai_tool_reason: 'UI: Stop chat session',
+        x_aglit_ai_tool_reason: 'Stop chat session from Console',
         employeeId: employeeIdentifier,
       }).catch(error => {
         console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);

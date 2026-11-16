@@ -1857,7 +1857,7 @@ export function useLiveStreamUI({
         const desktopWindowId = `display:${displayId}`;
         const { started, streamId } = await startDesktopStream({
           targetSessionId,
-          reason: 'UI: Open computer stream',
+          reason: 'Open computer stream from Console',
           announceErrors: false,
         });
         if (started && streamId) {
@@ -1919,7 +1919,7 @@ export function useLiveStreamUI({
       }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
       const { started, streamId } = await startDesktopStream({
         targetSessionId,
-        reason: 'UI: Open computer stream',
+        reason: 'Open computer stream from Console',
         announceErrors: false,
       });
       if (started && streamId) {
@@ -2006,7 +2006,7 @@ export function useLiveStreamUI({
           }
           const { started } = await startDesktopStream({
             targetSessionId: ensuredSessionId,
-            reason: 'UI: Autostart computer stream',
+            reason: 'Autostart computer stream from Console',
             announceErrors: false,
           });
           if (started) {
@@ -2063,7 +2063,7 @@ export function useLiveStreamUI({
 
     void startDesktopStream({
       targetSessionId,
-      reason: 'UI: Autostart computer stream',
+      reason: 'Autostart computer stream from Console',
       announceErrors: false,
     })
       .then(({ started }) => {

@@ -31,7 +31,7 @@ test('loads authorized team projects through the shared tool client',async()=>{
  jest.mocked(p1_systemTools.system).mockResolvedValue({success:true,data:{action:'get_team_projects',success:true,projects:[],team_projects:[{id:'shared',name:'Shared project',path:'/shared',enabled:true}]}} as any);
  render(<ProjectDirectoryPicker employeeId="employee" teamId="team" value={null} projects={[]} supported onSelect={jest.fn()} onClose={jest.fn()}/>);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Shared project'})).toBeTruthy());
- expect(p1_systemTools.system).toHaveBeenCalledWith({action:'get_team_projects',employee_id:'employee',team_id:'team'},'UI: Load team projects',expect.objectContaining({employeeId:'employee',persistExecution:false}));
+ expect(p1_systemTools.system).toHaveBeenCalledWith({action:'get_team_projects',employee_id:'employee',team_id:'team'},'Load team projects from Console',expect.objectContaining({employeeId:'employee',persistExecution:false}));
 });
 test('keeps owner denial visible instead of presenting an empty team list',async()=>{
  jest.mocked(p1_systemTools.system).mockResolvedValue({success:false,error:'Authenticated project preference caller required'} as any);

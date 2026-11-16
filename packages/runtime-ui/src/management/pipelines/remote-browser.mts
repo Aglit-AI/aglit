@@ -406,7 +406,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       args: { action: 'cancel', taskId: task.taskId },
       deviceId: device.deviceId,
       employeeId: device.employeeId,
-      x_aglit_ai_tool_reason: 'UI: Cancel the selected Pipeline task',
+      x_aglit_ai_tool_reason: 'Cancel the selected Pipeline task from Console',
       x_aglit_ai_risk_score: 45,
     });
     assertScope(device.deviceId, requestEpoch);

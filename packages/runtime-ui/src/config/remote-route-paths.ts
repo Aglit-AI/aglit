@@ -1,5 +1,6 @@
 import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
+  isHostedEnvironmentAppHostname,
   isLocalDevHostname,
   matchRemoteBrowserRoute,
   type RemoteBrowserRouteId,
@@ -87,8 +88,11 @@ export const isRemoteDevHostLocation = (
   }
   const hostname = typeof locationLike.hostname === 'string' ? locationLike.hostname : '';
   const port = typeof locationLike.port === 'string' ? locationLike.port : '';
-  // Browsers omit the default port, so https://app.<local-domain> has port "".
-  // The local forwarder serves that origin from 443. Direct proxy access stays on 8788.
+  // Hosted consoles discover the account's devices through the public API.
+  if (isHostedEnvironmentAppHostname(hostname)) {
+    return false;
+  }
+  // Local forwarding uses the default browser port or the configured proxy port.
   return isLoopbackLikeHostname(hostname) && isHostedLocalDevPort(port);
 };
 

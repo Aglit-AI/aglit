@@ -84,7 +84,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       const request = ++latestLoad;
       const version = revision.current;
       try {
-        const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'UI: Load synced projects',
+        const result = await p1_systemTools.system({action: 'get_team_projects', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {})}, 'Load synced projects from Console',
           {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
         if (!current || request !== latestLoad || version !== revision.current || activeIdentity.current !== identity) return;
         const data = result.data;
@@ -137,9 +137,9 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       let registration = registrations.current.get(registrationKey);
       if (!registration) {
         registration = (async () => {
-          const result = await p1_systemTools.system({action: 'initialize_project', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {}), path: next}, 'UI: Add synced project',
+          const result = await p1_systemTools.system({action: 'initialize_project', employee_id: employeeId, ...(teamId ? {team_id: teamId} : {}), path: next}, 'Add synced project from Console',
             {employeeId, deviceId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false});
-          if (!result.success) throw Error('Could not add project.');
+          if (!result.success) throw Error('Couldn’t add repo.');
           if (activeIdentity.current !== identity) return;
           const shared = sharedProjects(result.data);
           if (shared) catalog.current = {scope, projects: shared};
@@ -154,7 +154,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       }
       await registration;
     }).catch(() => {
-      if (activeIdentity.current === identity && revision.current === version) setFailure({scope, error: 'Could not add project.'});
+      if (activeIdentity.current === identity && revision.current === version) setFailure({scope, error: 'Couldn’t add repo.'});
     });
   }, [scope, employeeId, deviceId, teamId, identity, persist]);
   useEffect(() => {

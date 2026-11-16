@@ -12,7 +12,6 @@ import {
   KeyRound,
   Laptop,
   Lightbulb,
-  LockKeyhole,
   Pencil,
   ShieldCheck,
   Smartphone,
@@ -21,6 +20,7 @@ import {
 } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
+import { AgentPasswordSettings } from '../../settings/AgentPasswordSettings';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { Dialog } from '../../Dialog';
@@ -427,21 +427,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   }, []);
 
   const agentDisplayName = (settingsReady ? agentConfig?.name?.trim() : null) || agentName?.trim() || 'Agent';
-  const toolIds = useMemo(() => {
-    const explicit = Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : [];
-    const fromTools = Array.isArray(agentConfig?.tools)
-      ? agentConfig.tools
-          .map(tool => {
-            if (!tool || typeof tool !== 'object') return null;
-            const record = tool as Record<string, unknown>;
-            const id = record.id ?? record.toolId ?? record.name;
-            return typeof id === 'string' && id.trim() ? id.trim() : null;
-          })
-          .filter((id): id is string => Boolean(id))
-      : [];
-    return Array.from(new Set([...explicit, ...fromTools])).sort();
-  }, [agentConfig?.toolIds, agentConfig?.tools]);
-
   const equipmentItems = useMemo(
     () =>
       Array.from(
@@ -841,49 +826,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     );
   };
 
-  const renderPasswordsTab = () => {
-    const passwordAccessKnown = Array.isArray(agentConfig?.toolIds) || Array.isArray(agentConfig?.tools);
-    const hasPasswordAccess = toolIds.includes('p1_passwords');
-    return (
-      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
-        <div className="flex items-start gap-3 p-4 sm:p-5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
-            <LockKeyhole className="h-5 w-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-sm font-semibold text-neutral-950">Managed passwords</div>
-              <span
-                className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-                  hasPasswordAccess
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : 'bg-neutral-100 text-neutral-500'
-                }`}
-              >
-                {hasPasswordAccess ? 'Available' : passwordAccessKnown ? 'No access' : 'Unavailable'}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] leading-5 text-neutral-500">
-              {hasPasswordAccess
-                ? 'This agent can use all managed website credentials and device passcodes available on its assigned device.'
-                : passwordAccessKnown
-                  ? 'The Passwords capability is not enabled for this agent.'
-                  : 'Password access could not be verified for this agent.'}
-            </p>
-          </div>
-        </div>
-        {hasPasswordAccess ? (
-          <div className="border-t border-neutral-100 bg-neutral-50/60 px-4 py-3 sm:px-5">
-            <div className="flex items-center gap-2 text-[11px] text-neutral-600">
-              <KeyRound className="h-3.5 w-3.5" />
-              Secret values are always masked and are only retrieved during an expected sign-in.
-            </div>
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
   const renderApprovalSettingsTab = () => <AgentApprovalSettingsPanel key={skillsScope} employeeId={employeeId}
     settings={{ enableAutopilotByDefault: agentConfig?.enableAutopilotByDefault === true,
       riskInstructions: agentConfig?.riskInstructions ?? '' }}
@@ -1030,7 +972,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
             {activeTab === 'memory' && (usesCodexMemories ? <CodexMemorySettings key={skillsScope} employeeId={employeeId} /> : <><CodexMemorySettings key={skillsScope} employeeId={employeeId} sharedOnly />{renderLearningsTab()}</>)}
             {activeTab === 'skills' && renderSkillsTab()}
             {activeTab === 'equipment' && renderEquipmentTab()}
-            {activeTab === 'passwords' && renderPasswordsTab()}
+            {isOpen && activeTab === 'passwords' && <AgentPasswordSettings key={skillsScope} employeeId={employeeId} deviceId={targetDeviceId} />}
             {activeTab === 'approvals' && renderApprovalSettingsTab()}
             {activeTab === 'models' && <AgentModelsSettings key={skillsScope} employeeId={employeeId} providerSettings={agentConfig?.providerSettings} />}
               </>

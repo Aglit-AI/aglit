@@ -269,7 +269,7 @@ const resolveTaskRunLaunchContext = async (
         runId,
       },
       ...scope,
-      x_aglit_ai_tool_reason: 'UI: Resolve launched task chat session',
+      x_aglit_ai_tool_reason: 'Resolve launched task chat session from Console',
       x_aglit_ai_risk_score: 10,
     });
 
@@ -450,7 +450,7 @@ export function useTasks(options?: {
               },
               // Reading the board must not write a tool-execution record on every poll.
               persistExecution: false,
-              x_aglit_ai_tool_reason: 'UI: List tasks',
+              x_aglit_ai_tool_reason: 'List tasks from Console',
               x_aglit_ai_risk_score: 10,
               ...(scope.employeeId ? { employeeId: scope.employeeId } : {}),
               ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
@@ -605,7 +605,7 @@ export function useCreateTask(scope?: TaskActionScope, ready = true) {
           ...(projectColor ? { project_color: projectColor } : {}),
         },
         ...requireMutationScope(),
-        x_aglit_ai_tool_reason: 'UI: Create task',
+        x_aglit_ai_tool_reason: 'Create task from Console',
         x_aglit_ai_risk_score: 35,
       });
       if (!result.success || !result.data?.task) {
@@ -629,7 +629,7 @@ export function useOpenProjectChat(scope?: TaskActionScope, ready = true) {
         toolName: 'p1_task',
         args: { action: 'open_project_chat', task_id: taskId },
         ...requireMutationScope(),
-        x_aglit_ai_tool_reason: 'UI: Open Project chat',
+        x_aglit_ai_tool_reason: 'Open Project chat from Console',
         x_aglit_ai_risk_score: 40,
       });
       const task = (result.data as { task?: Task } | undefined)?.task;
@@ -690,7 +690,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
             : {}),
         } as P1TaskInput,
         ...requireMutationScope(),
-        x_aglit_ai_tool_reason: 'UI: Update task',
+        x_aglit_ai_tool_reason: 'Update task from Console',
         x_aglit_ai_risk_score: 40,
         ...(deviceId ? { deviceId } : {}),
         ...(employeeId ? { employeeId } : {}),
@@ -721,7 +721,7 @@ export function useDeleteTask() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'delete', taskId },
-        x_aglit_ai_tool_reason: 'UI: Delete task',
+        x_aglit_ai_tool_reason: 'Delete task from Console',
         x_aglit_ai_risk_score: 80,
       });
       if (!result.success) {
@@ -751,7 +751,7 @@ export function useCancelTask(scope?: TaskActionScope, ready = true) {
         ...requireMutationScope(),
         ...(typeof target !== 'string' && target.deviceId ? { deviceId: target.deviceId } : {}),
         ...(typeof target !== 'string' && target.employeeId ? { employeeId: target.employeeId } : {}),
-        x_aglit_ai_tool_reason: 'UI: Cancel task',
+        x_aglit_ai_tool_reason: 'Cancel task from Console',
         x_aglit_ai_risk_score: 45,
       });
       if (!result.success || !result.data) {
@@ -797,7 +797,7 @@ export function useRunTask(scope?: TaskActionScope, ready = true) {
           ...(executionContext ? { executionContext } : {}),
         },
         ...mutationScope,
-        x_aglit_ai_tool_reason: 'UI: Run task now',
+        x_aglit_ai_tool_reason: 'Run task now from Console',
         x_aglit_ai_risk_score: 45,
       });
       if (!result.success || !result.data?.runId) {
@@ -866,7 +866,7 @@ export function useTaskRuns(taskId: string | null) {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'list_runs', taskId },
-        x_aglit_ai_tool_reason: 'UI: List task runs',
+        x_aglit_ai_tool_reason: 'List task runs from Console',
         x_aglit_ai_risk_score: 10,
       });
       if (!result.success || !result.data) {

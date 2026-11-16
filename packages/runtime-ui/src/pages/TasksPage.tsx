@@ -90,7 +90,6 @@ import {
   useUpdateTask,
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
-import { useAgentConfigStore } from '../stores/agentConfigStore';
 import {
   type PendingAttachmentState,
   normalizePendingAttachments,
@@ -2200,14 +2199,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
-    state => state.onRefreshRemoteHeaderDevices
-  );
   const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderDevice
-  );
-  const onDeleteRemoteHeaderDevice = useRemoteBootstrapStore(
-    state => state.onDeleteRemoteHeaderDevice
   );
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
@@ -2372,7 +2365,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     setCycleFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
-  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentCycleStartDate = React.useMemo(() => {
     return planningCycleDate(new Date(planningClock));
@@ -2560,21 +2552,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     firstDeviceId: headerSelectorDevices[0]?.deviceId,
     fallbackDeviceId: fallbackHeaderDeviceId,
   });
-  const devicePreviewSrcs = React.useMemo(
-    () =>
-      Object.fromEntries(
-        headerSelectorDevices
-          .map(device => {
-            const previewUrl =
-              typeof device.lastDesktopFrameUrl === 'string'
-                ? device.lastDesktopFrameUrl.trim()
-                : '';
-            return previewUrl ? [device.deviceId, previewUrl] : null;
-          })
-          .filter((entry): entry is [string, string] => entry !== null)
-      ),
-    [headerSelectorDevices]
-  );
   const taskIssuePrefix = 'TASK';
   const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(taskDeviceId && taskEmployeeId);
   const shouldLoadTasks = active && remoteScopedAgentReady && employeeDirectory.tasksReady;
@@ -2604,7 +2581,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       employeeScopeId,
     ]
   );
-  const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices);
+  const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices, { includeSetup: false });
   const selectedComputerUnavailable = Boolean(taskDeviceId && connectionWarnings.has(taskDeviceId));
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -2684,7 +2661,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       ),
     [employeeDirectory.employees]
   );
-  const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
       .filter(([, entry]) => !taskEmployeeId || entry.employeeId === taskEmployeeId)
@@ -2981,7 +2957,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return '/';
   }, [employeeScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
-    (openEmptyChat = true) => {
+    () => {
       pushRemoteRoute({
         ...buildRemoteChatReturnRoute({
           employeeId: taskEmployeeId,
@@ -2990,60 +2966,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         mode: 'text',
       });
       setCurrentView('new-chat');
-      if (
-        openEmptyChat &&
-        typeof window !== 'undefined' &&
-        isFloatingChatViewport(window) &&
-        taskEmployeeId
-      ) {
-        if (newMiniChatPromiseRef.current) {
-          return;
-        }
-        const promise = getRuntimeAPI()
-          .initSession({
-            employeeId: taskEmployeeId,
-            ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
-            ...(employeeScopeId ? {} : {}),
-            userInitiated: true,
-            focus: false,
-          })
-          .then(result => {
-            const sessionId = result.sessionId?.trim();
-            if (!result.success || !sessionId) {
-              throw new Error(result.error || 'Failed to initialize chat session');
-            }
-            const sessionEmployeeId = result.employeeId?.trim() || taskEmployeeId;
-            openMiniChat({
-              sessionId,
-              employeeId: sessionEmployeeId,
-              title: '',
-              hasExplicitTitle: false,
-              participants: [{ id: sessionEmployeeId, name: tasksAgentName }],
-              deviceId: taskDeviceId,
-              returnView: 'new-chat',
-            });
-          })
-          .catch(error => {
-            console.error('[TasksPage] Failed to open empty mini chat:', error);
-            showError('Failed to start a new mini chat.');
-          })
-          .finally(() => {
-            newMiniChatPromiseRef.current = null;
-          });
-        newMiniChatPromiseRef.current = promise;
-        return;
-      }
     },
-    [
-      openMiniChat,
-      pushRemoteRoute,
-      employeeScopeId,
-      setCurrentView,
-      showError,
-      taskEmployeeId,
-      taskDeviceId,
-      tasksAgentName,
-    ]
+    [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
   );
 
   const handleTasksChanged = React.useCallback(async () => {
@@ -3426,36 +3350,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     },
     [pushRemoteRoute, setCurrentView]
   );
-  const headerSelector = (
-    <RemoteEmployeeSelector
-      devices={headerSelectorDevices}
-      selectedDeviceId={headerSelectorSelectedDeviceId}
-      onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-      onSelectDevice={deviceId => {
-        if (selectTaskEmployeeDevice(deviceId)) return;
-        onSelectRemoteHeaderDevice?.(deviceId);
-        navigateHeaderSelectorDevice(deviceId);
-      }}
-      onDeleteDevice={deviceId => {
-        if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
-        return onDeleteRemoteHeaderDevice(deviceId);
-      }}
-      devicePreviewSrcs={devicePreviewSrcs}
-      onOpenAgentSettings={target => {
-        if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
-          if (!selectTaskEmployeeDevice(target.device.deviceId)) {
-            onSelectRemoteHeaderDevice?.(target.device.deviceId);
-            navigateHeaderSelectorDevice(target.device.deviceId);
-          }
-        }
-        openAgentConfigForTarget({
-          employeeId: target.employeeId,
-          agentName: target.agentName,
-          device: target.device,
-        });
-      }}
-    />
-  );
   const handleRecentEmployeeSelect = (deviceId: string) => {
     if (selectTaskEmployeeDevice(deviceId)) {
       setChatsOpen(false);
@@ -3469,9 +3363,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-      <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-2 pt-2 sm:px-7 sm:pt-4">
+      <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-1 pt-1 sm:px-3.5 sm:pt-2">
         <EmployeePageHeader
-          selector={headerSelector}
+          selector={null}
           recentChatDeviceId={headerSelectorSelectedDeviceId}
           chatsOpen={chatsOpen}
           chatsPanel={
@@ -3492,11 +3386,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
-          onBrandClick={() => handleOpenNewChatPage(false)}
+          onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
-        <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
+        <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-1.5 sm:pt-2">
           {employeeChatLoadStatus === 'loading' ? (
             <div
               role="status"
@@ -3543,16 +3437,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             </div>
           ))}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">
-                  Tasks
-                </h1>
-              </div>
-              <p className="mt-1 hidden line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:block sm:text-[15px] sm:leading-6">
-                Manage recurring, scheduled, and ad hoc work.
-              </p>
-            </div>
             <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
               <button
                 type="button"

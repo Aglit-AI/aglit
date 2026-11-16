@@ -8,13 +8,15 @@ import { useEffect, useRef, useState } from 'react';
 import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
+import { mountPasswordList } from './password-list';
+import { listTeamPasswords, revealSettingsPassword, updateSettingsPassword } from './password-settings-source';
 import { teamManagementBrowser } from '../../management/teams/browser';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
 import { requestScopedRemoteRaw } from '../../api/scoped-remote-request';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
-import { getRemoteUserEmail } from '../../config/api-auth-storage';
+import { getRemoteUserEmail, PUBLIC_CHAT_AUTH_CHANGED_EVENT } from '../../config/api-auth-storage';
 import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
 import type { RemoteHeaderDeviceOption } from '../aglit/RemoteDeviceSelector';
 import { loadRemoteDeviceInventory } from '../../stores/remoteDeviceInventory';
@@ -26,7 +28,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   const [enrollingTeam, setEnrollingTeam] = useState<{ id: string; name: string } | null>(null);
   const account = getRemoteUserEmail();
   const [teamDevices, setTeamDevices] = useState<{ account: typeof account; devices: RemoteHeaderDeviceOption[] } | null>(null);
-  const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined);
+  const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined, { includeSetup: view === 'teams' });
   const warningsRef = useRef(connectionWarnings);
   warningsRef.current = connectionWarnings;
   useEffect(() => {
@@ -67,14 +69,25 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     }
     let active = true;
     const controller = new AbortController();
+    let teamView: AbortController | undefined;
     let selected: string | null = null;
     const status = root.querySelector('#sync-state')!;
     const refresh = () => {
       if (!active) return;
+      teamView?.abort();
+      const viewController = teamView = new AbortController();
+      const viewSignal = AbortSignal.any([controller.signal, viewController.signal]);
+      const current = () => active && !viewSignal.aborted;
       status.textContent = 'Loading teams…';
       root.querySelector('#message')!.textContent = '';
-      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, () => active, controller.signal, { selected, select: id => { selected = id; refresh(); }, connect: (id, name) => setEnrollingTeam({ id, name }),
+      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: id => { selected = id; refresh(); }, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
+        mountPasswords: (host, team, signal, onCount) => mountPasswordList(host, {
+          sharedOnly: true, signal, onCount,
+          load: requestSignal => listTeamPasswords(team.teamId, team.agents, team.canManage, requestSignal),
+          reveal: revealSettingsPassword,
+          update: updateSettingsPassword,
+        }),
         securityStatus: team => readTeamSecurity(team.teamId,team.agents.map(agent=>agent.deviceId)),
         changeSecurity: (snapshot,required,teamName) => new Promise((resolve,reject)=>setSecurityChange({snapshot,required,teamName,resolve,reject})),
         createTeam: async input => {
@@ -84,12 +97,18 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
           if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Team setup needs approval or could not be confirmed. Check the original action before retrying.');
           return (result.data as { team_id: string }).team_id;
         } }, createTeamAccessClient).catch(error => {
-        if (active) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
+        if (current()) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
       }).finally(() => {
-        if (active) status.textContent = '';
+        if (current()) status.textContent = '';
       });
     };
     (root.querySelector('#team-back') as HTMLAnchorElement).onclick = event => { event.preventDefault(); selected = null; refresh(); };
+    window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, () => {
+      teamView?.abort();
+      root.querySelector('#teams')?.replaceChildren();
+      selected = null;
+      refresh();
+    }, { signal: controller.signal });
     refresh();
     return () => {
       active = false;

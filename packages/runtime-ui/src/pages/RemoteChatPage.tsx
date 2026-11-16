@@ -2413,7 +2413,7 @@ function ResolvedRemoteChatPage({
             employee_id: targetEmployeeId,
             default_voice_mode: newMode === 'voice',
           },
-          x_aglit_ai_tool_reason: `UI: Update default voice mode for ${targetEmployeeId}`,
+          x_aglit_ai_tool_reason: `Update default voice mode for ${targetEmployeeId} from Console`,
           employeeId: targetEmployeeId,
         })
           .then(() => {
@@ -5413,7 +5413,7 @@ function ResolvedRemoteChatPage({
         const result = await executeTool({
           toolName: 'p1_chat',
           args: { action: 'get_config', employee_id: employeeId },
-          x_aglit_ai_tool_reason: `UI: Get chat config for ${employeeId}`,
+          x_aglit_ai_tool_reason: `Get chat config for ${employeeId} from Console`,
           employeeId,
         });
 

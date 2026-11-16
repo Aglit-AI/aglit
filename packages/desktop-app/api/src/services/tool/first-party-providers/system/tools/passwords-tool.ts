@@ -175,14 +175,11 @@ const readManagedIosPasscode = async (
   return shared ? { username: device.displayName, ...shared } : null;
 };
 
-const readManagedCredential = (
-  website: string,
-  requestedUsername: string
-): { username: string; password: string; source: string } | null => {
+function readManagedAccountRecords() {
   const deviceId = resolveDeviceId();
   const accountsPath = resolveAccountsPath(deviceId);
   if (!accountsPath || !fs.existsSync(accountsPath)) {
-    return null;
+    return { deviceId, records: [] };
   }
 
   const payload = readPrivateCredentialFile<{
@@ -190,8 +187,7 @@ const readManagedCredential = (
     accounts?: unknown;
     providerAccounts?: unknown;
   }>(accountsPath);
-  if (!payload || payload.deviceId !== deviceId) return null;
-  const normalizedRequestedUsername = requestedUsername.toLowerCase();
+  if (!payload || payload.deviceId !== deviceId) return { deviceId, records: [] };
   const records: CredentialRecord[] = [];
 
   const pushRecord = (key: string | null, value: unknown) => {
@@ -223,6 +219,16 @@ const readManagedCredential = (
   collect(payload.accounts);
   collect(payload.providerAccounts);
 
+  return { deviceId, records };
+}
+
+const readManagedCredential = (
+  website: string,
+  requestedUsername: string
+): { username: string; password: string; source: string } | null => {
+  const { deviceId, records } = readManagedAccountRecords();
+  const normalizedRequestedUsername = requestedUsername.toLowerCase();
+
   for (const record of records) {
     const topLevelUsername = credentialUsername(record);
     const providerRecordRaw = record.providers?.[website];
@@ -244,7 +250,7 @@ const readManagedCredential = (
     return {
       username,
       password,
-      source: `managed-device-account:${toNonEmptyString(payload.deviceId) ?? deviceId}`,
+      source: `managed-device-account:${deviceId}`,
     };
   }
 
@@ -306,7 +312,7 @@ async function readAssignedPhoneDefault(username: string | null, context: ToolEx
   const local = await customerPhoneScope(storage, context.employeeId!);
   if (!local) return null;
   const inventory = resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope);
-  const phones = inventory.devices.filter(device => ['ios', 'android'].includes(device.platform) &&
+  const phones = inventory.devices.filter(device => (device.platform === 'ios' || device.platform === 'android') &&
     (!username || device.deviceId === username || device.displayName === username));
   if (phones.length !== 1) return null;
   const shared = await readTeamDeviceCredential(storage, context, 'phone-passcode');
@@ -342,6 +348,31 @@ const readEnvCredential = (
     source: 'environment',
   };
 };
+
+// The human settings route returns metadata here and resolves one exact row on reveal.
+export function listLocalSettingsPasswords(): { website: string; username: string }[] {
+  const entries = new Map<string, { website: string; username: string }>();
+  const add = (website: string, username: string) => entries.set(JSON.stringify([website, username.toLowerCase()]), { website, username });
+  for (const record of readManagedAccountRecords().records) {
+    for (const [website, provider] of Object.entries(record.providers ?? {})) {
+      if (isDeviceCredentialService(website) || !provider || typeof provider !== 'object' || Array.isArray(provider)) continue;
+      const username = credentialUsername(provider as CredentialRecord) ?? credentialUsername(record);
+      if (username && toNonEmptyString((provider as CredentialRecord).password)) add(website, username);
+    }
+  }
+  for (const website of ['google', 'github', 'vercel']) {
+    const prefix = website.toUpperCase();
+    const username = toNonEmptyString(process.env['AGLIT_E2E_' + prefix + '_EMAIL']) ??
+      toNonEmptyString(process.env[prefix + '_EMAIL']) ??
+      toNonEmptyString(process.env.AGLIT_E2E_GOOGLE_EMAIL) ?? toNonEmptyString(process.env.GOOGLE_EMAIL);
+    if (username && readEnvCredential(website, username)) add(website, username);
+  }
+  return [...entries.values()];
+}
+
+export function readLocalSettingsPassword(website: string, username: string) {
+  return readManagedCredential(website, username) ?? readEnvCredential(website, username);
+}
 
 type SavedCredential = { username: string; password: string; source: string };
 type CredentialLookup = (context: ToolExecutionContext) => Promise<SavedCredential | null>;

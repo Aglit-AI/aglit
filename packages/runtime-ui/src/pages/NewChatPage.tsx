@@ -13,6 +13,7 @@ import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSe
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
 import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
+import { RemoteEmployeeUnavailable } from '@/components/aglit/RemoteEmployeeUnavailable';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
 import { normalizePrimaryAssistantEmployeeId } from '../utils/employee-identity';
 import { type AttachmentPayload, ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
@@ -2011,7 +2012,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
-  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const createdSessionEmployeeIdsRef = React.useRef<Record<string, string>>({});
   const getCreatedSessionEmployeeId = React.useCallback(
     (sessionId: string, fallbackEmployeeId: string | null | undefined): string | null => {
@@ -3512,7 +3512,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionId,
               displayId: 1,
               streamTransport: 'webrtc',
-              reason: 'UI: Autostart new chat desktop stream',
+              reason: 'Autostart new chat desktop stream from Console',
               employeeId: targetEmployeeId,
               ...(autostartDeviceId ? { deviceId: autostartDeviceId } : {}),
             },
@@ -3599,7 +3599,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           windowId: 'display:1',
           windowName: desktopStreamLabel,
           streamType: 'desktop',
-          reason: 'UI: Persist desktop live stream metadata',
+          reason: 'Persist desktop live stream metadata from Console',
         });
         setPreservedStreamSessionId(sessionId);
         desktopAutostartFailureCountsRef.current.delete(autostartKey);
@@ -3777,7 +3777,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionId,
               displayId: 1,
               streamTransport: 'webrtc',
-              reason: 'UI: Open desktop stream from focused stream action rail',
+              reason: 'Open desktop stream from focused stream action rail from Console',
               employeeId: targetEmployeeId,
               ...(deviceId ? { deviceId } : {}),
             },
@@ -3856,7 +3856,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           windowId: 'display:1',
           windowName: desktopStreamLabel,
           streamType: 'desktop',
-          reason: 'UI: Persist desktop live stream metadata',
+          reason: 'Persist desktop live stream metadata from Console',
         });
         setPreservedStreamSessionId(sessionId);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
@@ -4046,7 +4046,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
 
       try {
-        const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
+        const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
           employeeId,
           sessionId: activeSessionId,
           source: 'user',
@@ -4759,7 +4759,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setCurrentView,
   ]);
   const handleOpenNewChatPage = React.useCallback(
-    (openEmptyChat = true) => {
+    () => {
       if (activeChatSessionId) {
         if (activeChatEmployeeId && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
           const conversationRecord =
@@ -4791,43 +4791,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
         closeActiveChatPanel();
       }
-      if (openEmptyChat && shouldOpenNewChatAsMiniChat()) {
-        if (newMiniChatPromiseRef.current) {
-          return;
-        }
-        if (
-          !beginSubmission({
-            message: '',
-            attachmentNames: [],
-            windowed: true,
-            agentName: resolveLaunchedAgentName(
-              installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId
-            ),
-          })
-        ) {
-          return;
-        }
-        const promise = createSession({ focus: false })
-          .then(nextSessionId => {
-            const nextEmployeeId =
-              createdSessionEmployeeIdsRef.current[nextSessionId] ||
-              installedLaunchEmployeeId ||
-              sessionLaunchEmployeeId ||
-              employeeId;
-            openLaunchedTextChat(nextSessionId, nextEmployeeId);
-            hideSubmission();
-          })
-          .catch(error => {
-            console.error('[NewChatPage] Failed to open empty mini chat:', error);
-            showError('Failed to start a new mini chat.');
-          })
-          .finally(() => {
-            newMiniChatPromiseRef.current = null;
-            endSubmission();
-          });
-        newMiniChatPromiseRef.current = promise;
-        return;
-      }
       pushRemoteRoute({
         ...buildRemoteChatReturnRoute({
           employeeId: activeChatEmployeeId || routeChatEmployeeId || employeeId,
@@ -4843,21 +4806,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       employeeId,
       agentDisplayName,
       closeActiveChatPanel,
-      createSession,
-      beginSubmission,
-      hideSubmission,
-      endSubmission,
       effectiveRemoteDeviceId,
-      openLaunchedTextChat,
       openMiniChat,
       pushRemoteRoute,
-      resolveLaunchedAgentName,
       routeChatEmployeeId,
-      sessionLaunchEmployeeId,
       setCurrentView,
-      shouldOpenNewChatAsMiniChat,
-      showError,
-      installedLaunchEmployeeId,
     ]
   );
   const handleOpenTasksPage = React.useCallback(() => {
@@ -4968,72 +4921,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   if (isRouteDeviceUnavailable) {
     return (
-      <div
-        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
-        style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
-          <EmployeePageHeader
-            selector={remoteWorkspaceHeaderSelector}
-            recentChatDeviceId={runtimeDeviceId}
-            chatsOpen={chatsDrawerOpen}
-            chatsPanel={
-              <RecentConversationsPanel
-                hideHeader={true}
-                employeeStreams={headerSelectorDevices}
-                selectedEmployeeDeviceId={runtimeDeviceId}
-                onEmployeeSelect={handleRecentEmployeeSelect}
-                onConversationClick={summary => handleRecentConversationClick(summary)}
-              />
-            }
-            tasksOpen={false}
-            showChatToggle={true}
-            todoCount={queuedPendingCount}
-            chatMode={rightChatPanelOpen ? 'existing' : 'new'}
-            onToggleChats={() => setChatsDrawerOpen(open => !open)}
-            onToggleTasks={handleOpenTasksPage}
-            tasksHref={tasksHref}
-            brandHref={newChatHref}
-            onBrandClick={() => handleOpenNewChatPage(false)}
-            onNewChat={handleOpenNewChatPage}
-            newChatHref={newChatHref}
-          />
-          <div className="mx-auto flex w-full max-w-[560px] flex-1 items-center justify-center px-4">
-            <div
-              className="w-full rounded-3xl border border-neutral-200 bg-white/95 p-7 text-center shadow-xl"
-              role="alert"
-            >
-              <div className="text-xs font-semibold uppercase tracking-[0.18em] text-neutral-500">
-                Device unavailable
-              </div>
-              <h1 className="mt-3 text-2xl font-semibold text-neutral-950">
-                {hasConcreteChatRoute ? 'This conversation' : 'This workspace'} is still tied to{' '}
-                {routeDeviceId || 'the selected device'}
-              </h1>
-              <p className="mt-3 text-sm leading-6 text-neutral-600">
-                {remoteBootstrapError ||
-                  'The connection could not finish. Retry when the computer is available.'}
-              </p>
-              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
-                  onClick={() => {
-                    if (onRetryRemoteBootstrap) {
-                      onRetryRemoteBootstrap();
-                      return;
-                    }
-                    void onRefreshRemoteHeaderDevices?.();
-                  }}
-                >
-                  Retry device
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <RemoteEmployeeUnavailable
+        devices={headerSelectorDevices}
+        selectedDeviceId={routeDeviceId || headerSelectorSelectedDeviceId}
+        onSelect={handleRecentEmployeeSelect}
+        onRefresh={() => onRefreshRemoteHeaderDevices?.()}
+        onRetry={() => {
+          if (onRetryRemoteBootstrap) onRetryRemoteBootstrap();
+          else void onRefreshRemoteHeaderDevices?.();
+        }}
+        error={remoteBootstrapError}
+      />
     );
   }
 
@@ -5044,7 +4942,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
+        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-1 pb-1 pt-1 sm:px-3.5 sm:pb-3.5 sm:pt-2">
           <EmployeePageHeader
             selector={remoteWorkspaceHeaderSelector}
             recentChatDeviceId={runtimeDeviceId}
@@ -5066,7 +4964,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={() => handleOpenNewChatPage(false)}
+            onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -5140,7 +5038,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
           fullscreenLiveStreamId
             ? 'p-0'
-            : 'aglit-new-chat-main-shell-padded px-2 pt-2 sm:px-7 sm:pt-4'
+            : 'aglit-new-chat-main-shell-padded px-1 pt-1 sm:px-3.5 sm:pt-2'
         } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
@@ -5167,7 +5065,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onToggleTasks={handleOpenTasksPage}
             tasksHref={tasksHref}
             brandHref={newChatHref}
-            onBrandClick={() => handleOpenNewChatPage(false)}
+            onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
@@ -5175,7 +5073,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         <main
           className={`relative min-h-0 flex-1 ${
-            (vmDisplayVisible && isRemoteLaunchedDesktopView) || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
+            (vmDisplayVisible && isRemoteLaunchedDesktopView) || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-1.5 sm:pt-2'
           }`}
         >
             <section
