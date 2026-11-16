@@ -51,7 +51,6 @@ import {
   resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
-import { resolveDisplayUserRequestText } from '../../../utils/conversationDisplayTitle';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../../../utils/sessionMetadataProjection';
 import {
@@ -59,9 +58,9 @@ import {
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
-import { stripSystemPromptPrefix } from '../dialog/chatDialogStateText';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
+import { ChatTimelineMessageLimit } from '../text/TextChatTimeline';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
@@ -105,21 +104,7 @@ const persistDockScrollLeft = (scrollLeft: number, accountScopeKey: string | nul
 };
 
 const DOCK_SCROLL_SETTLE_MS = 120;
-
-function recentChatPreview(messages: SessionConversation['messages']) {
-  const preview: { role: 'user' | 'assistant'; text: string }[] = [];
-  for (let index = messages.length - 1, end = Math.max(0, messages.length - 30); index >= end; index -= 1) {
-    const message = messages[index];
-    if (message.hidden || message.toolUseId || typeof message.content !== 'string') continue;
-    const { role } = message;
-    if (role !== 'user' && (role !== 'assistant' || message.messageType !== 'message' && !message.finalized)) continue;
-    const content = message.content.replace(/^\[System:[^\]]*\]\s*/i, '');
-    const text = role === 'user' ? resolveDisplayUserRequestText(stripSystemPromptPrefix(content)) : content.trim();
-    if (text) preview.unshift({ role, text: text.slice(0, 280) });
-    if (preview.length === 2) break;
-  }
-  return preview;
-}
+const NEW_CHAT_HISTORY_RETRY_DELAYS_MS = [1_000, 2_500];
 
 export const isMissingMiniChatConversationError = (error: unknown): boolean => {
   const status =
@@ -405,6 +390,7 @@ const MiniChat = memo(function MiniChat({
   );
   const historyAdmission = useRef<{ scope: string; allowed: boolean; foreground: boolean } | null>(null);
   const pendingHistoryRead = useRef<string | null>(null);
+  const launchHistoryScopeRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     historyAdmission.current = { scope: hydrationScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
     if (needsHistoryNow) hydrationQueue.prioritize(hydrationScopeKey);
@@ -453,11 +439,19 @@ const MiniChat = memo(function MiniChat({
     // A new approval still needs a fresh snapshot, even if the card is offscreen.
     if (hasAuthoritativeConversation && !hasPendingApproval) return;
     const isCurrentScope = () => historyAdmission.current?.scope === hydrationScopeKey;
+    const launchMatchesReadScope = () => {
+      const launch = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
+      return launch?.dispatchState === 'dispatching' && matchesRemoteNewChatLaunchScope(launch, {
+        sessionId: chat.sessionId, deviceId: chat.deviceId,
+        employeeId: chat.employeeId, accountScopeKey,
+      });
+    };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     pendingHistoryRead.current = hydrationScopeKey;
     void hydrationQueue
       .run(hydrationScopeKey, async () => {
         if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
+        if (launchMatchesReadScope()) launchHistoryScopeRef.current = hydrationScopeKey;
         setHydrationError(null);
         // One protected read supplies both authorization and the latest history.
         // Warm history can remain visible while it runs; no second loader replaces it.
@@ -504,6 +498,7 @@ const MiniChat = memo(function MiniChat({
           },
         });
         store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
+        launchHistoryScopeRef.current = null;
         setDeniedHydrationScopeKey(null);
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const launchStore = useRemoteNewChatLaunchStore.getState();
@@ -522,21 +517,18 @@ const MiniChat = memo(function MiniChat({
           if (isCurrentScope() && historyAdmission.current?.allowed)
             setHydrationAttempt(attempt => attempt + 1);
         };
-        const currentLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
-        if ((error as { status?: number }).status === 404 &&
-            !hasAuthoritativeConversation && !hasWarmHistory &&
-            currentLaunch?.dispatchState === 'dispatching' &&
-            matchesRemoteNewChatLaunchScope(currentLaunch, {
-              sessionId: chat.sessionId, deviceId: chat.deviceId,
-              employeeId: chat.employeeId, accountScopeKey,
-            })) {
-          // Initialization can precede its durable history. Keep only this new
-          // launch shell alive; a protected read must still authorize history.
-          // Recheck the current scoped marker (including its existing TTL) on
-          // every result, and cancel this retry when the selected scope changes.
-          retryTimer = setTimeout(retryWhenNearby, 2000);
+        const status = (error as { status?: number } | null)?.status;
+        const launchRetryDelay = NEW_CHAT_HISTORY_RETRY_DELAYS_MS[hydrationAttempt];
+        if (launchRetryDelay !== undefined && !hasAuthoritativeConversation && !hasWarmHistory &&
+            (launchHistoryScopeRef.current === hydrationScopeKey || launchMatchesReadScope()) &&
+            (status === 404 || (status == null && isMissingMiniChatConversationError(error)))) {
+          // The send can clear the marker before a history read started during
+          // launch returns. Retry the read, never the already-dispatched message.
+          launchHistoryScopeRef.current = hydrationScopeKey;
+          retryTimer = setTimeout(retryWhenNearby, launchRetryDelay);
           return;
         }
+        launchHistoryScopeRef.current = null;
         setHydrationFailure({ scopeKey: hydrationScopeKey, reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         setHydrationError(hydrationScopeKey);
@@ -687,29 +679,25 @@ const MiniChat = memo(function MiniChat({
 
   const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
-      (isDocumentVisible && (isViewportRuntimeActive || hasPendingApproval)));
-  const previewMessages = useMemo(() => {
-    if (shouldActivateRuntimeSurface || deniedHydrationScopeKey === hydrationScopeKey ||
-        !(hasAuthoritativeConversation || hasWarmHistory) || !conversation?.messages) return [];
-    if ((conversation.sessionContext?.hiddenUntilUserMessage || conversation.sessionContext?.awaitingUserMessage) &&
-        !conversation.messages.some(message => message.role === 'user' && !message.hidden)) return [];
-    return recentChatPreview(conversation.messages);
-  }, [conversation?.messages, conversation?.sessionContext?.hiddenUntilUserMessage,
-    conversation?.sessionContext?.awaitingUserMessage, deniedHydrationScopeKey, hydrationScopeKey,
-    hasAuthoritativeConversation, hasWarmHistory, shouldActivateRuntimeSurface]);
+      (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
   const [retainedRuntimeScopeKey, setRetainedRuntimeScopeKey] = useState<string | null>(null);
+  // Limit the initial timeline of a card scrolling into view. A previously
+  // opened card keeps its reading position, draft, and real composer.
+  const showRecentMessagesOnly = isRuntimeInRange && !isViewportRuntimeActive &&
+    retainedRuntimeScopeKey !== hydrationScopeKey &&
+    !hasActiveVoice && !hasPendingLaunch && !hasPendingApproval;
   useEffect(() => {
-    if (shouldActivateRuntimeSurface && hasRenderableConversation) {
+    if (shouldActivateRuntimeSurface && hasRenderableConversation && !showRecentMessagesOnly) {
       setRetainedRuntimeScopeKey(hydrationScopeKey);
     }
-  }, [shouldActivateRuntimeSurface, hasRenderableConversation, hydrationScopeKey]);
+  }, [shouldActivateRuntimeSurface, hasRenderableConversation, hydrationScopeKey, showRecentMessagesOnly]);
   // Scroll visibility controls effects, not the lifetime of an opened transcript.
   // Activity preserves drafts, pagination and scroll state while suspending the
   // offscreen dialog's subscriptions. Unvisited cards remain unmounted, and an
   // account/device/authorization change cannot reuse a retained dialog.
   const shouldMountRuntimeSurface =
     shouldActivateRuntimeSurface || retainedRuntimeScopeKey === hydrationScopeKey;
-  const desktopPreviewParticipants = !shouldActivateRuntimeSurface
+  const desktopPreviewParticipants = !shouldActivateRuntimeSurface || showRecentMessagesOnly
     ? []
     : participantInventory.participants.length > 0
       ? participantInventory.participants
@@ -811,46 +799,50 @@ const MiniChat = memo(function MiniChat({
         ) : null}
         {shouldMountRuntimeSurface && hasRenderableConversation ? (
           <Activity key={hydrationScopeKey} mode={shouldActivateRuntimeSurface ? 'visible' : 'hidden'}>
-          <div className="min-h-0 flex-1">
-            <ChatDialog
-            isOpen={true}
-            onClose={() => {
-              onClose(renderedChat);
-            }}
-            employeeId={renderedChat.employeeId}
-            deviceId={chat.deviceId}
-            sessionId={chat.sessionId}
-            initialSession={conversation ?? undefined}
-            agentConfigOverride={agentConfigOverride}
-            mode="text"
-            windowed={true}
-            autoLaunch={
-              pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
-            }
-            initialMessage={getRetryableLaunchDraft(pendingLaunch)}
-            initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
-            initialAttachments={pendingLaunch?.attachments ?? null}
-            onAutoLaunchComplete={() => {
-              useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
-            }}
-            allowSessionActions={true}
-            hideHeader={true}
-            useOverlayChrome={false}
-            useCardChrome={false}
-            containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
-            layout="desktop"
-            allowAgentNavigation={false}
-            suppressHeaderBorder={true}
-            suppressPublicStreamPane={true}
-            additionalStreamPreview={additionalStreamPreview}
-            onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
-            />
+          <div
+            className="min-h-0 flex-1"
+            onFocusCapture={showRecentMessagesOnly ? () => setRuntimeOpenedInViewport(true) : undefined}
+          >
+            <ChatTimelineMessageLimit.Provider value={showRecentMessagesOnly ? 2 : null}>
+              <ChatDialog
+                isOpen={true}
+                onClose={() => {
+                  onClose(renderedChat);
+                }}
+                employeeId={renderedChat.employeeId}
+                deviceId={chat.deviceId}
+                sessionId={chat.sessionId}
+                initialSession={conversation ?? undefined}
+                agentConfigOverride={agentConfigOverride}
+                mode="text"
+                windowed={true}
+                autoLaunch={
+                  pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
+                }
+                initialMessage={getRetryableLaunchDraft(pendingLaunch)}
+                initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
+                initialAttachments={pendingLaunch?.attachments ?? null}
+                onAutoLaunchComplete={() => {
+                  useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+                }}
+                allowSessionActions={true}
+                hideHeader={true}
+                useOverlayChrome={false}
+                useCardChrome={false}
+                containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
+                layout="desktop"
+                allowAgentNavigation={false}
+                suppressHeaderBorder={true}
+                suppressPublicStreamPane={true}
+                additionalStreamPreview={additionalStreamPreview}
+                onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
+              />
+            </ChatTimelineMessageLimit.Provider>
           </div>
           </Activity>
         ) : null}
-        {!minimized && !(shouldActivateRuntimeSurface && hasRenderableConversation) ? (
+        {!minimized && isRuntimeInRange && !hasRenderableConversation ? (
           <div
-            data-chat-preview
             className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden p-3 text-sm text-neutral-600"
           >
             {hydrationError === hydrationScopeKey ? (
@@ -871,38 +863,8 @@ const MiniChat = memo(function MiniChat({
                 </button>
               </>
             ) : (
-              previewMessages.length > 0 ? (
-                previewMessages.map(({ role, text }, index) => (
-                  <p
-                    key={index}
-                    className={role === 'user'
-                      ? 'ml-auto max-w-[85%] rounded-xl bg-neutral-100 px-3 py-2 text-neutral-900'
-                      : 'max-w-[90%] px-2 py-1 text-neutral-800'}
-                  >
-                    <span className="line-clamp-3 break-words">{text}</span>
-                  </p>
-                ))
-              ) : (
-                <p className="px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>
-                  {hasRenderableConversation
-                    ? isSessionActive ? 'Working…' : 'No messages yet'
-                    : 'Loading chat…'}
-                </p>
-              )
+              <p className="px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>Loading chat…</p>
             )}
-            {isRuntimeInRange && isDockScrolling && hasRenderableConversation ? (
-              <button
-                type="button"
-                className="self-start rounded-md px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2"
-                onClick={() => {
-                  articleRef.current?.focus({ preventScroll: true });
-                  setRuntimeOpenedInViewport(true);
-                  void useWebChatDockStore.getState().viewChatUpdate(chat);
-                }}
-              >
-                Open chat
-              </button>
-            ) : null}
           </div>
         ) : null}
       </div>

@@ -1,9 +1,11 @@
 import { AgentHintCard, toolReminderText } from './AgentHintCard';
 import {
   Fragment,
+  createContext,
   type ReactNode,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -226,6 +228,26 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
 
 const isAssistantFinalMessage = (message: SessionMessage | null | undefined): boolean =>
   Boolean(message && isAgentOutputCard(getChatCardKind(message)));
+
+/** Limit only the displayed conversation. Drafts, approvals, and history stay with ChatDialog. */
+export const ChatTimelineMessageLimit = createContext<number | null>(null);
+
+function buildRecentTimelineItems(session: SessionConversation, limit: number): TextChatTimelineItem[] {
+  const visible = (session.messages ?? []).filter(
+    message => !message.hidden && !isCompletionProofNagMessage(message)
+  );
+  const hideAssistantUntilInput = session.sessionContext?.hiddenUntilUserMessage ||
+    session.sessionContext?.awaitingUserMessage;
+  const showAssistant = !hideAssistantUntilInput || visible.some(message => message.role === 'user');
+  const messages = visible.filter(message =>
+    !message.toolUseId &&
+    (message.role === 'user' ||
+      (showAssistant && message.role === 'assistant' && isAssistantFinalMessage(message)))
+  );
+  return sortTimelineRecordsByTimestamp(messages)
+    .slice(-limit)
+    .map(message => ({ type: 'message', timestamp: new Date(message.timestamp), data: message }));
+}
 
 const isAssistantThoughtMessage = (message: SessionMessage | null | undefined): boolean =>
   Boolean(message && getChatCardKind(message) === 'thought');
@@ -2354,6 +2376,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   analyticsContext,
 }: TextChatTimelineProps) {
   const { t } = useTypedTranslation();
+  const requestedMessageLimit = useContext(ChatTimelineMessageLimit);
   // ============================================================================
   // Store reads - session data
   // ============================================================================
@@ -2385,6 +2408,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       sessionContext: {},
     };
   }, [sessionProp, storeConversation, sessionId, employeeId]);
+  const messageLimit = session.pausedAction ? null : requestedMessageLimit;
 
   // ============================================================================
   // Store reads - agent data
@@ -2547,8 +2571,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     voiceSessionState?.textTimelinePendingApprovalOverride ??
     undefined;
   const effectiveRequestInFlight = isRequestInFlight ?? Boolean(voiceSessionState?.isLoading);
-  const effectiveHasOlderHistory =
-    hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false;
+  const effectiveHasOlderHistory = messageLimit === null &&
+    (hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false);
   const effectiveLoadingOlderHistory =
     loadingOlderHistory ?? voiceSessionState?.textTimelineLoadingOlderHistory ?? false;
   const requestTextTimelineLoadOlderHistory = useVoiceSessionStore(
@@ -2596,6 +2620,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     timelineToolCacheRef.current = { sessionId: timelineSessionId, tools: [] };
   }
   const stableToolExecutions = useMemo(() => {
+    if (messageLimit !== null) return [];
     const tools = mergeTimelineToolExecutions(
       timelineToolCacheRef.current.tools,
       session.toolExecutions ?? []
@@ -2605,7 +2630,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       tools: boundTimelineToolExecutions(tools),
     };
     return tools;
-  }, [session.toolExecutions, timelineSessionId]);
+  }, [messageLimit, session.toolExecutions, timelineSessionId]);
   const timelineSession = useMemo(
     () =>
       stableToolExecutions === session.toolExecutions
@@ -2617,14 +2642,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Build timeline items internally from session. lastActivity and live-stream
   // snapshot churn must not rebuild the message/tool tree.
   const items = useMemo(
-    () =>
-      getMemoizedBuiltTimelineItems(timelineSession, {
+    () => {
+      if (messageLimit !== null) return buildRecentTimelineItems(timelineSession, messageLimit);
+      return getMemoizedBuiltTimelineItems(timelineSession, {
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
         todos,
         hasOlderHistory: effectiveHasOlderHistory,
-      }),
+      });
+    },
     [
+      messageLimit,
       effectiveHasOlderHistory,
       effectiveShowHiddenMessages,
       shouldHidePrewarmGreeting,
@@ -2761,6 +2789,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const pendingNativeInput = getPendingNativeInput(session.pausedAction, sessionId, employeeId);
   const pendingNativeRequest = pendingNativeInput?.userInputRequest;
   const displayItems = useMemo(() => {
+    if (messageLimit !== null) return items;
     const baseTimeline = getMemoizedCollapsedTimelineItems(
       items,
       stableToolExecutions,
@@ -2802,6 +2831,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   }, [
     items,
+    messageLimit,
     stableToolExecutions,
     session?.employeeId,
     pendingNativeRequest,
@@ -3611,7 +3641,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   const liveActivity = useMemo(
-    () => [
+    () => messageLimit !== null ? [] : [
       ...(session.messages ?? []).map((message, index) => ({
         key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
         timestamp: toTimestampValue(message.timestamp) ?? 0,
@@ -3621,7 +3651,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         timestamp: resolveToolTimelineTimestamp(tool),
       })),
     ],
-    [session.messages, stableToolExecutions]
+    [messageLimit, session.messages, stableToolExecutions]
   );
   useTimelineActivityFollow({
     sessionId: session.id,
@@ -3673,6 +3703,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
+    if (messageLimit !== null) {
+      scrollToTimelineEnd('auto');
+      return;
+    }
     didInitialScrollRef.current = true;
 
     const frameIds: number[] = [];
@@ -3740,7 +3774,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         clearTimeout(timeoutHandle);
       }
     };
-  }, [displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
+  }, [displayItems.length, messageLimit, scrollToTimelineEnd, session.id, sessionId]);
 
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
