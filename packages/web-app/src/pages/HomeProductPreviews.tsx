@@ -3,13 +3,11 @@ import desktopControls from '../../../store-screenshots/images/apple/mac/02-desk
 import recentChats from '../../../store-screenshots/images/apple/mac/03-recent-chats.webp';
 import computers from '../../../store-screenshots/images/apple/mac/04-computers.webp';
 import files from '../../../store-screenshots/images/apple/mac/05-files.webp';
-import terminal from '../../../store-screenshots/images/apple/mac/06-terminal.webp';
 import taskBoard from '../../../store-screenshots/images/apple/mac/07-task-board.webp';
 import notifications from '../../../store-screenshots/images/apple/mac/08-notifications.webp';
 import wideChat from '../../../store-screenshots/images/apple/mac/09-wide-chat.webp';
 import mobileTasks from '../../../store-screenshots/images/apple/iphone/07-tasks.webp';
 import mobileNotifications from '../../../store-screenshots/images/apple/iphone/08-notifications.webp';
-import mobileMarkets from '../../../store-screenshots/images/apple/iphone/01-markets.webp';
 import mobileComputers from '../../../store-screenshots/images/apple/iphone/04-computers.webp';
 
 type ProductPreviewImage = {
@@ -56,20 +54,18 @@ export const PRODUCT_SCENES: ProductScene[] = [
     visual: 'browser',
   },
   {
-    id: 'terminal-apps',
-    preview: {src: terminal, alt: 'Aglit terminal output from a completed local chess-engine command, including legal-move validation and a successful process exit.', width: 1920, height: 1200},
-    title: 'A terminal for useful work',
-    shortTitle: 'Commands and results',
-    caption: 'Run local commands and inspect their output alongside the conversation.',
+    id: 'team-management',
+    title: 'Securely manage teams',
+    shortTitle: 'Team access',
+    caption: 'Invite colleagues, manage membership, and choose who can access your team’s agents.',
     mode: 'new-chat',
     visual: 'terminal',
   },
   {
-    id: 'live-updates',
-    preview: {src: mobileMarkets, alt: 'Aglit on a phone showing a dated market snapshot, browser preview and saved files.', width: 851, height: 1849, portrait: true},
-    title: 'Updates while the work happens',
-    shortTitle: 'Live supervision',
-    caption: 'Follow progress, open previews, and review the results from your phone.',
+    id: 'team-sync',
+    title: "Synced credentials and files across your team's agents",
+    shortTitle: 'Shared workspace',
+    caption: 'Keep project files in sync and share selected credentials with the agents that need them.',
     mode: 'chat',
     visual: 'updates',
   },

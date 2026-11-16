@@ -35,6 +35,7 @@ import './HomeLandingHero.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
+import { HomeTeamPreview } from './HomeTeamPreviews';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
 import { HomeHeroInstallCommand, HomeHeroNavigation, HomeSandboxDownload } from '../components/HomeHeroActions';
 import {
@@ -1924,7 +1925,7 @@ function MarketingHomePage() {
               <article
                 key={scene.id}
                 id={scene.id === 'download-sandbox' ? scene.id : undefined}
-                className={scene.preview ? 'home-capability-with-preview' : undefined}
+                className={scene.preview || scene.id === 'team-management' || scene.id === 'team-sync' ? 'home-capability-with-preview' : undefined}
               >
                 <span>{String(index + 1).padStart(2, '0')}</span>
                 <div>
@@ -1932,7 +1933,9 @@ function MarketingHomePage() {
                   <h2>{scene.title}</h2>
                 </div>
                 <p>{scene.caption}</p>
-                {scene.id === 'multi-chat' ? (
+                {scene.id === 'team-management' || scene.id === 'team-sync' ? (
+                  <HomeTeamPreview kind={scene.id} />
+                ) : scene.id === 'multi-chat' ? (
                   <HomeHeroDepth />
                 ) : scene.id === 'download-sandbox' ? (
                   <div className="home-sandbox-call-to-action"><HomeSandboxDownload /></div>
