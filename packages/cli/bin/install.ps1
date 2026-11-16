@@ -1,0 +1,61 @@
+param([ValidateSet('production', 'staging')][string]$Channel = 'production')
+
+& {
+    param([string]$Channel)
+    $ErrorActionPreference = 'Stop'
+    $architecture = $env:PROCESSOR_ARCHITEW6432
+    if (!$architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
+    if ($architecture -ne 'AMD64') { throw 'Aglit Computer Use currently requires Windows x64.' }
+    $root = Join-Path $env:LOCALAPPDATA "Aglit CLI\$Channel"
+    $bin = Join-Path $env:LOCALAPPDATA 'Aglit CLI\bin'
+    $work = Join-Path $root ("install-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work, $bin -Force | Out-Null
+    try {
+        $version = '22.23.5'
+        $node = Join-Path $root "node-$version.exe"
+        $expected = '247e9693d316da9857e44990e5e11709f596f18112251b8026ec6eed80bdf38a'
+        if (!(Test-Path -LiteralPath $node) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $node).Hash -ne $expected) {
+            $download = Join-Path $work 'node.exe'
+            Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/v$version/win-x64/node.exe" -OutFile $download
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $download).Hash -ne $expected) {
+                throw 'Node runtime checksum differs.'
+            }
+            Move-Item -LiteralPath $download -Destination $node -Force
+        }
+        $bootstrap = Join-Path $work 'bootstrap.cjs'
+        $origin = 'https://unpkg.com/@aglit-ai/cli'
+        $command = 'aglit'
+        $marker = '^if \(require.main === module\) bootstrapCli\('
+        if ($Channel -eq 'staging') {
+            $command = 'aglit-staging'
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$origin@staging-win32-x64/src/runtime-download.cjs" -OutFile $bootstrap
+                if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) { throw 'Staging platform installer unavailable.' }
+            } catch {
+                Invoke-WebRequest -UseBasicParsing -Uri "$origin@staging/src/runtime-download.cjs" -OutFile $bootstrap
+            }
+        } else {
+            Invoke-WebRequest -UseBasicParsing -Uri "$origin@latest/src/runtime-download.cjs" -OutFile $bootstrap
+        }
+        if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) {
+            throw 'The selected release does not include the terminal installer yet.'
+        }
+        & $node $bootstrap $root $Channel
+        $result = $LASTEXITCODE
+        $launcher = Join-Path $root "$command.cjs"
+        if (Test-Path -LiteralPath $launcher) {
+            $cmd = Join-Path $work "$command.cmd"
+            [IO.File]::WriteAllText($cmd, "@echo off" + [Environment]::NewLine +
+                ('"{0}" "{1}" %*' -f $node.Replace('%', '%%'), $launcher.Replace('%', '%%')) + [Environment]::NewLine)
+            Move-Item -LiteralPath $cmd -Destination (Join-Path $bin "$command.cmd") -Force
+            $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+            if (($userPath -split ';') -notcontains $bin) {
+                [Environment]::SetEnvironmentVariable('Path', (($userPath, $bin | Where-Object { $_ }) -join ';'), 'User')
+            }
+            if (($env:Path -split ';') -notcontains $bin) { $env:Path += ";$bin" }
+        }
+        if ($result -ne 0) { throw "Aglit setup exited with code $result. Run $command init to resume after installation." }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force
+    }
+} $Channel

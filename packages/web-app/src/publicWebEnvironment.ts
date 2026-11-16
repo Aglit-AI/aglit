@@ -28,9 +28,20 @@ export function publicWebUrl(key: PublicWebKey, fallback = '', relative = false)
   return url.toString().replace(/\/$/, '');
 }
 
-const cliInstallCommand = publicWebSetting('VITE_CLI_INSTALL_COMMAND') || 'npm install -g @aglit-ai/cli';
-const installsAglitCli = /^npm install -g @aglit-ai\/cli(?:@[a-zA-Z0-9._-]+)?$/.test(cliInstallCommand);
+const installOverride = publicWebSetting('VITE_CLI_INSTALL_COMMAND');
+const stagingOverride = /^npm install -g @aglit-ai\/cli@staging$/.test(installOverride);
+const staging = stagingOverride || publicWebSetting('VITE_DOMAIN_NAME') === 'staging.aglit.ai' ||
+  (typeof window !== 'undefined' && window.location.hostname === 'staging.aglit.ai');
 
-export const CLI_INSTALL_COMMAND = installsAglitCli
-  ? `${cliInstallCommand} && aglit init`
-  : cliInstallCommand;
+export function installerCommand(platform: 'windows' | 'mac', stagingRelease = staging): string {
+  const stem = 'https://aglit.ai/install' + (stagingRelease ? '-staging' : '');
+  if (platform === 'windows') {
+    return stagingRelease
+      ? `& ([scriptblock]::Create((irm -UseBasicParsing ${stem}.ps1))) staging`
+      : `irm -UseBasicParsing ${stem}.ps1 | iex`;
+  }
+  return `curl -fsSL ${stem}.sh | sh${stagingRelease ? ' -s -- staging' : ''}`;
+}
+
+const platform = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';
+export const CLI_INSTALL_COMMAND = installOverride && !stagingOverride ? installOverride : installerCommand(platform);

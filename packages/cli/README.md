@@ -6,19 +6,33 @@ equipment such as 3D printers and robots.
 
 ## Quick start
 
-On an Apple silicon Mac or Windows x64 PC with Node.js 22 or later, run:
+On an Apple silicon Mac, run:
 
 ```sh
-npm install -g @aglit-ai/cli && aglit init
+curl -fsSL https://aglit.ai/install.sh | sh
 ```
 
-If the CLI is already installed, run `aglit init` to start setup. Follow the
-prompts to name the computer, choose an AI provider, and grant local
-permissions. Aglit installs Desktop if needed and opens it when setup finishes.
-An Aglit account is optional for local use.
+On Windows x64, open PowerShell and run:
 
-On Windows, use Command Prompt. If PowerShell blocks the script wrappers, use
-`npm.cmd install -g @aglit-ai/cli` and `aglit.cmd init`.
+```powershell
+irm -UseBasicParsing https://aglit.ai/install.ps1 | iex
+```
+
+Both commands install Aglit for the current user and start guided setup. If you
+already use Node.js 22 or later and npm, `npm install -g @aglit-ai/cli && aglit init` is also available.
+
+For staging, install the separate `aglit-staging` command and profile:
+
+```sh
+curl -fsSL https://aglit.ai/install-staging.sh | sh -s -- staging
+```
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://aglit.ai/install-staging.ps1))) staging
+```
+
+Follow the setup prompts to name the computer, choose an AI provider, and grant
+local permissions. An Aglit account is optional for local use.
 
 ## Control this computer with AI
 

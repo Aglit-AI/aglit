@@ -282,6 +282,21 @@ async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = valu
   const manifests = cliOnly ? [{...cli, installName: '@aglit-ai/cli'}] : await releaseManifests(cli, offeredRuntime);
   const runtime = manifests[1];
   return require('./staging-directory.cjs').withStagingDirectory(parent, 'aglit-cli-', async directory => {
+    const result = {directory, packageDirectory: packageDirectory(directory),
+      runtimeDirectory: runtime ? path.join(directory, 'node_modules', runtime.installName) : null, cli};
+    if (cli.aglitCliVendorBundle === 1) {
+      const cancellation = new AbortController();
+      const timer = setInterval(() => {
+        if (fs.existsSync(path.join(installation.root, 'updater-stop.json'))) cancellation.abort();
+      }, 1000);
+      try {
+        if (fs.existsSync(path.join(installation.root, 'updater-stop.json'))) cancellation.abort();
+        const signal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(30 * 60000)]);
+        await require('./runtime-download.cjs').stageRegistryPackages(directory, manifests, signal);
+        return accept(result);
+      } finally { clearInterval(timer); }
+    }
+    // Previously published releases still require package-manager staging.
     fs.writeFileSync(path.join(directory, 'package.json'), '{"private":true}\n', {mode: 0o600});
     const config = path.join(directory, 'npmrc');
     fs.writeFileSync(config, 'registry=' + registry + '\n@aglit-ai:registry=' + registry + '\n', {mode: 0o600});
@@ -307,7 +322,7 @@ async function stage(cli, parent, offeredRuntime, cliOnly = false, accept = valu
     });
     validateInstalledGraph(directory, manifests);
     fs.unlinkSync(config);
-    return accept({directory, packageDirectory: packageDirectory(directory), runtimeDirectory: runtime ? path.join(directory, 'node_modules', runtime.installName) : null, cli});
+    return accept(result);
   });
 }
 function validateInstalledGraph(directory, manifests) {
@@ -349,8 +364,10 @@ async function offeredCli(selected) {
     manifest('@aglit-ai/cli', selected),
     selected === 'staging' && installation.environment.name === 'staging' ? manifest('@aglit-ai/cli', 'staging-' + platformKey) : null,
   ]);
+  const standalone = identity.aglitCliVendorBundle === 1;
   let cli = shared;
-  if (scoped && compareVersions(scoped.version, shared.version) > 0) {
+  if (scoped && (!standalone || scoped.aglitCliVendorBundle === 1) &&
+      (standalone && shared.aglitCliVendorBundle !== 1 || compareVersions(scoped.version, shared.version) > 0)) {
     need(scoped.version.endsWith('.' + platformKey) && scoped.os?.length === 1 && scoped.os[0] === process.platform &&
       scoped.cpu?.length === 1 && scoped.cpu[0] === process.arch && scoped.bin?.['aglit-staging'] === 'bin/aglit.cjs' &&
       Object.keys(scoped.bin).length === 1 && !Object.hasOwn(scoped, 'aglitDesktopRuntimeVersions') &&
@@ -359,7 +376,10 @@ async function offeredCli(selected) {
   }
   // An explicitly installed qualified candidate must bootstrap its own pair.
   // Stable installations never consult the candidate tag.
-  if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
+  if (standalone && cli.aglitCliVendorBundle !== 1 ||
+      identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) {
+    cli = await manifest('@aglit-ai/cli', identity.version);
+  }
   need((cli.bin?.aglit === 'bin/aglit.cjs' || cli.bin?.['aglit-staging'] === 'bin/aglit.cjs') && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
   return cli;
 }
