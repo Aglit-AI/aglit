@@ -2768,8 +2768,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
     const reminderItems: TextChatTimelineItem[] = stableToolExecutions.flatMap(tool => {
       const text = toolReminderText(tool);
-      if (!text || tool.result == null) return [];
-      const timestamp = new Date(tool.timestamp.getTime() + (tool.duration ?? 0));
+      const startedAt = toTimestampValue(tool.timestamp);
+      if (!text || tool.result == null || startedAt === null) return [];
+      const timestamp = new Date(startedAt + (tool.duration ?? 0));
       return Number.isFinite(timestamp.getTime()) ? [{ type: 'agent-hint' as const, timestamp, data: { ...tool, reminderText: text } }] : [];
     });
     const timeline = [...baseTimeline, ...reminderItems].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
