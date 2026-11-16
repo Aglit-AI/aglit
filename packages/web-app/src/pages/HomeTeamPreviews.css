@@ -1,0 +1,37 @@
+.home-team-preview {
+  width: 100%; max-width: 620px; min-width: 0; margin: 0;
+  padding: 38px 24px 54px 12px; perspective: 1100px;
+}
+.home-team-preview-plane {
+  position: relative; padding-bottom: 112px; transform-style: preserve-3d;
+  transform: rotateX(7deg) rotateY(-13deg) rotateZ(1deg);
+}
+.home-team-preview-card {
+  background: #fff; color: #172b4d; border: 1px solid #d5dde5; border-radius: 12px;
+  box-shadow: 2px 3px 0 #d5dde5, 5px 7px 0 #edf1f5, 0 26px 40px -20px #10213f55;
+}
+.home-team-preview-card > div:first-child { color: #172b4d; }
+.home-team-preview-card > div:first-child > span { color: inherit; font-size: 16px; }
+.home-team-preview-tabs { display: flex; gap: 22px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-size: 12px; }
+.home-team-preview-tabs > span { padding: 10px 0; }
+.home-team-preview-tabs > span:first-child { color: #172b4d; border-bottom: 2px solid #172b4d; }
+.home-team-preview-rows { padding-top: 4px; }
+.home-team-preview-row { display: flex; align-items: center; gap: 10px; padding: 13px 0; border-bottom: 1px solid #edf1f5; font-size: 12px; }
+.home-team-preview-row:last-child { border: 0; }
+.home-team-preview-icon { width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; background: #eff4fa; color: #47617e; font-size: 10px; }
+.home-team-preview-status { margin-left: auto; color: #64748b; font-size: 10px; }
+.home-team-preview-front {
+  position: absolute; bottom: 0; right: -12px; width: 82%;
+  transform: translateZ(48px); background: #f7faff; border-color: #b8c9df;
+  box-shadow: 1px 2px 0 #b8c9df, 0 22px 32px -16px #10213f55;
+}
+.home-team-preview-detail { color: #51647e; font-size: 11px; line-height: 1.7; }
+@media (max-width: 720px) {
+  .home-team-preview { padding: 22px 8px 32px; }
+  .home-team-preview-plane { transform: rotateX(4deg) rotateY(-7deg); }
+  .home-team-preview-card { padding: 16px; }
+  .home-team-preview-front { right: 0; width: 88%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-team-preview-plane, .home-team-preview-front { transform: none; }
+}
