@@ -730,7 +730,10 @@ const AttachmentList = ({
 export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   const message = props.item.data;
   const metadata = message.metadata;
+  const author = getMessageAuthor(message);
   const isTaskAutomation = message.role === 'user' && (
+    // Older native history pages retain the verified author but omit source.
+    (author?.id === 'task-automation' && author.role === 'automation') ||
     metadata?.source === 'pending_todo_automation' ||
     (metadata?.source === 'p1_chat' && metadata?.sourceDetail === 'background_task_execution')
   );

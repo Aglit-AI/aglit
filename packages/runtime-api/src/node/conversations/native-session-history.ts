@@ -819,7 +819,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
     if (read.hasMore && offset && !options.messageCursor) throw Error('Native history requires its original item cursor');
     const end = options.messageCursor ? all.length : Math.max(0, all.length - offset);
     // Native items own the transcript; original delivery receipts own verified
-    // authors and uploaded media. Both p1_chat and p1_task deliver through that
+    // authors, card provenance and uploaded media. Both p1_chat and p1_task deliver through that
     // same receipt. Join only an exact client message ID, never parsed prose,
     // text/timestamps or another source alias's identity/media.
     const savedReceipts = new Map<string, any>();
@@ -835,7 +835,12 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         ? savedReceipts.get(message.clientMessageId) : undefined;
       return saved ? { ...message,
         ...(saved.attachments?.length ? { attachments: saved.attachments } : {}),
-        ...(saved.metadata?.author ? { metadata: { ...message.metadata, author: saved.metadata.author } } : {}),
+        metadata: {
+          ...message.metadata,
+          ...(saved.metadata?.author ? { author: saved.metadata.author } : {}),
+          ...(typeof saved.metadata?.source === 'string' ? { source: saved.metadata.source } : {}),
+          ...(typeof saved.metadata?.sourceDetail === 'string' ? { sourceDetail: saved.metadata.sourceDetail } : {}),
+        },
       } : message;
     });
     const creation = await readNativeTaskCreationMessage(scope.sessionPath, scope.employeeId,
