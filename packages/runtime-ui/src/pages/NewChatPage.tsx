@@ -2307,6 +2307,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!focusedLiveStreamRequest) {
       return;
     }
+    if ((focusedLiveStreamRequest.deviceId && focusedLiveStreamRequest.deviceId !== selectedLiveStreamDeviceId) ||
+        (focusedLiveStreamRequest.employeeId && focusedLiveStreamRequest.employeeId !== stableSessionLaunchEmployeeId)) {
+      return;
+    }
     const requestSessionId = focusedLiveStreamRequest.sessionId.trim();
     const requestMatchesSurface =
       requestSessionId === streamSessionId ||
@@ -2319,6 +2323,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     setFocusedLiveStreamId(focusedLiveStreamRequest.streamId);
+    if (focusedLiveStreamRequest.fullscreen) {
+      setFullscreenLiveStreamId(focusedLiveStreamRequest.streamId);
+    }
     clearFocusedLiveStreamRequest(focusedLiveStreamRequest.nonce);
   }, [
     activeRouteSessionId,
@@ -2326,6 +2333,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     concreteRouteSessionId,
     focusedLiveStreamRequest,
     liveStreams,
+    selectedLiveStreamDeviceId,
+    stableSessionLaunchEmployeeId,
     preferredStreamSessionId,
     streamOnlySessionId,
     streamSessionId,
@@ -4540,11 +4549,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (openNativeMobileDesktop(compactDesktopStream)) return;
     setParticipantDesktopOpenScope(participantDesktopScope);
     setFocusedLiveStreamId(compactDesktopStream.streamId);
-    setFullscreenLiveStreamId(compactDesktopStream.streamId);
+    if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
   }, [
     activeChatSessionId,
     participantDesktopScope,
     compactDesktopStream?.streamId,
+    isCompactStreamViewport,
   ]);
   React.useEffect(() => {
     if (!activeChatSessionId) return;
