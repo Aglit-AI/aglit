@@ -2075,8 +2075,8 @@ export const SettingsDialog = memo(function SettingsDialog({
 
             {onVerifyConnection ? <section className="space-y-2">
               <h3 className="text-sm font-semibold">Connection</h3>
-              <p className="text-sm text-neutral-600">Verify this phone with the selected computer.</p>
-              <button type="button" onClick={onVerifyConnection} className="min-h-11 rounded-xl bg-neutral-900 px-4 py-3 text-sm font-semibold text-white">Verify connection</button>
+              <p className="text-sm text-neutral-600">Verify this device to access your teams.</p>
+              <button type="button" onClick={onVerifyConnection} className="min-h-11 rounded-xl bg-neutral-900 px-4 py-3 text-sm font-semibold text-white">Verify teams</button>
             </section> : null}
 
             {hasEffectiveAccount && !companyServerCustom && <PasskeySettings openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />}
