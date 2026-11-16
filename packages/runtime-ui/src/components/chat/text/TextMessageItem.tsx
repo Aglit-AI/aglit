@@ -1,7 +1,7 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
-import { TaskActivityCard } from '../shared/TaskActivityCard';
+import { AgentHintCard } from './AgentHintCard';
 import { AideOutcomeCard, parseAideReviewReport } from '../shared/AideOutcomeCard';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -17,7 +17,6 @@ import {
   CheckCircle2,
   FileText,
   ImageIcon,
-  ListTodo,
   Music,
   Paperclip,
   Play,
@@ -739,15 +738,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   );
   if (isTaskAutomation) {
     return (
-      <div className="px-1 sm:px-3" data-task-automation-entry>
-        <TaskActivityCard icon={ListTodo} navigation={null}>
-          <span className="font-medium">Task Automation</span>
-          {': '}
-          <span className="whitespace-pre-wrap">
-            {stripPastedTags(resolveMessageContentText(message.content))}
-          </span>
-        </TaskActivityCard>
-      </div>
+      <AgentHintCard text={stripPastedTags(resolveMessageContentText(message.content))} />
     );
   }
   if (props.item.data.metadata?.source === 'task_message') {
