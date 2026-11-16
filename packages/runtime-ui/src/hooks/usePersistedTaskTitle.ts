@@ -39,7 +39,7 @@ const usePersistedTaskPresentationQuery = ({
   });
   const normalizedEmployeeId = employeeId?.trim() || '';
   const normalizedDeviceId = deviceId?.trim() || '';
-  const identity = useTaskQueryIdentity();
+  const identity = useTaskQueryIdentity(normalizedDeviceId);
   const isVisible = useDocumentVisibility();
   const queryClient = useQueryClient();
   const queryKey = [
