@@ -11,6 +11,8 @@ const { environmentAppIcon } = require('../packages/mobile-app/scripts/environme
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const glyphSource = path.join(root, 'packages/types/assets/branding/icon-transparent.png');
+const surfaceMark = path.join(root, 'packages/types/assets/branding/surface-laptop.png');
+const surfaceDirectories = ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store'];
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 async function png(file, size, input = source) {
   await sharp(input).resize(size, size).png().toFile(path.join(root, file));
@@ -48,13 +50,20 @@ async function icns(input = source, target = 'icon.icns') {
     await fs.rm(temporary, { recursive: true, force: true });
   }
 }
-// Use the same rounded white tile for web and in-app artwork.
-async function generateSurfaceIcons() {
-  for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
-    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512);
-    if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512);
+async function generateBrowserIcons() {
+  for (const directory of surfaceDirectories) {
+    await png(directory + '/logo-icon.png', 512, surfaceMark);
+    await png(directory + '/favicon.png', 64, surfaceMark);
   }
-  await ico('packages/web-app/public/favicon.ico');
+  await ico('packages/web-app/public/favicon.ico', surfaceMark);
+}
+
+async function generateSurfaceIcons() {
+  await generateBrowserIcons();
+  for (const directory of surfaceDirectories) {
+    await png(directory + '/logo.png', 512);
+    if (!directory.endsWith('public-store')) await png(directory + '/logo-icon-white.png', 512);
+  }
   await png('packages/mobile-app/assets/icon-trimmed.png', 1024);
   for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
     const splash = `packages/mobile-app/android/app/src/main/res/drawable-${density}/splashscreen_logo.png`;
@@ -127,4 +136,4 @@ async function main() {
   console.log('Generated desktop, Host, mobile, web and browser-extension app icons.');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { main, generateSurfaceIcons };
+module.exports = { main, generateSurfaceIcons, generateBrowserIcons };
