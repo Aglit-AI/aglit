@@ -41,7 +41,6 @@ import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
-import { TaskProjectHeading } from '../components/tasks/TaskProjectHeading';
 import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
@@ -2188,8 +2187,6 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
 
 export const TasksPage = React.memo(function TasksPage({ active = true }: { active?: boolean }) {
   const tasksView = useTasksSurfaceStore(state => state.view);
-  const organizeByProjects = useTasksSurfaceStore(state => state.organizeByProjects);
-  const setOrganizeByProjects = useTasksSurfaceStore(state => state.setOrganizeByProjects);
   const setTasksView = useTasksSurfaceStore(state => state.setView);
   const focusedTaskId = useTasksSurfaceStore(state => state.focusedTaskId);
   const setFocusedTaskId = useTasksSurfaceStore(state => state.setFocusedTaskId);
@@ -3297,10 +3294,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, tasksView]);
-  const boardProjectGroups = React.useMemo(() => {
-    const groups = groupTasksByProject(statusFilteredTaskSummaries, projects, organizeByProjects);
-    return groups.length ? groups : groupTasksByProject([], projects, false);
-  }, [projects, organizeByProjects, statusFilteredTaskSummaries]);
   const timelineCycleStartDate =
     selectedCycleStartDate !== 'all' &&
     selectedCycleStartDate !== 'current' &&
@@ -3523,15 +3516,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   if (event.key === 'Escape') setTaskFiltersOpen(false);
                 }}
               >
-                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
-                  <input
-                    type="checkbox"
-                    checked={organizeByProjects}
-                    onChange={event => setOrganizeByProjects(event.target.checked)}
-                    className="h-4 w-4 shrink-0 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
-                  />
-                  Organize by projects
-                </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
                   Status
                   <select
@@ -3710,62 +3694,35 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
-              <div className="h-full overflow-y-auto" aria-label="Project Board">
-                {boardProjectGroups.map(group => (
-                  <section
-                    key={group.id}
-                    className="mb-6 min-w-0"
-                    aria-label={organizeByProjects ? `${group.name} tasks` : 'Tasks'}
-                  >
-                    {organizeByProjects && group.summaries.length > 0 ? (
-                      <TaskProjectHeading
-                        name={group.name}
-                        color={group.color}
-                        count={group.summaries.length}
-                        onOpen={
-                          projects.some(project => project.id === group.id)
-                            ? () => handleOpenParentTask(group.id)
-                            : undefined
-                        }
-                      />
-                    ) : null}
-                    <div className="min-w-0">
-                      <TaskBoardPanel
-                        issuePrefix={taskIssuePrefix}
-                        agentName={tasksAgentName}
-                        issueKeyBySummaryId={issueKeyBySummaryId}
-                        focusedTaskId={focusedTaskId}
-                        onTaskClick={handleTaskClick}
-                        onTaskSettings={handleOpenTaskSettings}
-                        onRunTask={handleRunTask}
-                        runningTaskId={runningTaskId}
-                        summaries={group.summaries}
-                        dependencySummaries={combinedTaskSummaries}
-                        visibleColumnIds={visibleTaskColumnIds}
-                        loading={tasksLoading}
-                        compactCards
-                        projectLabels={projectLabels}
-                        projectLabel={
-                          organizeByProjects && group.id !== 'all'
-                            ? { name: group.name, color: group.color }
-                            : undefined
-                        }
-                        assigneeNames={assigneeNames}
-                        onOpenParentTask={handleOpenParentTask}
-                        parentTaskLabels={parentTaskLabels}
-                        searchQuery=""
-                        showHeader={false}
-                        onTasksChanged={handleTasksChanged}
-                      />
-                    </div>
-                  </section>
-                ))}
+              <div className="h-full overflow-y-auto" aria-label="Task board">
+                <TaskBoardPanel
+                  issuePrefix={taskIssuePrefix}
+                  agentName={tasksAgentName}
+                  issueKeyBySummaryId={issueKeyBySummaryId}
+                  focusedTaskId={focusedTaskId}
+                  onTaskClick={handleTaskClick}
+                  onTaskSettings={handleOpenTaskSettings}
+                  onRunTask={handleRunTask}
+                  runningTaskId={runningTaskId}
+                  summaries={statusFilteredTaskSummaries}
+                  dependencySummaries={combinedTaskSummaries}
+                  visibleColumnIds={visibleTaskColumnIds}
+                  loading={tasksLoading}
+                  compactCards
+                  projectLabels={projectLabels}
+                  assigneeNames={assigneeNames}
+                  onOpenParentTask={handleOpenParentTask}
+                  parentTaskLabels={parentTaskLabels}
+                  searchQuery=""
+                  showHeader={false}
+                  onTasksChanged={handleTasksChanged}
+                />
               </div>
             ) : tasksView === 'list' ? (
               <div className="h-full overflow-y-auto" aria-label="Task list">
                 <TaskGroupedListPanel
                   projects={projects}
-                  organizeByProjects={organizeByProjects}
+                  organizeByProjects={false}
                   focusedTaskId={focusedTaskId}
                   onTaskClick={handleTaskClick}
                   onTaskSettings={handleOpenTaskSettings}
@@ -3786,7 +3743,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               <TaskTimelinePanel
                 summaries={statusFilteredTaskSummaries}
                 projects={projects}
-                organizeByProjects={organizeByProjects}
+                organizeByProjects={false}
                 cycleStartDate={timelineCycleStartDate}
                 days={timelineDays}
                 loading={tasksLoading}
