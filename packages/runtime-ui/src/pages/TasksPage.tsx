@@ -2364,6 +2364,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     setCycleFilter(filterScopeKey, { status });
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
+  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentCycleStartDate = React.useMemo(() => {
     return planningCycleDate(new Date(planningClock));
@@ -2956,7 +2957,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     return '/';
   }, [employeeScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(
-    () => {
+    (openEmptyChat = true) => {
       pushRemoteRoute({
         ...buildRemoteChatReturnRoute({
           employeeId: taskEmployeeId,
@@ -2965,8 +2966,60 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         mode: 'text',
       });
       setCurrentView('new-chat');
+      if (
+        openEmptyChat &&
+        typeof window !== 'undefined' &&
+        isFloatingChatViewport(window) &&
+        taskEmployeeId
+      ) {
+        if (newMiniChatPromiseRef.current) {
+          return;
+        }
+        const promise = getRuntimeAPI()
+          .initSession({
+            employeeId: taskEmployeeId,
+            ...(taskDeviceId ? { deviceId: taskDeviceId } : {}),
+            ...(employeeScopeId ? {} : {}),
+            userInitiated: true,
+            focus: false,
+          })
+          .then(result => {
+            const sessionId = result.sessionId?.trim();
+            if (!result.success || !sessionId) {
+              throw new Error(result.error || 'Failed to initialize chat session');
+            }
+            const sessionEmployeeId = result.employeeId?.trim() || taskEmployeeId;
+            openMiniChat({
+              sessionId,
+              employeeId: sessionEmployeeId,
+              title: '',
+              hasExplicitTitle: false,
+              participants: [{ id: sessionEmployeeId, name: tasksAgentName }],
+              deviceId: taskDeviceId,
+              returnView: 'new-chat',
+            });
+          })
+          .catch(error => {
+            console.error('[TasksPage] Failed to open empty mini chat:', error);
+            showError('Failed to start a new mini chat.');
+          })
+          .finally(() => {
+            newMiniChatPromiseRef.current = null;
+          });
+        newMiniChatPromiseRef.current = promise;
+        return;
+      }
     },
-    [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
+    [
+      openMiniChat,
+      pushRemoteRoute,
+      employeeScopeId,
+      setCurrentView,
+      showError,
+      taskEmployeeId,
+      taskDeviceId,
+      tasksAgentName,
+    ]
   );
 
   const handleTasksChanged = React.useCallback(async () => {
@@ -3385,7 +3438,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
-          onBrandClick={handleOpenNewChatPage}
+          onBrandClick={() => handleOpenNewChatPage(false)}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
@@ -3436,16 +3489,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             </div>
           ))}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
-            <div className="hidden min-w-0 flex-1 sm:block">
-              <div className="flex items-center gap-2">
-                <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">
-                  Tasks
-                </h1>
-              </div>
-              <p className="mt-1 hidden line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:block sm:text-[15px] sm:leading-6">
-                Manage recurring, scheduled, and ad hoc work.
-              </p>
-            </div>
             <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
               <button
                 type="button"
