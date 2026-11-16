@@ -109,6 +109,7 @@ export const useTasksSurfaceStore = create<TasksSurfaceState>(set => ({
       (update.cycleStartDates !== undefined && !isTaskCycleSelections(update.cycleStartDates)) ||
       (update.creatorScope !== undefined && !['mine', 'all'].includes(update.creatorScope)) ||
       (update.projectId !== undefined && !update.projectId.trim()) ||
+      (update.teamId !== undefined && !update.teamId.trim()) ||
       (update.status !== undefined && !isTaskStatusScope(update.status))
     )
       return;

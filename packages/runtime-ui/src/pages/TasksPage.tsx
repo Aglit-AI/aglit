@@ -2336,6 +2336,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   );
   const setCycleFilter = useTasksSurfaceStore(state => state.setCycleFilter);
   const selectedProjectId = cycleFilter.projectId ?? 'all';
+  const selectedTeamId = cycleFilter.teamId ?? 'all';
+  const setSelectedTeamId = (teamId: string) => setCycleFilter(filterScopeKey, { teamId });
   const setSelectedProjectId = (projectId: string) => setCycleFilter(filterScopeKey, { projectId });
   const creatorScope = cycleFilter.creatorScope ?? 'mine';
   const setCreatorScope = (creatorScope: 'mine' | 'all') =>
@@ -3252,6 +3254,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       ].sort((first, second) => first.localeCompare(second)),
     [visibleTaskSummaries]
   );
+  const availableTaskTeams = React.useMemo(
+    () => [...new Map(remoteHeaderDevices.flatMap(device =>
+      device.employeeTeam ? [[device.employeeTeam.id, device.employeeTeam] as const] : []
+    )).values()].sort((left, right) => left.name.localeCompare(right.name)),
+    [remoteHeaderDevices]
+  );
+  const taskTeamId = React.useCallback((summary: P1ChatConversationSummary) => {
+    const deviceId = readTrimmedString(getSummaryContext(summary)?.deviceId) || taskDeviceId;
+    const device = remoteHeaderDevices.find(candidate => candidate.deviceId === deviceId);
+    return device ? device.employeeTeam?.id || 'personal' : null;
+  }, [remoteHeaderDevices, taskDeviceId]);
   const filteredTaskSummaries = React.useMemo(() => {
     const source =
       selectedProjectId === 'all'
@@ -3261,6 +3274,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           });
     return source.filter(
       summary =>
+        (selectedTeamId === 'all' || taskTeamId(summary) === selectedTeamId) &&
         (isMobileNativeRuntimeView() || creatorScope === 'all' ||
           taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
         summaryMatchesSearch(summary, taskSearch) &&
@@ -3279,6 +3293,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     creatorScope,
     currentUserEmail,
     selectedProjectId,
+    selectedTeamId,
+    taskTeamId,
     selectedTaskTag,
     taskSearch,
     taskStatusScope,
@@ -3466,7 +3482,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 title="Filter tasks"
                 aria-expanded={taskFiltersOpen}
                 aria-controls="task-filters"
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm sm:h-10 sm:w-10 ${taskFiltersOpen || selectedTeamId !== 'all' || selectedProjectId !== 'all' || selectedTaskTag !== 'all' || selectedCycleStartDate !== 'all' || taskStatusScope !== 'active' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'}`}
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3544,6 +3560,21 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   </select>
                 </label>
                 <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
+                  Teams
+                  <select
+                    aria-label="Filter tasks by team"
+                    value={selectedTeamId}
+                    onChange={event => setSelectedTeamId(event.target.value)}
+                    className="h-9 min-w-0 max-w-52 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
+                  >
+                    <option value="all">All teams</option>
+                    <option value="personal">Personal</option>
+                    {availableTaskTeams.map(team => (
+                      <option key={team.id} value={team.id}>{team.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-neutral-700">
                   Projects
                   <select
                     aria-label="Filter tasks by Project"
@@ -3595,6 +3626,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   type="button"
                   onClick={() => {
                     setSelectedProjectId('all');
+                    setSelectedTeamId('all');
                     setSelectedTaskTag('all');
                     setCycleFilter(filterScopeKey, {
                       cycleStartDate: 'all',

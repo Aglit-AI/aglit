@@ -9,6 +9,7 @@ export type TaskFilterPreference = {
   cycleStartDates?: string[];
   creatorScope?: 'mine' | 'all';
   projectId?: string;
+  teamId?: string;
 };
 
 export const DEFAULT_TASK_FILTER: TaskFilterPreference = {
@@ -66,6 +67,9 @@ export function readTaskFilterPreferences(): Record<string, TaskFilterPreference
                     : {}),
                   ...(typeof preference.projectId === 'string' && preference.projectId.trim()
                     ? { projectId: preference.projectId }
+                    : {}),
+                  ...(typeof preference.teamId === 'string' && preference.teamId.trim()
+                    ? { teamId: preference.teamId }
                     : {}),
                 },
               ],
