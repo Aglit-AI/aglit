@@ -67,16 +67,6 @@
               "maxLength": 4096,
               "description": "Literal command line run from the step working directory."
             },
-            "agent": {
-              "allOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "number"
-                }
-              ]
-            },
             "retry": {
               "enum": [
                 "manual",
@@ -93,6 +83,16 @@
               "minLength": 1,
               "maxLength": 1024,
               "description": "Path relative to the repository root. Defaults to the directory that owns the pipeline."
+            },
+            "task": {
+              "allOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
             }
           }
         },
@@ -101,7 +101,7 @@
           "additionalProperties": false,
           "required": [
             "id",
-            "agent"
+            "task"
           ],
           "properties": {
             "id": {
@@ -124,50 +124,6 @@
               ],
               "description": "Literal command line run from the step working directory."
             },
-            "agent": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 16000
-            },
-            "agentModel": {
-              "description": "Explicit model for this workflow only. Omission inherits the executing device's provider settings.",
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "provider",
-                "model",
-                "reasoningEffort"
-              ],
-              "properties": {
-                "provider": {
-                  "enum": [
-                    "aglit",
-                    "claude",
-                    "codex",
-                    "gemini",
-                    "grok",
-                    "qwen",
-                    "copilot",
-                    "ollama",
-                    "custom"
-                  ]
-                },
-                "model": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 160,
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
-                },
-                "reasoningEffort": {
-                  "enum": [
-                    "low",
-                    "medium",
-                    "high",
-                    "xhigh"
-                  ]
-                }
-              }
-            },
             "retry": {
               "enum": [
                 "manual",
@@ -185,7 +141,7 @@
                   ],
                   "properties": {
                     "target": {
-                      "const": "iris"
+                      "const": "cli"
                     }
                   }
                 },
@@ -200,8 +156,8 @@
                   "properties": {
                     "target": {
                       "enum": [
-                        "miki",
-                        "joe",
+                        "mac",
+                        "windows",
                         "ios",
                         "android"
                       ]
@@ -269,8 +225,8 @@
                         "properties": {
                           "target": {
                             "enum": [
-                              "miki",
-                              "joe"
+                              "mac",
+                              "windows"
                             ]
                           }
                         }
@@ -280,15 +236,24 @@
                 }
               ]
             },
-            "employeeId": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-            },
             "workingDirectory": {
               "type": "string",
               "minLength": 1,
               "maxLength": 1024,
               "description": "Path relative to the repository root. Defaults to the directory that owns the pipeline."
+            },
+            "task": {
+              "$ref": "#/$defs/task"
+            },
+            "employeeId": {
+              "allOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
             }
           }
         }
@@ -402,50 +367,6 @@
           "maxLength": 1024,
           "description": "Path relative to the repository root. Defaults to the directory that owns the pipeline."
         },
-        "agent": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16000
-        },
-        "agentModel": {
-          "description": "Explicit model for this workflow only. Omission inherits the executing device's provider settings.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "provider",
-            "model",
-            "reasoningEffort"
-          ],
-          "properties": {
-            "provider": {
-              "enum": [
-                "aglit",
-                "claude",
-                "codex",
-                "gemini",
-                "grok",
-                "qwen",
-                "copilot",
-                "ollama",
-                "custom"
-              ]
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 160,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
-            },
-            "reasoningEffort": {
-              "enum": [
-                "low",
-                "medium",
-                "high",
-                "xhigh"
-              ]
-            }
-          }
-        },
         "acceptance": {
           "oneOf": [
             {
@@ -456,7 +377,7 @@
               ],
               "properties": {
                 "target": {
-                  "const": "iris"
+                  "const": "cli"
                 }
               }
             },
@@ -471,8 +392,8 @@
               "properties": {
                 "target": {
                   "enum": [
-                    "miki",
-                    "joe",
+                    "mac",
+                    "windows",
                     "ios",
                     "android"
                   ]
@@ -540,8 +461,8 @@
                     "properties": {
                       "target": {
                         "enum": [
-                          "miki",
-                          "joe"
+                          "mac",
+                          "windows"
                         ]
                       }
                     }
@@ -550,6 +471,9 @@
               ]
             }
           ]
+        },
+        "task": {
+          "$ref": "#/$defs/task"
         }
       },
       "allOf": [
@@ -578,12 +502,40 @@
         {
           "required": [
             "command"
-          ]
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "task"
+                ]
+              },
+              {
+                "required": [
+                  "acceptance"
+                ]
+              }
+            ]
+          }
         },
         {
           "required": [
-            "agent"
-          ]
+            "task"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "command"
+                ]
+              },
+              {
+                "required": [
+                  "employeeId"
+                ]
+              }
+            ]
+          }
         }
       ]
     },
@@ -621,6 +573,64 @@
             "$ref": "#/$defs/parallel"
           }
         ]
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "employeeId",
+        "message"
+      ],
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "model": {
+          "description": "Explicit model for this task. Omission uses the executing device's provider settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "model",
+            "reasoningEffort"
+          ],
+          "properties": {
+            "provider": {
+              "enum": [
+                "aglit",
+                "claude",
+                "codex",
+                "gemini",
+                "grok",
+                "qwen",
+                "copilot",
+                "ollama",
+                "custom"
+              ]
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+            },
+            "reasoningEffort": {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ]
+            }
+          }
+        }
       }
     }
   }

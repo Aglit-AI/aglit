@@ -4,7 +4,7 @@ Add one `.aglit/pipelines.yaml` in each independently deployed project directory
 
 ## Define the stages
 
-Use a literal `command` or an `agent` instruction for each step. Assign its runner with `employeeId`. An attached workflow inherits the stage employee and can specify another employee when it runs elsewhere. Each step may set `workingDirectory` to a path relative to the repository root. It defaults to the directory owning the YAML file.
+Use a literal `command` or a `task` for each step. Commands use the step’s `employeeId`. Tasks specify `employeeId` and `message` inside `task`. An attached command workflow can inherit the stage employee. Each step may set `workingDirectory` to a path relative to the repository root. It defaults to the directory owning the YAML file.
 
 ```yaml
 version: 1
@@ -21,7 +21,9 @@ stages:
     workflows:
       - id: verify
         name: Verify staging
-        command: ./verify staging
+        task:
+          employeeId: 00000000-0000-4000-8000-000000000001
+          message: Verify sign-in in the staging app and record the result.
   - id: production
     name: Production
     command: ./deploy production
@@ -29,7 +31,7 @@ stages:
     manualApproval: true
 ```
 
-Replace the example employee IDs and commands with the enrolled employees and real commands for the project. Use an `agent` instruction for a step that needs assistant judgment. One build prepares the release artifacts for both environments. Staging and Production consume the matching source-bound artifacts. Keep caches in the project’s build tooling. A runner keeps its own checkout and build cache. Use an existing artifact handoff when a different employee deploys the output.
+Replace the example employee IDs and commands with the enrolled employees and real commands for the project. One build prepares the release artifacts for both environments. Staging and Production consume the matching source-bound artifacts. Keep caches in the project’s build tooling. A runner keeps its own checkout and build cache. Use an existing artifact handoff when a different employee deploys the output.
 
 Use **Build**, **Staging**, and **Production** as stage labels. Add platform qualifiers in a combined pipeline, such as **Build (Mac)** and **Staging (Windows)**. Preserve stage IDs on renames. Stages in each `parallel` lane advance in order. A stage after the group waits for all lanes. Put candidate checks under the stage that produces the candidate. Sibling workflows run together. Keep production under `manualApproval: true` and approve the reviewed candidate when requested.
 

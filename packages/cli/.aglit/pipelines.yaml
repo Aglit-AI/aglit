@@ -67,25 +67,27 @@ stages:
         name: Mac npm installation, reconnect and self-update
         acceptance:
           target: cli
-        agent: |
-          Verify the paired CLI candidate from this run on the enrolled Mac runner.
-          Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
-          and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
-          Observe a real automatic update and verify every required functional journey, including the voice checks in
-          docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
-        employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        task:
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          message: |
+            Verify the paired CLI candidate from this run on the enrolled Mac runner.
+            Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
+            and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
+            Observe a real automatic update and verify every required functional journey, including the voice checks in
+            docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
       - id: qa-windows
         name: Windows npm installation, reconnect and self-update with SAC on
         acceptance:
           target: cli
-        agent: |
-          Verify the paired CLI candidate from this run on the enrolled Windows runner.
-          Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
-          and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
-          Observe a real automatic update and verify every required functional journey, including the voice checks in
-          docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
-          Verify Smart App Control is enabled before and after the native check.
-        employeeId: c539133b-97b3-4443-be69-dbdb77093857
+        task:
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          message: |
+            Verify the paired CLI candidate from this run on the enrolled Windows runner.
+            Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
+            and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
+            Observe a real automatic update and verify every required functional journey, including the voice checks in
+            docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
+            Verify Smart App Control is enabled before and after the native check.
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - parallel:
       mac:

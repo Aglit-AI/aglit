@@ -30,7 +30,7 @@ test('existing workflows and uncertain live tasks keep their original outcome',(
  const uncertain={...value,closureConfirmed:false};assert.equal(admit(uncertain),uncertain);
 });
 test('frozen plan requires the actual earlier native candidate before acceptance and production',()=>{
- const config={version:1,name:'Fixture',stages:[{id:'canary',command:'deploy:canary',workflows:[{id:'qa',agent:'Exercise actual app',acceptance:policy}]},{id:'production',command:'deploy'}]};
+ const config={version:1,name:'Fixture',stages:[{id:'canary',command:'deploy:canary',workflows:[{id:'qa',task:{employeeId:'qa-employee',message:'Exercise actual app'},acceptance:policy}]},{id:'production',command:'deploy'}]};
  const plan=compilePipelineConfig(config);assert.deepEqual(plan.nodes.find(n=>n.key==='qa').acceptance,policy);assert.deepEqual(plan.nodes.find(n=>n.key==='production').needs,['qa']);
  for(const replacement of [{target:'other'},{target:'mac',extra:true},{},{target:'mac'},{...policy,candidate:'missing'},{...policy,feature:'unknown'}]){
   const value=structuredClone(config);value.stages[0].workflows[0].acceptance=replacement;assert.throws(()=>compilePipelineConfig(value));

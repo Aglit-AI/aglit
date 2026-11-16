@@ -6,7 +6,7 @@ const config = stages => ({version:1,name:'Parallel workflows',stages});
 
 test('same-stage workflows fork after the stage and all join before the next stage', () => {
   const {nodes} = compilePipelineConfig(config([
-    {id:'staging',command:'deploy',workflows:[{id:'health',command:'verify:health'},{id:'browser',agent:'Inspect the staged app'}]},
+    {id:'staging',command:'deploy',workflows:[{id:'health',command:'verify:health'},{id:'browser',task:{employeeId:'browser-employee',message:'Inspect the staged app'}}]},
     {id:'production',command:'publish',manualApproval:true}
   ]));
   const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
@@ -20,7 +20,7 @@ test('same-stage workflows fork after the stage and all join before the next sta
 test('parallel platform branches retain independent workflow fan-out and their outer join', () => {
   const {nodes} = compilePipelineConfig(config([
     {id:'build',command:'build'},
-    {parallel:{mac:[{id:'stage',command:'stage',employeeId:'fixture-mac',workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',employeeId:'fixture-win',workflows:[{id:'qa',agent:'Inspect Windows'}]}]}},
+    {parallel:{mac:[{id:'stage',command:'stage',employeeId:'fixture-mac',workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',employeeId:'fixture-win',workflows:[{id:'qa',task:{employeeId:'fixture-win',message:'Inspect Windows'}}]}]}},
     {id:'publish',command:'publish'}
   ]));
   const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
@@ -40,7 +40,7 @@ test('a stage with no workflows remains sequential', () => {
 test('an explicit-needs terminal stage retains earlier independent workflows in an outer join', () => {
   const {nodes} = compilePipelineConfig(config([
     {parallel:{mac:[
-      {id:'stage',command:'stage',workflows:[{id:'health',command:'verify:health'},{id:'browser',agent:'Inspect browser'}]},
+      {id:'stage',command:'stage',workflows:[{id:'health',command:'verify:health'},{id:'browser',task:{employeeId:'browser-employee',message:'Inspect browser'}}]},
       {id:'optional',command:'capture',needs:['stage'],enabledByDefault:false}
     ],windows:[{id:'stage',command:'stage'}]}},
     {id:'publish',command:'publish'}

@@ -1,6 +1,7 @@
 'use strict';
 // Shared, dependency-free contract. YAML is decoded only at the source boundary.
 const id = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const employee = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !keys.includes(key))) throw Error('Invalid pipeline ' + label);
@@ -21,29 +22,33 @@ function parsePipelineConfig(value) {
   let commands = 0, branches = 0;
   const keys = new Set(),candidateCommands=new Set();
   function command(item, workflow, scope) {
-    const common = ['id', 'name', 'command', 'agent', 'agentModel', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
+    const common = ['id', 'name', 'command', 'task', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
     object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualApproval'], workflow ? 'workflow' : 'stage');
-    if (!id.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1) throw Error('Pipeline commands require an id and exactly one execution kind');
+    if (!id.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'task')) !== 1) throw Error('Pipeline steps require an id and exactly one execution kind');
     if (Object.hasOwn(item,'command')) text(item.command, 4096, 'shell command');
     if (item.workingDirectory !== undefined && (typeof item.workingDirectory !== 'string' ||
         item.workingDirectory.length > 1024 ||
         !/^(?:\.|[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)$/.test(item.workingDirectory) ||
         item.workingDirectory !== '.' && item.workingDirectory.split('/').some(part => ['.','..','.git','node_modules'].includes(part))))
       throw Error('Pipeline working directory must be relative to the repository root');
-    if (item.employeeId !== undefined && (typeof item.employeeId !== 'string' ||
-        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.employeeId))) throw Error('Invalid pipeline runner employee');
-    if (Object.hasOwn(item,'agent') && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
-    if(item.agentModel!==undefined){
-      object(item.agentModel,['provider','model','reasoningEffort'],'workflow model');
-      const selected=item.agentModel;
-      if(!item.agent||!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(selected.provider)||
-        typeof selected.model!=='string'||selected.model.length>160||!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(selected.model)||
-        !['low','medium','high','xhigh'].includes(selected.reasoningEffort))throw Error('Invalid pipeline workflow model');
+    if (Object.hasOwn(item,'employeeId') && (Object.hasOwn(item,'task') || typeof item.employeeId !== 'string' || !employee.test(item.employeeId)))
+      throw Error('Pipeline commands use employeeId and tasks use task.employeeId');
+    if (Object.hasOwn(item,'task')) {
+      object(item.task, ['employeeId', 'message', 'model'], 'task');
+      const { employeeId, message, model } = item.task;
+      if (typeof employeeId !== 'string' || !employee.test(employeeId)) throw Error('Pipeline task requires an employeeId');
+      if (typeof message !== 'string' || !message.trim() || message.length > 16000 || message.includes('\0')) throw Error('Invalid pipeline task message');
+      if (model !== undefined) {
+        object(model,['provider','model','reasoningEffort'],'task model');
+        if (!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(model.provider) ||
+            typeof model.model !== 'string' || model.model.length > 160 || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model.model) ||
+            !['low','medium','high','xhigh'].includes(model.reasoningEffort)) throw Error('Invalid pipeline task model');
+      }
     }
     if(item.acceptance!==undefined){
       const policy=item.acceptance;
-      object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'agent acceptance');
-      if(!item.agent||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
+      object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'task acceptance');
+      if(!item.task||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline task acceptance');
       if(policy.target!=='cli'){
         if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!id.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
         if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['mac','windows'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
@@ -106,7 +111,8 @@ function parsePipelineConfig(value) {
  * Same-stage workflows fork after their stage and all join before the next stage. */
 function compilePipelineConfig(input) {
   const config = parsePipelineConfig(input), nodes = [];
-  const commandFields = item => {
+  const executionFields = item => {
+    if (item.task) return {agent:item.task.message,...(item.task.model ? {agentModel:{...item.task.model}} : {})};
     // The exact pnpm form keeps the existing script hash, specialized publisher
     // authorization and bundled pnpm execution for Aglit's existing packages.
     const script = /^pnpm run ([a-z0-9][a-z0-9:-]{0,127})$/.exec(item.command);
@@ -120,20 +126,20 @@ function compilePipelineConfig(input) {
         tail = Object.entries(item.parallel).flatMap(([name, children]) =>
           sequence(children, scope ? scope + '/' + name : name, tail, employeeId));
       } else {
-        employeeId = item.employeeId ?? employeeId;
+        employeeId = item.task?.employeeId ?? item.employeeId ?? employeeId;
         const key = (scope ? scope + '/' : '') + item.id;
-        nodes.push({key, branch:scope, stageId:item.id, ...(item.agent ? {agent:item.agent} : commandFields(item)),
-          ...(item.agentModel?{agentModel:{...item.agentModel}}:{}), ...(item.acceptance?{acceptance:{...item.acceptance}}:{}),
+        nodes.push({key, branch:scope, stageId:item.id, ...executionFields(item),
+          ...(item.acceptance?{acceptance:{...item.acceptance}}:{}),
           ...(item.workingDirectory ? {packageSource:item.workingDirectory} : {}),
           name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];
         const workflowKeys = [];
         for (const workflow of item.workflows ?? []) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
-          const workflowEmployee=workflow.employeeId ?? employeeId;
+          const workflowEmployee=workflow.task?.employeeId ?? workflow.employeeId ?? employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
             ...(workflow.workingDirectory ? {packageSource:workflow.workingDirectory} : {}),
-            ...(workflow.command ? commandFields(workflow) : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+            ...executionFields(workflow), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           workflowKeys.push(workflowKey);
         }
         if (workflowKeys.length) tail = tail.flatMap(predecessor => predecessor === key ? workflowKeys : [predecessor]);

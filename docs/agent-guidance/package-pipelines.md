@@ -37,10 +37,10 @@ that create a resource during deployment, is authorized without explicit human
 approval for that resource and purpose. See the root `AGENTS.md` rule.
 
 A project owns its pipeline in `.aglit/pipelines.yaml`. The registered Git branch
-supplies the source revision. A version 1 step names its employee and runs a
-literal command or an agent instruction. An attached workflow inherits the stage
-employee unless it specifies another. A step's optional `workingDirectory` is
-relative to the repository root. The default is the directory that owns the definition.
+supplies the source revision. A version 1 step runs a literal `command` or a `task`.
+Commands use the step’s `employeeId`. Tasks declare `task.employeeId` and
+`task.message`. A step's optional `workingDirectory` is relative to the repository
+root. The default is the directory that owns the definition.
 
 ```yaml
 version: 1
@@ -237,43 +237,46 @@ Record the actual Pipeline run, canary build and evidence after activation.
 
 ## Pipeline definition
 
-Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
+Stages run in order. A `parallel` entry runs its named branches independently.
+The next stage waits for all branches. Use stable IDs within each branch.
 
 ```yaml
 version: 1
 name: Mobile
-cache:
-  directory: ~/.aglit-ai/pipelines/mobile-app
 stages:
   - parallel:
       ios:
         - id: build
-          runner:
-            platform: darwin
-          command: build:ios
+          command: pnpm run build:ios
+          employeeId: 00000000-0000-4000-8000-000000000001
         - id: testflight
-          command: deploy:testflight
+          command: pnpm run deploy:testflight
           workflows:
-            - id: verify
-              command: verify:ios:review
             - id: acceptance
-              agent: "Open the deployed app and verify sign-in."
+              task:
+                employeeId: 00000000-0000-4000-8000-000000000002
+                message: Open the deployed app and verify sign-in.
       android:
         - id: build
-          runner:
-            platform: darwin
-          command: build:android
+          command: pnpm run build:android
+          employeeId: 00000000-0000-4000-8000-000000000003
         - id: internal
-          command: deploy:internal
+          command: pnpm run deploy:internal
 ```
 
-A stage's `command` names a script in that package's `package.json`. A workflow has exactly one `command` or `agent` instruction. Workflow lists are sequential and remain attached to their owning stage. Agent workflows use the employee's existing durable task runtime and retain original task/run/session references. Task completion is not a terminal exit code. An uncertain command or task is not successful and must not be replayed merely because its observer restarted.
-
-`runner.platform` selects the required native platform and carries forward within that sequence. It does not grant access to another device or relocate an employee. Agle can own a repository registration while Windows work remains on its original registered Windows machine.
+Each stage or attached workflow has one literal `command` or `task`. A command
+can inherit its employee from the preceding stage in the branch, or from its
+own stage when attached as a workflow. A task names its employee explicitly and
+uses the device’s model settings unless it specifies `task.model`. Attached
+workflows run together after their stage. The durable task runtime records task,
+run and session references. Confirm the outcome of an uncertain command or task
+before retrying it.
 
 `retry: automatic` opts an individual command into automatic retry of a confirmed failure; the default is `manual`. Existing backoff and native-closure requirements apply. An absent process handle or a timer alone never proves command closure. Submission and publication commands must not be repeated without their actual native/store outcome.
 
-`inputs` entries resolve relative to the owning package and supplement package/workspace dependency inputs. The config itself, lockfiles and package command definitions are build inputs. The cache directory is local to each execution device and is namespaced per pipeline/branch. Source snapshots and run plans remain bound to immutable commits; queue, gate and task history is durable state, not disposable cache. New configs include a visible Dependencies stage using a frozen filtered install and the existing dependency-install reuse proof. Build commands reuse one standalone source checkout per target/branch and platform/architecture/Node ABI under their original execution custody. They advance the frozen source in place only after predecessor closure, preserve ignored dependencies/compiler outputs, and refuse authored edits. Commit changes must not allocate another source or dependency tree. Existing admitted legacy sources retain their original recovery bindings. Content stores and platform/architecture/Node-scoped compiler caches persist across source revisions; native artifact and installed dependency-tree reuse retain their original signed job/lane authority.
+The runner uses a reusable checkout on its assigned device. Build commands choose
+which outputs to reuse. Runs record immutable source revisions, and the controller
+stores queue, gate and task history locally.
 
 The six original binary/service deployment configs are Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times. The separate [Store screenshots](../../packages/store-screenshots/.aglit/pipelines.yaml) agent workflow runs on Agle without building app binaries.
 
