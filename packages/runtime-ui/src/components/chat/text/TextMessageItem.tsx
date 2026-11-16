@@ -1318,7 +1318,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                               src={item.proofImagePath}
                               alt={item.content}
                               dialogTitle={item.content}
-                              containerClassName="w-full"
+                              containerClassName={`w-full ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                               className={`h-auto w-full object-contain ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                               loading="lazy"
                             />
