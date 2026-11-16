@@ -60,7 +60,8 @@ function inspectBaseline({repo, source, environment, bundle, installed}) {
     if (createHash('sha256').update(key.export({type: 'spki', format: 'der'})).digest('hex') !== pinnedKeyId)
       return native('runtime-signer-mismatch', baselineFields);
     if (!verifyMacBundle(bundle, environment)) return native('baseline-signature-or-ticket-unverified', baselineFields);
-    return {decision: 'application-candidate', reason: 'compiled-native-comparison-required', ...baselineFields};
+    return {decision: 'application-candidate', reason: 'compiled-native-comparison-required', ...baselineFields,
+      baselineRoot: resources, baselineFingerprint: baseline.fingerprint};
   } catch {
     return native('baseline-check-unavailable');
   }
