@@ -42,15 +42,45 @@ function producerShape(p){
 function nativeProducer(stateRoot,pipelineId,runId,attemptId,closed=false){
  need(/^pipeline-[a-f0-9]{32}$/.test(pipelineId)&&uuid.test(runId)&&uuid.test(attemptId));
  directory(stateRoot);
- const at=path.join(stateRoot,'commands',pipelineId,runId,attemptId),launch=read(path.join(at,'launch.json')),receipt=read(path.join(at,'receipt.json'));
+ const at=path.join(stateRoot,'commands',pipelineId,runId,attemptId);
+ if(!fs.existsSync(at))return externalProducer(stateRoot,attemptId,runId,closed,undefined,pipelineId);
+ const launch=read(path.join(at,'launch.json')),receipt=read(path.join(at,'receipt.json'));
  const run=read(path.join(stateRoot,'runs',pipelineId,runId+'.json')).value,plan=launch.value,exit=receipt.value;
  const command=run.commands?.find(c=>c.attempts?.some(a=>a.id===attemptId)),attempt=command?.attempts.find(a=>a.id===attemptId);
  need(run.id===runId&&run.pipelineId===pipelineId&&attempt&&attempt.kind==='command'&&plan.runId===runId&&
   plan.sourceCommit===run.sourceCommit&&plan.configRevision===run.configRevision&&plan.script===run.nodes.find(n=>n.key===command.key)?.command&&
   plan.receiptPath===path.join(at,'receipt.json')&&plan.stateDirectory===stateRoot&&
   uuid.test(exit.token)&&plan.token===exit.token&&attempt.token===exit.token&&attempt.supervisorPid===exit.supervisorPid&&exit.supervisorIdentity?.pid===exit.supervisorPid);
- const producer=producerShape({pipelineId,runId,attemptId,deviceId:attempt.notificationScope?.deviceId,sourceSha:run.sourceCommit,
-  configRevision:run.configRevision,script:plan.script,launchSha256:launch.sha256,tokenSha256:sha(exit.token),supervisorIdentity:exit.supervisorIdentity});
+ return attestProducer({pipelineId,runId,attemptId,deviceId:attempt.notificationScope?.deviceId},attempt,launch,receipt,closed);
+}
+
+function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirectory,expectedPipelineId){
+ need(uuid.test(attemptId)&&uuid.test(runId),'Original remote Pipeline attempt required');
+ directory(stateRoot);
+ const row=read(path.join(stateRoot,'external','receipts',attemptId+'.json')).value;
+ const parent=path.join(stateRoot,'external','commands',attemptId);
+ const at=row.attemptDirectory;
+ need(typeof at==='string'&&path.dirname(at)===parent&&uuid.test(path.basename(at))&&
+  (!expectedDirectory||at===expectedDirectory),'Original remote Pipeline command directory differs');
+ const launch=read(path.join(at,'launch.json')),receipt=read(path.join(at,'receipt.json'));
+ const plan=launch.value,exit=receipt.value;
+ const request=row.request;
+ need(row.id===attemptId&&row.kind==='command'&&row.runId===runId&&
+  (!expectedPipelineId||row.pipelineId===expectedPipelineId)&&uuid.test(row.sourceAttemptId)&&
+  row.verified?.targetDeviceId===row.targetDeviceId&&row.verified?.sourceDeviceId===row.sourceDeviceId&&
+  request&&row.requestSha256===sha(JSON.stringify(request))&&
+  ['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256'].every(key=>row[key]===request[key])&&
+  plan.stateDirectory===stateRoot&&plan.receiptPath===path.join(at,'receipt.json')&&plan.runId===runId&&
+  plan.sourceCommit===row.sourceCommit&&plan.configRevision===row.configRevision&&plan.script===row.command&&
+  uuid.test(row.token)&&plan.token===row.token&&exit.token===row.token&&row.executionStarted===true&&
+  exit.supervisorIdentity?.pid===exit.supervisorPid,'Original remote Pipeline producer binding differs');
+ return attestProducer({pipelineId:row.pipelineId,runId,attemptId,deviceId:row.targetDeviceId},row,launch,receipt,closed);
+}
+
+function attestProducer(identity,attempt,launch,receipt,closed){
+ const plan=launch.value,exit=receipt.value;
+ const producer=producerShape({...identity,sourceSha:plan.sourceCommit,configRevision:plan.configRevision,
+  script:plan.script,launchSha256:launch.sha256,tokenSha256:sha(exit.token),supervisorIdentity:exit.supervisorIdentity});
  if(closed){
   need(attempt.closureConfirmed===true&&exit.closureConfirmed===true&&attempt.status==='failed'&&exit.status==='failed'&&
    Number.isInteger(exit.exitCode)&&exit.exitCode!==0&&attempt.exitCode===exit.exitCode&&
@@ -64,9 +94,16 @@ function nativeProducer(stateRoot,pipelineId,runId,attemptId,closed=false){
 function currentProducer(sourceSha,env=process.env){
  const state=env.AGLIT_PACKAGE_CD_STATE_DIRECTORY,result=env.AGLIT_PIPELINE_RESULT_FILE;
  need(typeof state==='string'&&typeof result==='string'&&path.isAbsolute(state)&&path.isAbsolute(result),'Native Pipeline transfer context required');
- const parts=path.relative(path.join(state,'commands'),path.dirname(result)).split(path.sep);
- need(parts.length===3&&path.basename(result)==='command-result.json'&&parts[1]===env.AGLIT_PIPELINE_RUN_ID);
- const producer=nativeProducer(state,...parts);
+ const at=path.dirname(result),runId=env.AGLIT_PIPELINE_RUN_ID;
+ const parts=path.relative(state,at).split(path.sep);
+ need(parts.length===4&&path.basename(result)==='command-result.json','Original Pipeline command result path required');
+ let producer;
+ if(parts[0]==='external'&&parts[1]==='commands'){
+  producer=externalProducer(state,parts[2],runId,false,at);
+ }else{
+  need(parts[0]==='commands'&&parts[2]===runId&&fs.existsSync(at),'Original Pipeline command result path differs');
+  producer=nativeProducer(state,...parts.slice(1));
+ }
  need(producer.sourceSha===sourceSha&&producer.sourceSha===env.AGLIT_PIPELINE_SOURCE_COMMIT&&producer.configRevision===env.AGLIT_PIPELINE_CONFIG_REVISION);
  return producer;
 }
