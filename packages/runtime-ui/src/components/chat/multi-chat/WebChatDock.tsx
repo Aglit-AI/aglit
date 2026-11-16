@@ -1,4 +1,4 @@
-import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
+import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
 import { shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
   Activity,
@@ -55,6 +55,7 @@ import {
   resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
+import { resolveDisplayUserRequestText } from '../../../utils/conversationDisplayTitle';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../../../utils/sessionMetadataProjection';
 import {
@@ -63,6 +64,7 @@ import {
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
+import { stripSystemPromptPrefix } from '../dialog/chatDialogStateText';
 import { TaskReassignedPill } from '../TaskAdmissionBanner';
 import { resolveChatRouteTarget } from '../../../utils/chatRouteTarget';
 import { ReassignedStreamAudits } from './ReassignedStreamAudits';
@@ -75,6 +77,7 @@ import { selectMiniChatDesktop } from './miniChatNavigation';
 import {
   WEB_CHAT_DOCK_ROW_CLASS_NAME,
   WEB_CHAT_DOCK_SCROLL_CLASS_NAME,
+  createChatDockViewport,
   restoredDockScrollLeft,
 } from './webChatDockLayout';
 
@@ -112,8 +115,22 @@ const persistDockScrollLeft = (scrollLeft: number, accountScopeKey: string | nul
   }
 };
 
-const RUNTIME_OVERSCAN_PX = 360;
-const DOCK_SCROLL_SETTLE_MS = 180;
+const DOCK_SCROLL_SETTLE_MS = 120;
+
+function recentChatPreview(messages: SessionConversation['messages']) {
+  const preview: { role: 'user' | 'assistant'; text: string }[] = [];
+  for (let index = messages.length - 1, end = Math.max(0, messages.length - 30); index >= end; index -= 1) {
+    const message = messages[index];
+    if (message.hidden || message.toolUseId || typeof message.content !== 'string') continue;
+    const { role } = message;
+    if (role !== 'user' && (role !== 'assistant' || message.messageType !== 'message' && !message.finalized)) continue;
+    const content = message.content.replace(/^\[System:[^\]]*\]\s*/i, '');
+    const text = role === 'user' ? resolveDisplayUserRequestText(stripSystemPromptPrefix(content)) : content.trim();
+    if (text) preview.unshift({ role, text: text.slice(0, 280) });
+    if (preview.length === 2) break;
+  }
+  return preview;
+}
 
 export const isMissingMiniChatConversationError = (error: unknown): boolean => {
   const status =
@@ -230,9 +247,7 @@ const MiniChat = memo(function MiniChat({
   chat,
   hydrationQueue,
   viewportRootRef,
-  isDockScrolling,
-  prioritizeHydration,
-  virtualizeRuntime,
+  dockViewport,
   minimized,
   onClose,
   onExpand,
@@ -242,9 +257,7 @@ const MiniChat = memo(function MiniChat({
   chat: MiniChatDescriptor;
   hydrationQueue: IdentityBoundedQueue;
   viewportRootRef: RefObject<HTMLElement | null>;
-  isDockScrolling: boolean;
-  prioritizeHydration: boolean;
-  virtualizeRuntime: boolean;
+  dockViewport: ReturnType<typeof createChatDockViewport>;
   minimized: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -254,9 +267,26 @@ const MiniChat = memo(function MiniChat({
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const authEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const isDocumentVisible = useDocumentVisibility();
+  const [{ visible: isRuntimeInRange, prefetch: shouldPrefetch }, setCardRange] = useState({
+    visible: false,
+    prefetch: false,
+  });
+  const isDockScrolling = useSyncExternalStore(
+    dockViewport.subscribeScroll,
+    () => isRuntimeInRange && dockViewport.isScrolling(),
+    () => false
+  );
+  const [runtimeOpenedInViewport, setRuntimeOpenedInViewport] = useState(false);
+  const isViewportRuntimeActive = isRuntimeInRange && (!isDockScrolling || runtimeOpenedInViewport);
+  useLayoutEffect(() => {
+    if (!isRuntimeInRange || minimized) setRuntimeOpenedInViewport(false);
+    else if (isDocumentVisible && !isDockScrolling) setRuntimeOpenedInViewport(true);
+  }, [isRuntimeInRange, isDocumentVisible, isDockScrolling, minimized]);
   const employeeMetadata = useQuery({
     queryKey: ['dock-employee-name', accountScopeKey, authEpoch, chat.deviceId, chat.employeeId],
-    enabled: Boolean(accountScopeKey && chat.deviceId),
+    enabled: Boolean(accountScopeKey && chat.deviceId && isDocumentVisible && isViewportRuntimeActive),
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
@@ -297,31 +327,26 @@ const MiniChat = memo(function MiniChat({
     return Boolean(voice && (voice.isVoiceMode || voice.voiceCommand === 'start' ||
       voice.recordingState !== 'idle'));
   });
-  const articleRef = useRef<HTMLElement | null>(null);
-  const isDocumentVisible = useDocumentVisibility();
-  const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
-    () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
-  );
-  const [isHydrationSurfaceVisible, setIsHydrationSurfaceVisible] = useState(
-    () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
-  );
-  const isRuntimeInRange = !virtualizeRuntime || isRuntimeSurfaceVisible;
-  const isHydrationInRange = !virtualizeRuntime || isHydrationSurfaceVisible;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
-    enabled: automaticTask || isRuntimeInRange,
+    enabled: automaticTask || isViewportRuntimeActive,
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     deviceId: chat.deviceId,
-    watchReassignment: !minimized && isRuntimeInRange && Boolean(chat.deviceId),
+    watchReassignment: !minimized && isViewportRuntimeActive && Boolean(chat.deviceId),
   });
   const reassignmentTarget = persistedTaskMetadata?.reassignmentTarget;
   const reassignmentKey = reassignmentTarget ? JSON.stringify(reassignmentTarget) : null;
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
-  useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
-  const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
+  const readWarmHistoryScope = () => {
+    const invalidation = warmChatReadInvalidation(accountScopeKey, chat.deviceId, chat.sessionId);
+    const warm = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
+    return invalidation + (warm ? '/1' : '/0');
+  };
+  // A prefetch for another card should not re-render this one.
+  const warmHistoryScope = useSyncExternalStore(subscribeWarmChatReads, readWarmHistoryScope, readWarmHistoryScope);
   const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
   const participantEmails = persistedTaskMetadata?.participantEmails ??
     (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined) ??
@@ -336,10 +361,10 @@ const MiniChat = memo(function MiniChat({
       useWebChatDockStore.getState().removeAutomaticChat(chat);
     }
   }, [automaticTask, participantEmails, belongsToViewer, chat]);
-  const viewedUpdate = useChatViewedUpdate(chat, isRuntimeInRange && !hideAutomaticTask);
+  const viewedUpdate = useChatViewedUpdate(chat, isViewportRuntimeActive && !hideAutomaticTask);
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
-    enabled: isDocumentVisible && isRuntimeInRange && !minimized,
+    enabled: isDocumentVisible && isViewportRuntimeActive && !minimized,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     deviceId: chat.deviceId,
@@ -380,11 +405,11 @@ const MiniChat = memo(function MiniChat({
     chat.deviceId ?? null,
     chat.sessionId,
     chat.employeeId,
-    warmChatReadInvalidation(accountScopeKey, chat.deviceId, chat.sessionId),
+    warmHistoryScope.slice(0, -2),
   ]);
   const forwarding = Boolean(reassignmentKey || forwardedScopeKey === hydrationScopeKey);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
-  const hasWarmHistory = Boolean(warmHistory);
+  const hasWarmHistory = warmHistoryScope.endsWith('/1');
   // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
   // shell alive across that handoff: the authoritative conversation/live echo can arrive on a
   // later render, especially through a remote runtime.
@@ -396,10 +421,11 @@ const MiniChat = memo(function MiniChat({
     launchInitiatedRef.current = hydrationScopeKey;
   }
   const hasPendingLaunch = Boolean(pendingLaunch);
-  const canReadWhileSettled = isDocumentVisible && !minimized &&
-    isHydrationInRange && (!isDockScrolling || prioritizeHydration);
-  const canStartHistoryRead = isDocumentVisible &&
-    (hasPendingLaunch || (!minimized && hasPendingApproval) || canReadWhileSettled);
+  const needsHistoryNow = isRuntimeInRange || hasPendingLaunch || hasPendingApproval;
+  const canReadWhileSettled = isDocumentVisible && !minimized && isViewportRuntimeActive;
+  const canStartHistoryRead = isDocumentVisible && (
+    hasPendingLaunch || (!minimized && (needsHistoryNow || shouldPrefetch))
+  );
   // Scrolling can stop new reads without invalidating a result already in flight.
   const readScope = useMemo(
     () => ({ key: JSON.stringify([hydrationScopeKey, authEpoch, reassignmentKey]) }),
@@ -409,11 +435,18 @@ const MiniChat = memo(function MiniChat({
     scope: typeof readScope;
     initial: boolean;
     latest: boolean;
+    foreground: boolean;
   } | null>(null);
   useLayoutEffect(() => {
-    readAdmission.current = { scope: readScope, initial: canStartHistoryRead, latest: canReadWhileSettled };
+    readAdmission.current = {
+      scope: readScope,
+      initial: canStartHistoryRead,
+      latest: canReadWhileSettled,
+      foreground: needsHistoryNow,
+    };
+    if (needsHistoryNow) hydrationQueue.prioritize(readScope.key);
     return () => { readAdmission.current = null; };
-  }, [readScope, canStartHistoryRead, canReadWhileSettled]);
+  }, [readScope, canStartHistoryRead, canReadWhileSettled, needsHistoryNow, hydrationQueue]);
   const pendingHistoryRead = useRef<typeof readScope | null>(null);
   const pendingLatestRead = useRef<typeof readScope | null>(null);
   const hasRenderableConversation = deniedHydrationScopeKey !== hydrationScopeKey && (
@@ -424,60 +457,9 @@ const MiniChat = memo(function MiniChat({
   );
 
   useEffect(() => {
-    if (!virtualizeRuntime) {
-      return;
-    }
-    if (typeof window.IntersectionObserver === 'undefined') {
-      setIsRuntimeSurfaceVisible(true);
-      setIsHydrationSurfaceVisible(true);
-      return;
-    }
-    // Automatic task cards mount after participant metadata authorizes presentation.
-    // Reattach when that transition creates the article, or hydration never starts.
-    // Reobserve when visibility changes too: ignored hidden-page entries may not
-    // fire again for an unchanged intersection when the page returns.
-    const target = articleRef.current;
-    if (!target) {
-      return;
-    }
-
-    const runtimeObserver = new window.IntersectionObserver(
-      entries => {
-        // Chromium may report every card as non-intersecting while the whole document is
-        // hidden. Read visibility at delivery time: the observer can deliver a queued entry
-        // before React processes visibilitychange. Preserve the last foreground intersection
-        // so returning to the tab does not unmount and reload every visible chat.
-        if (!readDocumentVisibility()) {
-          return;
-        }
-        const entry = entries[0];
-        setIsRuntimeSurfaceVisible(Boolean(entry?.isIntersecting));
-      },
-      {
-        root: viewportRootRef.current,
-        // Prepare one neighboring card without mounting the rest of the saved dock.
-        rootMargin: `0px ${RUNTIME_OVERSCAN_PX}px`,
-        threshold: 0,
-      }
-    );
-    const hydrationObserver = new window.IntersectionObserver(
-      entries => {
-        if (readDocumentVisibility()) {
-          setIsHydrationSurfaceVisible(Boolean(entries[0]?.isIntersecting));
-        }
-      },
-      {
-        root: viewportRootRef.current,
-        threshold: 0,
-      }
-    );
-    runtimeObserver.observe(target);
-    hydrationObserver.observe(target);
-    return () => {
-      runtimeObserver.disconnect();
-      hydrationObserver.disconnect();
-    };
-  }, [viewportRootRef, chat.sessionId, minimized, virtualizeRuntime, hideAutomaticTask, isDocumentVisible]);
+    if (!articleRef.current || hideAutomaticTask) return;
+    return dockViewport.observe(viewportRootRef.current, articleRef.current, !minimized, setCardRange);
+  }, [dockViewport, viewportRootRef, chat.sessionId, minimized, hideAutomaticTask]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {
@@ -581,7 +563,7 @@ const MiniChat = memo(function MiniChat({
           freshHistory: delivered.value.freshHistory,
           destination: followed ? readable : null,
         };
-      })
+      }, { prefetch: readAdmission.current?.foreground === false })
       .then(result => {
         // Once started, retain the result even if the card scrolls out of view.
         if (!result || !isCurrentScope()) return;
@@ -909,7 +891,16 @@ const MiniChat = memo(function MiniChat({
 
   const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
-      (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
+      (isDocumentVisible && (isViewportRuntimeActive || hasPendingApproval)));
+  const previewMessages = useMemo(() => {
+    if (forwarding || shouldActivateRuntimeSurface || deniedHydrationScopeKey === hydrationScopeKey ||
+        !(hasAuthoritativeConversation || hasWarmHistory) || !conversation?.messages) return [];
+    if ((conversation.sessionContext?.hiddenUntilUserMessage || conversation.sessionContext?.awaitingUserMessage) &&
+        !conversation.messages.some(message => message.role === 'user' && !message.hidden)) return [];
+    return recentChatPreview(conversation.messages);
+  }, [conversation?.messages, conversation?.sessionContext?.hiddenUntilUserMessage,
+    conversation?.sessionContext?.awaitingUserMessage, deniedHydrationScopeKey, hydrationScopeKey,
+    hasAuthoritativeConversation, hasWarmHistory, shouldActivateRuntimeSurface, forwarding]);
   const [retainedRuntimeScopeKey, setRetainedRuntimeScopeKey] = useState<string | null>(null);
   useEffect(() => {
     if (shouldActivateRuntimeSurface && hasRenderableConversation) {
@@ -922,8 +913,9 @@ const MiniChat = memo(function MiniChat({
   // account/device/authorization change cannot reuse a retained dialog.
   const shouldMountRuntimeSurface =
     shouldActivateRuntimeSurface || retainedRuntimeScopeKey === hydrationScopeKey;
-  const desktopPreviewParticipants =
-    participantInventory.participants.length > 0
+  const desktopPreviewParticipants = !shouldActivateRuntimeSurface
+    ? []
+    : participantInventory.participants.length > 0
       ? participantInventory.participants
       : chat.deviceId
         ? [
@@ -944,7 +936,7 @@ const MiniChat = memo(function MiniChat({
         : [];
   const auditOrigin = persistedTaskMetadata?.reassignmentOrigin;
   const additionalStreamPreview =
-    desktopPreviewParticipants.length > 0 || auditOrigin ? (
+    shouldActivateRuntimeSurface && (desktopPreviewParticipants.length > 0 || auditOrigin) ? (
       <>
         {desktopPreviewParticipants.map(participant => (
           <CollapsedStreamPreview
@@ -988,6 +980,7 @@ const MiniChat = memo(function MiniChat({
         if (target.closest('button')) return;
         void useWebChatDockStore.getState().viewChatUpdate(chat);
       }}
+      tabIndex={-1}
       data-chat-session-id={chat.sessionId}
       data-chat-identity={miniChatIdentityKey(chat)}
       data-chat-runtime-mounted={shouldMountRuntimeSurface ? 'true' : 'false'}
@@ -1002,7 +995,7 @@ const MiniChat = memo(function MiniChat({
       <CompactChatHeader
         chat={renderedChat}
         density="mini"
-        loadTaskMetadata={isRuntimeInRange}
+        loadTaskMetadata={isViewportRuntimeActive}
         attention={attention}
         active={
           isSessionActive ||
@@ -1070,14 +1063,15 @@ const MiniChat = memo(function MiniChat({
             />
           </div>
           </Activity>
-        ) : !minimized ? (
+        ) : null}
+        {!minimized && !(shouldActivateRuntimeSurface && hasRenderableConversation) ? (
           <div
-            className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm text-neutral-600"
-            role="status"
+            data-chat-preview
+            className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden p-3 text-sm text-neutral-600"
           >
             {hydrationError === hydrationScopeKey ? (
               <>
-                <p>Couldn't load this chat.</p>
+                <p role="status">Couldn't load this chat.</p>
                 <button
                   type="button"
                   className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
@@ -1092,8 +1086,38 @@ const MiniChat = memo(function MiniChat({
                   Retry loading chat
                 </button>
               </>
-            ) : canStartHistoryRead ? (
-              <p>Loading chat…</p>
+            ) : (
+              previewMessages.length > 0 ? (
+                previewMessages.map(({ role, text }, index) => (
+                  <p
+                    key={index}
+                    className={role === 'user'
+                      ? 'ml-auto max-w-[85%] rounded-xl bg-neutral-100 px-3 py-2 text-neutral-900'
+                      : 'max-w-[90%] px-2 py-1 text-neutral-800'}
+                  >
+                    <span className="line-clamp-3 break-words">{text}</span>
+                  </p>
+                ))
+              ) : (
+                <p className="px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>
+                  {hasRenderableConversation
+                    ? forwarding ? 'Moving chat…' : isSessionActive ? 'Working…' : 'No messages yet'
+                    : 'Loading chat…'}
+                </p>
+              )
+            )}
+            {!forwarding && isRuntimeInRange && isDockScrolling && hasRenderableConversation ? (
+              <button
+                type="button"
+                className="self-start rounded-md px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2"
+                onClick={() => {
+                  articleRef.current?.focus({ preventScroll: true });
+                  setRuntimeOpenedInViewport(true);
+                  void useWebChatDockStore.getState().viewChatUpdate(chat);
+                }}
+              >
+                Open chat
+              </button>
             ) : null}
           </div>
         ) : null}
@@ -1117,22 +1141,39 @@ export function WebChatDock({
   const chatRevealRequest = useWebChatDockStore(state => state.chatRevealRequest);
   const acknowledgeChatReveal = useWebChatDockStore(state => state.acknowledgeChatReveal);
   const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
-  const [isDockScrolling, setIsDockScrolling] = useState(false);
-  const [priorityChat, setPriorityChat] = useState<{ accountScopeKey: string | null; identityKey: string } | null>(null);
-  const scrollSettleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (scrollSettleTimer.current !== null) clearTimeout(scrollSettleTimer.current);
-  }, []);
+  const [dockViewport] = useState(() => createChatDockViewport(readDocumentVisibility));
+  const isDocumentVisible = useDocumentVisibility();
+  const scrollMotion = useRef<{ lastLeft: number | null; pendingLeft: number | null; timer: number | null }>({
+    lastLeft: null,
+    pendingLeft: null,
+    timer: null,
+  });
+  const flushScrollPosition = useCallback(() => {
+    const motion = scrollMotion.current;
+    if (motion.pendingLeft === null) return;
+    persistDockScrollLeft(motion.pendingLeft, accountScopeKey);
+    motion.pendingLeft = null;
+  }, [accountScopeKey]);
+  useEffect(() => {
+    window.addEventListener('pagehide', flushScrollPosition);
+    return () => {
+      window.removeEventListener('pagehide', flushScrollPosition);
+      const motion = scrollMotion.current;
+      if (motion.timer !== null) window.clearTimeout(motion.timer);
+      motion.timer = null;
+      dockViewport.setScrolling(false);
+      flushScrollPosition();
+    };
+  }, [dockViewport, flushScrollPosition]);
+  useEffect(() => {
+    if (isDocumentVisible) dockViewport.refresh();
+  }, [isDocumentVisible, dockViewport]);
   const [floatingChatViewport, setFloatingChatViewport] = useState(
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
   const hasUserScrollIntentRef = useRef(false);
-  // Even a small dock can hold expensive transcripts and remote subscriptions. Keep
-  // offscreen cards lightweight; MiniChat still preserves active runs and approvals.
-  const virtualizeRuntime = true;
-
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
@@ -1150,10 +1191,9 @@ export function WebChatDock({
   const handleRestore = useCallback(
     (chat: MiniChatDescriptor) => {
       void useWebChatDockStore.getState().viewChatUpdate(chat);
-      setPriorityChat({ accountScopeKey, identityKey: miniChatIdentityKey(chat) });
       useWebChatDockStore.getState().openChat(chat);
     },
-    [accountScopeKey]
+    []
   );
 
   useLayoutEffect(() => {
@@ -1189,8 +1229,13 @@ export function WebChatDock({
       // can still be in flight when hydration or restored layout changes the row,
       // leaving an opened chat off-screen after its one-shot request is cleared.
       if (delta) scrollContainer.scrollLeft += delta;
+      const motion = scrollMotion.current;
+      if (motion.timer !== null) window.clearTimeout(motion.timer);
+      motion.timer = null;
+      motion.pendingLeft = null;
+      motion.lastLeft = scrollContainer.scrollLeft;
+      dockViewport.setScrolling(false);
       persistDockScrollLeft(scrollContainer.scrollLeft, accountScopeKey);
-      setPriorityChat({ accountScopeKey, identityKey: chatRevealRequest.identityKey });
       acknowledgeChatReveal(chatRevealRequest);
       return;
     }
@@ -1204,6 +1249,7 @@ export function WebChatDock({
           savedScrollLeft,
           scrollContainer.scrollWidth
         );
+        scrollMotion.current.lastLeft = scrollContainer.scrollLeft;
       }
       return;
     }
@@ -1217,6 +1263,7 @@ export function WebChatDock({
     reservePendingPositions,
     chatRevealRequest,
     acknowledgeChatReveal,
+    dockViewport,
   ]);
 
   if (
@@ -1249,16 +1296,21 @@ export function WebChatDock({
         hasUserScrollIntentRef.current = true;
       }}
       onScroll={event => {
-        if (scrollSettleTimer.current === null) setIsDockScrolling(true);
-        else clearTimeout(scrollSettleTimer.current);
-        scrollSettleTimer.current = setTimeout(() => {
-          scrollSettleTimer.current = null;
-          setIsDockScrolling(false);
+        if (event.target !== event.currentTarget) return;
+        const left = event.currentTarget.scrollLeft;
+        const motion = scrollMotion.current;
+        if (motion.lastLeft === left) return;
+        if (motion.lastLeft !== null) dockViewport.setDirection(left > motion.lastLeft ? 1 : -1);
+        motion.lastLeft = left;
+        // Do not overwrite a saved position with a clamp during initial restoration.
+        if (!reservePendingPositions || hasUserScrollIntentRef.current) motion.pendingLeft = left;
+        if (motion.timer === null) dockViewport.setScrolling(true);
+        else window.clearTimeout(motion.timer);
+        motion.timer = window.setTimeout(() => {
+          motion.timer = null;
+          flushScrollPosition();
+          dockViewport.setScrolling(false);
         }, DOCK_SCROLL_SETTLE_MS);
-        // During restoration Chromium clamps the scroll offset as the saved row grows.
-        // Those automatic events must not overwrite the offset from the previous page.
-        if (!reservePendingPositions || hasUserScrollIntentRef.current)
-          persistDockScrollLeft(event.currentTarget.scrollLeft, accountScopeKey);
       }}
     >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
@@ -1298,10 +1350,7 @@ export function WebChatDock({
                 chat={chat}
                 hydrationQueue={hydrationQueue}
                 viewportRootRef={scrollContainerRef}
-                isDockScrolling={isDockScrolling}
-                prioritizeHydration={priorityChat?.accountScopeKey === accountScopeKey &&
-                  priorityChat.identityKey === miniChatIdentityKey(chat)}
-                virtualizeRuntime={virtualizeRuntime}
+                dockViewport={dockViewport}
                 minimized={chat.minimized === true}
                 onClose={onClose}
                 onExpand={onExpand}
