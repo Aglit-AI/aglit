@@ -257,7 +257,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       <div className="grid gap-4 text-xs sm:text-sm sm:min-h-[320px] sm:grid-cols-[155px_minmax(0,1fr)]">
         <nav
           aria-label="Chat settings sections"
-          className="flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3"
+          className="flex flex-wrap gap-1 border-b border-neutral-200 pb-2 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3"
         >
           {tabs.map(tab => {
             const isActive = selectedTab === tab.id;

@@ -1,4 +1,5 @@
 import { createCipheriv, randomBytes, randomUUID, sign } from 'node:crypto';
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 
@@ -57,14 +58,17 @@ export async function transferComputerUseWebSession(
 /** Protected native bootstrap transport. Only the authenticated local SDK may
  * invoke this; account/session credentials and pairing codes never enter tools,
  * native command results, logs, URL queries or the remote relay in plaintext. */
-export async function openComputerUseWeb(deps: Dependencies) {
+export async function openComputerUseWeb(
+  deps: Dependencies,
+  target: { employeeId?: string; deviceId?: string } = {},
+) {
   const origin = new URL(deps.origin()).origin;
-  if (!origin.startsWith('https://')) throw Error('Aglit web requires the selected HTTPS account origin');
+  if (!origin.startsWith('https://')) throw Error('Aglit Console requires the selected HTTPS account origin');
   const account = await deps.account(), device = await deps.device();
   if (!device.enabled || device.ownerId !== account.userId || !device.deviceId)
-    throw Error('Sign in as this computer owner and enable Anywhere Access before running aglit web');
+    throw Error('Sign in as this computer owner and enable Anywhere Access before running aglit console');
   const transfer = await deps.sessionTransfer();
-  if (!transfer.sessionId || !transfer.csrfToken) throw Error('Sign in to this environment before running aglit web');
+  if (!transfer.sessionId || !transfer.csrfToken) throw Error('Sign in to this environment before running aglit console');
   const handoffHeaders = { Cookie: 'aglit_session_id=' + encodeURIComponent(transfer.sessionId),
     'X-AGLIT-CSRF': transfer.csrfToken };
 
@@ -73,16 +77,23 @@ export async function openComputerUseWeb(deps: Dependencies) {
   const challenge = await deps.sessions.ensurePendingChallenge({
     userEmail: account.email, clientInstanceId,
     deviceFingerprint: deps.sessions.computeDeviceFingerprint(account.email, undefined, clientInstanceId),
-    deviceLabel: 'Aglit web (local CLI)',
+    deviceLabel: 'Aglit Console (local CLI)',
   });
   const pending = (await deps.sessions.getPendingChallengesForUser(account.email, true))
     .find(value => value.challengeId === challenge.challengeId);
   if (!pending?.code) throw Error('Local browser approval unavailable');
+  const localDeviceUrl = new URL('/devices/' + encodeURIComponent(device.deviceId), origin);
+  const destination = target.employeeId
+    ? new URL(buildEmployeeChatPath(target.employeeId, { deviceId: target.deviceId }), origin)
+    : target.deviceId ? new URL('/devices/' + encodeURIComponent(target.deviceId), origin) : localDeviceUrl;
+  if (target.employeeId) destination.searchParams.set('desktopFullscreen', '1');
+  const destinationPath = destination.pathname + destination.search;
   const key = randomBytes(32), iv = randomBytes(12);
   const payload = JSON.stringify({ version: 1, origin, expiresAt, deviceId: device.deviceId,
     account: account.email.trim().toLowerCase(), clientInstanceId, challengeId: challenge.challengeId,
     code: pending.code, identityFingerprint: identity.fingerprint,
-    sessionId: transfer.sessionId, csrfToken: transfer.csrfToken });
+    sessionId: transfer.sessionId, csrfToken: transfer.csrfToken,
+    ...(destination !== localDeviceUrl ? { destination: destinationPath } : {}) });
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(origin));
   const ciphertext = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64url');
@@ -110,14 +121,13 @@ export async function openComputerUseWeb(deps: Dependencies) {
       currentDevice.deviceId !== device.deviceId || !currentDevice.enabled) {
     clearTimeout(timer); await cleanup(); throw Error('Account or device changed during browser authorization');
   }
-  const deviceUrl = new URL('/devices/' + encodeURIComponent(device.deviceId), origin);
   // The public homepage can be served by the marketing app in Dev. Start
   // directly on the Console route that owns the browser handoff.
-  const url = new URL(deviceUrl);
+  const url = new URL(localDeviceUrl);
   url.searchParams.set('desktopWeb', '1');
   url.hash = new URLSearchParams({ ticket: receipt.ticket, key: key.toString('base64url') }).toString();
   key.fill(0);
   try { await deps.open(url.href); }
-  catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit web'); }
-  return { opened: true, url: deviceUrl.href };
+  catch { clearTimeout(timer); await cleanup(); throw Error('Unable to open authenticated Aglit Console'); }
+  return { opened: true, url: destination.href };
 }

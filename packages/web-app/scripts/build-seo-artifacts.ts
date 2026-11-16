@@ -484,6 +484,15 @@ const staticRoutes: SeoRoute[] = [
     },
   },
   {
+    routePath: '/docs',
+    title: 'Aglit Docs | Aglit AI',
+    description: 'Install Aglit, initialize a device, self-host an Aglit server, and explore CLI commands with examples.',
+    canonicalUrl: 'https://aglit.ai/docs',
+    robots: DEFAULT_ROBOTS,
+    ogImage: HOME_OG_IMAGE,
+    ogImageAlt: 'Aglit Docs',
+  },
+  {
     routePath: '/terms',
     title: 'Terms of Service | Aglit AI',
     description:
@@ -664,7 +673,10 @@ const writeRouteHtml = async (templateHtml: string, route: SeoRoute): Promise<vo
   const outputDir = path.dirname(outputPath);
   await fs.mkdir(outputDir, { recursive: true });
   const seoHtml = renderSeoHtml(templateHtml, route);
-  await fs.writeFile(outputPath, seoHtml, 'utf8');
+  const docsLinks = '  <link rel="alternate" type="text/markdown" href="/docs/index.md" />\n'
+    + '  <link rel="describedby" href="/llms.txt" />\n';
+  const html = route.routePath === '/docs' ? seoHtml.replace('</head>', docsLinks + '</head>') : seoHtml;
+  await fs.writeFile(outputPath, html, 'utf8');
 };
 
 const buildSitemap = (): string => {
@@ -699,6 +711,12 @@ const buildSitemap = (): string => {
       lastmod: blogLastModified,
       changefreq: 'monthly',
       priority: '0.5',
+    },
+    {
+      loc: 'https://aglit.ai/docs',
+      lastmod: blogLastModified,
+      changefreq: 'monthly',
+      priority: '0.7',
     },
     {
       loc: 'https://aglit.ai/terms',
@@ -772,6 +790,8 @@ const main = async (): Promise<void> => {
   const templateHtml = await fs.readFile(indexHtmlPath, 'utf8');
   const allRoutes = [...staticRoutes, ...topicRoutes, ...blogRoutes];
   await Promise.all(allRoutes.map(route => writeRouteHtml(templateHtml, route)));
+
+  await fs.copyFile(new URL('../../cli/README.md', import.meta.url), path.join(distDir, 'docs', 'index.md'));
 
   await fs.writeFile(path.join(distDir, 'sitemap.xml'), buildSitemap(), 'utf8');
   await fs.writeFile(path.join(distDir, 'rss.xml'), buildRss(), 'utf8');

@@ -87,15 +87,16 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
   });
 }
 
-/** Select the outer desktop stage without opening the dock's conversation. */
+/** Reveal the selected chat's desktop while retaining its target scope. */
 export function selectMiniChatDesktop(
-  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId' >
+  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId' | 'sessionId'>
 ): void {
-  if (!chat.employeeId?.trim() || !chat.deviceId?.trim()) return;
+  if (!chat.employeeId?.trim() || !chat.deviceId?.trim() || !chat.sessionId?.trim()) return;
+  setPreferredRemoteChatSurface(chat.sessionId, 'desktop');
   requestDesktopStreamHandoff(chat);
   useRemoteRouteStore.getState().pushRoute({
     view: 'new-chat',
-    sessionId: null,
+    sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     sessionInitEmployeeId: chat.employeeId,
     deviceId: chat.deviceId,

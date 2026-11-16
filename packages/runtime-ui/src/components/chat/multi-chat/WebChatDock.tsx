@@ -212,6 +212,8 @@ type WebChatDockProps = {
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
   layoutChats?: MiniChatDescriptor[];
   reservePendingPositions?: boolean;
+  restoringSavedChats?: boolean;
+  onRetryRestore?: () => void;
   excludedChatKey?: string | null;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -1000,6 +1002,8 @@ export function WebChatDock({
   chats,
   layoutChats = chats,
   reservePendingPositions = false,
+  restoringSavedChats = true,
+  onRetryRestore,
   excludedChatKey = null,
   onClose,
   onExpand,
@@ -1147,14 +1151,28 @@ export function WebChatDock({
               <div
                 key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
                 data-pending-chat-position="true"
-                aria-label="Loading saved chat"
-                aria-busy="true"
+                aria-label={restoringSavedChats ? "Loading saved chat" : "Saved chat unavailable"}
+                aria-busy={restoringSavedChats}
                 style={{ zoom: 0.9 }}
                 className={`pointer-events-auto flex shrink-0 items-center justify-center rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
                   chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
                 }`}
               >
-                Loading chat…
+                {restoringSavedChats ? 'Loading chat…' : chat.minimized ? (
+                  <button type="button" onClick={onRetryRestore}
+                    aria-label="Retry opening saved chats"
+                    className="h-full w-full px-3 text-neutral-950 hover:bg-neutral-100">
+                    Couldn’t open chat · Retry
+                  </button>
+                ) : (
+                  <div className="flex flex-col items-center gap-3 p-5 text-center">
+                    <p>Couldn’t open this saved chat.</p>
+                    <button type="button" onClick={onRetryRestore}
+                      className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100">
+                      Retry opening saved chats
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <MiniChat

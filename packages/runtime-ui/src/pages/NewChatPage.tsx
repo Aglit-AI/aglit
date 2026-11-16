@@ -2430,13 +2430,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [avatarMonitorTarget, fullscreenLiveStreamId]);
   const isCompactStreamViewport = useCompactStreamViewport();
   const handleFocusLiveStream = React.useCallback(
-    (targetSessionId: string | null, streamId: string, options?: { requestRetry?: boolean }) => {
+    (targetSessionId: string | null, streamId: string, options?: { requestRetry?: boolean; fullscreen?: boolean }) => {
       if (!streamId) {
         return;
       }
       if (openNativeMobileDesktop(liveStreams.find(stream => stream.streamId === streamId))) return;
       setFocusedLiveStreamId(streamId);
-      if (isCompactStreamViewport) {
+      if (options?.fullscreen || isCompactStreamViewport) {
         setFullscreenLiveStreamId(streamId);
       }
       if (!targetSessionId) {
@@ -2502,7 +2502,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 handleFocusLiveStream(
                   desktopLiveStream.sessionId?.trim() || targetSessionId,
                   desktopLiveStream.streamId,
-                  { requestRetry: false }
+                  { requestRetry: false, fullscreen: true }
                 );
               } else {
                 openAudit();
@@ -2517,7 +2517,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           return;
         }
       }
-      handleFocusLiveStream(targetSessionId, streamId, { requestRetry: false });
+      handleFocusLiveStream(targetSessionId, streamId, { requestRetry: false, fullscreen: true });
     },
     [
       desktopLiveStream,
@@ -4540,12 +4540,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (openNativeMobileDesktop(compactDesktopStream)) return;
     setParticipantDesktopOpenScope(participantDesktopScope);
     setFocusedLiveStreamId(compactDesktopStream.streamId);
-    if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+    setFullscreenLiveStreamId(compactDesktopStream.streamId);
   }, [
     activeChatSessionId,
     participantDesktopScope,
     compactDesktopStream?.streamId,
-    isCompactStreamViewport,
   ]);
   React.useEffect(() => {
     if (!activeChatSessionId) return;
@@ -4623,9 +4622,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setParticipantDesktopOpenScope(participantDesktopScope);
     if (compactDesktopStream) {
       setFocusedLiveStreamId(compactDesktopStream.streamId);
-      if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
+      setFullscreenLiveStreamId(compactDesktopStream.streamId);
     }
-  }, [participantDesktopScope, compactDesktopStream?.streamId, isCompactStreamViewport]);
+  }, [participantDesktopScope, compactDesktopStream?.streamId]);
   // Apply the URL launch intent once per route; closing fullscreen stays closed.
   const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string } | null>(null);
   React.useEffect(() => {

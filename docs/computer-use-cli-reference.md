@@ -49,8 +49,8 @@ Use its tray or menu bar icon to quit.
 ```sh
 aglit ui
 aglit status
-aglit disable
-aglit enable
+aglit access disable
+aglit access enable
 aglit uninstall
 aglit models accounts
 aglit rename --name "Office Mac"
@@ -159,9 +159,13 @@ Repository registration starts eligible Pipeline stages as soon as the native co
 
 Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Teams use `aglit teams list`, `aglit teams init`, and `aglit teams invite`. These commands do not open browser pages.
 
-Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.
+Use `aglit models setup` to choose a provider account and model for the root assistant. `aglit models accounts` lists connected local accounts. Detected accounts are automatically available for proxying through authorized Anywhere Access.
 
-Connect an existing private Codex home explicitly with `aglit models import codex --home /absolute/path/to/codex-home --name Brian`. Importing another account preserves connected accounts and pools. The selected home remains the credential and refresh owner; passive discovery never scans homes or starts login. Create or update a pool with `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B`. Native account setup and repository operations require a compatible updated runtime.
+Aglit discovers signed-in Codex accounts at `CODEX_HOME` and `~/.codex` on supported Desktop builds. Connect an additional existing private home with `aglit models import codex --home /absolute/path/to/codex-home --name Work`. Aglit associates the original home with its provider account ID and refreshes the credential there. To add a custom endpoint, open Desktop’s **Model proxying → Custom models → Add endpoint**.
+
+Use `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B` to group local connections from the same provider. Select that pool in the employee’s AI Model settings to use it. `aglit models prefer CONNECTION_ID` sets the account owner’s default model connection. `aglit models prefer auto` clears that preference so the runtime can select an eligible connection. Agent-specific selections are saved separately.
+
+For a host that needs manual pairing, run `aglit models register --device DEVICE_ID --fingerprint SHA256`. The CLI verifies the pinned device through Anywhere Access and can prompt for that device’s security code. Combine `--challenge` and `--code` to complete an existing challenge. Use `aglit models remove remote:CONNECTION_ID` to remove a saved remote connection. Native account setup and repository operations require a compatible updated runtime.
 
 ### Windows unsigned release acceptance
 
@@ -306,26 +310,26 @@ Copy a project folder into `~/aglit-ai` to register it and sync it across your
 authorized devices automatically. Sign in for account sync; team projects retain
 team enrollment requirements.
 
-`aglit projects init [DIRECTORY] [--name NAME] [--team TEAM_ID]` creates the directory
+`aglit repos init [DIRECTORY] [--name NAME] [--team TEAM_ID]` creates the directory
 when needed and registers it. `register` is an alias for `init`. Omitting DIRECTORY
 registers the current directory; `--name` sets its shared project name. Explicit
 initialization enables sync, including when resuming a paused project. Selecting
 a project in the UI preserves its existing pause setting.
 
 ```sh
-aglit projects register
-aglit projects register . --name "My project"
+aglit repos register
+aglit repos register . --name "My project"
 cd ~/aglit-ai
-aglit projects init NewProject
-aglit projects rename NewProject --name RenamedProject
-aglit projects remove /absolute/path/to/project
+aglit repos init NewProject
+aglit repos rename NewProject --name RenamedProject
+aglit repos remove /absolute/path/to/project
 ```
 
-`aglit projects list [--team TEAM_ID] --json` lists shared projects and their local
+`aglit repos list [--team TEAM_ID] --json` lists shared projects and their local
 paths. Each UI remembers its own last project and chooses its first available
 project when it has no saved selection.
 
-`aglit projects rename DIRECTORY --name NAME [--team TEAM_ID]` changes the shared
+`aglit repos rename DIRECTORY --name NAME [--team TEAM_ID]` changes the shared
 name and the flat `aglit-ai` folder entry across devices while preserving the
 group ID and files. A linked project's original directory outside the drive
 stays in its original location.
@@ -361,11 +365,13 @@ accepted complete native harness and uses its private memory backend.
 
 Explicit project removal
 
-Use `aglit projects remove DIRECTORY` or the project’s **Remove project** action to remove its account registration on all devices. Local files and recovery copies are retained. MCP clients use `p1_system` action `remove_project` with the stable `project_id` (or its exact local `path`) and optional `team_id`. Removing a filesystem directory while it is unavailable does not implicitly delete the account project.
+Use `aglit repos remove DIRECTORY` or the project’s **Remove project** action to remove its account registration on all devices. Local files and recovery copies are retained. MCP clients use `p1_system` action `remove_project` with the stable `project_id` (or its exact local `path`) and optional `team_id`. Removing a filesystem directory while it is unavailable does not implicitly delete the account project.
 
 ### Open authenticated Aglit web
 
-Run `aglit web` to open the CLI environment website using the signed-in local Computer Use owner. `aglit-dev web` selects Dev; `aglit-staging web` selects staging. Source-profile bin directories also provide `aglit-dev` after the normal CLI snapshot refresh. A source profile must use https://dev.aglit.ai. No server argument is accepted.
+Run `aglit console` to open the CLI environment website using the signed-in local Computer Use owner. `aglit-dev console` selects Dev; `aglit-staging console` selects staging. Source-profile bin directories also provide `aglit-dev` after the normal CLI snapshot refresh. A source profile must use https://dev.aglit.ai. No server argument is accepted.
+
+Use `aglit employees list` for employee IDs, `aglit devices list` for enrolled computer IDs, and `aglit devices list --employee EMPLOYEE_ID` for assigned device IDs. Use `aglit console --device DEVICE_ID` to open an enrolled computer or `aglit console --employee EMPLOYEE_ID [--device DEVICE_ID]` for an employee’s device view.
 
 Requires an existing login, registered device and locally approved Anywhere Access. A two-minute, one-use encrypted handoff restores the website session and completes existing PAKE verification. The private desktop device key stays on desktop. Browser keys stay non-extractable in the browser. Use Console’s device selector to reach another trusted enrolled computer with its existing E2E authorization. Use the WebRTC UI proxy for visual control, or `aglit ssh DEVICE_ID` on supported Macs and the installed SDK for programmatic tool access. The target is a registered device ID, not an employee ID or hostname.
 

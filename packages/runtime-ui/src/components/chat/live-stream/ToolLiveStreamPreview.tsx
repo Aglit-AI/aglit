@@ -11,8 +11,8 @@ import {
   isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
-import { ExpandableSecureImage, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
-import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
+import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
+import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
@@ -647,19 +647,14 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     : null;
   const activateSavedTarget = liveStreamEntry &&
     (visualStreamType === 'browser' || visualStreamType === 'app')
-    ? () => {
-        void openStreamAuditTarget({
+    ? async () => {
+        const focused = await focusLiveStreamPreviewTarget({
           stream: liveStreamEntry,
           employeeId: liveStreamEntry.employeeId,
           sessionId: liveStreamEntry.sessionId ?? preferredSessionId,
           deviceId: liveStreamEntry.registeredDeviceId,
-          onFocused: () => undefined,
-          onOpenAudit: () => openExpandableMediaDialog({
-            src: loadedFrameSrc ?? proofImageSrc ?? undefined,
-            kind: 'image',
-            title,
-          }),
         });
+        if (!focused) throw new Error('Saved target is unavailable.');
       }
     : undefined;
 

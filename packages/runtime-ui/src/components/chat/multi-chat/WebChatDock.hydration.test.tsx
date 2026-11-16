@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WebChatDock } from './WebChatDock';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 
@@ -77,6 +77,21 @@ const chat: MiniChatDescriptor = {
   sessionId: 'session', employeeId: 'employee', deviceId: 'device', taskId: 'task',
   title: 'Task chat', participants: [], openReason: 'attention',
 };
+
+it('keeps saved positions visible and offers retry after a failed authorization read', () => {
+  const retry = jest.fn();
+  const props = { chats: [], layoutChats: [chat], reservePendingPositions: true,
+    onClose: jest.fn(), onExpand: jest.fn(), onRetryRestore: retry };
+  const view = render(<WebChatDock {...props} restoringSavedChats />);
+  expect(screen.getByLabelText('Loading saved chat')).toBeTruthy();
+  expect(screen.queryByText('Loaded conversation')).toBeNull();
+  expect(mockRead).not.toHaveBeenCalled();
+  view.rerender(<WebChatDock {...props} restoringSavedChats={false} />);
+  expect(screen.getByLabelText('Saved chat unavailable')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry opening saved chats' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(mockRead).not.toHaveBeenCalled();
+});
 const observers: Array<{ callback: IntersectionObserverCallback; targets: Element[]; disconnected: boolean }> = [];
 const originalObserver = window.IntersectionObserver;
 const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');

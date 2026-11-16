@@ -1,18 +1,23 @@
 'use strict';
 function commandGroups(positionals) {
   const [group, action, argument] = positionals;
-  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get']};
+  const management = {access:['status','enable','disable'], employees:['list'], soul:['get','set'], messages:['send'], tasks:['list','get','create','send'], chats:['list','send']};
   if (Object.hasOwn(management, group)) {
-    if (management[group].includes(action) && positionals.length === (group === 'tasks' && action === 'get' ? 3 : 2))
+    if (management[group].includes(action) && positionals.length === (group === 'tasks' && ['get','send'].includes(action) ? 3 : 2))
       return [group+'-'+action, ...(argument ? [argument] : [])];
     throw Error('Use aglit '+group+' '+management[group].join('|')+(group === 'tasks' ? ' [TASK_ID]' : '')+'. Run aglit --help.');
+  }
+  if (group === 'desktop') {
+    if (['status','setup','capture'].includes(action) && positionals.length === 2) return ['desktop-'+action];
+    throw Error('Use aglit desktop status|setup|capture.');
   }
   if (group === 'devices') {
     if (['list','discover','attached','interfaces'].includes(action) && positionals.length === 2) return ['devices-'+action];
     if (['attach','register','detach'].includes(action) && argument && positionals.length === 3) return [action === 'register' ? 'devices-attach' : 'devices-'+action, argument];
     if (action === 'register' && positionals.length === 2) return ['devices-register'];
-    throw Error('Use aglit devices list|discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, or devices detach DEVICE_ID.');
+    throw Error('Use aglit devices list [--employee EMPLOYEE_ID], devices discover|attached|interfaces, devices register DEVICE_ID, devices register --file JSON_FILE, or devices detach DEVICE_ID.');
   }
+  if (group === 'web') throw Error('Use aglit console.');
   if (['start','providers','team','invite'].includes(group)) throw Error('Use aglit ui, aglit models, or aglit teams. Run aglit --help.');
   if (group === 'teams') {
     if (action === 'list' && positionals.length === 2) return ['teams'];
@@ -21,12 +26,12 @@ function commandGroups(positionals) {
     if (action === 'invite' && argument && positionals.length === 3) return ['invite',argument];
     throw Error('Use aglit teams list, teams init, teams enroll, or teams invite EMAIL.');
   }
-  if (group === 'projects') {
+  if (group === 'repos') {
     if (action === 'list' && positionals.length === 2) return ['projects-list'];
     if (['init','register'].includes(action) && positionals.length <= 3) return ['projects-register', argument || '.'];
     if (action === 'rename' && argument && positionals.length === 3) return ['projects-rename',argument];
     if (action === 'remove' && argument && positionals.length === 3) return ['projects-remove',argument];
-    throw Error('Use aglit projects list, projects init [DIRECTORY], projects rename DIRECTORY --name NAME, or projects remove DIRECTORY.');
+    throw Error('Use aglit repos list, repos init [DIRECTORY], repos register [DIRECTORY], repos rename DIRECTORY --name NAME, or repos remove DIRECTORY.');
   }
   if (group === 'pipelines') {
     if(action==='promote'&&argument&&positionals.length===3)return ['pipelines-promote',argument];

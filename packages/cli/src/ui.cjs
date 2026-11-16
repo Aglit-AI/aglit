@@ -3,12 +3,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-function documentationHelp(section) {
+function documentationHelp(section, { optional = false } = {}) {
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8').replace(/\r\n/g, '\n');
-  const markdown = section
-    ? readme.split(/(?=^## )/m).find(part => part.startsWith('## ' + section + '\n'))
-    : readme;
-  if (!markdown) throw Error('CLI help section is missing: ' + section);
+  let markdown = readme;
+  if (section) {
+    const headings = Array.from(readme.matchAll(/^(#{2,3}) (.+)$/gm));
+    const match = headings.find(heading => heading[2].toLowerCase() === section.toLowerCase());
+    if (match) {
+      const next = headings.find(heading => heading.index > match.index && heading[1].length <= match[1].length);
+      markdown = readme.slice(match.index, next?.index);
+    } else if (!optional) throw Error('CLI help section is missing: ' + section);
+  }
   let inCode = false;
   const lines = [];
   for (const line of markdown.split('\n')) {
@@ -83,6 +88,28 @@ async function createUi(interactive, prompts) {
     pipelines(value) {
       p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n'), 'Pipeline devices');
     },
+    accountServer: ({origin, custom}) => answer(p.select({
+      message: 'Account server',
+      initialValue: 'keep',
+      options: [
+        {value:'keep', label:clean(origin), hint:custom ? 'Current company server' : 'Default for this CLI environment'},
+        ...(custom ? [{value:'default', label:'Use the default server for this CLI environment'}] : []),
+        {value:'custom', label:'Use a different server'},
+      ],
+    })),
+    accountServerOrigin: () => answer(p.text({
+      message: 'Company account server',
+      placeholder: 'https://aglit.example.com',
+      validate: value => !value?.trim() || value.length > 2048 ? 'Enter the company server HTTPS origin.' : undefined,
+    })),
+    confirmAccountServerChange: () => answer(p.confirm({
+      message: 'Change servers? This signs out and removes this computer’s current Anywhere Access registration.',
+      initialValue: false,
+    })),
+    accountProvider: providers => answer(p.select({
+      message: 'Company sign-in provider',
+      options: providers.map(provider => ({value:provider.id, label:clean(provider.displayName)})),
+    })),
     account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
         [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),

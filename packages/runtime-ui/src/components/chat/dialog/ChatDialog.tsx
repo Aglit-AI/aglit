@@ -7004,13 +7004,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const auditStreams = useMemo(
-    () =>
-      getVisibleCollapsedStreams({
-        orderedStreams,
-        isPublicLayout: false,
-        shouldRenderPublicSplitLayout: false,
-        livePublicPaneStream: null,
-      }),
+    () => orderedStreams.filter(canRenderInLiveStreamSurface),
     [orderedStreams]
   );
   const visibleCollapsedStreams = useMemo(() => {

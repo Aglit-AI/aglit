@@ -42,7 +42,7 @@ export function UniversalChatDock({
           chat.deviceId === `agent:${routeEmployeeId}`))
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
-  const { authorizedChatKeys, restoring } = useRestoredDockChatState(
+  const { authorizedChatKeys, restoring, retry } = useRestoredDockChatState(
     dockChats,
     activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
     authorizedScopes,
@@ -69,9 +69,12 @@ export function UniversalChatDock({
     <Suspense fallback={null}><WebChatDock
       key={accountScopeKey ?? 'unscoped'}
       chats={visibleDockChats}
-      reservePendingPositions={restoring || layoutRestoring}
-      layoutChats={dockChats.filter(chat => chat.openReason !== 'restored' ||
-        authorizedChatKeys.includes(miniChatIdentityKey(chat)))}
+      reservePendingPositions={restoring || layoutRestoring || dockChats.some(chat =>
+        miniChatIdentityKey(chat) !== (excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null) &&
+        !visibleDockChats.some(visible => miniChatIdentityKey(visible) === miniChatIdentityKey(chat)))}
+      restoringSavedChats={restoring || layoutRestoring}
+      onRetryRestore={retry}
+      layoutChats={dockChats}
       excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}

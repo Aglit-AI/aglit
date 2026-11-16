@@ -78,16 +78,17 @@ Windows releases can require explicit unsigned-release acceptance. Explain the i
 
 ## Connect through Console
 
-Successful registration returns a direct Console link as `employeeUrl` in JSON output. Use that actual URL and deployment origin rather than fabricating a domain or device/employee ID. On a signed-in controller, prefer `aglit web` below to open the owning account with device verification completed. A browser opened manually retains the normal sign-in and security-code flow.
+Successful registration returns a direct Console link as `employeeUrl` in JSON output. Use that actual URL and deployment origin rather than fabricating a domain or device/employee ID. On a signed-in controller, prefer `aglit console` below to open the owning account with device verification completed. A browser opened manually retains the normal sign-in and security-code flow.
 
-On a configured local installation, these commands open Console or inspect accessible computers:
+On a configured local installation, look up the authorized employee and device IDs:
 
 ```sh
-aglit console
-aglit pipelines devices
+aglit employees list
+aglit devices list
+aglit devices list --employee EMPLOYEE_ID
 ```
 
-A device appearing in this list does not prove its pipeline or desktop session is connected. If there are multiple similarly named computers, resolve the intended target before acting.
+A device appearing in these results does not establish a live desktop connection. If there are multiple similarly named computers, resolve the intended target before acting.
 
 On the target, inspect or manage access:
 
@@ -107,11 +108,13 @@ Closing the Desktop window leaves Aglit running in the background. Explicitly qu
 On an already signed-in, enrolled computer with Anywhere Access enabled:
 
 ```sh
-aglit web
+aglit console
+aglit console --device DEVICE_ID
+aglit console --employee EMPLOYEE_ID --device DEVICE_ID
 # Local source Dev:
-aglit-dev web
+aglit-dev console
 # Installed staging:
-aglit-staging web
+aglit-staging console
 ```
 
 The CLI environment selects the endpoint; do not pass a server URL. The command

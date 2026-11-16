@@ -677,7 +677,7 @@ function buildSystemPromptWithAssetsInternal(
           'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required).',
         ]
       : []),
-    'Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep). Prefer targeted, bounded searches: p1_file search_paths/search_content for repo files, `rg -m` for shell search, and `tail | rg -m` for large logs.',
+    'Be concise. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep). Prefer targeted, bounded searches: p1_file search_paths/search_content for repo files, `rg -m` for shell search, and `tail | rg -m` for large logs.',
   ].join(' ');
   const agentRiskInstructions =
     typeof agent.riskInstructions === 'string' && agent.riskInstructions.trim()
@@ -691,9 +691,9 @@ function buildSystemPromptWithAssetsInternal(
     'For app/site work, prefer an available API-backed integration when it supports the action; otherwise use native browser/computer controls. Retired website wrappers, the code launcher and legacy VM tools must not be recreated or retried under aliases. Use the current chat for code and Host controls for VM lifecycle.';
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AUTOPILOT: On. Continue recoverable work autonomously; request clarification only for unavailable human input.'
+      ? 'AUTOPILOT: On. The runtime applies its automatic tool approval policy; existing authorization and protected approvals still apply.'
       : autoApproveTools === false
-        ? 'AUTOPILOT: Off. Request clarification only for choices that are not native tool approvals.'
+        ? 'AUTOPILOT: Off. Continue authorized work autonomously. Submit concrete tool actions through the supported tools and let the runtime request native approval when required. Do not substitute a clarification or manual handoff for an available tool action.'
         : null;
   const toolResultInspectionGuidance =
     'TOOL RESULT INSPECTION: To inspect prior/deferred tool execution output, use p1_system action="view_tool_result" with toolExecutionId. If view_tool_result says isExecuting=true, that is not a result and not a failure. Your next step should usually be p1_system action="wait" with the same tool_execution_id, then view_tool_result again. If a custom_web tool finishes with terminal failure and provides tabId/windowId plus fallback hints, use p1_browser_use to bind that exact tab through its documented API and finish the flow instead of restarting from scratch. Do NOT open session tool-use JSON files via p1_file action="view" unless the user explicitly asks for the raw JSON file.';

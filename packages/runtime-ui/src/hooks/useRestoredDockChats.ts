@@ -26,7 +26,7 @@ export function useRestoredDockChatState(
   accountScopeKey: string | null,
   authorizedScopes?: AuthorizedRemoteScope[],
   layoutRestoring = false
-): { authorizedChatKeys: string[]; restoring: boolean } {
+): { authorizedChatKeys: string[]; restoring: boolean; retry: () => void } {
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
     keys: [],
@@ -270,6 +270,12 @@ export function useRestoredDockChatState(
   }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, deviceQueues, layoutRestoring]);
 
   return {
+    // Retry the authenticated reads; cached layout never grants access to content.
+    retry: () => {
+      if (restorationInFlight.current) return;
+      setRestoredAccount(null);
+      setRefreshEpoch(epoch => epoch + 1);
+    },
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
     restoring: Boolean(
       authorizedScopes &&
