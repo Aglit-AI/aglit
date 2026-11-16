@@ -24,7 +24,7 @@ test('each Mobile platform builds both app identities and gates its public store
   const candidate=byKey.get(branch+'/'+storeTestKey),production=byKey.get(branch+'/production');
   assert.equal(scripts[build.command],'node scripts/mobile-pipeline-build.cjs '+branch);
   assert.equal(build.retry,'automatic');
-  assert.equal(build.platform,'darwin');
+  assert.equal(build.employeeId,branch==='ios'?'39469cef-b153-4de8-8975-ef881ec5c4ee':'904b8eea-ec3b-4dc8-aa45-73bbb6be4610');
   assert.notEqual(build.enabledByDefault,false);
   assert.equal(staging.command,stagingCommand);
   assert.deepEqual(staging.needs,[build.key]);

@@ -1,64 +1,16 @@
-version: 1
-repair:
-  enabled: false
+version: 2
 name: Mobile
-cache:
-  directory: ~/.aglit-ai/pipelines/mobile-app
-inputs:
-  - ../../PRD.md
-  - ../pipeline-app/src/pipeline-qa-workflow.cjs
-  - ../pipeline-app/src/pipeline-qa-workflow.schema.json
-  - ../../scripts/deploy/package-receipt-files.cjs
-  - ../pipeline-app/src/pipeline-agent-candidate.cjs
-  - ../pipeline-app/src/pipeline-agent-candidate.schema.json
-  - ../pipeline-app/src/pipeline-agent-acceptance.cjs
-  - ../pipeline-app/src/pipeline-agent-acceptance.schema.json
-  - ../../skills/aglit-remote-qa
-  - ../../docs/development/native-voice-chat-acceptance.md
-  - ../../scripts/deploy/apple-subscription-review.cjs
-  - ../../patches
-  - ../../scripts/deploy/build-stage.cjs
-  - ../../scripts/deploy/clone-controller-app.py
-  - ../../scripts/deploy/cloudflare-deploy-auth.cjs
-  - ../../scripts/deploy/ios-app-store-publication.cjs
-  - ../../scripts/deploy/ios-compiled-resources.cjs
-  - ../../scripts/deploy/ios-release-window.cjs
-  - ../../scripts/deploy/ios-upload-scratch.cjs
-  - ../../scripts/deploy/managed-macos-unlock-keychains.py
-  - ../../scripts/deploy/mobile-release-version.cjs
-  - ../../scripts/deploy/mobile-dependency-scope.cjs
-  - ../../scripts/deploy/mobile-dependency-transition.py
-  - ../../scripts/deploy/package-dependency-heavy-lease.py
-  - ../../scripts/deploy/package-build-dependencies.cjs
-  - ../../scripts/deploy/native-package-manager.cjs
-  - ../../scripts/deploy/native-pnpm-store.cjs
-  - ../../scripts/deploy/native-pnpm-store.py
-  - ../../scripts/deploy/package-release-version.cjs
-  - ../../scripts/deploy/package-output-native-custody.py
-  - ../../scripts/deploy/pipeline-disk-budget.cjs
-  - ../../scripts/deploy/pipeline-original-host-capacity.cjs
-  - ../../scripts/deploy/with-heavy-deploy-lease.js
-  - ../../scripts/dev/cpu-work-capacity.js
-  - ../../scripts/dev/low-resource-run.js
-  - ../../scripts/dev/process-owner-watchdog.js
-  - ../../scripts/music/generate-contract.cjs
-  - ../../scripts/mobile
-  - ../../scripts/sync
-  - ../desktop-app/shared
-  - ../host-setup-shared
 stages:
   - parallel:
       ios:
         - id: build
           name: Build (iOS)
-          command: build:apps:ios
-          runner:
-            platform: darwin
-            employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+          command: pnpm run build:apps:ios
           retry: automatic
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: staging
           name: Staging (iOS)
-          command: deploy:staging:testflight
+          command: pnpm run deploy:staging:testflight
           metadata:
             - label: Staging TestFlight
               url: https://appstoreconnect.apple.com/apps/6831792164/testflight
@@ -70,9 +22,11 @@ stages:
                 Resolve three distinct targets in the existing Staging employee and assigned-device inventory: a desktop, a mobile simulator, and a physical QA mobile device. Record the employee, native runtime and registered device IDs for each. Use the shared root agent instructions; send plain requests such as "Open example.com on <employee>" or "Open Notes on <employee>'s QA iPhone." Use a harmless action supported by the selected device. Preserve other sessions, accounts and device state.
                 For each case, inspect the Mobile Computer agent's original tool activity, browser page title, exact fullscreen Console route, live image, and visible input effect on the target. Attach an original screenshot from the source Mobile Computer showing the resulting fullscreen preview and retain the device input receipt. An opened link, local desktop thumbnail, connecting screen, or task delegated to the target does not pass direct control. Check all available cases and report pass, fail, or blocked for each target.
                 Separately ask the same on-device agent to assign a small browser task to the authorized desktop employee. Verify the target task ID and run result in its original chat and retain the mobile screenshot. Report missing build, provider, paired target or evidence as blocked. Complete the workflow task only when all cases pass. Do not change device grants or release gates.
+              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: testflight
           name: Production TestFlight
-          command: deploy:testflight
+          command: pnpm run deploy:testflight
           metadata:
             - label: TestFlight
               url: https://appstoreconnect.apple.com/apps/6754395814/testflight
@@ -83,8 +37,6 @@ stages:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: version
@@ -96,14 +48,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only version. Resolve the configured candidate predecessor through this run's original Pipelines command result. Adopt only that exact candidate through the supported release channel, inspect a fresh native screen and read the installed version/build and original source/artifact provenance.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id version. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-cold-launch
               name: Native cold launch
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: cold-launch
@@ -115,14 +66,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only cold-launch. Quit and reopen only the tested app/profile through supported UI. Inspect the real native window after startup; fail crashes, errors or indefinite loading. Preserve existing accounts and computers.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id cold-launch. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-send-message
               name: Send message and inspect saved reply
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: send-message
@@ -132,14 +82,13 @@ stages:
                 Execute that manifest and the corresponding native voice checks on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
                 Also apply the corresponding send-message checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-follow-up
               name: Follow-up and persistence
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: follow-up
@@ -152,14 +101,13 @@ stages:
                 This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding follow-up checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-tools
               name: Disposable file tool
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: tools
@@ -171,14 +119,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only disposable file read/write. Open a visible chat for an authorized remote desktop employee, create a task-owned disposable file, read it back through the actual product file tool, and inspect the visible result and final bytes. Do not target the phone's local computer or overwrite existing files.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-browser-proof
               name: Browser action and saved proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: browser-proof
@@ -189,14 +136,13 @@ stages:
                 Select an authorized remote desktop employee before invoking the browser tool; do not use the phone's local computer. Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 Execute only browser-proof.json. Return one aglit-canary-acceptance-v2 case with id browser-proof, same-task screenshot and original product tool execution. Copy candidate from the native result; expectedVersion equals candidate.version. No release/gate actions.
                 Also apply the corresponding browser-proof checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-terminal-proof
               name: Terminal action and saved detail
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: terminal-proof
@@ -206,14 +152,13 @@ stages:
                 Control the same authorized physical iPhone/iPad and exact candidate as the preceding workflow. Preserve original hosts, VMs, accounts, employee identities, profiles and active work. Missing candidate, device, auth or serial ownership is Blocked; no simulator or substitute surface.
                 Select the same authorized remote desktop employee before invoking the terminal tool; do not use the phone's local computer. Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 Execute only terminal-proof.json. Return one aglit-canary-acceptance-v2 case with id terminal-proof, same-task screenshot and original product tool execution. Copy candidate from the native result; expectedVersion equals candidate.version. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: approvals
@@ -225,14 +170,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only approvals. Exercise fresh scoped allow and reject paths for harmless disposable actions in the product. Observe allowed execution exactly once and verify the rejected action has no side effect. Preserve unrelated pending approvals.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id approvals. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-clarification
               name: Clarification response
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: clarification
@@ -244,14 +188,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only clarification. Trigger a real clarification in a visible product chat, answer it through the product, and observe the same turn resume and complete.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id clarification. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-stream-input
               name: Live stream and input
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: stream-input
@@ -263,14 +206,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only stream-input. Open the actual computer stream, observe advancing live frames, click/type harmless content on that intended computer and inspect its visible effect. A thumbnail, pointer move or acknowledgement is insufficient.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id stream-input. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-reconnect
               name: Retained-session reconnect
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: reconnect
@@ -283,14 +225,13 @@ stages:
                 This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding reconnect checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-apple-login
               name: Native Apple login
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: apple-login
@@ -300,14 +241,13 @@ stages:
                 Use only the authorized physical iPhone/iPad and supported native Apple authorization with its existing Apple account. No web, Windows or simulated Apple login substitutes.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id apple-login, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-two-factor
               name: Existing two-factor verification
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: ios
                 feature: two-factor
@@ -317,10 +257,9 @@ stages:
                 Require an existing authorized account/destination with two-factor verification already enabled and its existing challenge UI. Do not enable, disable or reset two-factor settings or weaken required owner authentication.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id two-factor, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: canary-journeys
               name: Pipeline result inspection
-              runner:
-                platform: darwin
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -336,10 +275,12 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
         - id: production
           manualApproval: true
           name: Production (iOS)
-          command: deploy:ios:review
+          command: pnpm run deploy:ios:review
           enabledByDefault: false
           metadata:
             - label: App Store
@@ -349,25 +290,26 @@ stages:
           workflows:
             - id: verify-production
               name: Store approval and publication
-              command: deploy:verify-production
+              command: pnpm run deploy:verify-production
               retry: automatic
+              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
+          employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       android:
         - id: build
           name: Build (Android)
-          command: build:apps:android
-          runner:
-            platform: darwin
-            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+          command: pnpm run build:apps:android
           retry: automatic
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: staging
           name: Staging (Android)
-          command: deploy:staging:android
+          command: pnpm run deploy:staging:android
           metadata:
             - label: Distribution
               text: Signed APK for authorized Staging QA devices
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: internal
           name: Production Internal Testing
-          command: deploy:internal
+          command: pnpm run deploy:internal
           metadata:
             - label: Play Console
               url: https://play.google.com/console
@@ -378,8 +320,6 @@ stages:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: version
@@ -391,14 +331,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only version. Resolve the configured candidate predecessor through this run's original Pipelines command result. Adopt only that exact candidate through the supported release channel, inspect a fresh native screen and read the installed version/build and original source/artifact provenance.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id version. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-cold-launch
               name: Native cold launch
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: cold-launch
@@ -410,14 +349,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only cold-launch. Quit and reopen only the tested app/profile through supported UI. Inspect the real native window after startup; fail crashes, errors or indefinite loading. Preserve existing accounts and computers.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id cold-launch. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-send-message
               name: Send message and inspect saved reply
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: send-message
@@ -427,14 +365,13 @@ stages:
                 Execute that manifest and the corresponding native voice checks on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
                 Also apply the corresponding send-message checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-follow-up
               name: Follow-up and persistence
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: follow-up
@@ -447,14 +384,13 @@ stages:
                 This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding follow-up checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-tools
               name: Disposable file tool
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: tools
@@ -467,14 +403,13 @@ stages:
                 This workflow tests only disposable file read/write. Open a visible chat for an authorized remote desktop employee, create a task-owned disposable file, read it back through the actual product file tool, and inspect the visible result and final bytes. Do not target the phone's local computer or overwrite existing files.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding tools checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-browser-proof
               name: Browser action and saved proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: browser-proof
@@ -484,14 +419,13 @@ stages:
                 Control the same authorized physical Android phone and exact candidate as the preceding workflow. Preserve original hosts, VMs, accounts, employee identities, profiles and active work. Missing candidate, device, auth or serial ownership is Blocked; no simulator or substitute surface.
                 Select an authorized remote desktop employee before invoking the browser tool; do not use the phone's local computer. Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 Execute only browser-proof.json. Return one aglit-canary-acceptance-v2 case with id browser-proof, same-task screenshot and original product tool execution. Copy candidate from the native result; expectedVersion equals candidate.version. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-terminal-proof
               name: Terminal action and saved detail
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: terminal-proof
@@ -501,14 +435,13 @@ stages:
                 Control the same authorized physical Android phone and exact candidate as the preceding workflow. Preserve original hosts, VMs, accounts, employee identities, profiles and active work. Missing candidate, device, auth or serial ownership is Blocked; no simulator or substitute surface.
                 Select the same authorized remote desktop employee before invoking the terminal tool; do not use the phone's local computer. Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 Execute only terminal-proof.json. Return one aglit-canary-acceptance-v2 case with id terminal-proof, same-task screenshot and original product tool execution. Copy candidate from the native result; expectedVersion equals candidate.version. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: approvals
@@ -520,14 +453,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only approvals. Exercise fresh scoped allow and reject paths for harmless disposable actions in the product. Observe allowed execution exactly once and verify the rejected action has no side effect. Preserve unrelated pending approvals.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id approvals. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-clarification
               name: Clarification response
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: clarification
@@ -539,14 +471,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only clarification. Trigger a real clarification in a visible product chat, answer it through the product, and observe the same turn resume and complete.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id clarification. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-stream-input
               name: Live stream and input
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: stream-input
@@ -558,14 +489,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only stream-input. Open the actual computer stream, observe advancing live frames, click/type harmless content on that intended computer and inspect its visible effect. A thumbnail, pointer move or acknowledgement is insufficient.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id stream-input. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-reconnect
               name: Retained-session reconnect
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: reconnect
@@ -578,14 +508,13 @@ stages:
                 This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
                 Also apply the corresponding reconnect checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-two-factor
               name: Existing two-factor verification
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: android
                 feature: two-factor
@@ -595,10 +524,9 @@ stages:
                 Require an existing authorized account/destination with two-factor verification already enabled and its existing challenge UI. Do not enable, disable or reset two-factor settings or weaken required owner authentication.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id two-factor, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: canary-journeys
               name: Pipeline result inspection
-              runner:
-                platform: darwin
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -614,10 +542,12 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: production
           manualApproval: true
           name: Production (Android)
-          command: deploy:android:review
+          command: pnpm run deploy:android:review
           enabledByDefault: false
           metadata:
             - label: Google Play
@@ -627,6 +557,8 @@ stages:
           workflows:
             - id: verify-production
               name: Store approval and publication
-              command: deploy:verify-production
+              command: pnpm run deploy:verify-production
               retry: automatic
+              employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
           retry: automatic
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610

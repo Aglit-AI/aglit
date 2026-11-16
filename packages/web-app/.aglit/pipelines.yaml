@@ -1,35 +1,18 @@
-version: 1
-repair:
-  enabled: false
+version: 2
 name: Web
-cache:
-  directory: ~/.aglit-ai/pipelines/web-app
-inputs:
-  - ../desktop-app/api/src/services/devices/folder-sync-core.cjs
-  - ../desktop-app/api/src/services/devices/folder-sync-policy.cjs
-  - ../desktop-app/api/src/services/devices/aglit-project-drive.cjs
-  - ../desktop-app/api/src/services/devices/folder-sync-document.cjs
-  - ../desktop-app/shared/native/native-chat-read.ts
-  - ../../patches
-  - ../../scripts
-  - ../host-setup-shared
-  - ../runtime-ui
-  - ../store-screenshots/images
-  - ../store-screenshots/scripts/prepare.cjs
 stages:
   - id: build
     name: Build
-    command: build
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    command: pnpm run build
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: default
     enabledByDefault: false
     manualApproval: true
     name: Production
-    command: deploy
+    command: pnpm run deploy
     metadata:
       - label: Website
         url: https://aglit.ai
       - label: Web app
         url: https://app.aglit.ai
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

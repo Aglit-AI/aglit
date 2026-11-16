@@ -1,33 +1,21 @@
-version: 1
-repair:
-  enabled: false
+version: 2
 name: SDK
-cache:
-  directory: ~/.aglit-ai/pipelines/sdk
-inputs:
-  - ../../patches
-  - ../types
-  - ../crypto
-  - ../public-api-client
-  - ../../scripts/sync
-  - ../../scripts/dev/deployer-secrets.cjs
-  - ../../scripts/deploy
 stages:
   - id: build
     name: Build standalone package
-    command: build
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    command: pnpm run build
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: default
     manualApproval: true
     name: Publish npm
-    command: deploy
+    command: pnpm run deploy
     metadata:
       - label: npm
         url: https://www.npmjs.com/package/@aglit-ai/sdk
     workflows:
       - id: verify-production
         name: Verify public package
-        command: deploy:verify-production
+        command: pnpm run deploy:verify-production
         retry: automatic
+        employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

@@ -1,53 +1,15 @@
-version: 1
+version: 2
 name: Host
-repair:
-  enabled: false
-  notify: true
-cache:
-  directory: ~/.aglit-ai/pipelines/host-app
-inputs:
-  - ../../PRD.md
-  - ../pipeline-app/src/pipeline-qa-workflow.cjs
-  - ../pipeline-app/src/pipeline-qa-workflow.schema.json
-  - ../pipeline-app/src/pipeline-agent-candidate.cjs
-  - ../pipeline-app/src/pipeline-agent-candidate.schema.json
-  - ../pipeline-app/src/pipeline-agent-acceptance.cjs
-  - ../pipeline-app/src/pipeline-agent-acceptance.schema.json
-  - ../../skills/aglit-remote-qa
-  - ../../assets/icons
-  - ../../patches
-  - ../../scripts/deploy
-  - ../../scripts/dev/cpu-work-capacity.js
-  - ../../scripts/dev/low-resource-run.js
-  - ../../scripts/dev/process-owner-watchdog.js
-  - ../../scripts/sync
-  - ../../scripts/vm/mac/customer-desktop-signing.schema.json
-  - ../../scripts/vm/mac/customer-factory-qualification
-  - ../../scripts/vm/windows/complete-new-windows-guest-boot.ps1
-  - ../../scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1
-  - ../../scripts/vm/windows/provision-windows-virtual-disk.ps1
-  - ../desktop-app/scripts/utils/build-info-fingerprint.js
-  - ../host-setup-shared
-  - ../model-proxy-service/src/oauth-proxy-library.ts
-  - ../model-proxy-service/src/codex-account-models.ts
-  - ../model-proxy-service/src/grok-browser-oauth.ts
-  - ../types
-  - ../../skills/aglit-microsoft-store-submission
 stages:
   - parallel:
       mac-store:
         - id: build
           name: Build Mac App Store package
-          command: build:mac-app-store
-          runner:
-            platform: darwin
-            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+          command: pnpm run build:mac-app-store
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: upload
           name: Mac App Store Upload
-          command: deploy:mac-app-store
-          runner:
-            platform: darwin
-            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+          command: pnpm run deploy:mac-app-store
           metadata:
             - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution
@@ -58,8 +20,6 @@ stages:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: version
@@ -71,14 +31,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only version. Resolve the configured candidate predecessor through this run's original Pipelines command result. Adopt only that exact candidate through the supported release channel, inspect a fresh native screen and read the installed version/build and original source/artifact provenance.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id version. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-cold-launch
               name: Native cold launch
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: cold-launch
@@ -90,14 +49,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only cold-launch. Quit and reopen only the tested app/profile through supported UI. Inspect the real native window after startup; fail crashes, errors or indefinite loading. Preserve existing accounts and computers.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id cold-launch. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-send-message
               name: Send message and inspect saved reply
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: send-message
@@ -106,14 +64,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/send-message.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-follow-up
               name: Follow-up and persistence
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: follow-up
@@ -125,14 +82,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-tools
               name: Disposable file tool proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: tools
@@ -144,14 +100,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only a disposable file tool action. In one visible product chat, use the product file tool to create one task-owned text file with a unique harmless marker, then read that same file and inspect its exact contents. Verify the original saved tool detail shows that path and marker. Preserve user files; only the file created by this task may be removed. A tool acknowledgement without the returned contents fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: approvals
@@ -163,14 +118,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only approvals. Exercise fresh scoped allow and reject paths for harmless disposable actions in the product. Observe allowed execution exactly once and verify the rejected action has no side effect. Preserve unrelated pending approvals.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id approvals. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-clarification
               name: Clarification response
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: clarification
@@ -182,14 +136,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only clarification. Trigger a real clarification in a visible product chat, answer it through the product, and observe the same turn resume and complete.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id clarification. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-stream-input
               name: Live stream and input
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: stream-input
@@ -201,14 +154,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only stream-input. Open the actual computer stream, observe advancing live frames, click/type harmless content on that intended computer and inspect its visible effect. A thumbnail, pointer move or acknowledgement is insufficient.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id stream-input. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-reconnect
               name: Retained-session reconnect
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: reconnect
@@ -220,14 +172,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-google-oauth
               name: Desktop Google OAuth
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: google-oauth
@@ -236,14 +187,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/google-oauth.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id google-oauth, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-browser-proof
               name: Saved browser proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: browser-proof
@@ -252,14 +202,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id browser-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-terminal-proof
               name: Saved terminal proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: terminal-proof
@@ -268,14 +217,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/terminal-proof.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id terminal-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-two-factor
               name: Existing two-factor verification
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: two-factor
@@ -285,14 +233,13 @@ stages:
                 Require an existing authorized account/destination with two-factor verification already enabled and its existing challenge UI. Do not enable, disable or reset two-factor settings or weaken required owner authentication.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id two-factor, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-agent-settings
               name: QA agent reasoning setting
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: mac
                 feature: agent-settings
@@ -302,10 +249,9 @@ stages:
                 Use only the manifest's supported desktop Agent Settings surface and an authorized disposable QA agent; preserve the original setting and restore it afterward. Do not edit the user's primary assistant.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id agent-settings, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: canary-journeys
               name: Pipeline result inspection
-              runner:
-                platform: darwin
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -321,46 +267,39 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: review
           manualApproval: true
           name: Submit Mac app for review
-          command: review:mac-app-store
-          runner:
-            platform: darwin
-            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+          command: pnpm run review:mac-app-store
           metadata:
             - label: App Store Connect review and automatic publication
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: verify-publication
           name: Wait for Mac App Store publication
-          command: deploy:verify-mac-app-store
-          runner:
-            platform: darwin
-            employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
+          command: pnpm run deploy:verify-mac-app-store
           retry: automatic
           metadata:
             - label: Mac App Store
               url: https://apps.apple.com/app/id6754395814
+          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       windows:
         - id: build
           name: Build Microsoft Store package
-          command: build
-          runner:
-            platform: win32
+          command: pnpm run build
           metadata:
             - label: Partner Center (automatic submission and release)
               url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
         - id: upload
           name: Upload validated Windows Store candidate
-          command: prepare:windows-store-submission
+          command: pnpm run prepare:windows-store-submission
           enabledByDefault: true
-          runner:
-            platform: win32
           workflows:
             - id: upload-package
               name: Upload exact AppXUpload and verify validation
-              runner:
-                platform: darwin
               agent: |
                 This workflow uploads a Windows Store package; it does not submit
                 certification or publish. Read README-WINDOWS-STORE.md and
@@ -404,18 +343,16 @@ stages:
                 source, hashes and actual result in this workflow's durable task.
                 Stop with the actual blocker if validation or readback fails.
                 Never click Submit for certification or Publish now here.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
         - id: review
           manualApproval: true
           name: Submit Windows candidate for certification
-          command: prepare:windows-store-submission
+          command: pnpm run prepare:windows-store-submission
           enabledByDefault: true
-          runner:
-            platform: win32
           workflows:
             - id: submit-certification
               name: Submit exact validated candidate for review
-              runner:
-                platform: darwin
               agent: |
                 Submit only the exact candidate verified by this run's Windows
                 upload workflow. Read README-WINDOWS-STORE.md and
@@ -446,13 +383,13 @@ stages:
                 manual Publish now hold during certification. An attempted click or upload is not a
                 submitted result. If the outcome is unknown, inspect before any
                 retry. Never click Publish now in this certification workflow.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
         - id: publish
           manualApproval: true
           name: Publish approved Windows candidate
-          command: prepare:windows-store-submission
+          command: pnpm run prepare:windows-store-submission
           enabledByDefault: true
-          runner:
-            platform: win32
           workflows:
             - id: qa-version
               name: Candidate installation
@@ -460,8 +397,6 @@ stages:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: version
@@ -474,14 +409,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only version. Resolve the configured candidate predecessor through this run's original Pipelines command result. Adopt only that exact candidate through the supported release channel, inspect a fresh native screen and read the installed version/build and original source/artifact provenance.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id version. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-cold-launch
               name: Native cold launch
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: cold-launch
@@ -494,14 +428,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only cold-launch. Quit and reopen only the tested app/profile through supported UI. Inspect the real native window after startup; fail crashes, errors or indefinite loading. Preserve existing accounts and computers.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id cold-launch. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-send-message
               name: Send message and inspect saved reply
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: send-message
@@ -510,14 +443,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/send-message.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id send-message, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-follow-up
               name: Follow-up and persistence
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: follow-up
@@ -530,14 +462,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-tools
               name: Disposable file tool proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: tools
@@ -550,14 +481,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only a disposable file tool action. In one visible product chat, use the product file tool to create one task-owned text file with a unique harmless marker, then read that same file and inspect its exact contents. Verify the original saved tool detail shows that path and marker. Preserve user files; only the file created by this task may be removed. A tool acknowledgement without the returned contents fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-approvals
               name: Allow and reject approvals
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: approvals
@@ -570,14 +500,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only approvals. Exercise fresh scoped allow and reject paths for harmless disposable actions in the product. Observe allowed execution exactly once and verify the rejected action has no side effect. Preserve unrelated pending approvals.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id approvals. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-clarification
               name: Clarification response
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: clarification
@@ -590,14 +519,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only clarification. Trigger a real clarification in a visible product chat, answer it through the product, and observe the same turn resume and complete.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id clarification. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-stream-input
               name: Live stream and input
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: stream-input
@@ -610,14 +538,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only stream-input. Open the actual computer stream, observe advancing live frames, click/type harmless content on that intended computer and inspect its visible effect. A thumbnail, pointer move or acknowledgement is insufficient.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id stream-input. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-reconnect
               name: Retained-session reconnect
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: reconnect
@@ -630,14 +557,13 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only reconnect. Reopen/reload or background/foreground the tested app as appropriate. Reconnect the same employee/chat/stream with saved authentication, then observe another real input effect and chat reply. Preserve the original profile and identity.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id reconnect. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-google-oauth
               name: Desktop Google OAuth
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: google-oauth
@@ -646,14 +572,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/google-oauth.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id google-oauth, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-browser-proof
               name: Saved browser proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: browser-proof
@@ -662,14 +587,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/browser-proof.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id browser-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-terminal-proof
               name: Saved terminal proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: terminal-proof
@@ -678,14 +602,13 @@ stages:
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md and workflows/terminal-proof.json relative to that skill.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id terminal-proof, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-two-factor
               name: Existing two-factor verification
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: two-factor
@@ -695,14 +618,13 @@ stages:
                 Require an existing authorized account/destination with two-factor verification already enabled and its existing challenge UI. Do not enable, disable or reset two-factor settings or weaken required owner authentication.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id two-factor, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: qa-agent-settings
               name: QA agent reasoning setting
               agentModel:
                 provider: codex
                 model: gpt-6-luna
                 reasoningEffort: low
-              runner:
-                platform: darwin
               acceptance:
                 target: windows
                 feature: agent-settings
@@ -712,10 +634,9 @@ stages:
                 Use only the manifest's supported desktop Agent Settings surface and an authorized disposable QA agent; preserve the original setting and restore it afterward. Do not edit the user's primary assistant.
                 Execute only that manifest on the exact admitted candidate and assigned native device. Require its platform/account/device prerequisites and resolved canonical PRD case; missing evidence or access is Blocked. Preserve existing identities, sessions and settings; no simulator or substitute surface.
                 Return one aglit-canary-acceptance-v2 case with id agent-settings, original same-task screenshot/tool evidence and observed installed version/build. Copy the admitted candidate; expectedVersion equals candidate.version. No release/gate changes.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: verify-signed-canary
               name: Pipeline result inspection
-              runner:
-                platform: darwin
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -732,10 +653,9 @@ stages:
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only pipelines. Open the real Pipelines UI, inspect this run and an existing deploy result, expand command/workflow logs, and verify displayed source/status and original results. An empty/error shell or completion claim fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id pipelines. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
             - id: publish-approved
               name: Wait for approval, verify installation and publish
-              runner:
-                platform: darwin
               agent: |
                 Read skills/aglit-microsoft-store-submission/SKILL.md and its
                 references/automatic-pipeline.md. Allen authorized automatic
@@ -780,3 +700,5 @@ stages:
                 task-completed flag. Missing, failed or blocked acceptance must
                 leave the Publish now hold intact. Do not retest another version
                 or substitute a prior run's success to release this submission.
+              employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857

@@ -1,46 +1,14 @@
-version: 1
-repair:
-  enabled: false
+version: 2
 name: Public API
-cache:
-  directory: ~/.aglit-ai/pipelines/public-api
-inputs:
-  - ../../patches
-  - ../../scripts
-  - ../../docs/development/staging-environment.md
-  - ../desktop-app
-  - ../server
-  - ../host-app/package.json
-  - ../host-setup-shared
-  - ../runtime-ui
-  - ../runtime-api
-  - ../mobile-app/package.json
-  - ../model-proxy-service/package.json
-  - ../web-app
-  - ../store-screenshots/images/apple/mac/01-multiple-chats.webp
-  - ../store-screenshots/images/apple/mac/02-desktop-controls.webp
-  - ../store-screenshots/images/apple/mac/03-recent-chats.webp
-  - ../store-screenshots/images/apple/mac/04-computers.webp
-  - ../store-screenshots/images/apple/mac/05-files.webp
-  - ../store-screenshots/images/apple/mac/06-terminal.webp
-  - ../store-screenshots/images/apple/mac/07-task-board.webp
-  - ../store-screenshots/images/apple/mac/08-notifications.webp
-  - ../store-screenshots/images/apple/mac/09-wide-chat.webp
-  - ../store-screenshots/images/apple/iphone/07-tasks.webp
-  - ../store-screenshots/images/apple/iphone/08-notifications.webp
-  - ../store-screenshots/images/apple/iphone/01-markets.webp
-  - ../store-screenshots/images/apple/iphone/04-computers.webp
 stages:
   - id: build
     name: Build
-    command: build:pipeline
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    command: pnpm run build:pipeline
     retry: automatic
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: staging
     name: Staging
-    command: deploy:staging:artifact
+    command: pnpm run deploy:staging:artifact
     metadata:
       - label: Staging website
         url: https://staging.aglit.ai
@@ -49,21 +17,25 @@ stages:
     workflows:
       - id: staging-readiness
         name: Revision, health, and console alias
-        command: deploy:verify-staging
+        command: pnpm run deploy:verify-staging
+        employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       - id: staging-acceptance
         name: Browser acceptance
         agent: |
           Exercise this exact Public API candidate at https://staging.aglit.ai using its real browser UI and the registered staging device pool. Use the original task ID and this run's frozen source; qualification-ref candidates cannot pass stable acceptance. Read docs/development/staging-environment.md and the relevant product acceptance runbook from this frozen source.
           Confirm /__aglit_staging_revision matches this Pipeline source and preserve the candidate lease. Use only staging accounts and enrolled staging computer identities; this Public API workflow uses the browser and does not require installation of a new Mobile candidate; never substitute dev.aglit.ai, aglit.app, production accounts/devices, a component harness or a mock response.
           Verify real Google and Apple web account login, authenticated computer inventory, an advancing stream, one harmless computer input effect, a real provider-backed chat reply, retained authentication after reopening the browser, and a real notification capability journey through the local sidecar. Preserve original identities, other tasks and approvals. Report observed source, original screenshots/tool results and any blocker. Missing credentials, account/provider setup, device ownership or acceptance evidence is Blocked, never a passing result. Only after every real case passes, write the source-bound acceptance.json receipt in ~/.aglit-ai/pipelines/public-api-staging using the exact format in the runbook and run pnpm run deploy:accept-staging from the admitted frozen Public API package directory to close the staging candidate lease. Never synthesize a receipt from health checks. Do not change gates, publish production or reset another environment.
+        employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: default
-    needs: [build]
+    needs: [ build ]
     enabledByDefault: false
     manualApproval: true
     name: Production
-    command: deploy
+    command: pnpm run deploy
     metadata:
       - label: Public API
         url: https://console.aglit.ai
       - label: Pipelines
         url: https://console.aglit.ai
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

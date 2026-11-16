@@ -1,23 +1,13 @@
-version: 1
-repair:
-  enabled: false
+version: 2
 name: Store screenshots
 description: Deliver approved mobile and desktop image changes through Agle's existing store sessions.
-selfUpdate: true
-cache:
-  directory: ~/.aglit-ai/pipelines/store-screenshots
 watch:
   - images
-inputs:
-  - ../../skills/aglit-store-screenshots
 stages:
   - id: images
     manualApproval: true
     name: Prepare changed images
-    command: images:prepare
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    command: pnpm run images:prepare
     metadata:
       - label: iPhone and iPad
         url: https://appstoreconnect.apple.com/apps/6754395814/distribution
@@ -30,8 +20,6 @@ stages:
     workflows:
       - id: deliver-images
         name: Update store screenshots
-        runner:
-          platform: darwin
         agent: |
           Deliver the approved screenshot pack in this admitted package on Agle.
           Read README.md, images/catalog.json, and the repository skill
@@ -114,3 +102,5 @@ stages:
           Git. Never write credentials, raw sessions or proof into images/.
           Finish only when each requested group is durably placed and submitted
           or verified already delivered. Store approval/publication is separate.
+        employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
