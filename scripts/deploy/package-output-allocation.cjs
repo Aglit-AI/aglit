@@ -71,6 +71,66 @@ function reusable(a,heldLock){
   files.unchanged(path.join(a.capsule,'operation.json'),operation);lock.assertHeld();return true;
  }catch{return false;}finally{if(!heldLock)try{lock?.close();}catch{}}
 }
+function assertOutputsIdle(paths){
+ const ps=spawnSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024});
+ const opens=paths.map(p=>spawnSync('/usr/sbin/lsof',['-nP','-Fpn','+D',p],{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024}));
+ need(!ps.error&&ps.status===0&&!ps.stderr&&opens.every(open=>!open.error&&(open.status===0||open.status===1&&!open.stdout)&&!open.stderr),'Native package output use is unavailable');
+ const names=opens.flatMap(open=>open.stdout.split('\n')).filter(line=>line.startsWith('n')).map(line=>line.slice(1));
+ const rows=ps.stdout.split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(row=>({pid:Number(row[1]),parent:Number(row[2]),args:row[3]}));
+ const ancestors=new Set([process.pid]);let pid=process.ppid;
+ for(let i=0;i<64&&pid>0&&!ancestors.has(pid);i++){ancestors.add(pid);pid=rows.find(row=>row.pid===pid)?.parent??0;}
+ need(!paths.some(p=>rows.some(row=>!ancestors.has(row.pid)&&row.args.includes(p))||names.some(name=>name===p||name.startsWith(p+path.sep))),'Package output is in native use');
+}
+// New builds retire older outputs from the same package and environment only.
+function retireSuperseded(a){
+ const root=path.dirname(a.capsule), operation=p=>JSON.parse(files.read(path.join(p,'operation.json')).bytes);
+ const current=operation(a.capsule);
+ need(current.state==='built'&&current.id===a.id&&current.allocationSha256,'Completed replacement build required');
+ unchanged(a);
+ const scope=JSON.stringify(current.aglitDesktopEnvironment??null);
+ const receipts=fs.readdirSync(root).flatMap(id=>{
+  if(!UUID.test(id))return [];
+  try{
+   const capsule=path.join(root,id),state=operation(capsule);
+   if(state.id!==id||state.packageName!==a.packageName||state.platform!=='mac'||JSON.stringify(state.aglitDesktopEnvironment??null)!==scope||
+    !['built','build-attention'].includes(state.state)||!Number.isFinite(Date.parse(state.createdAt))||
+    !/^[a-f0-9]{64}$/.test(state.allocationSha256||''))return [];
+   return [{capsule,state}];
+  }catch{return [];}
+ }).sort((left,right)=>right.state.createdAt.localeCompare(left.state.createdAt));
+ const keep=new Set([current.id,...receipts.filter(r=>r.state.state==='built').slice(0,2).map(r=>r.state.id)]);
+ let removed=0,checked=0;
+ for(const {capsule,state} of receipts){
+  if(keep.has(state.id)||state.createdAt>=current.createdAt)continue;
+  if(checked>=8||removed>=3)break;
+  let lock;
+  try{
+   const old=original(capsule,state.allocationSha256);
+   if(old.version!==1||old.artifactRoot!==a.artifactRoot||old.payloadRoot===a.payloadRoot||
+    JSON.stringify(old.artifactRootIdentity)!==JSON.stringify(a.artifactRootIdentity)||JSON.stringify(old.device)!==JSON.stringify(a.device)||
+    !fs.existsSync(old.payloadRoot))continue;
+   checked++;
+   lock=require('./package-output-use.cjs').lock(capsule);
+   files.directory(old.payloadRoot,true);
+   const pointerPath=path.join(old.payloadRoot,'allocation-owner.json'),pointer=files.read(pointerPath);
+   need(pointer,'Original package output owner required');
+   const owner=JSON.parse(pointer.bytes),made=JSON.parse(files.read(path.join(capsule,'allocated.json')).bytes);
+   need(owner.kind==='aglit-normal-package-output-owner-v1'&&owner.id===old.id&&owner.capsule===capsule&&
+    owner.allocationSha256===state.allocationSha256&&made.kind==='aglit-normal-package-output-created-v1'&&made.id===old.id&&
+    JSON.stringify(made.payloadIdentity)===JSON.stringify(directoryIdentity(old.payloadRoot)),'Original package output identity changed');
+   assertOutputsIdle([old.payloadRoot]);
+   need(reusable(old,lock),'Package output still has a live or selected input');
+   files.unchanged(pointerPath,pointer);
+   need(JSON.stringify(made.payloadIdentity)===JSON.stringify(directoryIdentity(old.payloadRoot)),'Package output was replaced');
+   lock.assertHeld();
+   fs.rmSync(old.payloadRoot,{recursive:true,force:false});
+   removed++;
+  }catch(error){
+   console.warn('[PackageOutput] Preserved '+state.id+': '+String(error.message).slice(0,200));
+  }finally{lock?.close();}
+ }
+ return removed;
+}
 function allocate(a){
  unchanged(a);if(a.slot)require('./package-output-slots.cjs').assert(a);
  // Retained fixed-slot reservations keep their existing reader guards.
@@ -94,14 +154,7 @@ function allocate(a){
    need(['built','build-attention'].includes(prior.state)||ownerExited,'Previous fixed package build is active');
   }
   if(paths.length){
-   const ps=spawnSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024});
-   const opens=paths.map(p=>spawnSync('/usr/sbin/lsof',['-nP','-Fpn','+D',p],{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024}));
-   need(!ps.error&&ps.status===0&&!ps.stderr&&opens.every(open=>!open.error&&(open.status===0||open.status===1&&!open.stdout)&&!open.stderr),'Native fixed-slot use is unavailable');
-   const names=opens.flatMap(open=>open.stdout.split('\n')).filter(line=>line.startsWith('n')).map(line=>line.slice(1));
-   const rows=ps.stdout.split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(row=>({pid:Number(row[1]),parent:Number(row[2]),args:row[3]}));
-   const ancestors=new Set([process.pid]);let pid=process.ppid;
-   for(let i=0;i<64&&pid>0&&!ancestors.has(pid);i++){ancestors.add(pid);pid=rows.find(row=>row.pid===pid)?.parent??0;}
-   need(!paths.some(p=>rows.some(row=>!ancestors.has(row.pid)&&row.args.includes(p))||names.some(name=>name===p||name.startsWith(p+path.sep))),'Fixed package slot is in native use');
+   assertOutputsIdle(paths);
    let replacement;
    if(a.slot&&previousAllocation){
     need(reusable(previousAllocation,previousLock),'Previous fixed slot input changed before replacement');files.unchanged(path.join(a.payloadRoot,'allocation-owner.json'),previousPointer);
@@ -151,4 +204,4 @@ function releasedDirectory(directory,sourceRoot,source){
  need(terminal.state==='closed'&&terminal.nativeRecordedProcessGroupsClosedVerified===true&&terminal.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original package native groups remain unclosed');
  return {allocation:a,original:r,originalSha256:raw.sha256};
 }
-module.exports={configuration,plan,original,unchanged,allocate,directoryIdentity,device,assertCustomerOutput,assertControllerOutput,assertTimingsFile,releasedDirectory};
+module.exports={configuration,plan,original,unchanged,allocate,retireSuperseded,directoryIdentity,device,assertCustomerOutput,assertControllerOutput,assertTimingsFile,releasedDirectory};

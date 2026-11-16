@@ -1,6 +1,6 @@
 'use strict';
-// Preserve selector provenance before native allocation; new Mac output cleanup
-// is transaction-owned and never schedules a pool collector.
+// Preserve selector provenance before native allocation. Completed Mac builds
+// remove obsolete outputs within the same package and environment.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
@@ -131,6 +131,14 @@ async function begin(options) {
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       try {
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
+      if (success && allocation) {
+        try {
+          const removed = require('./package-output-allocation.cjs').retireSuperseded(allocation);
+          if (removed) console.warn('[PackageOutput] Removed '+removed+' obsolete Mac build outputs.');
+        } catch (error) {
+          console.warn('[PackageOutput] Cleanup deferred: '+String(error.message).slice(0,200));
+        }
+      }
       if (success && windowsOutput) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
