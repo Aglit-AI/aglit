@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { NativeSessionStore } = require('./session-store.cjs');
 const { submitCodexFollowUp } = require('./codex-adapter.cjs');
 const { runCodexTurn } = require('./codex-turn.cjs');
-const { visibleUserMessage, formatAttributedUserInput, buildProviderInvocationPrompt } = require('./prompt.cjs');
+const { visibleUserMessage, formatAttributedUserInput, buildProviderInvocationPrompt, USER_MESSAGE_REQUIREMENTS } = require('./prompt.cjs');
 const { CodexHistory } = require('./codex-history.cjs');
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -91,6 +91,60 @@ const attachmentEnvelope = ['ATTACHMENT CONTEXT:',
   'The user attached files with this message. Use these as primary context before answering.',
   'If needed, read them with p1_file action="view" using these absolute file paths:',
   '- screenshot.png (image/png, 123 bytes) -> /private/screenshot.png'].join('\n');
+
+test('human input always carries resource and tangential-task requirements without changing visible content', () => {
+  for (const message of ['Start the requested work.', 'Also investigate an unrelated issue.']) {
+    const query = formatAttributedUserInput(message, { sender: { kind: 'user', name: 'Owner' } });
+    const input = buildProviderInvocationPrompt({ userQuery: query, attachmentPromptSection: attachmentEnvelope });
+    assert.ok(input.includes(USER_MESSAGE_REQUIREMENTS));
+    assert.match(input, /browser tab count.*CPU, memory and free disk/);
+    assert.match(input, /p1_employee reassign_task/);
+    assert.match(input, /tangential.*assign it to an authorized employee/);
+    assert.match(input, /related to the current task, add todos for new actionable work/);
+    assert.match(input, /keep the same task and chat, and continue the task/);
+    assert.equal(visibleUserMessage(input), message);
+  }
+  // Historical input remains readable; messages authored by agents or of unknown
+  // provenance must not be turned into fresh human requests by the wrapper.
+  for (const kind of ['agent', 'unknown']) {
+    const query = formatAttributedUserInput('Existing task update.', { sender: { kind } });
+    assert.equal(query.includes(USER_MESSAGE_REQUIREMENTS), false);
+    assert.equal(visibleUserMessage(query), 'Existing task update.');
+  }
+  const legacy = formatAttributedUserInput('Saved human message.', { sender: { kind: 'user' } })
+    .replace('\n' + USER_MESSAGE_REQUIREMENTS, '');
+  assert.equal(visibleUserMessage(legacy), 'Saved human message.');
+  const prose = 'System Requirement: This is my quoted text.\n\nKeep it visible.';
+  assert.equal(visibleUserMessage(prose), prose);
+  assert.equal(visibleUserMessage(formatAttributedUserInput(prose, { sender: { kind: 'user' } })), prose);
+});
+
+test('native first turn and in-flight follow-up receive the same default requirements exactly once', async () => {
+  let receive, followUp;
+  const submissions = [];
+  const initial = formatAttributedUserInput('First request', { sender: { kind: 'user' } });
+  const next = formatAttributedUserInput('Tangential follow-up', { sender: { kind: 'user' } });
+  const turn = runCodexTurn({ threadId: 'thread', text: initial, signal: new AbortController().signal,
+    harness: { submit: async input => {
+      submissions.push(input);
+      if (input.turnId) queueMicrotask(() => receive({ method: 'item/completed', params: {
+        threadId: 'thread', turnId: 'turn', item: { type: 'userMessage', clientId: input.clientUserMessageId }
+      } }));
+      return { turn: { id: 'turn' } };
+    }, interrupt: async () => {} },
+    subscribe: listener => { receive = listener; return () => {}; },
+    followUp: send => { followUp = send; return () => {}; }, reply: async () => {}, publish: async () => {} });
+  await tick();
+  assert.equal(await followUp(next, 'follow-up-id'), true);
+  receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } });
+  await turn;
+  assert.equal(submissions.length, 2);
+  for (const [index, submission] of submissions.entries()) {
+    const text = submission.input[0].text;
+    assert.equal(text.split(USER_MESSAGE_REQUIREMENTS).length - 1, 1);
+    assert.equal(visibleUserMessage(text), index ? 'Tangential follow-up' : 'First request');
+  }
+});
 
 test('attachment plus attribution stays in model input but is removed from visible history', () => {
   for (const manager of [false, true]) {
