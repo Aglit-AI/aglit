@@ -388,6 +388,7 @@ const isLocalPublicApiPath = (pathname: string): boolean => {
     pathname.startsWith('/remote-access') ||
     pathname === '/devices' ||
     pathname.startsWith('/devices/') ||
+    pathname.startsWith('/employees/') ||
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
     pathname === '/auth' ||
@@ -454,6 +455,7 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env, isChatPageNavigation = fal
     url.pathname.startsWith('/remote-access/') ||
     url.pathname === '/devices' ||
     url.pathname.startsWith('/devices/') ||
+    url.pathname.startsWith('/employees/') ||
     isLocalViteAssetPath(url.pathname);
   const defaultViteOrigin =
     isLocalAppRequest && !isRemoteSurfacePageRequest

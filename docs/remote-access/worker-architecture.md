@@ -183,27 +183,13 @@ show a device-unavailable retry instead of remounting `needs_email`.
 
 ## Browser route canonicalization
 
-The static shell accepts legacy incomplete entry paths so Cloudflare can serve the same SPA asset,
-but those paths are never distinct visual surfaces. The client replaces them with a canonical chat
-path after authenticated scope discovery:
-
-```text
-/ or /devices
-  -> first authorized device
-  -> first authorized workspace
-  -> /devices/:deviceId/chats
-
-/devices/:deviceId
-  -> first authorized workspace on that device
-  -> /devices/:deviceId/chats
-
-/devices/:deviceId/workspaces/:workspaceId
-  -> /devices/:deviceId/chats
-```
-
-The suffix-less device and workspace routes remain OpenAPI-declared static-shell entry points only;
-their page type is `new-chat`, so they cannot mount the retired remote home shell while resolution is
-in progress. Route identifiers still provide routing context and do not bypass authorization.
+The browser uses `/employees/:employeeId/chats` for the employee's workspace and
+`/employees/:employeeId/chats/:sessionId` for a saved conversation. The signed-in
+account's device directory resolves the employee's default runtime. An optional
+`deviceId` selects a device from the employee's assigned inventory. A concrete
+chat link can also carry its original runtime when the chat belongs to a
+secondary agent. The server still authorizes all runtime requests and chat reads.
+The account's open chat layout remains mounted while the selected employee changes.
 
 The Public API worker must route `/` and `/devices` through the same remote handler as
 `/remote-access`; it must never return the raw asset-binding `index.html` for these entry points.

@@ -5,7 +5,7 @@ import { checkTeamEmailAccess } from '../auth/team-email-access';
 import {
   type EmailTrigger,
   type ToolPresentation,
-  buildRemoteBrowserRoutePath,
+  buildEmployeeChatPath,
   matchRemoteBrowserRoute,
 } from '@aglit-ai/types';
 import { renderAglitTaskEmail } from '@aglit-ai/types/task-email-template';
@@ -563,7 +563,7 @@ function readUrlContext(value: string | null | undefined): {
     const employeeRoute = matchRemoteBrowserRoute(url.pathname);
     const devicesIndex = pathParts.indexOf('devices');
     const deviceId =
-      toNonEmptyString(employeeRoute?.params.deviceId) ??
+      toNonEmptyString(employeeRoute?.params && 'deviceId' in employeeRoute.params ? employeeRoute.params.deviceId : null) ??
       toNonEmptyString(url.searchParams.get('deviceId')) ??
       (devicesIndex >= 0 ? toNonEmptyString(pathParts[devicesIndex + 1]) : null);
     return { deviceId };
@@ -623,18 +623,15 @@ function buildAuditSessionUrl(baseUrl: string, employeeId: string, sessionId: st
   const context = readUrlContext(url.toString());
 
   if (context.deviceId) {
-    url.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
-      deviceId: context.deviceId,
-      sessionId,
-    });
-    url.searchParams.set('employeeId', employeeId);
-    url.searchParams.delete('deviceId');
+    url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
+    url.searchParams.set('deviceId', context.deviceId);
+    url.searchParams.delete('employeeId');
     url.searchParams.delete('workspaceId');
     url.searchParams.delete('sessionId');
     return url;
   }
 
-  url.pathname = `/agents/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}`;
+  url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
   url.searchParams.delete('sessionId');
   return url;
 }
@@ -3117,7 +3114,7 @@ export class TaskEmailRelayService {
       chatConfig && typeof chatConfig.remotePublicChatUrl === 'string'
         ? chatConfig.remotePublicChatUrl.trim()
         : '';
-    const fallbackPublicChatUrl = `${appBaseUrl()}/agents/${encodeURIComponent(trimmedEmployeeId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
+    const fallbackPublicChatUrl = new URL(buildEmployeeChatPath(trimmedEmployeeId, { sessionId: trimmedSessionId }), appBaseUrl()).href;
     const effectivePublicChatUrl = workspaceUrl || publicChatUrl || fallbackPublicChatUrl;
 
     const { token: loginToken, expiresAt: expiresAtMs } =
@@ -3210,8 +3207,7 @@ export class TaskEmailRelayService {
     const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
     const installed = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
     if (!installed || installed.employeeId !== employeeId) return null;
-    const url = new URL(buildRemoteBrowserRoutePath('deviceChat', { deviceId }), appBaseUrl());
-    url.searchParams.set('employeeId', installed.employeeId);
+    const url = new URL(buildEmployeeChatPath(installed.employeeId), appBaseUrl());
     return url.toString();
   }
 

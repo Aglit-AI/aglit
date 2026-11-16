@@ -118,6 +118,7 @@ const inferRemoteApiBasePathFromLocation = (): string | null => {
     isRemoteDevHostLocation(window.location) ||
     isRemoteAccessPagePath(pathname) ||
     pathname.startsWith('/devices/') ||
+    pathname.startsWith('/employees/') ||
     pathname.startsWith('/remote-access/') ||
     isVanityWorkspaceHostname(window.location.hostname || '')
   ) {
@@ -142,6 +143,7 @@ const isRemoteRuntimeRoute = (): boolean => {
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
     pathname.startsWith('/devices/') ||
+    pathname.startsWith('/employees/') ||
     isVanityWorkspaceHostname(window.location.hostname || '')
   );
 };

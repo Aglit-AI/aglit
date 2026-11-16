@@ -7,6 +7,7 @@ import { ChevronDown, Cpu, HardDrive, MemoryStick, MonitorSmartphone } from 'luc
 
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
+  employeeId?: string;
   employeeTeam?: components['schemas']['PublicApiRemoteDesktopDevice']['employeeTeam'];
   vmRecovery?: components['schemas']['PublicApiRemoteDesktopDevice']['vmRecovery'];
   attachedDevices?: components['schemas']['PublicApiRemoteDesktopDevice']['attachedDevices'];

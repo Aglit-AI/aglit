@@ -8,7 +8,7 @@ export const buildAuthenticatedAppRootPath = (options: {
   const deviceId = options.deviceId?.trim() ?? '';
 
   if (deviceId) {
-    return buildRemoteBrowserRoutePath('deviceChat', { deviceId: deviceId });
+    return buildRemoteBrowserRoutePath('deviceHome', { deviceId: deviceId });
   }
   return '/';
 };

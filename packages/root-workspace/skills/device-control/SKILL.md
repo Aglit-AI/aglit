@@ -80,17 +80,10 @@ This installs a pinned official scrcpy server with a verified size and SHA-256 u
 Use the configured Console origin and the authenticated route for the employee. Build the URL with URL-encoded identifiers.
 
 ```text
-/devices/<nativeRuntimeId>/chats?employeeId=<employeeId>&registeredDeviceId=<registeredDeviceId>&desktopFullscreen=1
+/employees/<employeeId>/chats?deviceId=<deviceId>&desktopFullscreen=1
 ```
 
-| URL component | Value |
-| --- | --- |
-| `nativeRuntimeId` | The ID in the employee’s authenticated `/devices/…/chats` route. For a laptop-backed employee, use the employee row’s `device_id` from `p1_employee list_devices`. |
-| `employeeId` | The employee row’s `employee_id`. |
-| `registeredDeviceId` | The exact ID of the assigned device entry from that employee’s `list_devices` result. Use this query parameter to select a laptop, phone, simulator, or app-backed device. |
-| `desktopFullscreen=1` | Expands the selected device view when the Console opens. |
-
-For the authenticated local root view, use `/?employeeId=<employeeId>&registeredDeviceId=<registeredDeviceId>&desktopFullscreen=1`. For an employee without a primary laptop, start from the employee’s authenticated runtime URL or an existing control link and use the assigned device ID as the query parameter. The link uses the current account’s normal sign-in, workspace access, tunnel, and device trust.
+Use the employee row’s `employee_id` in the path and the exact assigned device ID from `p1_employee list_devices` in the query. Omit `deviceId` to open the employee's default computer. `desktopFullscreen=1` expands the selected viewer. The link uses the current account’s normal sign-in, workspace access, tunnel, and device trust.
 
 On desktop, `aglit web` opens the signed-in Console for the selected environment. Navigate that browser to the fullscreen URL. On a mobile mini computer, use its Browser tool to navigate directly to the same URL on the configured Console origin. A request to open an employee or see their screen should use this device view.
 

@@ -1,5 +1,5 @@
 import {
-  buildRemoteBrowserRoutePath,
+  buildEmployeeChatPath,
   type MessageOrigin,
 } from "@aglit-ai/types";
 
@@ -30,7 +30,7 @@ export function getMessageOriginLink(message: {
   const senderName =
     typeof author.displayName === "string" ? author.displayName.trim() : "";
   if (!senderName) return null;
-  const href = buildRemoteBrowserRoutePath("deviceChatSession", {
+  const href = buildEmployeeChatPath(origin.employeeId, {
     deviceId: origin.deviceId,
     sessionId: origin.sessionId,
   });

@@ -86,9 +86,9 @@ export function SessionParticipantsTab({ sessionId, employeeId, deviceId, taskId
   };
 
   const copyLink = async () => {
-    if (!sessionId || !deviceId) return;
+    if (!sessionId || !deviceId || !employeeId) return;
     try {
-      const url = new URL(buildRemoteAccessViewPath(deviceId, { page: 'chat', sessionId }), window.location.origin);
+      const url = new URL(buildRemoteAccessViewPath(deviceId, { page: 'chat', sessionId, employeeId }), window.location.origin);
       await navigator.clipboard.writeText(url.toString());
       setCopied(true);
     } catch { setError('Could not copy the chat link.'); }

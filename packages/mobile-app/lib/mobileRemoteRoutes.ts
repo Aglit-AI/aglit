@@ -1,5 +1,6 @@
 import {
   buildRemoteBrowserRoutePath,
+  buildEmployeeChatPath,
   type ChatModeParam,
   isValidChatModeParam,
 } from '@aglit-ai/types';
@@ -21,16 +22,11 @@ type RemoteControlSurface = 'computer' | 'terminal';
 
 export const buildCanonicalRemoteDeviceViewPath = (
   deviceId: string,
-  surface?: 'computer' | 'terminal'
+  _surface?: 'computer' | 'terminal'
 ): string => {
   const normalizedDeviceId = trimNonEmpty(deviceId);
   if (!normalizedDeviceId) {
     throw new Error('Canonical remote device paths require deviceId.');
-  }
-  if (surface === 'computer' || surface === 'terminal') {
-    return buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId: normalizedDeviceId,
-    });
   }
   return buildRemoteBrowserRoutePath('deviceHome', {
     deviceId: normalizedDeviceId,
@@ -41,6 +37,7 @@ export const buildMobileRemoteSurfacePath = (options: {
   deviceId?: string | null;
   surface: RemoteControlSurface;
   urlPath?: string | null;
+  employeeId?: string | null;
 }): string => {
   const explicitPath = trimNonEmpty(options.urlPath);
   if (explicitPath) {
@@ -52,7 +49,9 @@ export const buildMobileRemoteSurfacePath = (options: {
     throw new Error('Remote surface paths require deviceId.');
   }
 
-  return buildCanonicalRemoteDeviceViewPath(deviceId, options.surface);
+  const employeeId = parseCompositeEmployeeId(options.employeeId ?? '').employeeId;
+  return employeeId ? buildEmployeeChatPath(employeeId, { deviceId })
+    : buildCanonicalRemoteDeviceViewPath(deviceId, options.surface);
 };
 
 export const buildMobileRemoteSurfaceUrl = (options: {
@@ -77,7 +76,7 @@ export const buildMobileRemoteSurfaceUrl = (options: {
       url.searchParams.set('sessionId', sessionId);
     }
     const employeeId = trimNonEmpty(options.employeeId);
-    if (employeeId) {
+    if (employeeId && !url.pathname.startsWith('/employees/')) {
       url.searchParams.set('employeeId', parseCompositeEmployeeId(employeeId).employeeId);
     }
     const cacheBust = trimNonEmpty(String(options.cacheBust ?? ''));
@@ -94,7 +93,7 @@ export const buildMobileRemoteSurfaceUrl = (options: {
     url.searchParams.set('sessionId', sessionId);
   }
   const employeeId = trimNonEmpty(options.employeeId);
-  if (employeeId) {
+  if (employeeId && !url.pathname.startsWith('/employees/')) {
     url.searchParams.set('employeeId', parseCompositeEmployeeId(employeeId).employeeId);
   }
   const cacheBust = trimNonEmpty(String(options.cacheBust ?? ''));
@@ -165,9 +164,7 @@ export const buildMobileRemoteChatPath = (
   const sessionId = trimNonEmpty(options.sessionId);
   const params = new URLSearchParams();
 
-  if (normalizedEmployeeId) {
-    params.set('employeeId', normalizedEmployeeId);
-  }
+  if (deviceId && normalizedEmployeeId) params.set('deviceId', deviceId);
   appendChatContextParams(params, options);
   if (options.audit === true) {
     params.set('audit', '1');
@@ -183,20 +180,11 @@ export const buildMobileRemoteChatPath = (
   params.set('client', 'mobile');
 
   let path: string;
-  if (deviceId && sessionId) {
-    path = buildRemoteBrowserRoutePath('deviceChatSession', {
-      deviceId: deviceId,
-      sessionId,
-    });
-  } else if (deviceId) {
-    path = buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId: deviceId,
-    });
+  if (normalizedEmployeeId) {
+    path = buildEmployeeChatPath(normalizedEmployeeId, { sessionId });
   } else {
-    path = '/remote-access';
-    if (sessionId) {
-      params.set('sessionId', sessionId);
-    }
+    path = deviceId ? buildCanonicalRemoteDeviceViewPath(deviceId) : '/remote-access';
+    if (sessionId) params.set('sessionId', sessionId);
   }
 
   const query = params.toString();

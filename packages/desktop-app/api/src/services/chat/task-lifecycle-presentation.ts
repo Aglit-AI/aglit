@@ -1,4 +1,4 @@
-import { buildRemoteBrowserRoutePath, type Task, type ToolResultMeta } from '@aglit-ai/types';
+import { buildEmployeeChatPath, type Task, type ToolResultMeta } from '@aglit-ai/types';
 import {
   getTaskLifecycleActor,
   getVerifiedTaskLifecycleSource,
@@ -65,7 +65,7 @@ export function buildTaskLifecycleEvent(
       ? {
           navigation: {
             kind: 'chat' as const,
-            path: buildRemoteBrowserRoutePath('deviceChatSession', {
+            path: buildEmployeeChatPath(source.employeeId, {
               deviceId: source.deviceId,
               sessionId: source.sessionId,
             }),

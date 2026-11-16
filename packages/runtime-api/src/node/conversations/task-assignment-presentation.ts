@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from "@aglit-ai/types";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { projectEmployeeRosterPresentation } from "./employee-roster-presentation";
@@ -34,36 +35,17 @@ export function projectTaskAssignmentPresentation(
   ]);
   if (!handoff.task_id) return roster;
   const employee = strings(employeeTask.employee, [
-    "chatPath",
     "employeeId",
     "deviceId",
     "sessionId",
   ]);
-  // Older canonical receipts kept the session inside the employee result. Require
-  // that it describes the exact backend-generated link before retaining it.
-  const legacySessionId = strings(record(employeeTask.employee).result, [
-    "sessionId",
-  ]).sessionId;
-  if (
-    !employee.sessionId &&
-    legacySessionId &&
-    employee.deviceId &&
-    employee.chatPath ===
-      `/devices/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(legacySessionId)}`
-  ) {
-    employee.sessionId = legacySessionId;
-  }
+  const employeeSessionId = employee.sessionId || strings(record(employeeTask.employee).result, ["sessionId"]).sessionId;
   const navigation =
-    employee.chatPath &&
-    employee.sessionId &&
-    employee.employeeId &&
-    employee.deviceId &&
-    employee.chatPath ===
-      `/devices/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`
+    employeeSessionId && employee.employeeId && employee.deviceId
       ? {
           kind: "chat" as const,
-          path: employee.chatPath,
-          sessionId: employee.sessionId,
+          path: buildEmployeeChatPath(employee.employeeId, { deviceId: employee.deviceId, sessionId: employeeSessionId }),
+          sessionId: employeeSessionId,
           employeeId: employee.employeeId,
           deviceId: employee.deviceId,
         }

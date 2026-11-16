@@ -1,5 +1,4 @@
 import { remoteSecurityBridge } from './utils/remoteSecurityBridge';
-import { captureDeviceViewLaunchIntent } from './utils/deviceViewLaunchIntent';
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
@@ -63,7 +62,6 @@ const RemoteAppLoader = () => {
 };
 
 if (typeof window !== 'undefined') {
-  captureDeviceViewLaunchIntent();
   startStartupTiming();
   reportStartupTiming('Main module evaluated');
   installMobileDevRefresh();
@@ -94,7 +92,7 @@ const isRemotePageMode =
 const isNativeSetupMode = startupPathname === '/setup/local-employee' ||
   (Boolean(mobileNativeRuntimeBridge() || privateNativeRuntimeBridge()) &&
     !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
-    !startupPathname.startsWith('/remote-access/'));
+    !startupPathname.startsWith('/remote-access/') && !startupPathname.startsWith('/employees/'));
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
 
 if (

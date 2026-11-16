@@ -2,7 +2,7 @@ import {app,type BrowserWindow} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {buildRemoteBrowserRoutePath} from '../../types/src/generated/runtime-api-types';
+import {buildEmployeeChatPath} from '../../types/src/employee-chat-path';
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
@@ -253,8 +253,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(!replyOnly&&(evidence.acceptance as Record<string,boolean>).chat){
     evidence.phase='audit-ui';save();
     if(!auditDeviceId)throw Error('Original protected audit device required');
-    const auditPath=buildRemoteBrowserRoutePath('deviceChatSession',{deviceId:auditDeviceId,sessionId:sessionId!});
-    await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+auditPath+'?audit=1&employeeId='+encodeURIComponent(employeeId!));
+    const auditPath=buildEmployeeChatPath(employeeId!,{deviceId:auditDeviceId,sessionId:sessionId!});
+    await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+auditPath+'&audit=1');
     const until=Date.now()+20000;
     while(Date.now()<until&&!await native('document.body.innerText.includes('+JSON.stringify(nonce)+')'))await new Promise(resolve=>setTimeout(resolve,500));
     if(!await native('document.body.innerText.includes('+JSON.stringify(nonce)+')')){

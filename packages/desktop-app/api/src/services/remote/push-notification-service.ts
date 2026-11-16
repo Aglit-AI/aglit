@@ -1,3 +1,4 @@
+import { buildNativeEmployeeChatLink } from '@aglit-ai/types';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
@@ -19,7 +20,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
-import { APP_SCHEME, MOBILE_APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
+import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
@@ -359,32 +360,10 @@ function buildSessionNotificationDeepLink(
   const taskId = readNotificationString(options.taskId);
   const ticketId = readNotificationString(options.ticketId);
 
-  if (deviceId) {
-    const params = new URLSearchParams();
-    if (taskId) {
-      params.set('taskId', taskId);
-    }
-    if (ticketId) {
-      params.set('ticketId', ticketId);
-    }
-    const query = params.toString();
-    return `${MOBILE_APP_SCHEME}://devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(
-      sessionId
-    )}${query ? `?${query}` : ''}`;
-  }
-
-  const params = new URLSearchParams();
-  if (deviceId) {
-    params.set('deviceId', deviceId);
-  }
-  if (taskId) {
-    params.set('taskId', taskId);
-  }
-  if (ticketId) {
-    params.set('ticketId', ticketId);
-  }
-  const query = params.toString();
-  return `${MOBILE_APP_SCHEME}://session/${employeeId}/${sessionId}${query ? `?${query}` : ''}`;
+  const url = new URL(buildNativeEmployeeChatLink(employeeId, { sessionId, deviceId }));
+  if (taskId) url.searchParams.set('taskId', taskId);
+  if (ticketId) url.searchParams.set('ticketId', ticketId);
+  return url.toString();
 }
 
 

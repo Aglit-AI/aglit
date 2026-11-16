@@ -2974,11 +2974,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         sessionId: null,
       });
     }
-    if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceChat', {
-        deviceId: deviceId,
-      });
-    }
     return '/';
   }, [employeeScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(

@@ -5,7 +5,7 @@ const text = value => typeof value === 'string' && value.trim() ? value.trim() :
 function delegationMessage({senderName, recipientName, deviceId, employeeId, sessionId, taskId, ticketId, message}) {
   if (![senderName, recipientName, deviceId, employeeId, sessionId, taskId, message].every(text)) return {};
   return { taskMessage: {senderName, destinationLabel: `${recipientName}${taskTicket(ticketId) ? ` (${ticketId})` : ''}`, message},
-    navigation: {kind:'chat', path:`/devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}`, deviceId, employeeId, sessionId} };
+    navigation: {kind:'chat', path:`/employees/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}?${new URLSearchParams({deviceId})}`, deviceId, employeeId, sessionId} };
 }
 function delegationCompletion(binding, outcome) {
   const envelope = record(record(outcome).run);

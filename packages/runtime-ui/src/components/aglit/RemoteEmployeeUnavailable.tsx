@@ -52,7 +52,7 @@ export function RemoteEmployeeUnavailable({
   const noComputers = error === 'No remote devices are available for this account.' &&
     devices.length === 0 && !selectedDeviceId;
   const newChatHref = selectedDeviceId
-    ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'new-chat' })
+    ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'new-chat', employeeId: selectedDevice?.employeeId })
     : '/chats';
   const tasksHref = selectedDeviceId
     ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'tasks' })
@@ -99,7 +99,7 @@ export function RemoteEmployeeUnavailable({
       {noComputers && <a className="text-sm font-medium underline" href="https://aglit.ai/">Get Aglit for mobile or desktop</a>}
       {updateRequired && selectedDeviceId ? (
         <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-          href={`${getPublicAppOrigin()}/devices/${encodeURIComponent(selectedDeviceId)}/chats`}
+          href={new URL(newChatHref, getPublicAppOrigin()).href}
           target="_blank" rel="noopener noreferrer">Open web app</a>
       ) : null}
       <button
