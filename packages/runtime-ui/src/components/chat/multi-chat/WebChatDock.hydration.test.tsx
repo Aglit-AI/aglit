@@ -22,10 +22,9 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
 }));
 jest.mock('@tanstack/react-query', () => ({ useQuery: () => ({}) }));
 jest.mock('../../../generated/tool-client', () => ({ p1_systemTools: {} }));
-jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: () => ({}) }));
+jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: mockRead }) }));
 jest.mock('../../../api/customer-host-transport', () => ({ customerHostChatDeviceMatches: () => true }));
 jest.mock('../../../utils/chatRouteSessionRead', () => ({
-  readChatRouteSession: (...args: any[]) => mockRead(...args),
   warmChatHistorySnapshot: () => null,
 }));
 jest.mock('../../../utils/warmChatRead', () => ({
@@ -111,12 +110,9 @@ beforeEach(() => {
     unobserve() {}
     takeRecords() { return []; }
   } as unknown as typeof IntersectionObserver;
-  mockRead.mockImplementation(async (_api, _session, _scope, options) => {
-    options.onAuthorized({
-      conversation: { id: 'session', employeeId: 'employee', messages: [], sessionContext: { deviceId: 'device' } },
-      freshHistory: true,
-    });
-    return true;
+  mockRead.mockResolvedValue({
+    success: true,
+    conversation: { id: 'session', employeeId: 'employee', messages: [], sessionContext: { deviceId: 'device' } },
   });
 });
 afterEach(() => {
@@ -134,14 +130,24 @@ it('starts loading an automatic task chat after delayed participant metadata rev
   view.rerender(<WebChatDock {...props} chats={[{ ...chat }]} />);
   expect(screen.getByText('Loading chat…')).toBeTruthy();
   const active = observers.filter(observer => !observer.disconnected && observer.targets.length);
-  expect(active).toHaveLength(2);
+  expect(active).toHaveLength(1);
   act(() => active.forEach(observer => observer.callback(
-    [{ isIntersecting: true, target: observer.targets[0] } as IntersectionObserverEntry],
+    [{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
     {} as IntersectionObserver
   )));
   await waitFor(() => expect(screen.getByText('Loaded conversation')).toBeTruthy());
   expect(mockRead).toHaveBeenCalledTimes(1);
+  expect(mockRead).toHaveBeenCalledWith(
+    'session', 'employee',
+    expect.objectContaining({ includeMessages: true, includeToolExecutions: true }),
+    'device', { revalidateAuthorization: true, timeoutMs: 15_000 }
+  );
   expect(mockUpdate).toHaveBeenCalled();
+  const transcript = screen.getByText('Loaded conversation');
+  view.rerender(<WebChatDock {...props} chats={[{ ...chat, title: 'Updated title' }]} />);
+  expect(screen.getByText('Loaded conversation')).toBe(transcript);
+  expect(screen.queryByText('Loading chat…')).toBeNull();
+  expect(mockRead).toHaveBeenCalledTimes(1);
   view.unmount();
   expect(active.every(observer => observer.disconnected)).toBe(true);
 });
@@ -152,9 +158,9 @@ it('reattaches visibility observers when a background-loaded page becomes visibl
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => mockDocumentVisible ? 'visible' : 'hidden' });
   const view = render(<WebChatDock {...props} />);
   const initial = observers.filter(observer => !observer.disconnected && observer.targets.length);
-  expect(initial).toHaveLength(2);
+  expect(initial).toHaveLength(1);
   act(() => initial.forEach(observer => observer.callback(
-    [{ isIntersecting: true, target: observer.targets[0] } as IntersectionObserverEntry],
+    [{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
     {} as IntersectionObserver
   )));
   expect(mockRead).not.toHaveBeenCalled();
@@ -163,11 +169,11 @@ it('reattaches visibility observers when a background-loaded page becomes visibl
     document.dispatchEvent(new Event('visibilitychange'));
   });
   const active = observers.filter(observer => !observer.disconnected && observer.targets.length);
-  expect(active).toHaveLength(2);
-  // Browsers send an initial entry to newly attached observers; existing ones
-  // need not report an unchanged intersection after visibilitychange.
-  act(() => active.filter(observer => !initial.includes(observer)).forEach(observer => observer.callback(
-    [{ isIntersecting: true, target: observer.targets[0] } as IntersectionObserverEntry],
+  expect(active).toHaveLength(1);
+  // The shared observer reobserves its cards on visibilitychange; browsers
+  // deliver a fresh initial entry even when the intersection is unchanged.
+  act(() => active.forEach(observer => observer.callback(
+    [{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
     {} as IntersectionObserver
   )));
   await waitFor(() => expect(screen.getByText('Loaded conversation')).toBeTruthy());
