@@ -1,9 +1,9 @@
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 export type PipelinePackageConfig = components['schemas']['PipelinePackageConfig'];
-export type ParsedPipelinePackageConfig = PipelinePackageConfig & {selfUpdate:boolean};
+export type ParsedPipelinePackageConfig = PipelinePackageConfig;
 export type PipelineNode = {
   key:string; branch:string; stageId:string; name:string; needs:string[];
-  command?:string; agent?:string; platform?:'darwin'|'win32'|'linux'; employeeId?:string;
+  command?:string; shellCommand?:string; packageSource?:string; agent?:string; platform?:'darwin'|'win32'|'linux'; employeeId?:string;
   agentModel?:import('./device-pipeline-service.cjs').PipelineAgentModel;
   acceptance?:import('./device-pipeline-service.cjs').PipelineAgentAcceptance;
   workflow?:boolean; retry:'manual'|'automatic'; enabledByDefault?:boolean; manualApproval?:boolean;
