@@ -54,10 +54,9 @@ function ParticipantStack({
 type CompactChatHeaderDensity = 'default' | 'mini';
 export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
 
-const ATTENTION_LABELS: Record<Exclude<MiniChatAttention, null>, string> = {
+const ATTENTION_LABELS: Record<Exclude<MiniChatAttention, 'reply' | null>, string> = {
   approval: 'Approval needed',
   input: 'Needs input',
-  reply: 'New reply',
 };
 
 type CompactChatHeaderProps = {
@@ -165,7 +164,7 @@ export function CompactChatHeader({
             />
           ) : null}
           <div className="min-w-0 flex-1">
-            {showAttention ? (
+            {showAttention && attention !== 'reply' ? (
               <>
                 <span className="block truncate text-xs font-semibold leading-tight">
                   {ATTENTION_LABELS[attention]}
@@ -181,7 +180,7 @@ export function CompactChatHeader({
               </>
             ) : isMinimizedBar ? (
               <span
-                className={`flex min-w-0 items-center gap-1.5 font-semibold text-neutral-950 ${
+                className={`flex min-w-0 items-center gap-1.5 font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${
                   isMini ? 'text-sm leading-tight' : 'text-sm'
                 }`}
                 title={title || undefined}
@@ -195,7 +194,7 @@ export function CompactChatHeader({
               </span>
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
-                className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
+                className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
                 {project?.isSelf ? (
                   <ProjectHeaderIcon project={project} />
                 ) : taskIcon ? (
