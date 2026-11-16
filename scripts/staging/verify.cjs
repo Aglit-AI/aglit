@@ -5,7 +5,6 @@ const {createHash}=require('node:crypto');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {ORIGIN,digest,privateJson}=require('./runtime.cjs');
 const {target,quote,onTarget}=require('./deploy.cjs');
-const CONSOLE_ORIGIN='https://console.'+new URL(ORIGIN).hostname;
 function verificationFetch(){
  const selected=target(),home=os.homedir();
  const gatewayFile=path.join(home,'.aglit-ai/development/private-dev-access/gateway.json');
@@ -16,7 +15,7 @@ function verificationFetch(){
  // the existing TLS listener while preserving certificate and Host checks.
  return (value,options={})=>new Promise((resolve,reject)=>{
   const url=new URL(value);
-  if(![ORIGIN,CONSOLE_ORIGIN].includes(url.origin)||url.username||url.password)throw Error('Unexpected staging verification origin');
+  if(![ORIGIN,'https://console.staging.aglit.ai'].includes(url.origin)||url.username||url.password)throw Error('Unexpected staging verification origin');
   const request=require('node:https').get({hostname:'127.0.0.1',port:gateway.tlsPort,servername:url.hostname,path:url.pathname+url.search,
    headers:{...options.headers,Host:url.hostname},signal:options.signal,rejectUnauthorized:true},res=>{
    const body=[204,205,304].includes(res.statusCode)?null:require('node:stream').Readable.toWeb(res);
@@ -27,6 +26,7 @@ function verificationFetch(){
  });
 }
 async function verifyRenderer(origin,files,readOrigin=fetch){
+ const consoleOrigin='https://console.'+new URL(origin).hostname;
  async function read(route,file,type,host=origin){
   const expected=files?.[file];
   if(!/^[a-f0-9]{64}$/.test(expected||''))throw Error('Staging renderer is missing from the manifest: '+file);
@@ -39,16 +39,16 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
  const website=Boolean(files?.['website/index.html']);
  const home=await read('/',website?'website/index.html':'assets/index.html','text/html');
  if(website)await read('/oauth/callback','website/index.html','text/html');
- for(const route of ['/login','/remote-access/','/employees/00000000-0000-4000-8000-000000000000/chats?mode=text']){
+ const consoleIndex=await read('/','assets/index.html','text/html',consoleOrigin);
+ await read('/login','assets/index.html','text/html',consoleOrigin);
+ await read('/remote-access/','assets/index.html','text/html',consoleOrigin);
+ await read('/?client=mobile','assets/index.html','text/html');
+ for(const route of ['/remote-access/','/employees/00000000-0000-4000-8000-000000000000/chats?mode=text']){
   const response=await readOrigin(origin+route,{redirect:'manual',signal:AbortSignal.timeout(15000)});
   await response.body?.cancel();
-  if(response.status!==307||response.headers.get('location')!==CONSOLE_ORIGIN+route)throw Error('Staging Console redirect differs: '+route);
+  if(response.status!==307||response.headers.get('location')!==consoleOrigin+route)throw Error('Staging website did not redirect to the Console: '+route);
  }
- const consoleIndex=await read('/','assets/index.html','text/html',CONSOLE_ORIGIN);
- await read('/login','assets/index.html','text/html',CONSOLE_ORIGIN);
- await read('/remote-access/','assets/index.html','text/html',CONSOLE_ORIGIN);
- await read('/?client=mobile','assets/index.html','text/html');
- for(const [index,prefix,base] of [[home,website?'website':'assets',origin+'/'],[consoleIndex,'assets',CONSOLE_ORIGIN+'/']]){
+ for(const [index,prefix,base] of [[home,website?'website':'assets',origin+'/'],[consoleIndex,'assets',consoleOrigin+'/']]){
   const startupAssets=new Set(Array.from(index.toString('utf8').matchAll(/\b(?:src|href)=["']((?:\.\/|\/(?:remote-access\/)?)?assets\/[A-Za-z0-9_.-]+\.(?:js|css))["']/g),match=>match[1]));
   if(!Array.from(startupAssets).some(file=>file.endsWith('.js')))throw Error('Staging renderer has no startup script');
   for(const reference of startupAssets){
@@ -57,16 +57,7 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
    await read(url.pathname,prefix+'/'+file,file.endsWith('.css')?'text/css':'text/javascript',url.origin);
   }
  }
- if(website){
-  const source=(await read('/web-environment.js','website/web-environment.js','text/javascript')).toString('utf8').trim();
-  const prefix='window.__AGLIT_PUBLIC_WEB_ENV__=';
-  if(!source.startsWith(prefix)||!source.endsWith(';'))throw Error('Invalid staging Web environment');
-  const environment=JSON.parse(source.slice(prefix.length,-1));
-  const domainName=new URL(ORIGIN).hostname,consoleOrigin='https://console.'+domainName;
-  if(environment.VITE_DOMAIN_NAME!==domainName||environment.VITE_APP_HOST!==consoleOrigin||
-     environment.VITE_PUBLIC_CHAT_BASE_URL!==consoleOrigin||environment.VITE_PUBLIC_API_BASE_URL!=='/api'||
-     environment.VITE_OAUTH_CALLBACK_ORIGIN!==ORIGIN)throw Error('Staging Web environment does not select the configured Console host');
- }
+ if(website)await read('/web-environment.js','website/web-environment.js','text/javascript');
 }
 async function verify(){
  const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');

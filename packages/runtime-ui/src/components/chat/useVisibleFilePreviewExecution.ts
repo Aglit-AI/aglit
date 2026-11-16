@@ -84,19 +84,25 @@ export function useVisibleFilePreviewExecution(
     (enabled && needsNativeLifecycleAudit(execution));
 
   useEffect(() => {
-    if (!needsResult || !employeeId || !sessionId || !id || !previewRef.current) return;
+    if (!needsResult || !employeeId || !sessionId || !id || !previewRef.current) {
+      setHydrated(null);
+      return;
+    }
     let disposed = false;
+    let visible = typeof IntersectionObserver === 'undefined';
     let started = false;
+    let inFlight = false;
     const hydrate = async () => {
-      if (disposed || started) return;
+      if (disposed || started || !visible) return;
       started = true;
       const tools = useSessionConversationStore.getState().conversations[sessionId]?.toolExecutions;
       const index = tools?.findIndex(tool => tool.id === id) ?? -1;
       // Use the existing history window contract; never scan unrelated executions.
       if (!tools || index < 0) return;
+      inFlight = true;
       try {
         const { getRuntimeAPI } = await import('../../api/runtime-api');
-        if (disposed) return;
+        if (disposed || !visible) return;
         const response = await getRuntimeAPI().getChat(sessionId, employeeId, {
           includeMessages: false,
           includeToolExecutions: true,
@@ -106,11 +112,14 @@ export function useVisibleFilePreviewExecution(
         }, typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined);
         const conversation = (response.conversation ?? response.chat) as SessionConversation | undefined;
         const full = conversation?.toolExecutions?.find(tool => tool.id === id);
-        if (!disposed && response.success && full && (full.result != null || full.fullToolData)) {
+        if (!disposed && visible && response.success && full && (full.result != null || full.fullToolData)) {
           setHydrated({ key, execution: resolveToolDetailExecution(full) ?? full });
         }
       } catch (error) {
         console.warn('[ToolPreview] Failed to hydrate visible result:', error);
+      } finally {
+        inFlight = false;
+        if (!visible) started = false;
       }
     };
     if (typeof IntersectionObserver === 'undefined') {
@@ -120,9 +129,15 @@ export function useVisibleFilePreviewExecution(
       };
     }
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        observer.disconnect();
+      if (disposed) return;
+      visible = entries.some(entry => entry.isIntersecting);
+      if (visible) {
         void hydrate();
+      } else {
+        // Full audit responses can be large. Retain them only while painted;
+        // the compact history and saved audit remain available for re-entry.
+        setHydrated(null);
+        if (!inFlight) started = false;
       }
     });
     observer.observe(previewRef.current);

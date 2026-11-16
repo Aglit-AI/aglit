@@ -1,5 +1,4 @@
 import type { P1ChatSessionContext, SessionConversation, Task } from '@aglit-ai/types';
-import type { ChatRouteTarget } from './chatRouteTarget';
 
 type SessionTaskIdentitySource = {
   id?: SessionConversation['id'];
@@ -36,8 +35,6 @@ export type PersistedTaskPresentationMetadata = {
   ticketLabel: string;
   requestedByEmail: string;
   participantEmails?: string[];
-  reassignmentOrigin?: ChatRouteTarget;
-  reassignmentTarget?: ChatRouteTarget;
   project?: { id: string; name: string; color: string; isSelf: boolean; icon?: Task['icon'] };
 };
 
@@ -49,24 +46,10 @@ export const resolveTaskPresentationLookupId = ({
   sessionId?: string | null;
 }): string => readString(taskId) || taskIdFromSessionId(sessionId);
 
-const readReassignmentChat = (value: unknown): ChatRouteTarget | undefined => {
-  const data = readRecord(value);
-  const deviceId = readString(data?.deviceId);
-  const employeeId = readString(data?.employeeId);
-  const sessionId = readString(data?.sessionId);
-  return deviceId && employeeId && sessionId ? { deviceId, employeeId, sessionId } : undefined;
-};
-
 export const readPersistedTaskPresentationMetadata = (
   task: unknown
 ): PersistedTaskPresentationMetadata => {
   const record = readRecord(task);
-  const reassignment = readRecord(record?.reassignment);
-  const reassignmentOrigin = readReassignmentChat(record?.reassignmentOrigin);
-  const reassignmentTarget =
-    reassignment?.status === 'committed' || reassignment?.status === 'completed'
-      ? readReassignmentChat(reassignment.destination)
-      : undefined;
   const reference = readRecord(record?.projectReference);
   const isProject = record?.kind === 'project';
   const projectId = isProject
@@ -82,8 +65,6 @@ export const readPersistedTaskPresentationMetadata = (
   const projectColor = readString(isProject ? record?.projectColor : reference?.projectColor);
   return {
     title: readPersistedTaskTitle(record),
-    ...(reassignmentOrigin ? { reassignmentOrigin } : {}),
-    ...(reassignmentTarget ? { reassignmentTarget } : {}),
     ...(Array.isArray(record?.participantEmails)
       ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }
       : {}),

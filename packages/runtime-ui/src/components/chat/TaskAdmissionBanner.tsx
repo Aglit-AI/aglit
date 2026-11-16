@@ -22,7 +22,6 @@ type Props = {
   userStopped?: boolean;
   awaitingClarification?: boolean;
   deviceId?: string | null;
-  showReassignmentPill?: boolean;
 };
 type ActiveTask = {
   taskId: string;
@@ -56,18 +55,6 @@ const taskAdmissionKey = (
   sessionId || 'no-session',
 ];
 
-export function TaskReassignedPill() {
-  return (
-    <span
-      role="status"
-      className="inline-flex items-center gap-1.5 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-    >
-      <ArrowRightLeft className="h-3 w-3" aria-hidden />
-      Task reassigned
-    </span>
-  );
-}
-
 export function TaskAdmissionBanner({
   taskId,
   sessionId,
@@ -76,7 +63,6 @@ export function TaskAdmissionBanner({
   userStopped = false,
   awaitingClarification = false,
   deviceId,
-  showReassignmentPill = true,
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const queryClient = useQueryClient();
@@ -178,10 +164,15 @@ export function TaskAdmissionBanner({
   const task = query.data?.task ?? {};
   const reassignmentStatus = record(task.reassignment).status;
   const reassignedAway = reassignmentStatus === 'committed' || reassignmentStatus === 'completed';
-  const reassignmentPill = showReassignmentPill &&
-    (reassignedAway || typeof record(task.reassignmentOrigin).deviceId === 'string')
-    ? <TaskReassignedPill />
-    : null;
+  const reassignmentPill = reassignedAway || typeof record(task.reassignmentOrigin).deviceId === 'string' ? (
+    <span
+      role="status"
+      className="inline-flex items-center gap-1.5 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+    >
+      <ArrowRightLeft className="h-3 w-3" aria-hidden />
+      Task reassigned
+    </span>
+  ) : null;
   const taskStatus = String(task.status ?? '')
     .trim()
     .toLowerCase();

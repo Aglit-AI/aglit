@@ -64,7 +64,6 @@ interface CollapsedStreamPreviewProps {
   deviceId?: string | null;
   liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
   allowLiveWebRtcPreview?: boolean;
-  savedAuditOnly?: boolean;
   /** Backend-provided cached image for a target without a live stream event yet. */
   previewImageSrc?: string | null;
   /** OS for desktop thumbnails; same Apple/Windows mark as the employee dropdown. */
@@ -208,7 +207,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   deviceId,
   liveSurfaceTargetRef,
   allowLiveWebRtcPreview = true,
-  savedAuditOnly = false,
   previewImageSrc,
   platform,
 }: CollapsedStreamPreviewProps) {
@@ -218,14 +216,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   // Remote hydration can provide a normalized backend stream before the local live-stream store
   // receives its first event. Keep store updates authoritative once present, but do not discard
   // the backend object and regress the selected card to an inert placeholder in that interval.
-  const liveEntry = savedAuditOnly ? stream ?? null : storedLiveEntry ?? stream ?? null;
+  const liveEntry = storedLiveEntry ?? stream ?? null;
   const previewEntry = useLiveStreamStore(
     useCallback(
       state => {
-        return savedAuditOnly ? liveEntry
-          : resolveCollapsedPreviewEntry(state.streams, sessionId, liveEntry, streamId);
+        return resolveCollapsedPreviewEntry(state.streams, sessionId, liveEntry, streamId);
       },
-      [liveEntry, savedAuditOnly, sessionId, streamId]
+      [liveEntry, sessionId, streamId]
     )
   );
   const sessionFileActivityStreams = useLiveStreamStore(
@@ -373,10 +370,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const devicePreviewEntry = liveEntry ?? previewEntry;
   const streamDeviceId = devicePreviewEntry?.registeredDeviceId ?? deviceId;
   const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(streamDeviceId,
-    !savedAuditOnly && (streamId.startsWith('participant-desktop:') ||
-      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running')));
+    streamId.startsWith('participant-desktop:') ||
+      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running'));
   const devicePreviewId = streamDeviceId ?? useRemoteScopeStore.getState().deviceId;
-  const deviceDesktopPreviewSrc = savedAuditOnly ? null : deviceDesktopPreviewSource(devicePreviewId,
+  const deviceDesktopPreviewSrc = deviceDesktopPreviewSource(devicePreviewId,
     devicePreviewEntry?.sessionId ?? sessionId, isDesktopLiveStream(devicePreviewEntry),
     [previewImageSrc, stablePreviewFrameSrc, previewFrameSrc]);
   const deviceOnlyDesktop = Boolean(deviceDesktopPreviewSrc);
@@ -447,7 +444,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => window.clearTimeout(timeout);
   }, [closedPreviewKey, rawClosedPreview, stableCacheKey]);
   const isClosedPreview = rawClosedPreview || closedPreviewKey === stableCacheKey;
-  const showAuditAction = Boolean(displayEntry && (savedAuditOnly || !isTerminalStream(displayEntry)));
+  const showAuditAction = Boolean(displayEntry && !isTerminalStream(displayEntry));
   const desktopDeviceName = isDesktopLiveStream(displayEntry) || streamId.startsWith('participant-desktop:')
     ? desktopComputer?.deviceName?.trim() : null;
   const nativeBrowserDevice = displayEntry?.appId === 'app.aglit.mobile-browser' && displayEntry.captureTransport === 'native-screenshot-frames'
@@ -486,9 +483,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const displayTerminalContent = terminalContent || '';
   // Keep native/RTC capture and frame hydration mounted without reserving an
   // empty card. A later stream frame or terminal receipt reveals the same card.
-  const hideEmptyPreview = !savedAuditOnly && (shouldRenderTerminalPreview
+  const hideEmptyPreview = shouldRenderTerminalPreview
     ? !hasVisibleTerminalText(displayTerminalContent)
-    : !displayFrameSrc && readyLiveVideoScope !== liveVideoScope);
+    : !displayFrameSrc && readyLiveVideoScope !== liveVideoScope;
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) {
     return null;
   }
@@ -535,7 +532,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     </CollapsedPreviewIconBox>
   );
   const shouldRenderLiveWebRtcPreview =
-    !savedAuditOnly && allowLiveWebRtcPreview && displayEntry
+    allowLiveWebRtcPreview && displayEntry
       ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
       : false;
   // Browser cards are navigation thumbnails. The persistent viewer can be connected without

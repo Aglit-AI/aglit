@@ -59,15 +59,11 @@ import { resolveDisplayUserRequestText } from '../../../utils/conversationDispla
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../../../utils/sessionMetadataProjection';
 import {
-  normalizeParticipantEmails,
   participantsFromSession,
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
 import { stripSystemPromptPrefix } from '../dialog/chatDialogStateText';
-import { TaskReassignedPill } from '../TaskAdmissionBanner';
-import { resolveChatRouteTarget } from '../../../utils/chatRouteTarget';
-import { ReassignedStreamAudits } from './ReassignedStreamAudits';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
@@ -80,9 +76,6 @@ import {
   createChatDockViewport,
   restoredDockScrollLeft,
 } from './webChatDockLayout';
-
-const miniChatWindowKey = (chat: MiniChatDescriptor): string =>
-  chat.handoffWindowKey ?? miniChatIdentityKey(chat);
 
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
@@ -335,10 +328,7 @@ const MiniChat = memo(function MiniChat({
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     deviceId: chat.deviceId,
-    watchReassignment: !minimized && isViewportRuntimeActive && Boolean(chat.deviceId),
   });
-  const reassignmentTarget = persistedTaskMetadata?.reassignmentTarget;
-  const reassignmentKey = reassignmentTarget ? JSON.stringify(reassignmentTarget) : null;
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
   const readWarmHistoryScope = () => {
     const invalidation = warmChatReadInvalidation(accountScopeKey, chat.deviceId, chat.sessionId);
@@ -349,11 +339,7 @@ const MiniChat = memo(function MiniChat({
   const warmHistoryScope = useSyncExternalStore(subscribeWarmChatReads, readWarmHistoryScope, readWarmHistoryScope);
   const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
   const participantEmails = persistedTaskMetadata?.participantEmails ??
-    (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined) ??
-    (chat.handoffWindowKey && conversation ? normalizeParticipantEmails([
-      ...normalizeParticipantEmails(conversation.sessionContext?.participantEmails),
-      requesterEmailFromSession(conversation.sessionContext),
-    ]) : undefined);
+    (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined);
   const belongsToViewer = Boolean(viewerEmail && participantEmails?.some(email => email.trim().toLowerCase() === viewerEmail));
   const hideAutomaticTask = automaticTask && !belongsToViewer;
   useEffect(() => {
@@ -387,7 +373,6 @@ const MiniChat = memo(function MiniChat({
   const [deniedHydrationScopeKey, setDeniedHydrationScopeKey] = useState<string | null>(null);
   const [latestTailScopeKey, setLatestTailScopeKey] = useState<string | null>(null);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
-  const [forwardedScopeKey, setForwardedScopeKey] = useState<string | null>(null);
   const deniedAttemptRef = useRef(0);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const [hydrationFailure, setHydrationFailure] = useState<ChatHydrationFailure | null>(null);
@@ -402,12 +387,12 @@ const MiniChat = memo(function MiniChat({
   });
   const hydrationScopeKey = JSON.stringify([
     accountScopeKey,
+    authEpoch,
     chat.deviceId ?? null,
     chat.sessionId,
     chat.employeeId,
     warmHistoryScope.slice(0, -2),
   ]);
-  const forwarding = Boolean(reassignmentKey || forwardedScopeKey === hydrationScopeKey);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
   const hasWarmHistory = warmHistoryScope.endsWith('/1');
   // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
@@ -422,33 +407,16 @@ const MiniChat = memo(function MiniChat({
   }
   const hasPendingLaunch = Boolean(pendingLaunch);
   const needsHistoryNow = isRuntimeInRange || hasPendingLaunch || hasPendingApproval;
-  const canReadWhileSettled = isDocumentVisible && !minimized && isViewportRuntimeActive;
-  const canStartHistoryRead = isDocumentVisible && (
-    hasPendingLaunch || (!minimized && (needsHistoryNow || shouldPrefetch))
+  const canReadHistory = isDocumentVisible && (
+    hasPendingLaunch || !minimized && (needsHistoryNow || shouldPrefetch)
   );
-  // Scrolling can stop new reads without invalidating a result already in flight.
-  const readScope = useMemo(
-    () => ({ key: JSON.stringify([hydrationScopeKey, authEpoch, reassignmentKey]) }),
-    [hydrationScopeKey, authEpoch, reassignmentKey]
-  );
-  const readAdmission = useRef<{
-    scope: typeof readScope;
-    initial: boolean;
-    latest: boolean;
-    foreground: boolean;
-  } | null>(null);
+  const historyAdmission = useRef<{ scope: string; allowed: boolean; foreground: boolean } | null>(null);
+  const pendingHistoryRead = useRef<string | null>(null);
   useLayoutEffect(() => {
-    readAdmission.current = {
-      scope: readScope,
-      initial: canStartHistoryRead,
-      latest: canReadWhileSettled,
-      foreground: needsHistoryNow,
-    };
-    if (needsHistoryNow) hydrationQueue.prioritize(readScope.key);
-    return () => { readAdmission.current = null; };
-  }, [readScope, canStartHistoryRead, canReadWhileSettled, needsHistoryNow, hydrationQueue]);
-  const pendingHistoryRead = useRef<typeof readScope | null>(null);
-  const pendingLatestRead = useRef<typeof readScope | null>(null);
+    historyAdmission.current = { scope: hydrationScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
+    if (needsHistoryNow) hydrationQueue.prioritize(hydrationScopeKey);
+    return () => { historyAdmission.current = null; };
+  }, [hydrationScopeKey, canReadHistory, needsHistoryNow, hydrationQueue]);
   const hasRenderableConversation = deniedHydrationScopeKey !== hydrationScopeKey && (
     hasAuthoritativeConversation ||
     hasWarmHistory ||
@@ -488,22 +456,17 @@ const MiniChat = memo(function MiniChat({
   useEffect(() => {
     if (deniedHydrationScopeKey === hydrationScopeKey &&
       deniedAttemptRef.current === hydrationAttempt) return;
-    if (!canStartHistoryRead || pendingHistoryRead.current === readScope) return;
-    // A previously hydrated conversation can predate a newly requested approval. Reconcile the
-    // durable snapshot again when the global session signal flips so an offscreen/open chat gets
-    // the exact paused action without requiring a page refresh.
-    if (hasAuthoritativeConversation && !hasPendingApproval && !forwarding) {
-      return;
-    }
-    const isCurrentScope = () => readAdmission.current?.scope === readScope;
+    if (!canReadHistory || pendingHistoryRead.current === hydrationScopeKey) return;
+    // A new approval still needs a fresh snapshot, even if the card is offscreen.
+    if (hasAuthoritativeConversation && !hasPendingApproval) return;
+    const isCurrentScope = () => historyAdmission.current?.scope === hydrationScopeKey;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    pendingHistoryRead.current = readScope;
+    pendingHistoryRead.current = hydrationScopeKey;
     void hydrationQueue
-      .run(readScope.key, async () => {
-        // A queued card may have passed out of view before a lane became free.
-        if (!isCurrentScope() || !readAdmission.current?.initial) return null;
+      .run(hydrationScopeKey, async () => {
+        if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
         setHydrationError(null);
-        if (!chat.deviceId || (hasPendingApproval && !forwarding)) {
+        if (!chat.deviceId || hasPendingApproval) {
           const result = await getRuntimeAPI().getChat(
             chat.sessionId,
             chat.employeeId,
@@ -519,54 +482,33 @@ const MiniChat = memo(function MiniChat({
             chat.deviceId,
             { timeoutMs: 15_000 }
           );
-          return { ...result, freshHistory: true, destination: null };
+          return { ...result, freshHistory: true };
         }
         const delivered: { value: AuthorizedChatHistorySnapshot | null } = { value: null };
-        const source = { deviceId: chat.deviceId, employeeId: chat.employeeId, sessionId: chat.sessionId };
-        const initial = reassignmentTarget ?? source;
-        let followed = initial !== source;
-        const readable = await resolveChatRouteTarget(initial.sessionId, initial, {
-          readSession: async (sessionId, scope) => {
-            const original = sessionId === source.sessionId && scope.deviceId === source.deviceId
-              && scope.employeeId === source.employeeId;
-            try {
-              const target = await readChatRouteSession(getRuntimeAPI(), sessionId, scope, {
-                account: accountScopeKey,
-                retryTransient: false,
-                cachedConversation: useSessionConversationStore.getState()
-                  .getConversation(sessionId, scope),
-                onAuthorized: snapshot => { delivered.value = snapshot; },
-              });
-              if (target && typeof target === 'object') {
-                followed = true;
-                if (isCurrentScope()) setForwardedScopeKey(hydrationScopeKey);
-              }
-              return target;
-            } catch (error) {
-              // Failure to open the destination does not revoke the already authorized source.
-              if (!original) throw new Error('Unable to open the reassigned chat', { cause: error });
-              throw error;
-            }
-          },
-          findTasks: async () => [],
-        });
-        if (!readable || !delivered.value) {
-          if (followed) throw new Error('Unable to read the reassigned chat');
-          if (!readable) throw Object.assign(new Error('Chat unavailable'), { status: 404 });
-          throw new Error('Chat history was not returned');
-        }
+        const readable = await readChatRouteSession(
+          getRuntimeAPI(),
+          chat.sessionId,
+          { deviceId: chat.deviceId, employeeId: chat.employeeId },
+          {
+            account: accountScopeKey,
+            retryTransient: false,
+            cachedConversation: useSessionConversationStore.getState()
+              .getConversation(chat.sessionId, chat),
+            onAuthorized: snapshot => { delivered.value = snapshot; },
+          }
+        );
+        if (!readable) throw Object.assign(new Error('Chat unavailable'), { status: 404 });
+        if (!delivered.value) throw new Error('Chat history was not returned');
         return {
           success: true,
           chat: undefined,
           error: undefined,
           conversation: delivered.value.conversation,
           freshHistory: delivered.value.freshHistory,
-          destination: followed ? readable : null,
         };
-      }, { prefetch: readAdmission.current?.foreground === false })
+      }, { prefetch: historyAdmission.current?.foreground === false })
       .then(result => {
-        // Once started, retain the result even if the card scrolls out of view.
-        if (!result || !isCurrentScope()) return;
+        if (!isCurrentScope() || !result) return;
         if (result.success === false) {
           throw Object.assign(new Error(result.error || 'Mini chat hydration failed'), {
             status: (result as { status?: number }).status,
@@ -577,40 +519,6 @@ const MiniChat = memo(function MiniChat({
           throw new Error('Chat history was not returned');
         }
         const store = useSessionConversationStore.getState();
-        const destination = result.destination;
-        if (destination) {
-          const dock = useWebChatDockStore.getState();
-          if (dock.accountScopeKey !== accountScopeKey ||
-              useRemoteScopeStore.getState().cacheEpoch !== authEpoch) return;
-          const taskId = resolveSessionTaskId(hydrated);
-          if (
-            !taskId || (linkedTaskId && taskId !== linkedTaskId) ||
-            hydrated.id !== destination.sessionId || hydrated.employeeId !== destination.employeeId
-          ) throw new Error('Reassigned chat does not match the task');
-          const nextChat = {
-            ...chat,
-            ...destination,
-            employeeId: hydrated.employeeId,
-            taskId,
-            participants: participantsFromSession({
-              employeeId: hydrated.employeeId,
-              agentName: hydrated.agentName,
-              sessionContext: hydrated.sessionContext,
-            }),
-          };
-          store.updateConversation(hydrated.id, hydrated);
-          if (result.freshHistory) store.markConversationHydrated(scopedConversationKey(hydrated.id, nextChat));
-          const nextScopeKey = JSON.stringify([
-            accountScopeKey, destination.deviceId, hydrated.id, hydrated.employeeId,
-            warmChatReadInvalidation(accountScopeKey, destination.deviceId, hydrated.id),
-          ]);
-          setDeniedHydrationScopeKey(null);
-          setLatestTailScopeKey(result.freshHistory ? null : nextScopeKey);
-          setAuthoritativeHydrationScopeKey(nextScopeKey);
-          setHydrationAttempt(0);
-          dock.reassignChat(chat, nextChat);
-          return;
-        }
         if (
           hydrated.id !== chat.sessionId ||
           hydrated.employeeId !== chat.employeeId ||
@@ -645,8 +553,8 @@ const MiniChat = memo(function MiniChat({
       })
       .catch(error => {
         if (!isCurrentScope()) return;
-        const retryWhenVisible = () => {
-          if (isCurrentScope() && readAdmission.current?.initial)
+        const retryWhenNearby = () => {
+          if (isCurrentScope() && historyAdmission.current?.allowed)
             setHydrationAttempt(attempt => attempt + 1);
         };
         const currentLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
@@ -661,7 +569,7 @@ const MiniChat = memo(function MiniChat({
           // launch shell alive; a protected read must still authorize history.
           // Recheck the current scoped marker (including its existing TTL) on
           // every result, and cancel this retry when the selected scope changes.
-          retryTimer = setTimeout(retryWhenVisible, 2000);
+          retryTimer = setTimeout(retryWhenNearby, 2000);
           return;
         }
         setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'initial', reason: classifyChatHydrationFailure(error) });
@@ -682,29 +590,28 @@ const MiniChat = memo(function MiniChat({
         }
         const retryDelays = denied ? [] : [2000, 10_000];
         if (hydrationAttempt < retryDelays.length) {
-          retryTimer = setTimeout(retryWhenVisible, retryDelays[hydrationAttempt]);
+          retryTimer = setTimeout(
+            retryWhenNearby,
+            retryDelays[hydrationAttempt]
+          );
         }
       })
       .finally(() => {
-        if (pendingHistoryRead.current === readScope) pendingHistoryRead.current = null;
+        if (pendingHistoryRead.current === hydrationScopeKey) pendingHistoryRead.current = null;
       });
 
     return () => {
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [
-    readScope,
     hydrationScopeKey,
     accountScopeKey,
     deniedHydrationScopeKey,
     hydrationAttempt,
-    canStartHistoryRead,
+    canReadHistory,
     hasPendingApproval,
     hasAuthoritativeConversation,
     hasWarmHistory,
-    reassignmentKey,
-    authEpoch,
-    linkedTaskId,
     chat.sessionId,
     chat.employeeId,
     chat.deviceId,
@@ -713,18 +620,14 @@ const MiniChat = memo(function MiniChat({
 
   useEffect(() => {
     if (latestTailScopeKey !== hydrationScopeKey || !hasAuthoritativeConversation ||
-      !canReadWhileSettled || pendingLatestRead.current === readScope) return;
-    const isCurrentScope = () => readAdmission.current?.scope === readScope;
+      !isDocumentVisible || minimized || !isViewportRuntimeActive) return;
+    let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
     const refreshLatest = async (): Promise<void> => {
-      if (!isCurrentScope() || !readAdmission.current?.latest ||
-          pendingLatestRead.current === readScope) return;
-      pendingLatestRead.current = readScope;
       try {
-        const result = await hydrationQueue.run(`${readScope.key}:latest`, () => {
-          if (!isCurrentScope() || !readAdmission.current?.latest) return Promise.resolve(null);
-          return getRuntimeAPI().getChat(chat.sessionId, chat.employeeId, {
+        const result = await hydrationQueue.run(`${hydrationScopeKey}:latest`, () =>
+          getRuntimeAPI().getChat(chat.sessionId, chat.employeeId, {
             includeMessages: true,
             includeToolExecutions: true,
             includeFullToolData: false,
@@ -732,9 +635,9 @@ const MiniChat = memo(function MiniChat({
             messageOffset: 0,
             toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
             toolExecutionOffset: 0,
-          }, chat.deviceId, { timeoutMs: 15_000 });
-        });
-        if (!result || !isCurrentScope()) return;
+          }, chat.deviceId, { timeoutMs: 15_000 })
+        );
+        if (cancelled) return;
         if (result.success === false) {
           throw Object.assign(new Error(result.error || 'Chat refresh failed'), {
             status: (result as { status?: number }).status,
@@ -760,7 +663,7 @@ const MiniChat = memo(function MiniChat({
         setHydrationError(null);
         setLatestTailScopeKey(null);
       } catch (error) {
-        if (!isCurrentScope()) return;
+        if (cancelled) return;
         setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'latest-tail', reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         const denied = shouldRevokeChatRead(error);
@@ -775,16 +678,15 @@ const MiniChat = memo(function MiniChat({
         const delay = [2000, 10_000][attempts++];
         if (delay !== undefined) retryTimer = setTimeout(() => void refreshLatest(), delay);
         else setHydrationError(hydrationScopeKey);
-      } finally {
-        if (pendingLatestRead.current === readScope) pendingLatestRead.current = null;
       }
     };
     void refreshLatest();
     return () => {
+      cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [readScope, latestTailScopeKey, hydrationScopeKey, hasAuthoritativeConversation,
-    canReadWhileSettled, hydrationAttempt, hydrationQueue,
+  }, [latestTailScopeKey, hydrationScopeKey, hasAuthoritativeConversation, isDocumentVisible,
+    minimized, isViewportRuntimeActive, hydrationAttempt, hydrationQueue,
     chat.sessionId, chat.employeeId, chat.deviceId]);
 
   useEffect(() => {
@@ -893,14 +795,14 @@ const MiniChat = memo(function MiniChat({
     !minimized && (hasActiveVoice || hasPendingLaunch ||
       (isDocumentVisible && (isViewportRuntimeActive || hasPendingApproval)));
   const previewMessages = useMemo(() => {
-    if (forwarding || shouldActivateRuntimeSurface || deniedHydrationScopeKey === hydrationScopeKey ||
+    if (shouldActivateRuntimeSurface || deniedHydrationScopeKey === hydrationScopeKey ||
         !(hasAuthoritativeConversation || hasWarmHistory) || !conversation?.messages) return [];
     if ((conversation.sessionContext?.hiddenUntilUserMessage || conversation.sessionContext?.awaitingUserMessage) &&
         !conversation.messages.some(message => message.role === 'user' && !message.hidden)) return [];
     return recentChatPreview(conversation.messages);
   }, [conversation?.messages, conversation?.sessionContext?.hiddenUntilUserMessage,
     conversation?.sessionContext?.awaitingUserMessage, deniedHydrationScopeKey, hydrationScopeKey,
-    hasAuthoritativeConversation, hasWarmHistory, shouldActivateRuntimeSurface, forwarding]);
+    hasAuthoritativeConversation, hasWarmHistory, shouldActivateRuntimeSurface]);
   const [retainedRuntimeScopeKey, setRetainedRuntimeScopeKey] = useState<string | null>(null);
   useEffect(() => {
     if (shouldActivateRuntimeSurface && hasRenderableConversation) {
@@ -934,9 +836,8 @@ const MiniChat = memo(function MiniChat({
             },
           ]
         : [];
-  const auditOrigin = persistedTaskMetadata?.reassignmentOrigin;
   const additionalStreamPreview =
-    shouldActivateRuntimeSurface && (desktopPreviewParticipants.length > 0 || auditOrigin) ? (
+    desktopPreviewParticipants.length > 0 ? (
       <>
         {desktopPreviewParticipants.map(participant => (
           <CollapsedStreamPreview
@@ -959,14 +860,6 @@ const MiniChat = memo(function MiniChat({
             }}
           />
         ))}
-        {auditOrigin ? (
-          <ReassignedStreamAudits
-            key={JSON.stringify(auditOrigin)}
-            source={auditOrigin}
-            accountScopeKey={accountScopeKey}
-            authEpoch={authEpoch}
-          />
-        ) : null}
       </>
     ) : undefined;
 
@@ -984,7 +877,7 @@ const MiniChat = memo(function MiniChat({
       data-chat-session-id={chat.sessionId}
       data-chat-identity={miniChatIdentityKey(chat)}
       data-chat-runtime-mounted={shouldMountRuntimeSurface ? 'true' : 'false'}
-      style={{ viewTransitionName: chatPresentationTransitionName(miniChatWindowKey(chat)) }}
+      style={{ viewTransitionName: chatPresentationTransitionName(miniChatIdentityKey(chat)) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
           ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
@@ -1010,9 +903,6 @@ const MiniChat = memo(function MiniChat({
         className={`flex min-h-0 flex-1 flex-col bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
       >
-        {!minimized && (forwarding || auditOrigin || chat.handoffWindowKey) ? (
-          <div className="shrink-0 px-3 pt-2"><TaskReassignedPill /></div>
-        ) : null}
         {hasRenderableConversation && hydrationError === hydrationScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
             title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
@@ -1027,7 +917,7 @@ const MiniChat = memo(function MiniChat({
         ) : null}
         {shouldMountRuntimeSurface && hasRenderableConversation ? (
           <Activity key={hydrationScopeKey} mode={shouldActivateRuntimeSurface ? 'visible' : 'hidden'}>
-          <div className="min-h-0 flex-1" inert={forwarding}>
+          <div className="min-h-0 flex-1">
             <ChatDialog
             isOpen={true}
             onClose={() => {
@@ -1101,12 +991,12 @@ const MiniChat = memo(function MiniChat({
               ) : (
                 <p className="px-2 py-1" role={isRuntimeInRange ? 'status' : undefined}>
                   {hasRenderableConversation
-                    ? forwarding ? 'Moving chat…' : isSessionActive ? 'Working…' : 'No messages yet'
+                    ? isSessionActive ? 'Working…' : 'No messages yet'
                     : 'Loading chat…'}
                 </p>
               )
             )}
-            {!forwarding && isRuntimeInRange && isDockScrolling && hasRenderableConversation ? (
+            {isRuntimeInRange && isDockScrolling && hasRenderableConversation ? (
               <button
                 type="button"
                 className="self-start rounded-md px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2"
@@ -1319,7 +1209,7 @@ export function WebChatDock({
           .map(chat =>
             !visibleKeys.has(miniChatIdentityKey(chat)) ? (
               <div
-                key={JSON.stringify([accountScopeKey, miniChatWindowKey(chat)])}
+                key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
                 data-pending-chat-position="true"
                 aria-label={restoringSavedChats ? "Loading saved chat" : "Saved chat unavailable"}
                 aria-busy={restoringSavedChats}
@@ -1346,7 +1236,7 @@ export function WebChatDock({
               </div>
             ) : (
               <MiniChat
-                key={JSON.stringify([accountScopeKey, miniChatWindowKey(chat)])}
+                key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
                 chat={chat}
                 hydrationQueue={hydrationQueue}
                 viewportRootRef={scrollContainerRef}
