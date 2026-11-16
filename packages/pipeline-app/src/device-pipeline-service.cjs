@@ -609,10 +609,6 @@ function createDevicePipelineService(options = {}) {
         try {
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.agentAdapter.poll(clone(attempt.task)));
           if (!receipt) continue;
-          const scope=attempt.notificationScope;
-          if(scope&&attempt.task.deviceId===scope.deviceId&&attempt.task.ownerEmail===scope.ownerEmail)
-            external().observeLocalExecutionNotification(attempt.id,scope,command.key,attempt.kind,receipt,
-              run.packageName||run.config.name,run.nodes.find(node=>node.key===command.key)?.name);
           retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
           if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
@@ -670,9 +666,6 @@ function createDevicePipelineService(options = {}) {
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
-        if(receipt&&attempt.notificationScope)
-          external().observeLocalExecutionNotification(attempt.id,attempt.notificationScope,command.key,attempt.kind,receipt,
-            run.packageName||run.config.name,run.nodes.find(node=>node.key===command.key)?.name);
         if(receipt?.status==='running')retainResult(run,attempt,receipt);
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
@@ -736,6 +729,7 @@ function createDevicePipelineService(options = {}) {
     }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const adapter=remote?options.executionAdapter:node.agent?options.agentAdapter:null;
+    if(attempt.kind==='command')attempt.runnerDeviceId=options.getLocalDeviceId?.();
     if(adapter?.tracksSubmission===true)attempt.admissionSubmitted=false;
     const beforeSubmit=()=>{if(attempt.admissionSubmitted===false){attempt.admissionSubmitted=true;saveRun(run);}};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
@@ -754,10 +748,6 @@ function createDevicePipelineService(options = {}) {
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[scriptKey(node)])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
       if(!remote&&options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered runner changed before execution');
-      if(!remote&&options.agentAdapter?.getExecutionNotificationScope){
-        try{attempt.notificationScope=await options.agentAdapter.getExecutionNotificationScope();}catch{/* Notifications never gate local execution. */}
-        if(attempt.notificationScope)saveRun(run);
-      }
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
       if (attempt.kind==='agent') {
         admissionStarted=true;
@@ -1201,12 +1191,13 @@ function projectRun(run,repositoryUrl){
         reference?.nodeKey===command.key&&reference?.receiptId;
       const localCommand=attempt.kind==='command'&&(Number.isSafeInteger(attempt.supervisorPid)||Number.isInteger(attempt.exitCode));
       const deviceId=remote?reference.binding?.targetDeviceId:
-        attempt.kind==='agent'?attempt.task?.deviceId:localCommand?attempt.notificationScope?.deviceId:undefined;
+        attempt.kind==='agent'?attempt.task?.deviceId:localCommand?(attempt.runnerDeviceId??attempt.notificationScope?.deviceId):undefined;
       if(typeof deviceId==='string'&&/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(deviceId))attempt.runner={deviceId};
       else delete attempt.runner;
       delete attempt.token;
       delete attempt.supervisorPid;
       delete attempt.execution;
+      delete attempt.runnerDeviceId;
       delete attempt.notificationScope;
       delete attempt.lastRemoteObservationAt;
       delete attempt.remoteReceiptReady;

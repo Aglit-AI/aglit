@@ -48,6 +48,12 @@ test('a failed run drains its admitted work and leaves only the newest source qu
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pipeline-latest-source-'));
   const oldSource = 'a'.repeat(40);
   const latestSource = 'c'.repeat(40);
+  const binding = {
+    authorizationId: 'android-grant', sourceDeviceId: 'controller', targetDeviceId: 'runner',
+    sourceKeyFingerprint: 'c'.repeat(64), targetKeyFingerprint: 'f'.repeat(64),
+    ownerId: 'owner', actorEmail: 'owner@example.test',
+  };
+  const execution = { receiptId: 'existing', binding };
   const nodes = [
     { key: 'ios/build', command: 'build-ios', needs: [], retry: 'automatic' },
     { key: 'android/build', command: 'build-android', needs: [] },
@@ -59,8 +65,8 @@ test('a failed run drains its admitted work and leaves only the newest source qu
       { id: 'ios/build', status: 'failed', retryAt: '2000-01-01T00:00:00.000Z', attempts: [
         { id: 'failed', kind: 'remote', status: 'failed', closureConfirmed: true, completedAt: '2000-01-01T00:00:00.000Z' },
       ] },
-      { id: 'android/build', status: 'running', attempts: [
-        { id: 'running', kind: 'remote', status: 'running', execution: { id: 'existing' } },
+      { id: 'android/build', key: 'android/build', status: 'running', attempts: [
+        { id: 'running', kind: 'remote', status: 'running', execution },
       ] },
       { id: 'android/publish', status: 'pending', attempts: [] },
     ],
@@ -79,8 +85,12 @@ test('a failed run drains its admitted work and leaves only the newest source qu
   }), { mode: 0o600 });
   let siblingClosed = false;
   let dispatches = 0;
+  let receiptReads = 0;
   const service = createDevicePipelineService({ stateRoot: root, executionAdapter: {
-    poll: async () => siblingClosed ? { status: 'succeeded', closureConfirmed: true, exitCode: 0 } : { status: 'running' },
+    poll: async () => {
+      receiptReads++;
+      return siblingClosed ? { status: 'succeeded', closureConfirmed: true, exitCode: 0 } : { status: 'running' };
+    },
     start: async () => { dispatches++; throw Error('The old run should not dispatch any new work'); },
   } });
   t.after(async () => {
@@ -96,6 +106,22 @@ test('a failed run drains its admitted work and leaves only the newest source qu
   assert.equal(readRun().commands[1].status, 'running');
   siblingClosed = true;
   await service.tick();
+  assert.equal(readPipeline().activeRunId, run.id);
+  assert.equal(receiptReads, 1);
+  const event = {
+    authorizationId: binding.authorizationId, pipelineId: run.pipelineId, runId: run.id,
+    nodeKey: 'android/build', sourceAttemptId: 'running', receiptId: execution.receiptId,
+  };
+  const peer = {
+    sourceDeviceId: binding.targetDeviceId, targetDeviceId: binding.sourceDeviceId,
+    sourceKeyFingerprint: binding.targetKeyFingerprint, targetKeyFingerprint: binding.sourceKeyFingerprint,
+    ownerId: binding.ownerId, actorEmail: binding.actorEmail,
+  };
+  assert.equal(await service.receiveNativeReceiptReady(event, { ...peer, ownerId: 'other' }), false);
+  assert.equal(await service.receiveNativeReceiptReady(event, peer), true);
+  assert.equal(await service.receiveNativeReceiptReady(event, peer), true);
+  await service.tick();
+  assert.equal(receiptReads, 2);
   assert.equal(readPipeline().activeRunId, undefined);
   assert.equal(readPipeline().pendingSourceCommit, latestSource);
   assert.equal(readRun().status, 'failed');

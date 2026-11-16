@@ -18,59 +18,7 @@ function validScope(value){return value.scopeKind==='owner-account'&&value.works
 function createExternalNodeService(deps,options){
   const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
   let index, activeAtSave, receiptDelivery;const held=new Map(), receiptRetries=new Map();
-  const notificationFile=path.join(root,'notifications.json');
-  const notificationRetries=new Map();
-  let notifications,notificationDelivery,notificationsClosed=false;
-  const readNotifications=()=>notifications??=deps.read(notificationFile,{});
-  function observeLocalExecutionNotification(id,scope,nodeKey,kind,receipt,packageName,stepName){
-    if(!options.agentAdapter?.notifyExecution||notificationsClosed||!scope||!uuid.test(id)||
-      !device.test(scope.deviceId)||typeof scope.ownerId!=='string'||!scope.ownerId||
-      typeof scope.ownerEmail!=='string'||!scope.ownerEmail||!['command','agent'].includes(kind))return;
-    if(receipt?.closureConfirmed!==true||!['failed','cancelled','interrupted'].includes(receipt.status))return;
-    try{
-      const retained=readNotifications(), key=id+':closed';
-      if(Object.hasOwn(retained,key))return;
-      const detail=typeof receipt.error==='string'
-        ? redactPipelineResult({message:receipt.error.slice(0,1000),truncated:false}).message : undefined;
-      const next={...retained,[key]:{deviceId:scope.deviceId,ownerId:scope.ownerId,ownerEmail:scope.ownerEmail,
-        nodeKey,kind,packageName,stepName,detail,event:receipt.status,createdAt:instant()}};
-      deps.atomic(notificationFile,next);notifications=next;
-    }catch(error){options.onError?.(error);}
-  }
-  function observeExecutionNotification(row,receipt){
-    if(!options.agentAdapter?.notifyExecution||notificationsClosed)return;
-    try{
-      const grant=authorization(row.authorizationId,true);
-      observeLocalExecutionNotification(row.id,{deviceId:grant.targetDeviceId,ownerId:grant.ownerId,ownerEmail:grant.actorEmail},
-        row.nodeKey,row.kind,receipt,row.packageName,row.repairContext?.node?.name);
-    }catch(error){options.onError?.(error);}
-  }
-  function deliverExecutionNotifications(){
-    if(!options.agentAdapter?.notifyExecution||notificationsClosed||notificationDelivery)return;
-    let pending;
-    try{pending=Object.entries(readNotifications()).filter(([key,value])=>value&&Date.now()>=(notificationRetries.get(key)?.nextAttemptAt??0)).slice(0,4);}
-    catch(error){options.onError?.(error);return;}
-    if(!pending.length)return;
-    notificationDelivery=(async()=>{
-      for(const [eventId,event] of pending){
-        if(notificationsClosed)return;
-        const previous = notificationRetries.get(eventId);
-        // Preserve the first retry, then back off repeated delivery failures for this event.
-        const delayMs = Math.min(15 * 60_000, previous ? previous.delayMs * 2 : 60_000);
-        notificationRetries.set(eventId, { delayMs, nextAttemptAt: Date.now() + delayMs });
-        try{
-          if((await options.agentAdapter.notifyExecution({...event,eventId}))?.delivered===true&&!notificationsClosed){
-            const next={...readNotifications(),[eventId]:null};
-            // Delivery keeps its durable, owner-bound acknowledgement in the parent.
-            // Keep only recent outbox tombstones, and retain all pending events.
-            const acknowledged=Object.keys(next).filter(key=>next[key]===null);
-            for(const key of acknowledged.slice(0,Math.max(0,acknowledged.length-4096)))delete next[key];
-            deps.atomic(notificationFile,next);notifications=next;notificationRetries.delete(eventId);
-          }
-        }catch(error){options.onError?.(error);}
-      }
-    })().finally(()=>{notificationDelivery=undefined;});
-  }
+  let receiptDeliveryStopped=false;
   function init(){
     if(index)return;
     index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});
@@ -86,19 +34,19 @@ function createExternalNodeService(deps,options){
     activeAtSave=active;
   }
   function deliverReceiptEvents(){
-    if(receiptDelivery||notificationsClosed||deps.isDraining()||!options.executionAdapter?.publishReceiptReady)return;
+    if(receiptDelivery||receiptDeliveryStopped||deps.isDraining()||!options.executionAdapter?.publishReceiptReady)return;
     const ready=Object.keys(index.receiptReady).filter(id=>Date.now()>=(receiptRetries.get(id)?.next??0)).slice(0,4);
     if(!ready.length)return;
     receiptDelivery=(async()=>{
       for(const id of ready){
-        if(notificationsClosed||deps.isDraining())return;
+        if(receiptDeliveryStopped||deps.isDraining())return;
         const delay=Math.min(15*60_000,(receiptRetries.get(id)?.delay??15_000)*2);
         receiptRetries.set(id,{delay,next:Date.now()+delay});
         try{
           const row=readRow(id);
           if(row.closureConfirmed!==true||row.custodyReleasePending||index.active.includes(id))continue;
           const {authorizationId,pipelineId,runId,nodeKey,sourceAttemptId}=row;
-          if(await options.executionAdapter.publishReceiptReady(authorization(authorizationId),{authorizationId,pipelineId,runId,nodeKey,sourceAttemptId,receiptId:id})&&!notificationsClosed){
+          if(await options.executionAdapter.publishReceiptReady(authorization(authorizationId),{authorizationId,pipelineId,runId,nodeKey,sourceAttemptId,receiptId:id})&&!receiptDeliveryStopped){
             delete index.receiptReady[id];save();receiptRetries.delete(id);
           }
         }catch(error){options.onError?.(error);}
@@ -133,7 +81,7 @@ function createExternalNodeService(deps,options){
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
   function retainResult(row,receipt){if(!['running','waiting','succeeded','failed'].includes(receipt?.status)||(receipt.status!=='running'&&receipt.closureConfirmed!==true)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;try{row.result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});}catch{row.resultUnavailable=true;}}
-  const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,observeExecutionNotification,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
+  const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function releaseParentCustody(row){
     const handle=held.get(row.id);if(!handle){if(row.custodyReleasePending)return false;return true;}
     try{await handle.close();held.delete(row.id);delete row.custodyReleasePending;return true;}
@@ -168,7 +116,6 @@ function createExternalNodeService(deps,options){
       if(!row.task||!options.agentAdapter){row.status='interrupted';row.reason='Original target agent admission remains unconfirmed';saveRow(row);return;}
       const receipt=await options.agentAdapter.poll(copy(row.task));
       if(receipt?.task)row.task=copy(receipt.task);
-      observeExecutionNotification(row,receipt);
       if(receipt?.log){const file=path.join(row.attemptDirectory,'log.json'),snapshot=deps.read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,1000);if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}snapshot.complete=receipt.closureConfirmed===true&&['succeeded','failed','cancelled','interrupted'].includes(receipt.status);deps.atomic(file,snapshot);}
       retainResult(row,receipt);
       if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){row.closureConfirmed=receipt.closureConfirmed===true;row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';row.completedAt=receipt.completedAt;if(receipt.error)row.reason=receipt.error;if(row.closureConfirmed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}}saveRow(row);return;
@@ -176,7 +123,6 @@ function createExternalNodeService(deps,options){
     const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
-    observeExecutionNotification(row,receipt);
     retainResult(row,receipt);
     if(['succeeded','failed','waiting','interrupted'].includes(receipt.status)){
       row.closureConfirmed=receipt.closureConfirmed===true;
@@ -408,7 +354,7 @@ function createExternalNodeService(deps,options){
   }
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(receipt.id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
-  async function tick(){init();deliverReceiptEvents();deliverExecutionNotifications();for(const id of [...index.active]){let row=readRow(id);await observe(row);
+  async function tick(){init();deliverReceiptEvents();for(const id of [...index.active]){let row=readRow(id);await observe(row);
     // A cancellation can fence an unstarted row while observation yields.
     // Re-read durable custody before reserving preparation; never revive it.
     if(!index.active.includes(id))continue;row=readRow(id);
@@ -419,7 +365,7 @@ function createExternalNodeService(deps,options){
     }else if(row.status==='preparing'&&row.preparationStartedAt){row.status='interrupted';row.reason='Native preparation generation ended without a positive closure receipt';row.closureConfirmed=false;saveRow(row);}
   }}
   function close(){// Native commands and uncertain rows survive an API generation.
-    notificationsClosed=true;
+    receiptDeliveryStopped=true;
     for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
   }
   function controllerOwnerReferences(){init();return index.active.map(readRow).filter(row=>row.custodyReleasePending||row.closureConfirmed!==true&&(row.hostExecution||row.executionStarted||row.preparationStartedAt)).map(row=>({attemptId:row.id,sourceCommit:row.sourceCommit,configRevision:row.configRevision,kind:row.hostExecution?'physical-host':'external',reference:{receiptId:row.id,parentCustodyReference:row.parentCustodyReference,request:copy(row.request),verified:copy(row.verified),authorization:Object.fromEntries(Object.entries(authorization(row.authorizationId,true)).filter(([key])=>key!=='revokedAt')),...(row.task?{task:copy(row.task)}:{}),...(row.hostExecution?{hostExecution:copy(row.hostExecution)}:{}),...(row.attemptDirectory?{attemptDirectory:row.attemptDirectory}:{}),token:row.token,heldUnknown:row.status==='interrupted'||isRepairActive(row.repair)}}));}
@@ -432,7 +378,7 @@ function createExternalNodeService(deps,options){
     }
     for(const [id,handle] of pending)held.set(id,handle);
   }
-  function detachForControllerHandoff(){notificationsClosed=true;held.clear();}
-  return {...hostQueue,controllerOwnerReferences,reattachControllerCustody,detachForControllerHandoff,readNativeCliAcceptanceProjection,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,cancelExternalNode,getExternalNodeReceipt,getExternalNodeLog,listRunnerActivity,observeLocalExecutionNotification,tick,close};
+  function detachForControllerHandoff(){receiptDeliveryStopped=true;held.clear();}
+  return {...hostQueue,controllerOwnerReferences,reattachControllerCustody,detachForControllerHandoff,readNativeCliAcceptanceProjection,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,cancelExternalNode,getExternalNodeReceipt,getExternalNodeLog,listRunnerActivity,tick,close};
 }
 module.exports={createExternalNodeService};

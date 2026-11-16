@@ -21,7 +21,11 @@ The installed device Pipeline service polls registered Git repositories and disc
 
 Pipeline UI changes ship through the Public API target. `pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` remains the package-owned release entry point.
 
-The UI and release catalog share the existing `aglit-public-api` Worker and authentication boundary. Current queue reports and progression settings use the existing KV namespace. Historical controller records remain stored independently; their original device service is not a dependency of the current dashboard or queue.
+The Public API authenticates and relays sealed requests between enrolled devices.
+Pipeline definitions, queues, receipts, and history live on the devices that own
+them. When a remote step closes, the runner sends a receipt-ready event to the
+controller. The controller verifies the original receipt before scheduling any
+dependent step. Step failures remain visible in Pipeline history.
 
 ## Frontend ownership
 
