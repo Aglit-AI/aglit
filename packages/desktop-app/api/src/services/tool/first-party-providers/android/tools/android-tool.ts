@@ -14,6 +14,8 @@ import { discoverGuestDefaultGateway, isTartVmnetGateway } from '../../common/ta
 import { openAndroidVideoStream } from './android-video-source';
 import { Readable } from 'node:stream';
 import { admitRegisteredDevice } from '../../../../devices/registered-device-admission';
+import { container } from 'tsyringe';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 
 type AdbDevice = {
   serial: string;
@@ -221,9 +223,9 @@ export class AndroidTool extends BaseTool {
       } else {
         if (!context?.sessionId || !context.employeeId)
           throw Error('An admitted employee session is required for Android control');
-        if (action === 'stream' || action === 'install')
-          throw Error('Android install and persistent streams require a separately admitted lifecycle');
-        const capability = action === 'screenshot' || action === 'source' ? 'screen_view' :
+        if (action === 'install')
+          throw Error('Android install requires a separately admitted lifecycle');
+        const capability = action === 'screenshot' || action === 'source' || action === 'stream' ? 'screen_view' :
           action === 'type' ? 'text_input' :
             action === 'tap' || action === 'swipe' || (action === 'press' && (args.x !== undefined || args.y !== undefined))
               ? 'pointer_input' : ['press', 'lock', 'wake', 'unlock', 'launch'].includes(action) ? 'hardware_buttons' : null;
@@ -238,16 +240,49 @@ export class AndroidTool extends BaseTool {
         if (JSON.stringify(await admitRegisteredDevice(context.employeeId, { androidSerial: serial }, capability)) !== binding)
           throw Error('Registered Android ownership or routing changed');
         await registered.assertRegisteredRuntime(connection);
-        result = await registered.executeControlAction(action, { ...args, serial: connection.serial }, context);
+        if (action === 'stream') {
+          // Publish the assigned screen, not a standalone scrcpy window. The
+          // existing viewer owns the authenticated video lease and its encoder
+          // teardown; requesting a stream must not start an unowned process.
+          const capture = await registered.executeControlAction('screenshot', { serial: connection.serial }, context);
+          if (context.abortSignal?.aborted) throw Error('Android stream cancelled');
+          if (JSON.stringify(await admitRegisteredDevice(context.employeeId, { androidSerial: serial }, 'screen_view')) !== binding)
+            throw Error('Registered Android ownership or routing changed');
+          const streamId = `android:${admitted.device.deviceId}`;
+          const timestamp = Date.now();
+          await container.resolve(LiveStreamControllerService).publishEvent(context.employeeId, context.sessionId, {
+            streamId,
+            sessionId: context.sessionId,
+            employeeId: context.employeeId,
+            registeredDeviceId: admitted.device.deviceId,
+            appId: 'desktop',
+            appName: admitted.device.displayName,
+            appIcon: admitted.device.icon,
+            windowId: streamId,
+            windowName: admitted.device.displayName,
+            displayName: admitted.device.displayName,
+            desktopPlatform: 'android',
+            status: 'running',
+            timestamp,
+            frames: [{ type: 'visual', path: String(capture.sessionAssetUri), timestamp }],
+          });
+          result = { ...capture, streamId, registeredDeviceId: admitted.device.deviceId, streamType: 'registered-device' };
+        } else {
+          result = await registered.executeControlAction(action, { ...args, serial: connection.serial }, context);
+        }
       }
       const payload: Record<string, unknown> = {
         action,
         success: true,
         ...result,
       };
-      const windowId =
+      const windowId = typeof payload.streamId === 'string' ? payload.streamId :
         typeof payload.serial === 'string' ? `android:${payload.serial}` : 'android:devices';
-      return this.createSuccessResult(payload, windowId, this.successMessage(action, payload));
+      const response = this.createSuccessResult(payload, windowId, this.successMessage(action, payload));
+      if (typeof payload.streamId === 'string') {
+        response._meta = { ...response._meta, streamId: payload.streamId, registeredDeviceId: payload.registeredDeviceId };
+      }
+      return response;
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error : String(error));
     }
@@ -779,7 +814,7 @@ export class AndroidTool extends BaseTool {
         typeof payload.sessionAssetUri === 'string' ? payload.sessionAssetUri : payload.outputPath;
       return `Android screenshot captured at ${uri}.`;
     }
-    if (action === 'stream') return `Android stream ready in the scrcpy window.`;
+    if (action === 'stream') return `Android registered-device stream ready in this chat.`;
     return `Android ${action} completed.`;
   }
 }
