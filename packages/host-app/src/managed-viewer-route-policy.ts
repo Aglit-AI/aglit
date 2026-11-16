@@ -3,8 +3,8 @@
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "e398feff5e1d78b554990b8a985d6e05e41b5d245b9c2dc74be58a832df63407",
   "packages/types/schema/runtime-api.openapi.yaml": "fdba5e83dbe1e18b7439d70f5e9a58395af32b4d96454a3e3e298c1644aee1f4",
-  "packages/types/schema/remote-api.openapi.yaml": "cb09b59728e1292c23314b35145b3d8b7471019dfdfce821cee32586cc27cd59",
-  "scripts/sync/sync-runtime-api.js": "52a93e78ce5eb8c817658ba3c48947e8521ea94df11a562ebab8496fda0185de",
+  "packages/types/schema/remote-api.openapi.yaml": "4c0c8476eca8c1aaba54ded48ddc48e22359f44d033644b5ff3897539d8a1061",
+  "scripts/sync/sync-runtime-api.js": "c583e51da48faa1e00c3bb210d800212265739b771965f778fbfe84fc471a3da",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
