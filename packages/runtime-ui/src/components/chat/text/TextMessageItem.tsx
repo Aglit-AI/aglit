@@ -45,6 +45,7 @@ import {
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
+import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
 import { isTaskMessage, TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';
@@ -1084,6 +1085,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
       container.removeEventListener('wheel', wheelHandler as EventListener);
     };
   }, [toolPillEntries.length]);
+  const hasPendingToolPill = useMemo(() => {
   // Follow new tools only while the reader is already at the end. Restore
   // synchronously before paint so a remounted strip never sweeps across old tools.
   useLayoutEffect(() => {
@@ -1095,13 +1097,6 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
       : Math.min(lastToolScrollLeftRef.current, maxScrollLeft);
     lastToolScrollLeftRef.current = container.scrollLeft;
   }, [isAssistantMessage, pendingToolApproval, toolPillEntries]);
-
-  const isToolPillApproving = useCallback(
-    (pillTool: ToolExecutionRecord, sourceTool: ToolExecutionRecord): boolean => {
-      if (!approvingToolId) {
-        return false;
-      }
-      const metadata =
         pillTool.metadata && typeof pillTool.metadata === 'object'
           ? (pillTool.metadata as Record<string, unknown>)
           : null;
@@ -1318,7 +1313,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                               alt={item.content}
                               dialogTitle={item.content}
                               containerClassName="w-full"
-                              className="h-auto w-full object-contain"
+                              className={`h-auto w-full object-contain ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
                               loading="lazy"
                             />
                           ) : (
