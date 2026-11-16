@@ -2236,6 +2236,7 @@ export class PushNotificationService {
       taskTicketId?: string;
       isRecurring?: boolean;
       attentionKind?: 'reply' | 'speak';
+      replyEvent?: { id: string; createdAt: string };
       deviceId?: string;
           imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
@@ -2246,7 +2247,8 @@ export class PushNotificationService {
     // Speech is attention, not a completed-task handoff. Keep it out of the
     // completion proof gate and completion dedupe reservation.
     const isSpeak = options?.attentionKind === 'speak';
-    const notificationType = isSpeak ? 'task_updated' : 'session_completed';
+    const replyEvent = !isSpeak ? options?.replyEvent : undefined;
+    const notificationType = isSpeak || replyEvent ? 'task_updated' : 'session_completed';
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
     const taskPublicId = options?.taskTicketId?.trim();
     const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
@@ -2261,7 +2263,7 @@ export class PushNotificationService {
       : `${agentLabel} replied`;
     const genericBody = notificationFallbackBody(
       options?.finalMessage,
-      isSpeak ? 'Open the chat for an update' : 'Your task is complete'
+      isSpeak || replyEvent ? 'Open the chat for an update' : 'Your task is complete'
     );
     const completionContentHash = crypto
       .createHash('sha256')
@@ -2270,7 +2272,9 @@ export class PushNotificationService {
     // Recurring runs reuse their chat. Suppress retries of the same handoff,
     // while allowing a later run's distinct result to reach the user.
     const completionDedupeValue =
-      !isSpeak && taskIdentity
+      replyEvent
+        ? `reply:${employeeId}:${sessionId}:${replyEvent.id}`
+        : !isSpeak && taskIdentity
         ? `task:${sessionId}:${taskPublicId ?? taskIdentity}${options?.isRecurring ? `:${completionContentHash}` : ''}`
         : `chat:${sessionId}:${completionContentHash}`;
     const completionDedupe = await this.reserveNotificationDedupe(
@@ -2303,6 +2307,7 @@ export class PushNotificationService {
       body: sensitiveBody,
       employeeId,
       sessionId,
+      ...(replyEvent ? { eventId: replyEvent.id, createdAt: replyEvent.createdAt } : {}),
       ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
       deviceId: notificationDeviceId,
       taskName: options?.taskName,
@@ -2330,12 +2335,13 @@ export class PushNotificationService {
         employeeId,
         agentName: agentLabel,
         sessionId,
+        ...(replyEvent ? { eventId: replyEvent.id, createdAt: replyEvent.createdAt } : {}),
         taskName: options?.taskName,
         ticketId: options?.taskTicketId,
         deviceId: notificationDeviceId,
           deepLink,
         attentionKind: isSpeak ? 'speak' : 'reply',
-        preferenceCategory: isSpeak
+        preferenceCategory: replyEvent ? 'chatReplies' : isSpeak
           ? options?.taskName
             ? 'taskUpdates'
             : 'chatReplies'
