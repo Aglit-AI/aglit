@@ -292,7 +292,8 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });
       case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
-      case 'open-web': {
+      case 'open-web':
+      case 'open-console': {
         const { openComputerUseWeb, resolveComputerUseWebOrigin, transferComputerUseWebSession } = await import('./computer-use-web');
         return openComputerUseWeb({ profile, origin: () => resolveComputerUseWebOrigin(input.environment, getPublicApiBaseUrl(), getAppBaseUrl(), selectedAccountServerOrigin(), Boolean(development)), account,
           device: async () => {
@@ -313,7 +314,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
             return result;
           },
           sessions: container.resolve(RemoteSessionService), open: url => shell.openExternal(url),
-        });
+        }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
       case 'status': return status();
       case 'window': {
@@ -370,7 +371,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
           const discovery = await controller.run({action:'inspect_account_server',server_url:selectedAccountServerOrigin()!});
           const providers = (discovery as {providers?: Array<{id:string}>}).providers;
           const provider=providers?.find(p=>p.id===input.provider_id)??(!input.provider_id&&providers?.length===1?providers[0]:null);
-          if (!provider) throw new Error('Choose a company sign-in provider in Account Management or with aglit account-server --auth-provider ID');
+          if (!provider) throw new Error('Choose a company sign-in provider in Account Management or run aglit init --auth-provider ID');
           return controller.run({action:'sign_in_account_server',provider_id:provider.id});
         }
         const result = await local('GET', '/oauth/google/auth-url') as { authUrl?: string };

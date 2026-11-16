@@ -85,7 +85,7 @@ Use the configured Console origin and the authenticated route for the employee. 
 
 Use the employee row’s `employee_id` in the path and the exact assigned device ID from `p1_employee list_devices` in the query. Omit `deviceId` to open the employee's default computer. `desktopFullscreen=1` expands the selected viewer. The link uses the current account’s normal sign-in, workspace access, tunnel, and device trust.
 
-On desktop, `aglit web` opens the signed-in Console for the selected environment. Navigate that browser to the fullscreen URL. On a mobile mini computer, use its Browser tool to navigate directly to the same URL on the configured Console origin. A request to open an employee or see their screen should use this device view.
+On desktop, run `aglit console --employee EMPLOYEE_ID` to open the employee’s device view. Add `--device DEVICE_ID` for a specific assigned device. On a mobile mini computer, use its Browser tool to navigate directly to the same URL on the configured Console origin. A request to open an employee or see their screen should use this device view.
 
 Confirm the page title, employee, and selected device, then wait for the expanded viewer to show a live image. Focus the live surface and send clicks, typing, and scrolling through its remote controls. Use the displayed device actions for supported phone or peripheral controls. If the target or image cannot be verified, report the observed state before sending input. Capture the page title and actual viewer image when reporting what is on screen.
 

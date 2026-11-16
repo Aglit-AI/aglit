@@ -365,7 +365,9 @@ Use `aglit repos remove DIRECTORY` or the project’s **Remove project** action 
 
 ### Open authenticated Aglit web
 
-Run `aglit web` to open the CLI environment website using the signed-in local Computer Use owner. `aglit-dev web` selects Dev; `aglit-staging web` selects staging. Source-profile bin directories also provide `aglit-dev` after the normal CLI snapshot refresh. A source profile must use https://dev.aglit.ai. No server argument is accepted.
+Run `aglit console` to open the CLI environment website using the signed-in local Computer Use owner. `aglit-dev console` selects Dev; `aglit-staging console` selects staging. Source-profile bin directories also provide `aglit-dev` after the normal CLI snapshot refresh. A source profile must use https://dev.aglit.ai. No server argument is accepted.
+
+Use `aglit employees list` for employee IDs, `aglit devices list` for enrolled computer IDs, and `aglit devices list --employee EMPLOYEE_ID` for assigned device IDs. Use `aglit console --device DEVICE_ID` to open an enrolled computer or `aglit console --employee EMPLOYEE_ID [--device DEVICE_ID]` for an employee’s device view.
 
 Requires an existing login, registered device and locally approved Anywhere Access. A two-minute, one-use encrypted handoff restores the website session and completes existing PAKE verification. The private desktop device key stays on desktop. Browser keys stay non-extractable in the browser. Use Console’s device selector to reach another trusted enrolled computer with its existing E2E authorization. Use the WebRTC UI proxy for visual control, or `aglit ssh DEVICE_ID` on supported Macs and the installed SDK for programmatic tool access. The target is a registered device ID, not an employee ID or hostname.
 

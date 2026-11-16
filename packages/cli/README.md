@@ -28,14 +28,16 @@ while Desktop is running.
 ### Set up or edit this computer
 
 ```sh
-aglit
+aglit init
 ```
 
-Run `aglit` to resume setup or change settings such as the computer name and
-AI provider. `aglit init` opens the same guided setup. Follow the prompts to
-grant local permissions. Aglit installs Desktop if needed and opens it when
-setup finishes. An Aglit account is optional for local use. Sign in and approve
-Anywhere Access on this device to control it from another computer.
+Run `aglit init` to start or resume setup and edit settings such as the
+computer name and AI provider. Running `aglit` opens the same flow. Before
+sign-in, keep the account server for this CLI environment or enter your company’s
+self-hosted HTTPS origin. Follow the prompts to grant local permissions. Aglit
+installs Desktop if needed and opens it when setup finishes. An Aglit account
+is optional for local use. Sign in and approve Anywhere Access on this device
+to control it from another computer.
 
 ### Set up with an AI agent
 
@@ -44,80 +46,6 @@ Give your agent this prompt:
 ```text
 Help me set up Aglit on this computer. Read https://aglit.ai/docs/index.md. Run aglit if it is already installed. Otherwise, use the installer for my operating system. Let me handle account sign-in, provider selection, and permission prompts. Leave the Anywhere Access setting as it is unless I ask to change it. When setup is complete, run aglit status --json and summarize what is configured.
 ```
-
-## Self hosting
-
-### Start a server on this computer
-
-```sh
-aglit server init local
-aglit server validate local
-aglit server start local
-```
-
-Use `aglit server init ENV` to create or edit an environment. The CLI keeps its
-settings in a private `~/.config/aglit/server/ENV/.env` file. Fill in the OAuth
-secrets it prompts for in that file. The CLI prints the callback URLs to use when
-registering OAuth applications. For one local environment you can run
-`aglit server start` directly. The server requires Unix and Node 24. It uses an
-installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
-
-```dotenv
-AGLIT_TARGET=local
-AGLIT_INGRESS=tailscale
-AGLIT_APP_ORIGIN=https://<your-tailscale-https-hostname>
-AGLIT_PORT=59090
-AUTH_PROVIDERS='[{"id":"work","type":"oidc","displayName":"Work","issuer":"https://login.example.com","clientId":"aglit","clientSecret":""}]'
-```
-
-The origin is the exact URL clients use, including the scheme. The server
-listens on loopback. For Tailscale, use the HTTPS hostname shown by Tailscale
-Serve and forward it to the loopback listener.
-
-With a custom HTTPS domain, set `AGLIT_INGRESS=existing-https` and point your
-existing reverse proxy or load balancer at the listener. The proxy must support
-WebSocket upgrades and streaming responses. Use `loopback` for HTTP development
-on the same computer.
-
-### Deploy a named environment
-
-```sh
-aglit server init company
-aglit server validate company
-aglit server deploy company
-```
-
-`deploy` previews the destination and asks before applying. For unattended
-use, `--apply` authorizes application after the preview. The destination
-comes from the environment file:
-
-- For `aws` (EKS), `gcp` (GKE), `azure` (AKS), or `kubernetes`, put
-  `context`, `namespace`, `storageClassName`, `image`, `proxyImage`,
-  `configMap`, and `authSecret` in the `AGLIT_DEPLOYMENT` JSON object. Use
-  digest-pinned images, an existing private ingress, and a retained disk class.
-  When you use a `.env` profile, the CLI writes its server settings and
-  OAuth secrets into the selected ConfigMap and Secret. For legacy JSON
-  profiles, provide those resources yourself with `server.json` on port
-  59090 and `auth.env`. The runtime uses one replica and retains its disk
-  when it restarts.
-- For `cloudflare`, put `accountId`, `worker`, and the existing `versionId`
-  in `AGLIT_DEPLOYMENT`. The command promotes that version of an existing Worker
-  using the scoped token from `CLOUDFLARE_API_TOKEN` or the variable named by
-  `tokenEnv`.
-
-### Check or connect to your server
-
-```sh
-aglit server check local --probe-auth
-aglit server validate --config /path/to/server.json
-aglit account-server --server https://aglit.example.com --auth-provider work
-```
-
-`check --probe-auth` checks the local configuration and probes OIDC discovery.
-`--config` also accepts an existing server JSON file and its adjacent
-`auth.env`. Local validation, checks, and starts accept `--state-dir`,
-`--secrets-file`, `--license`, and `--runtime-bin`. Use the server’s
-HTTPS origin and configured provider ID to connect an Aglit device.
 
 ## Command reference
 
@@ -150,20 +78,22 @@ aglit browser status --json
 
 Browser setup installs or connects the Chrome extension.
 
-### Web
+### Console
 
 ```sh
-aglit web
 aglit console
-aglit account-server --json
+aglit console --device DEVICE_ID
+aglit console --employee EMPLOYEE_ID
+aglit console --employee EMPLOYEE_ID --device DEVICE_ID
 ```
 
-`aglit web` opens this computer in Console with device verification. It
-requires Desktop sign-in and approved Anywhere Access on this computer. Use
-Console's device selector to switch to another trusted computer.
+`aglit console` opens your browser with device verification using the account
+signed in to Desktop. Enable Anywhere Access on this computer first.
 
-`aglit console` prints the Console URL. Use `account-server` with the HTTPS
-origin of a self-hosted server to sign in there.
+With no flags it opens this computer. Use `--device` for an enrolled computer,
+`--employee` for an employee’s default device view, or both flags for a
+specific device assigned to that employee. The usual device access checks
+apply to the selected target.
 
 ### Access
 
@@ -201,7 +131,8 @@ Use SSH only for computers you’re authorized to access.
 ### Devices
 
 ```sh
-aglit devices list --json
+aglit devices list
+aglit devices list --employee EMPLOYEE_ID --json
 aglit devices discover
 aglit devices attached
 aglit devices interfaces
@@ -211,7 +142,9 @@ aglit devices attach DEVICE_ID
 aglit devices detach DEVICE_ID
 ```
 
-`devices discover` finds local phones and virtual devices. Register from a
+`devices list` shows enrolled computers. Add `--employee` to list devices
+assigned to one employee, including peripherals. Add `--json` for structured
+output. `devices discover` finds local phones and virtual devices. Register from a
 device descriptor or attach an existing device by its ID.
 
 ### Teams
@@ -292,10 +225,11 @@ Pass Codex arguments after `aglit codex` to run Codex with shared memories.
 ### Employees
 
 ```sh
+aglit employees list
 aglit employees list --capacity --json
 ```
 
-Use the employee ID in the result to target an employee in the task and chat
+Use the employee ID in the result with Console, device, task, and chat
 commands.
 
 ### Tasks
@@ -347,5 +281,80 @@ aglit messages send --employee EMPLOYEE_ID --task TASK_ID --message "Please revi
 `messages send` and `tasks send` queue a follow-up on an existing task.
 Use `--file` in place of `--message` for multiline follow-ups. Agents can
 pass their original `--source-session UUID` for audit context.
+
+## Self hosting
+
+### Start a server on this computer
+
+```sh
+aglit server init local
+aglit server validate local
+aglit server start local
+```
+
+Use `aglit server init ENV` to create or edit an environment. The CLI keeps its
+settings in a private `~/.config/aglit/server/ENV/.env` file. Fill in the OAuth
+secrets it prompts for in that file. The CLI prints the callback URLs to use when
+registering OAuth applications. For one local environment you can run
+`aglit server start` directly. The server requires Unix and Node 24. It uses an
+installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
+
+```dotenv
+AGLIT_TARGET=local
+AGLIT_INGRESS=tailscale
+AGLIT_APP_ORIGIN=https://<your-tailscale-https-hostname>
+AGLIT_PORT=59090
+AUTH_PROVIDERS='[{"id":"work","type":"oidc","displayName":"Work","issuer":"https://login.example.com","clientId":"aglit","clientSecret":""}]'
+```
+
+The origin is the exact URL clients use, including the scheme. The server
+listens on loopback. For Tailscale, use the HTTPS hostname shown by Tailscale
+Serve and forward it to the loopback listener.
+
+With a custom HTTPS domain, set `AGLIT_INGRESS=existing-https` and point your
+existing reverse proxy or load balancer at the listener. The proxy must support
+WebSocket upgrades and streaming responses. Use `loopback` for HTTP development
+on the same computer.
+
+### Deploy a named environment
+
+```sh
+aglit server init company
+aglit server validate company
+aglit server deploy company
+```
+
+`deploy` previews the destination and asks before applying. For unattended
+use, `--apply` authorizes application after the preview. The destination
+comes from the environment file:
+
+- For `aws` (EKS), `gcp` (GKE), `azure` (AKS), or `kubernetes`, put
+  `context`, `namespace`, `storageClassName`, `image`, `proxyImage`,
+  `configMap`, and `authSecret` in the `AGLIT_DEPLOYMENT` JSON object. Use
+  digest-pinned images, an existing private ingress, and a retained disk class.
+  When you use a `.env` profile, the CLI writes its server settings and
+  OAuth secrets into the selected ConfigMap and Secret. For legacy JSON
+  profiles, provide those resources yourself with `server.json` on port
+  59090 and `auth.env`. The runtime uses one replica and retains its disk
+  when it restarts.
+- For `cloudflare`, put `accountId`, `worker`, and the existing `versionId`
+  in `AGLIT_DEPLOYMENT`. The command promotes that version of an existing Worker
+  using the scoped token from `CLOUDFLARE_API_TOKEN` or the variable named by
+  `tokenEnv`.
+
+### Check or connect to your server
+
+```sh
+aglit server check local --probe-auth
+aglit server validate --config /path/to/server.json
+aglit init --server https://aglit.example.com --auth-provider work
+```
+
+`check --probe-auth` checks the local configuration and probes OIDC discovery.
+`--config` also accepts an existing server JSON file and its adjacent
+`auth.env`. Local validation, checks, and starts accept `--state-dir`,
+`--secrets-file`, `--license`, and `--runtime-bin`. Choose this server’s
+HTTPS origin and sign-in provider in guided setup. To reset a saved company
+server, choose the CLI environment default during `aglit init`.
 
 [Aglit AI Terms of Service](https://aglit.ai/terms/)

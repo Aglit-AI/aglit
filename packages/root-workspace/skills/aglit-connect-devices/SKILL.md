@@ -9,7 +9,7 @@ Distinguish the **controller**, the **original control host**, the **employee**,
 
 ## Choose the workflow
 
-- For computer enrollment, automatic browser login with `aglit web`, WebRTC UI control, or private SSH between Macs, read [the connection guide](references/connection-guide.md). Check installed help and runtime compatibility; source Dev validation does not establish availability in an older npm release.
+- For computer enrollment, automatic browser login with `aglit console`, WebRTC UI control, or private SSH between Macs, read [the connection guide](references/connection-guide.md). Check installed help and runtime compatibility; source Dev validation does not establish availability in an older npm release.
 - For physical phones, existing or new simulators, or registering a printer/drone/other device, read [the device integration guide](references/device-integration.md). It includes discovery, input setup, the shared interface, registration examples, and viewer URLs.
 - For an existing registration, reuse its exact employee/device identity instead of enrolling a duplicate.
 - For CLI access settings, saved agent prompts, employee discovery, task reads, and cross-device task messages, read [CLI management](references/cli-management.md). Use the current installation’s help and existing authorized channels.

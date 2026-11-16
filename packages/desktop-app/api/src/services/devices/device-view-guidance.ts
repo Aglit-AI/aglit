@@ -6,7 +6,7 @@ export function buildDeviceViewerGuidance(employeeId: string): string {
   const view = new URL(buildEmployeeChatPath(employeeId), getAppBaseUrl());
   return 'Aglit device viewer for this runtime and agent: ' + view.href +
     '. Add ?deviceId=<URL-encoded assigned device ID>&desktopFullscreen=1 to open that device full screen. ' +
-    'When aglit web opens an authenticated Console on an environment alias, use that command’s returned origin and the same verified tab with this path and query. ' +
+    'On desktop, aglit console --employee EMPLOYEE_ID opens the employee’s device view. Add --device DEVICE_ID for a specific assigned device. ' +
     'When a request needs a team device, use p1_employee list_devices to read the current authorized assignments. ' +
     'Use the employee_id in the path and the assigned device ID in the query. Omit deviceId for the employee’s default computer. ' +
     'The public primary laptop may be absent: never invent a laptop ID or substitute the host computer for a peripheral. ' +

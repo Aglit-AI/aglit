@@ -40,7 +40,7 @@ When the company runs a compatible Aglit account server, use its verified HTTPS 
 aglit-staging account-server --server https://staging.swarm.example.com
 aglit-staging account-server --auth-provider COMPANY_PROVIDER_ID
 aglit-staging account-server --json
-aglit-staging web
+aglit-staging console
 ```
 
 Replace the URL with the actual company account-server origin and use the provider ID from that server's configuration. Complete browser sign-in and the usual device enrollment and Anywhere Access authorization before opening Console. Staging selects its own profile and defaults to `https://staging.aglit.ai` until a company server is configured there. The saved selection applies to that profile, and `web` opens that origin after checking it matches the runtime API origin. A project preview URL belongs here only if it also serves the compatible Aglit account API.
