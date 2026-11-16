@@ -86,6 +86,7 @@ function snapshot(){
     const {variableNames,apnsBundleConfigured}=configurationVariables(config.toString('utf8'));
     const prepared=deploymentConfiguration(binding.config,config,packageRoot);
     if(prepared){variableNames.add('AGLIT_PRIVATE_DEVICE_PORTS');variableNames.add('AGLIT_HOSTED_SITES');}
+    if(prepared?.hostedRelayEnabled)variableNames.add('AGLIT_HOSTED_RELAY_DEVICE_IDS');
     const held=artifact(path.join(root,binding.bundle));return {...binding,...(prepared?{deploymentConfig:prepared.file,deploymentConfigSha256:prepared.sha256,routingSetupSha256:prepared.setupSha256}:{}),variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
   const uiRoot=path.join(packageRoot,'remote-access-dist'),uiEntries=['index.html','chat.html'].map(name=>{
