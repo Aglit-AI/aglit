@@ -9,6 +9,7 @@ import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registra
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { getRemotePublicApiAuthHeaders } from '../../../config/api';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
@@ -17,6 +18,7 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { formatDeviceTypeLine } from '../../aglit/RemoteEmployeeSelector.model';
 import { RemoteRequestGate } from '../../../utils/remoteRequestGate';
+import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 
 const inventoryRequests = new RemoteRequestGate();
 
@@ -45,7 +47,14 @@ export function useAssignedStreamDevices(scope: {
   deviceId?: string | null;
   initialDeviceId?: string | null;
 }) {
-  const { enabled, sessionId, employeeId, deviceId, initialDeviceId } = scope;
+  const { enabled, sessionId, deviceId, initialDeviceId } = scope;
+  const desktopOwner = useDeviceDesktopEmployeeId({ deviceId });
+  // Device-only sessions follow the registered desktop owner. A chat may
+  // still carry the previous employee while the selected device is changing.
+  const employeeId = !isPrivateNativeRuntimeView() &&
+    isDeviceScopedRemoteDesktopStream({ deviceId, sessionId, streamType: 'desktop' })
+    ? desktopOwner
+    : scope.employeeId;
   const isVisible = useDocumentVisibility();
   // Selecting another peripheral keeps the same authorized employee inventory.
   const scopeKey = JSON.stringify([sessionId, employeeId, deviceId]);
