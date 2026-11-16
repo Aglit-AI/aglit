@@ -73,6 +73,16 @@ async function recoverTransfer(owner,hash){
  if(JSON.stringify(proof.producer)!==JSON.stringify(p))throw Error('Original native producer binding changed');
  console.log(readOnTarget(selected,remote(receiverScript('recover',[owner,hash,proof]))));
 }
+function confirmSupersededCandidate(outcome,previous,producer){
+ const source=fs.readFileSync(path.join(__dirname,'transfer-custody.cjs'),'utf8');
+ const args=[previous,producer,outcome.installedAttemptId,outcome.nextAttemptId];
+ const script="const module={exports:{}};"+source+
+  ";const root=require('path').join(require('os').homedir(),'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines');"+
+  'console.log(JSON.stringify(module.exports.supersededCandidate(root,...'+JSON.stringify(args)+')));';
+ try{
+  return JSON.parse(readOnTarget({mode:'aglit-ssh',deviceId:outcome.controllerId},'"$HOME/.local/bin/node" -e '+quote(script)));
+ }catch{throw Error('Original Staging controller could not confirm a superseded candidate');}
+}
 function recoverClosedFailures(selected,producer){
  const remote=(operation,args)=>quote(selected.nodeBinary)+' -e '+quote(receiverScript(operation,args));
  const pending=()=>{
@@ -90,7 +100,8 @@ function recoverClosedFailures(selected,producer){
  }
  if(held?.candidate){
   const {binding,leaseSha256}=held.candidate;
-  const proof=transfer.candidateFailure(stateRoot,binding.producer,producer);
+  const outcome=transfer.candidateOutcome(stateRoot,binding.producer,producer);
+  const proof=outcome.controllerId?confirmSupersededCandidate(outcome,binding.producer,producer):outcome;
   onTarget(selected,remote('recoverCandidate',[leaseSha256,producer,proof]));
  }
 }
