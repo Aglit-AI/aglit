@@ -65,6 +65,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/macos-signing-shim.cjs',
  'packages/desktop-app/scripts/utils/macos-signing-hook.cjs',
  'scripts/dev/deployer-file-secrets.cjs',
+ 'scripts/dev/deployer-secret-bundle.cjs',
  'scripts/deploy/release-credentials.cjs',
  'scripts/deploy/managed-chrome-extension-version.cjs',
  'scripts/deploy/managed-controller-entry.schema.json',
