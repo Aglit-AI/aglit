@@ -12,6 +12,7 @@ const transport = createScopedRemoteTransport({
 });
 
 export const getTeamApprovalKeys = transport.getTeamApprovalKeys;
+export const rememberVerifiedTeamConnection = transport.rememberVerifiedTeamConnection;
 
 function selectedConnection(deviceId: string): (() => void) | null {
   const account = getRemoteUserEmail()?.trim().toLowerCase();

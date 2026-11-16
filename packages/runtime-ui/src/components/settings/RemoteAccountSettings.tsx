@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
-import { getRemoteSessionClientId, getRemoteUserEmail } from '../../config/api';
+import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../../config/api';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
@@ -19,8 +19,11 @@ function LocalAccountSettings({ onClose, children }: { onClose(): void; children
     onFacebookSignIn={auth.signInWithFacebook} onAppleSignIn={auth.signInWithApple}
     onMicrosoftSignIn={auth.signInWithMicrosoft} onEmailSignIn={auth.checkAuth} />;
 }
-const nativeVerificationScope = (): string | null => {
-  if (!isNativeRemoteSessionContext()) return null;
+const accountVerificationScope = (): string | null => {
+  if (!isNativeRemoteSessionContext()) {
+    const email = getRemoteUserEmail()?.trim().toLowerCase();
+    return email ? JSON.stringify([email, getRemoteDeviceId(), getRemoteSessionClientId()]) : null;
+  }
   const deviceId = getNativeRemoteDeviceId(), account = getRemoteUserEmail()?.trim().toLowerCase();
   const clientInstanceId = getRemoteSessionClientId();
   const nativeScope = (window as unknown as { __AGLIT_NATIVE_SESSION_SCOPE__?: unknown }).__AGLIT_NATIVE_SESSION_SCOPE__;
@@ -37,10 +40,10 @@ export function RemoteAccountSettings() {
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
   const [verificationScope, setVerificationScope] = useState<string | null>(null);
-  const currentScope = nativeVerificationScope();
+  const currentScope = accountVerificationScope();
   useEffect(() => {
     if (!verificationScope) return;
-    const check = () => { if (nativeVerificationScope() !== verificationScope) setVerificationScope(null); };
+    const check = () => { if (accountVerificationScope() !== verificationScope) setVerificationScope(null); };
     check();
     window.addEventListener('aglitMobileBridgeRuntimeUpdated', check);
     window.addEventListener('aglitMobileAccountChanged', check);
@@ -52,7 +55,7 @@ export function RemoteAccountSettings() {
   const verifyConnection = currentScope ? () => {
     // This explicit user action opens the existing strong pairing page. It does
     // not discard a pin, change keys, revoke a session or fabricate a failure.
-    const scope = nativeVerificationScope();
+    const scope = accountVerificationScope();
     if (!scope || scope !== currentScope) return;
     setVerificationScope(scope);
     onClose();
@@ -66,10 +69,10 @@ export function RemoteAccountSettings() {
         ? <LocalAccountSettings onClose={onClose}>{settings}</LocalAccountSettings>
         : settings
       : null}
-    {verificationScope && verificationScope === currentScope ? <div role="dialog" aria-modal="true" aria-label="Verify connection"
+    {verificationScope && verificationScope === currentScope ? <div role="dialog" aria-modal="true" aria-label="Verify teams"
       className="fixed inset-0 z-[100020] overflow-y-auto bg-white">
-      <DeferredSettingsDialog title="Verify connection" onClose={() => setVerificationScope(null)} load={loadVerification}
-        dialogProps={{ onComplete: () => setVerificationScope(null), onCancel: () => setVerificationScope(null) }} />
+      <DeferredSettingsDialog title="Verify teams" onClose={() => setVerificationScope(null)} load={loadVerification}
+        dialogProps={{ allowPreviouslyVerified: true, onComplete: () => setVerificationScope(null), onCancel: () => setVerificationScope(null) }} />
     </div> : null}
   </>;
 }

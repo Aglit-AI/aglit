@@ -536,5 +536,20 @@ const requestScopedRemoteRaw = (
   });
 };
 
-return { getTeamApprovalKeys, requestScopedRemoteJson, requestScopedRemoteRaw };
+async function rememberVerifiedTeamConnection(account: string, session: Session): Promise<void> {
+  if (getRemoteUserEmail()?.trim().toLowerCase() !== account ||
+      session.identityScope !== JSON.stringify([account, session.deviceId]))
+    throw Error('Remote approval account changed.');
+  if (sessionAccount !== account) {
+    sessions.clear();
+    if (sessionAccount !== null) clearWarmChatReads();
+    sessionAccount = account;
+  }
+  const id = connectionCacheId(account, session.deviceId);
+  await persistScopedConnectionCache(id, session);
+  if (getRemoteUserEmail()?.trim().toLowerCase() !== account)
+    throw Error('Remote approval account changed.');
+  sessions.set(JSON.stringify([session.deviceId, null]), Promise.resolve(session));
+}
+return { getTeamApprovalKeys, rememberVerifiedTeamConnection, requestScopedRemoteJson, requestScopedRemoteRaw };
 }

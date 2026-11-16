@@ -1,7 +1,6 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const {createHash} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {createRequire}=require('node:module');
@@ -45,13 +44,7 @@ function publicationPolicy(directory,packagePath,sourceCommit,platform){
 }
 function macPublicationPolicy(directory,packagePath,sourceCommit){return publicationPolicy(directory,packagePath,sourceCommit,'mac');}
 function windowsPublicationPolicy(directory,packagePath,sourceCommit){return publicationPolicy(directory,packagePath,sourceCommit,'windows');}
-function cacheDirectory(config, branch = '') {
-  let directory = config.cache.directory;
-  if (directory === '~' || directory.startsWith('~/')) directory = path.join(os.homedir(), directory.slice(2));
-  if (!path.isAbsolute(directory)) throw Error('Pipeline cache directory must be absolute or home-relative');
-  return path.resolve(directory, ...(branch ? branch.split('/') : []));
-}
-module.exports = {decodePipelineYaml, packageConfig, cacheDirectory};
+module.exports = {decodePipelineYaml, packageConfig};
 if(require.main===module){
   try{
     const args=process.argv.slice(2);
@@ -85,7 +78,7 @@ function targetPipeline(directory,target,sourceCommit,parserDirectories=[]){
     if(node.needs.some(key=>!nodes.some(value=>value.key===key)))throw Error('Legacy package dependencies must remain in the selected original branch');
     return [node.key.split('/').at(-1),node.needs.map(key=>key.split('/').at(-1))];
   })):undefined;
-  return {file:plan.file,sourceCommit,sha256:plan.sha256,branch,cache:plan.config.cache,selfUpdate:plan.config.selfUpdate,sourcePolicy:sourcePolicy?.policy??'latest-relevant',...(sourcePolicy?{sourcePolicyFile:sourcePolicy.file,sourcePolicySha256:sourcePolicy.sha256}:{}),steps,stages,...(dependencies?{dependencies}:{})};
+  return {file:plan.file,sourceCommit,sha256:plan.sha256,branch,sourcePolicy:sourcePolicy?.policy??'latest-relevant',...(sourcePolicy?{sourcePolicyFile:sourcePolicy.file,sourcePolicySha256:sourcePolicy.sha256}:{}),steps,stages,...(dependencies?{dependencies}:{})};
 }
 module.exports.targetPipeline=targetPipeline;
 

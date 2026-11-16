@@ -1,30 +1,11 @@
 version: 1
-repair:
-  enabled: false
 name: Chrome extension
 description: Upload the admitted extension, submit for Chrome review, and publish automatically when Google approves.
-selfUpdate: true
-cache:
-  directory: ~/.aglit-ai/pipelines/chrome-extension
-inputs:
-  - ../../scripts/deploy/prepare-chrome-extension-submission.cjs
-  - ../../scripts/deploy/chrome-webstore-release.cjs
-  - ../../docs/chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md
-  - ../../assets/icons/icon-128x128.png
-  - ../store-screenshots/images/catalog.json
-  - ../store-screenshots/images/apple/mac/01-multiple-chats.png
-  - ../store-screenshots/images/apple/mac/02-desktop-controls.png
-  - ../store-screenshots/images/apple/mac/04-computers.png
-  - ../store-screenshots/images/apple/mac/05-files.png
-  - ../store-screenshots/images/apple/mac/09-wide-chat.png
 stages:
   - id: prepare
     manualApproval: false
     name: Submit and publish on approval
-    command: submission:deploy
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    command: pnpm run submission:deploy
     metadata:
       - label: Chrome Web Store
         url: https://chromewebstore.google.com/detail/bbobmchijgohbkajmidhccpdgmdfinno
@@ -33,26 +14,29 @@ stages:
     workflows:
       - id: submit-review
         name: Verify the source-bound submission
-        agent: |
-          Allen authorized unattended future Chrome extension deployment and
-          automatic publication immediately after Google approval on November 7,
-          2026. The owning command builds the admitted source, validates the exact
-          ZIP and pinned Store identity, and submits using DEFAULT_PUBLISH with
-          skipReview false and blockOnWarnings true. Google handles publication
-          after approval; there is no second manual publication gate.
+        task:
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          message: |
+            Allen authorized unattended future Chrome extension deployment and
+            automatic publication immediately after Google approval on November 7,
+            2026. The owning command builds the admitted source, validates the exact
+            ZIP and pinned Store identity, and submits using DEFAULT_PUBLISH with
+            skipReview false and blockOnWarnings true. Google handles publication
+            after approval; there is no second manual publication gate.
 
-          Read the exact pipeline-candidate.json path printed by this command and
-          the matching cache delivery/<version>.json receipt. Verify sourceCommit,
-          version, contentDigest, archiveSha256, publishType, and actual Store
-          status. A pending review is submitted, not yet published. Preserve an
-          unrelated active submission and newer versions. Never cancel a review,
-          overwrite an occupied version, or blindly repeat an uncertain request.
+            Read the exact pipeline-candidate.json path printed by this command and
+            the matching cache delivery/<version>.json receipt. Verify sourceCommit,
+            version, contentDigest, archiveSha256, publishType, and actual Store
+            status. A pending review is submitted, not yet published. Preserve an
+            unrelated active submission and newer versions. Never cancel a review,
+            overwrite an occupied version, or blindly repeat an uncertain request.
 
-          Routine releases preserve the existing Store listing, screenshots,
-          permissions disclosures, and visibility. If a change requires listing
-          or disclosure edits, reconcile those through the original publisher UI
-          before release and retain actual readback; do not invent attestations.
-          Use only the existing pinned service account retained privately on the
-          original runner. Never create keys/grants or put credentials in source,
-          logs, screenshots, artifacts, or receipts. A missing credential remains
-          a setup failure, not a reason to weaken authentication.
+            Routine releases preserve the existing Store listing, screenshots,
+            permissions disclosures, and visibility. If a change requires listing
+            or disclosure edits, reconcile those through the original publisher UI
+            before release and retain actual readback; do not invent attestations.
+            Use only the existing pinned service account retained privately on the
+            original runner. Never create keys/grants or put credentials in source,
+            logs, screenshots, artifacts, or receipts. A missing credential remains
+            a setup failure, not a reason to weaken authentication.
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
