@@ -2,7 +2,7 @@ import { type ReactNode, memo, useEffect, useRef, useState } from 'react';
 
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
-import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
+import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX, useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 
 interface ScreenshotPreviewProps {
   screenshotUrl?: string;
@@ -57,7 +57,9 @@ export const ScreenshotPreview = memo(
 
     return (
       <div className="space-y-2 text-foreground">
-        <ToolPreviewHeader icon={icon} title={title} status={status} reason={reason} />
+        {(!isTimelinePreview || !screenshotUrl || imageError) ? (
+          <ToolPreviewHeader icon={icon} title={title} status={status} reason={reason} />
+        ) : null}
         {!isTimelinePreview && description ? (
           <div className="text-xs text-muted-foreground">{description}</div>
         ) : null}
@@ -66,9 +68,10 @@ export const ScreenshotPreview = memo(
             ref={screenshotRef}
             className={
               isTimelinePreview
-                ? 'h-40 overflow-hidden bg-background'
+                ? 'overflow-hidden bg-background'
                 : 'h-40 overflow-hidden rounded-lg bg-background'
             }
+            style={isTimelinePreview ? { height: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX } : undefined}
           >
             {shouldLoadScreenshot ? (
               <ExpandableSecureImage
@@ -76,6 +79,7 @@ export const ScreenshotPreview = memo(
                 alt={title}
                 dialogTitle={title}
                 loading={isTimelinePreview ? 'eager' : undefined}
+                containerClassName="h-full w-full"
                 className="h-full w-full object-contain"
                 onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
               />

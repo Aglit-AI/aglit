@@ -57,6 +57,7 @@ import { TimelinePreview } from './tool-previews/TimelinePreview';
 import { SystemPromptPreview } from './tool-previews/SystemPromptPreview';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import {
+  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
   useIsTimelineToolPreview,
   useTimelineToolPreview,
 } from './tool-previews/TimelineToolPreviewContext';
@@ -760,7 +761,8 @@ function FormattedToolRequestAndResponseComponent({
     : extractScreenshotUrl(result, previewMeta);
   const fallbackResponse = fallbackImage ? (
     <ExpandableSecureImage src={fallbackImage} alt={fallbackTitle} dialogTitle={fallbackTitle}
-      className="h-36 w-full bg-neutral-100 object-contain" />
+      containerClassName="w-full"
+      className={`h-auto w-full bg-neutral-100 object-contain ${timelinePreview ? TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS : 'max-h-36'}`} />
   ) : renderFallbackSummary(
     fallbackTitle,
     execution.isError,
