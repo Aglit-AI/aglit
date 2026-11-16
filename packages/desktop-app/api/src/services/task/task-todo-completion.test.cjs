@@ -35,31 +35,25 @@ test('does not complete empty, unfinished, or cancelled checklists', () => {
   }
 });
 
-test('pending message work prevents completion even when todos are done', () => {
+test('completed todos are sufficient regardless of other task metadata', () => {
+  for (const overrides of [
+    { status: 'paused' }, { status: 'draft' },
+    { resolution: 'cancelled' }, { attentionReason: 'Stale review flag' },
+    { delegatedExecution: { role: 'manager' } },
+    { progress: { scopeRevision: 'original', percentageComplete: 50 } },
+    { progress: { scopeRevision: 'original', percentageComplete: null } },
+    { trigger: [{ type: 'time', frequency: 'daily' }] },
+    { trigger: [{ type: 'email' }] }, { trigger: [{ type: 'webhook' }] },
+  ]) assert.equal(completedTodoTaskUpdate(task(overrides), completed).status, 'completed');
   for (const status of ['pending', 'in_progress', 'processing']) {
-    assert.equal(completedTodoTaskUpdate(task(), [...completed, { type: 'message', status }]), null);
-  }
-  for (const status of ['completed', 'cancelled']) {
     assert.equal(completedTodoTaskUpdate(task(), [...completed, { type: 'message', status }]).status, 'completed');
   }
 });
 
-test('preserves explicit lifecycle states, recurring work, and manager review', () => {
-  for (const overrides of [
-    { status: 'paused' }, { status: 'draft' }, { status: 'completed' },
-    { kind: 'project' }, { resolution: 'cancelled' }, { attentionReason: 'Review pending' },
-    { delegatedExecution: { role: 'manager' } },
-    { trigger: [{ type: 'time', frequency: 'daily' }] },
-    { trigger: [{ type: 'email' }] }, { trigger: [{ type: 'webhook' }] },
-  ]) assert.equal(completedTodoTaskUpdate(task(overrides), completed), null);
-  assert.equal(completedTodoTaskUpdate(task({ trigger: [{ type: 'time', frequency: 'once' }] }), completed).status, 'completed');
-});
-
-test('a smaller completed checklist cannot erase unfinished original acceptance scope', () => {
-  for (const percentageComplete of [50, null]) {
-    assert.equal(completedTodoTaskUpdate(task({ progress: { scopeRevision: 'original', percentageComplete } }), completed), null);
+test('does not complete projects, chats, or repeat completed updates', () => {
+  for (const overrides of [{ kind: 'project' }, { kind: 'chat' }, { status: 'completed' }]) {
+    assert.equal(completedTodoTaskUpdate(task(overrides), completed), null);
   }
-  assert.equal(completedTodoTaskUpdate(task({ progress: { scopeRevision: 'original', percentageComplete: 100 } }), completed).status, 'completed');
 });
 
 test('rejects malformed todo files instead of treating them as completed work', () => {
@@ -87,7 +81,8 @@ test('repairs a missed completion from the persisted checklist and is idempotent
   const sessionPath = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aglit-task-todos-'));
   t.after(() => fs.rmSync(sessionPath, { recursive: true, force: true }));
   fs.writeFileSync(path.join(sessionPath, 'todo-list.json'), JSON.stringify({ todos: completed }));
-  let stored = task({ employeeId: 'employee', chatSessionId: 'session' });
+  let stored = task({ employeeId: 'employee', chatSessionId: 'session', status: 'draft',
+    attentionReason: 'Stale review flag', progress: { scopeRevision: 'original', percentageComplete: 50 } });
   let writes = 0;
   const service = new methodExports.CompletionService();
   service.storageManager = { sessionPath };
@@ -100,7 +95,7 @@ test('repairs a missed completion from the persisted checklist and is idempotent
   assert.equal(writes, 1);
 });
 
-test('a fresh pause or different chat binding wins over stale list metadata', async t => {
+test('a different chat or owner cannot complete a task from stale list metadata', async t => {
   const sessionPath = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aglit-task-todos-'));
   t.after(() => fs.rmSync(sessionPath, { recursive: true, force: true }));
   fs.writeFileSync(path.join(sessionPath, 'todo-list.json'), JSON.stringify({ items: completed }));
@@ -109,7 +104,7 @@ test('a fresh pause or different chat binding wins over stale list metadata', as
   service.storageManager = { sessionPath };
   service.attachCanonicalProgress = async records => records;
   service.updateTask = async () => assert.fail('must not complete this task');
-  for (const update of [{ status: 'paused' }, { chatSessionId: 'other' }, { employeeId: 'other' }]) {
+  for (const update of [{ chatSessionId: 'other' }, { employeeId: 'other' }]) {
     service.getTaskForLifecycle = async () => ({ ...stale, ...update });
     assert.equal(await service.reconcileTaskTodos(stale, 'session', 'employee'), null);
   }
