@@ -1,153 +1,116 @@
 version: 1
-repair:
-  enabled: false
 name: Desktop and CLI
-selfUpdate: true
-cache:
-  directory: ~/.aglit-ai/pipelines/cli
-sources:
-  desktop: packages/desktop-app
-inputs:
-  - ../../PRD.md
-  - ../pipeline-app/src
-  - ../pipeline-app/scripts
-  - ../runtime-api/provider
-  - ../../skills/aglit-remote-qa
-  - ../../docs/development/native-voice-chat-acceptance.md
-  - ../runtime-ui
-  - ../host-setup-shared
-  - ../../assets/icons
-  - ../../scripts
-  - ../host-app/electron
-  - ../model-proxy-service/src
-  - ../public-api/src/worker
-  - ../public-api/company-assets
-  - ../../patches
 stages:
   - parallel:
       mac:
         - id: build
-          source: desktop
           name: Build (Mac)
-          command: build
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          command: pnpm run build
+          workingDirectory: packages/desktop-app
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: staging-agle
-          source: desktop
           name: Staging (Mac)
-          command: deploy:staging
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          command: pnpm run deploy:staging
           workflows:
             - id: verify-staging-agle
-              source: desktop
               name: Verify the Mac staging runtime
-              command: deploy:staging-verify
+              command: pnpm run deploy:staging-verify
+              workingDirectory: packages/desktop-app
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          workingDirectory: packages/desktop-app
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: staging-cli
           name: Publish Mac staging CLI
-          command: deploy:staging
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          command: pnpm run deploy:staging
           workflows:
             - id: verify-cli-staging
               name: Verify Mac staging CLI
-              command: deploy:staging-verify
+              command: pnpm run deploy:staging-verify
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       windows:
         - id: build
-          source: desktop
           name: Build (Windows)
-          command: build
-          runner:
-            platform: win32
-            employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          command: pnpm run build
+          workingDirectory: packages/desktop-app
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
         # A new key prevents the retired manual gate from carrying forward.
         - id: staging-windows
-          source: desktop
           name: Staging (Windows)
-          command: deploy:staging
-          runner:
-            platform: win32
-            employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          command: pnpm run deploy:staging
           workflows:
             - id: verify-staging
-              source: desktop
               name: Verify the Windows staging runtime
-              command: deploy:staging-verify
+              command: pnpm run deploy:staging-verify
+              workingDirectory: packages/desktop-app
+              employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          workingDirectory: packages/desktop-app
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
         - id: staging-cli
           name: Publish Windows staging CLI
-          command: deploy:staging
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          command: pnpm run deploy:staging
           workflows:
             - id: verify-cli-staging
               name: Verify Windows staging CLI
-              command: deploy:staging-verify
+              command: pnpm run deploy:staging-verify
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: paired-cli-staging
     name: Publish paired staging CLI
-    command: deploy:staging
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    command: pnpm run deploy:staging
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: verify-paired-cli-staging
     name: Verify paired staging CLI
-    command: deploy:staging-verify
+    command: pnpm run deploy:staging-verify
     workflows:
       - id: qa-mac
         name: Mac npm installation, reconnect and self-update
-        runner:
-          platform: darwin
         acceptance:
           target: cli
-        agent: |
-          Verify the paired CLI candidate from this run on the enrolled Mac runner.
-          Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
-          and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
-          Observe a real automatic update and verify every required functional journey, including the voice checks in
-          docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
+        task:
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          message: |
+            Verify the paired CLI candidate from this run on the enrolled Mac runner.
+            Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
+            and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
+            Observe a real automatic update and verify every required functional journey, including the voice checks in
+            docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
       - id: qa-windows
         name: Windows npm installation, reconnect and self-update with SAC on
-        runner:
-          platform: win32
         acceptance:
           target: cli
-        agent: |
-          Verify the paired CLI candidate from this run on the enrolled Windows runner.
-          Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
-          and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
-          Observe a real automatic update and verify every required functional journey, including the voice checks in
-          docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
-          Verify Smart App Control is enabled before and after the native check.
+        task:
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          message: |
+            Verify the paired CLI candidate from this run on the enrolled Windows runner.
+            Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
+            and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
+            Observe a real automatic update and verify every required functional journey, including the voice checks in
+            docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
+            Verify Smart App Control is enabled before and after the native check.
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - parallel:
       mac:
         - id: production
-          source: desktop
           name: Production (Mac)
-          command: deploy
+          command: pnpm run deploy
           manualApproval: true
-          runner:
-            platform: darwin
-            employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          workingDirectory: packages/desktop-app
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       windows:
         - id: production
-          source: desktop
           name: Production (Windows)
-          command: deploy
+          command: pnpm run deploy
           manualApproval: true
-          runner:
-            platform: win32
-            employeeId: c539133b-97b3-4443-be69-dbdb77093857
+          workingDirectory: packages/desktop-app
+          employeeId: c539133b-97b3-4443-be69-dbdb77093857
   - id: production-cli
     name: Promote the tested paired CLI to production
-    command: deploy
+    command: pnpm run deploy
     manualApproval: true
-    runner:
-      platform: darwin
-      employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
     workflows:
       - id: verify-production-cli
         name: Verify the exact production CLI
-        command: deploy:verify-production
+        command: pnpm run deploy:verify-production
+        employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

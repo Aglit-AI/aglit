@@ -25,7 +25,6 @@ const {isRunPromoted}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
-const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
@@ -218,12 +217,7 @@ function createDevicePipelineService(options = {}) {
     const files = (await git(record,['ls-tree','-rz','--name-only',commit])).split('\0').filter(Boolean);
     if (files.length > 100000) throw Error('Repository exceeds bounded pipeline discovery limit');
     const configs = files.filter(file => /(^|\/)\.aglit\/pipelines\.yaml$/.test(file));
-    record.aglitSourceProfile=files.includes('scripts/dev/create-task-worktree.py')&&files.includes('scripts/dev/task-worktree-profile.json');
     if (configs.length > 64) throw Error('Repository exceeds pipeline limit');
-    const manifests = new Map();
-    for (const file of files.filter(file => /(^|\/)package\.json$/.test(file)).slice(0,2048)) {
-      try { const value=JSON.parse(await source(record,file,commit)); if (value.name) manifests.set(value.name,{path:path.posix.dirname(file),value}); } catch { /* unreadable manifests fail script validation at admission */ }
-    }
     const errors=[], found=[];
     for (const configPath of configs) {
       const id = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
@@ -234,7 +228,7 @@ function createDevicePipelineService(options = {}) {
         const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
         const manifest = files.includes(manifestFile) ? JSON.parse(await source(record,manifestFile,commit)) : {};
         const packageSources = new Map();
-        const workingDirectories = new Set([...Object.values(plan.config.sources || {}), ...plan.nodes.map(node=>node.packageSource).filter(Boolean)]);
+        const workingDirectories = new Set(plan.nodes.map(node=>node.packageSource).filter(Boolean));
         for (const directory of workingDirectories) {
           if (directory !== '.' && !files.some(file=>file.startsWith(directory+'/'))) throw Error('Missing Pipeline working directory: ' + directory);
           const file=directory==='.'?'package.json':directory+'/package.json';
@@ -245,42 +239,9 @@ function createDevicePipelineService(options = {}) {
           if (node.command && !node.shellCommand && typeof commandManifest.scripts?.[node.command] !== 'string')
             throw Error('Missing package script: ' + scriptKey(node));
         }
-        const dependencyPaths = new Set([packagePath,...packageSources.keys()]);
-        function includeDependencies(value,seen=new Set()) {
-          for (const name of Object.keys({...value.dependencies,...value.devDependencies,...value.optionalDependencies})) {
-            if (seen.has(name)) continue; seen.add(name);
-            const dependency = manifests.get(name);
-            if (dependency) { dependencyPaths.add(dependency.path); includeDependencies(dependency.value,seen); }
-          }
-        }
-        includeDependencies(manifest);
-        for (const packageManifest of packageSources.values()) includeDependencies(packageManifest);
-        const sourcePaths=new Set(plan.config.version===2?['.']:[...dependencyPaths]);
-        for(const input of plan.config.inputs||[]){const prefix=path.posix.normalize(path.posix.join(packagePath,input.split(/[?*{]/)[0]));
-          if(prefix==='..'||prefix.startsWith('../'))throw Error('Pipeline input escapes registered repository');
-          const candidate=prefix.replace(/\/$/,'');if(candidate&&files.some(file=>file===candidate||file.startsWith(candidate+'/')))sourcePaths.add(candidate);
-        }
-        // Native publication and freshness must observe the same committed
-        // producer inputs. A sparse plan may not hide a publisher dependency.
-        const publisherInputs=new Set();
-        if(record.aglitSourceProfile){
-          const byPath=new Map([...manifests.values()].map(item=>[item.path+'/package.json',item.value]));
-          for (const publisher of ['packages/desktop-app','packages/host-app']) {
-            const platforms = new Set(plan.nodes.filter(node => (node.packageSource || packagePath) === publisher)
-              .map(node => node.platform).filter(platform => ['darwin','win32'].includes(platform)));
-            for (const platform of platforms) {
-              for (const input of releaseInputs(publisher.slice(9),platform==='darwin'?'mac':'win',relative=>byPath.get(relative))) {
-                publisherInputs.add(input);
-                if(files.some(file=>file===input||file.startsWith(input+'/')))sourcePaths.add(input);
-              }
-            }
-          }
-        }
-        // Committed helper scripts are source dependencies of package scripts.
-        if(files.some(file=>file.startsWith('scripts/')))sourcePaths.add('scripts');
         found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
           packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
-          dependencyPaths:[...dependencyPaths],sourcePaths:[...sourcePaths],publisherInputs:[...publisherInputs],status:'idle',updatedAt:now()});
+          sourcePaths:['.'],status:'idle',updatedAt:now()});
       } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (!preview && state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
     }
     // A removed or invalid config cannot silently execute a previous definition.
@@ -308,27 +269,13 @@ function createDevicePipelineService(options = {}) {
   }
   async function affected(record, previous, current) {
     if (!previous || !commitId(previous.sourceCommit)) return true;
-    if (!current.config.watch && previous.configRevision !== current.configRevision) return true;
     if (previous.sourceCommit === current.sourceCommit) return false;
-    if (current.config.version===2 && !current.config.watch) return true;
+    if (!current.config.watch) return true;
     const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
-    const publisherScope=[...new Set([...(previous.publisherInputs||[]),...(current.publisherInputs||[])])];
-    if(publisherScope.length&&changed.some(file=>affectsRelease(publisherScope,file)))return true;
-    // Asset-only workflows opt out of package/dependency/config churn. The
-    // definition still refreshes, but only an edit in a watched path admits a
-    // subsequent run. Native publishers retain their mandatory source scope.
-    if(current.config.watch)return current.config.watch.some(input=>{
+    return current.config.watch.some(input=>{
       const prefix=path.posix.join(current.packagePath,input);
       return changed.some(file=>file===prefix||file.startsWith(prefix+'/'));
     });
-    const globalFiles = new Set(['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.npmrc']);
-    return changed.some(file => globalFiles.has(file) || file===current.configPath || current.dependencyPaths.some(directory=>directory==='.' || file.startsWith(directory+'/')) ||
-      (current.config.inputs || []).some(input=> {
-        // Resolve package-relative glob roots conservatively; a broader rebuild
-        // is safe, missing a transitive input would reuse the wrong artifact.
-        const prefix=path.posix.normalize(path.posix.join(current.packagePath,input.split(/[?*{]/)[0]));
-        return file===prefix || file.startsWith(prefix.endsWith('/') ? prefix : prefix+'/');
-      }));
   }
   async function refresh(record, force=false, selectedCommit) {
     const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
@@ -343,14 +290,13 @@ function createDevicePipelineService(options = {}) {
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
-        ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
+        ...((changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
         runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates,
           // Installing an approval boundary revokes an older automatic gate,
           // including for the retained frozen candidate. Later approvals survive refresh.
           ...Object.fromEntries(current.nodes.filter(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)).map(node=>[node.key,false]))}};
       if(current.nodes.some(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)))
         state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
-      if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
       delete state.pipelines[current.id].configurationError;
     }
     record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
@@ -431,7 +377,7 @@ function createDevicePipelineService(options = {}) {
     });
   }
   function cacheRoot(value) {
-    const configured=value.config.cache?.directory ?? path.posix.join('~/.aglit-ai/pipelines',value.packagePath==='.'?'repository':path.posix.basename(value.packagePath));
+    const configured=path.posix.join('~/.aglit-ai/pipelines',value.packagePath==='.'?'repository':path.posix.basename(value.packagePath));
     const expanded=configured==='~'?os.homedir():configured.startsWith('~/')?path.join(os.homedir(),configured.slice(2)):configured;
     const base=path.isAbsolute(expanded)?path.resolve(expanded):path.resolve(stateRoot,'cache',expanded);
     const home=path.resolve(os.homedir());
@@ -511,10 +457,8 @@ function createDevicePipelineService(options = {}) {
     delete value.lastError;delete value.waitReason;
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
     if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
-    const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
     const byPackage=new Map();
     const scriptDefinitions={};
-    if (value.config.version===1) Object.assign(scriptDefinitions,JSON.parse(await source(record,manifestFile,value.sourceCommit)).scripts||{});
     for (const node of value.nodes.filter(node=>node.command)) {
       if (node.shellCommand) { scriptDefinitions[scriptKey(node)]=node.shellCommand; continue; }
       const directory=node.packageSource||value.packagePath;
@@ -748,7 +692,7 @@ function createDevicePipelineService(options = {}) {
       if(attempt.kind!=='remote'){
         const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
         if(actual!==run.sourceCommit)throw Error('Admitted source changed; select the new repository commit in a new run');
-        if((node.packageSource || run.config.version===2) && fs.realpathSync(context.cwd)!==context.cwd)
+        if(fs.realpathSync(context.cwd)!==context.cwd)
           throw Error('Admitted package source must remain inside its original checkout');
         if(node.command&&!node.shellCommand){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[scriptKey(node)])throw Error('Admitted package script changed; select the new repository commit in a new run');}

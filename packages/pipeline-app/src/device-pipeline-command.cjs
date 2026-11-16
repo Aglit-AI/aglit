@@ -10,21 +10,10 @@ const storage = require('../scripts/package-cd-storage.cjs');
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
 const {readCommandState}=require('./device-pipeline-result.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
-const {buildCacheEnvironment} = require('../../../scripts/deploy/pipeline-build-cache.cjs');
 function atomic(file, value) {
   const temporary = file + '.' + crypto.randomUUID() + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(value), {mode:0o600});
   fs.renameSync(temporary, file);
-}
-function cacheDirectory(directory){
-  for(let current=directory;;current=path.dirname(current)){
-    try{const entry=fs.lstatSync(current);if(!entry.isDirectory()||entry.isSymbolicLink())throw Error('Unsafe pipeline compiler cache path');}
-    catch(error){if(error.code!=='ENOENT')throw error;}
-    if(current===path.parse(current).root)break;
-  }
-  fs.mkdirSync(directory,{recursive:true,mode:0o700});
-  const entry=fs.lstatSync(directory);
-  if(typeof process.getuid==='function'&&(entry.uid!==process.getuid()||entry.mode&0o077))throw Error('Private pipeline compiler cache custody required');
 }
 async function supervise(file) {
   const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -45,18 +34,10 @@ async function supervise(file) {
       inherited.PATH = [path.dirname(context.executable), inherited.PATH].filter(Boolean).join(path.delimiter);
     }
     for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
-    const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
-    if (!plan.shellCommand) cacheDirectory(outputs);
-    const compilerEnvironment=plan.shellCommand?{}:buildCacheEnvironment(toolCache,plan.buildDirectory,outputs);
-    const runtimeCache=path.join(toolCache,'runtime-v1',`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
-    if (!plan.shellCommand) for(const name of ['nx','nx-workspace','node'])cacheDirectory(path.join(runtimeCache,name));
     const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
-    const environment={...inherited,...plan.nativeEnvironment,...compilerEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
+    const environment={...inherited,...plan.nativeEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
       AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
-      AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1',
-      ...(plan.shellCommand?{}:{NX_DAEMON:'false',npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store'),
-        NX_CACHE_DIRECTORY:path.join(runtimeCache,'nx'),NX_WORKSPACE_DATA_DIRECTORY:path.join(runtimeCache,'nx-workspace'),
-        NODE_COMPILE_CACHE:path.join(runtimeCache,'node'),NX_SKIP_NX_CACHE:'false'})};
+      AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1'};
     if(plan.cliAcceptanceControlPath!==undefined){
       if(!(['deploy','deploy:verify-production'].includes(plan.script)&&path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')==='packages/cli'||['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(plan.script)&&['packages/desktop-app','packages/cli'].includes(path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
       environment.AGLIT_SDK_IPC_CONFIG_PATH=plan.cliAcceptanceControlPath;
