@@ -42,7 +42,7 @@ const inventory = async (browser: boolean, reason: string, context: Context): Pr
   const variable = `aglitInventory_${crypto.randomUUID().replace(/-/g, '')}`;
   const code = browser
     ? `var ${variable} = await cua.listTabs({browser:"chrome",emit:false});`
-    : `var ${variable} = await cua.listApps({emit:false});`;
+    : `var ${variable} = (await cua.getState({emit:false})).apps;`;
   // Inventory is also a documented first-call entry point.
   await execute(browser, code, reason, context);
   const result = await execute(browser, `nodeRepl.write(${JSON.stringify(marker)}+JSON.stringify(${variable}));`, reason, context);
@@ -87,17 +87,12 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     } else throw new Error('An exact tab or HTTP(S) URL is required.');
   } else {
     if (!['focus', 'view', 'open', 'capture'].includes(args.action)) throw new Error('Unsupported app UI operation.');
-    if (args.display != null || (!args.appId && args.windowId == null) || args.appId === 'desktop') {
-      throw new Error('Select an exact application window for native control.');
+    if (typeof args.appId !== 'string' || !args.appId.trim() || args.appId === 'desktop') {
+      throw new Error('Select an application from the native app inventory.');
     }
-    if (args.action === 'open' && !args.appId) throw new Error('Opening a native app requires its inventory app ID.');
-    const inventoryVariable = `aglitUiWindows_${crypto.randomUUID().replace(/-/g, '')}`;
-    await execute(false, `var ${inventoryVariable} = await cua.getState({emit:false});`, reason, context);
-    if (args.action === 'open') {
-      await execute(false, `if(cua.computer.target !== "mac") { await cua.computer.launch_app({app:${JSON.stringify(args.appId)}}); ${inventoryVariable} = await cua.getState({emit:false}); }`, reason, context);
-    }
-    const requestedWindow = args.windowId == null ? null : String(args.windowId).replace(/^window:/, '');
-    code = `var ${variable} = await cua.getApp((() => { if(cua.computer.target === "mac" && ${JSON.stringify(args.appId ?? null)} && !${JSON.stringify(requestedWindow)}) return ${JSON.stringify(args.appId ?? null)}; const matches = ${inventoryVariable}.apps.filter(app => !${JSON.stringify(args.appId ?? null)} || app.id === ${JSON.stringify(args.appId ?? null)}).flatMap(app => (app.windows ?? []).map(window => ({appId:app.id,windowId:window.id}))).filter(window => !${JSON.stringify(requestedWindow)} || String(window.windowId) === ${JSON.stringify(requestedWindow)}); if(matches.length !== 1) throw new Error("Select one exact native app window"); return cua.computer.target === "mac" ? matches[0].appId : {windowId:matches[0].windowId}; })());`;
+    // The native facade accepts an app name or bundle ID on every platform.
+    // Exact-window requests remain checked against the original capture below.
+    code = `var ${variable} = await cua.getApp(${JSON.stringify(args.appId)});`;
   }
   await execute(browser, code, reason, context);
   if (browser) {
