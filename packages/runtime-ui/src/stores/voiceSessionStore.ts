@@ -461,18 +461,6 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
     },
 
-    setTextTimelinePendingApprovalOverride: (sessionId, pendingApproval) => {
-      set(store => ({
-        sessions: {
-          ...store.sessions,
-          [sessionId]: {
-            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            textTimelinePendingApprovalOverride: pendingApproval,
-          },
-        },
-      }));
-    },
-
     setTextTimelineHistoryState: (sessionId, stateValue) => {
       set(store => ({
         sessions: {
@@ -520,19 +508,6 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             textTimelineTodoDialogOpenRequestNonce:
               (store.sessions[sessionId]?.textTimelineTodoDialogOpenRequestNonce ?? 0) + 1,
-          },
-        },
-      }));
-    },
-
-    requestTextTimelineApprovalDialogOpen: sessionId => {
-      set(store => ({
-        sessions: {
-          ...store.sessions,
-          [sessionId]: {
-            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            textTimelineApprovalDialogOpenRequestNonce:
-              (store.sessions[sessionId]?.textTimelineApprovalDialogOpenRequestNonce ?? 0) + 1,
           },
         },
       }));
