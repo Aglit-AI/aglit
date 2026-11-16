@@ -14,7 +14,7 @@ export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 export const TODO_AUTOMATION_AUTHOR = {
   kind: 'agent' as const,
   id: 'task-automation',
-  displayName: 'Task Automation',
+  displayName: 'Hint',
   role: 'automation',
 };
 
