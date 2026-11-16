@@ -546,6 +546,7 @@ p1_chat:
       - $ref: ./get.yaml#/$defs/P1ChatGetInput
       - $ref: ./search.yaml#/$defs/P1ChatSearchInput
       - $ref: ./rename.yaml#/$defs/P1ChatRenameInput
+      - $ref: ./set_type.yaml#/$defs/P1ChatSetTypeInput
       - $ref: ./add_participant.yaml#/$defs/P1ChatAddParticipantInput
       - $ref: ./remove_participant.yaml#/$defs/P1ChatRemoveParticipantInput
       - $ref: ./delete.yaml#/$defs/P1ChatDeleteInput
@@ -569,6 +570,7 @@ p1_chat:
         get: ./get.yaml#/$defs/P1ChatGetInput
         search: ./search.yaml#/$defs/P1ChatSearchInput
         rename: ./rename.yaml#/$defs/P1ChatRenameInput
+        set_type: ./set_type.yaml#/$defs/P1ChatSetTypeInput
         add_participant: ./add_participant.yaml#/$defs/P1ChatAddParticipantInput
         remove_participant: ./remove_participant.yaml#/$defs/P1ChatRemoveParticipantInput
         delete: ./delete.yaml#/$defs/P1ChatDeleteInput
@@ -591,6 +593,7 @@ p1_chat:
       - $ref: ./get.yaml#/$defs/P1ChatGetOutput
       - $ref: ./search.yaml#/$defs/P1ChatSearchOutput
       - $ref: ./rename.yaml#/$defs/P1ChatRenameOutput
+      - $ref: ./set_type.yaml#/$defs/P1ChatSetTypeOutput
       - $ref: ./add_participant.yaml#/$defs/P1ChatAddParticipantOutput
       - $ref: ./remove_participant.yaml#/$defs/P1ChatRemoveParticipantOutput
       - $ref: ./delete.yaml#/$defs/P1ChatDeleteOutput

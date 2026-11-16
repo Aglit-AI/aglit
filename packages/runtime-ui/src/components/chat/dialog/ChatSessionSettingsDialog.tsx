@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { LiveStream, ProviderModelSettings } from '@aglit-ai/types';
 import { ShieldCheck, Users } from 'lucide-react';
@@ -14,7 +14,7 @@ import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import type { SessionConfigSummary } from './SessionDetailsTab';
-import { SessionDetailsTab } from './SessionDetailsTab';
+import { SessionTypeTab } from './SessionTypeTab';
 import { SessionNameTab } from './SessionNameTab';
 import { SessionParticipantsTab } from './SessionParticipantsTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
@@ -24,6 +24,7 @@ export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary 
 
 export type ChatSessionSettingsTab =
   | 'name'
+  | 'settings'
   | 'tasks'
   | 'participants'
   | 'approval'
@@ -148,8 +149,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   deviceId,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
+  const identityScope = JSON.stringify([deviceId, analyticsContext?.employeeId, sessionId]);
+  const [savedTask, setSavedTask] = useState<{ scope: string; taskId: string } | null>(null);
   const identity = useChatSettingsIdentity({
     sessionId,
+    taskId: savedTask?.scope === identityScope ? savedTask.taskId : undefined,
     employeeId: analyticsContext?.employeeId,
     deviceId,
   });
@@ -229,6 +233,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Name' },
+    { id: 'settings', label: 'Settings' },
     { id: 'approval', label: 'Approval mode' },
     { id: 'participants', label: 'Participants' },
     { id: 'audit', label: 'Audit' },
@@ -275,6 +280,19 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         </nav>
 
         <section className="min-w-0 text-neutral-950">
+          {selectedTab === 'settings' ? (
+            <div>
+              {identity.error ? <p role="alert" className="mb-3 text-xs text-red-700">
+                Unable to load settings. <button type="button" className="underline" onClick={() => void identity.refetch()}>Retry</button>
+              </p> : null}
+              <SessionTypeTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
+                taskId={identity.taskId}
+                sessionId={sessionId} employeeId={identity.employeeId} deviceId={deviceId}
+                kind={identity.kind} loading={identity.isLoading || Boolean(identity.error)}
+                onSaved={taskId => { if (sessionId && taskId) setSavedTask({ scope: identityScope, taskId }); }}
+              />
+            </div>
+          ) : null}
           {selectedTab === 'participants' ? (
             <div className="space-y-4">
               <SessionParticipantsTab key={`${deviceId}:${identity.employeeId}:${sessionId}`}
@@ -391,11 +409,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                   </button>
                 </div>
               ) : null}
-              <SessionDetailsTab
-                displaySessionId={displaySessionId}
-                employeeId={identity.employeeId}
-                deviceId={deviceId}
-              />
             </div>
           ) : null}
         </section>

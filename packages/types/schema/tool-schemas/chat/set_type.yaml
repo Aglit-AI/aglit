@@ -1,0 +1,38 @@
+$defs:
+  P1ChatSetTypeInput:
+    type: object
+    additionalProperties: false
+    required: [action, session_id, employee_id, type]
+    properties:
+      action:
+        type: string
+        const: set_type
+      session_id:
+        type: string
+        minLength: 1
+      employee_id:
+        type: string
+        minLength: 1
+      type:
+        type: string
+        enum: [chat, task, project]
+        description: Conversation type. Preserves the existing chat and linked task identity.
+      project_id:
+        type: [string, 'null']
+        minLength: 1
+        description: Optional Project for a Task; null removes its project association. Omit to retain existing parentage.
+  P1ChatSetTypeOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, type]
+    properties:
+      action:
+        type: string
+        const: set_type
+      success:
+        type: boolean
+      type:
+        type: string
+        enum: [chat, task, project]
+      task_id:
+        type: string

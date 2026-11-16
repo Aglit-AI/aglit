@@ -3485,7 +3485,7 @@ export class TaskService {
     const currentCycle = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
     const shouldAssignCycle = (task: Task) =>
       params.startedByUserTurn === true &&
-      task.kind !== 'project' &&
+      task.kind !== 'project' && task.kind !== 'chat' &&
       (!task.cycleStartDate || !task.workedCycleStartDates?.includes(currentCycle));
     const cycleUpdates = (task: Task): Partial<Task> =>
       shouldAssignCycle(task)
@@ -3808,7 +3808,20 @@ export class TaskService {
     const kind = String(
       updateRecord.kind === undefined ? (existing.kind ?? 'task') : updateRecord.kind
     );
-    if (kind !== 'task' && kind !== 'project') throw new Error('Invalid task kind');
+    if (kind !== 'chat' && kind !== 'task' && kind !== 'project') throw new Error('Invalid task kind');
+    if (kind === 'chat' && (updates.trigger ?? existing.trigger)?.length)
+      throw new Error('Chats cannot have task schedules.');
+    if (kind !== (existing.kind ?? 'task')) {
+      if (existing.delegatedExecution || existing.managedSource || existing.importSource || existing.reportHandoffPolicy)
+        throw new Error('Change the type of this managed task through its owning workflow.');
+      if (existing.trigger?.length)
+        throw new Error('Remove the task schedule before changing its type.');
+      if (kind === 'chat' || existing.kind === 'project') {
+        const children = await this.storageManager.entries<Task>(TASK_DATABASE, TASK_KEY_PREFIX);
+        if (children.some(([, task]) => task.parentTaskId === existing.id))
+          throw new Error('Move child tasks before changing this item’s type.');
+      }
+    }
     const cycleStartDate = normalizeCycleStartDate(
       updateRecord.cycleStartDate === undefined
         ? existing.cycleStartDate
@@ -3824,6 +3837,9 @@ export class TaskService {
     if (kind === 'project' && !chatSessionId) chatSessionId = randomUUID();
     if (kind === 'project' && parentTaskId) {
       throw new Error('Projects cannot be child tasks');
+    }
+    if (kind === 'chat' && parentTaskId) {
+      throw new Error('Chats cannot be child tasks. Change the type to Task to link a Project.');
     }
     if (parentTaskId) {
       if (parentTaskId === canonicalTaskId) throw new Error('A task cannot parent itself');

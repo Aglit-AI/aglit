@@ -38,6 +38,7 @@ export interface TeamEnergySummary {
 }
 
 interface SessionDetailsTabProps {
+  taskId?: string;
   displaySessionId: string;
   employeeId?: string | null;
   deviceId?: string | null;
@@ -45,6 +46,7 @@ interface SessionDetailsTabProps {
 
 /** Contextual task/project controls; chat preferences live in their dedicated tabs. */
 export const SessionDetailsTab = memo(function SessionDetailsTab({
+  taskId,
   displaySessionId,
   employeeId,
   deviceId,
@@ -52,15 +54,16 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   const currentSession = useSessionConversationStore(
     state => selectScopedConversation(state.conversations, displaySessionId, { employeeId, deviceId })
   );
-  const linkedTaskId = resolveSessionTaskId(currentSession);
+  const linkedTaskId = taskId || resolveSessionTaskId(currentSession);
 
-  if (!linkedTaskId || !currentSession?.employeeId) return null;
+  const taskEmployeeId = employeeId || currentSession?.employeeId;
+  if (!linkedTaskId || !taskEmployeeId) return null;
 
   return (
     <TaskProjectSettingsCard
       taskId={linkedTaskId}
       sessionId={displaySessionId}
-      employeeId={currentSession.employeeId}
+      employeeId={taskEmployeeId}
       deviceId={deviceId}
     />
   );
