@@ -30,6 +30,7 @@ import {
 } from './chat/live-stream/SessionResourceLink';
 import { FilePreviewSurface } from './chat/shared/FilePreviewSurface';
 import { navigateEmployeeChatLink } from './employeeChatLinkNavigation';
+import { LocalFileLink, parseLocalFileLink } from './LocalFileLink';
 import { cn } from './layouts/typography';
 import { getSessionMediaIdentity, getSessionMediaLinkKind } from './markdownMediaIdentity';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
@@ -846,6 +847,18 @@ const MarkdownRendererInner = ({
             <SessionAssetFileLink href={href} className={className}>
               {children}
             </SessionAssetFileLink>
+          );
+        }
+        if (parseLocalFileLink(href) && href) {
+          return (
+            <LocalFileLink
+              key={JSON.stringify([sessionResourceScope, href])}
+              href={href}
+              scope={sessionResourceScope}
+              className={cn('text-sky-400 underline underline-offset-2', className)}
+            >
+              {children}
+            </LocalFileLink>
           );
         }
         const isExternalHref = isExternalLink(href);

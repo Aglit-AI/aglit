@@ -6,6 +6,7 @@ const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,hex=/^[a-f0-9]{64}$/;
 const need=(value,message='Staging transfer custody differs')=>{if(!value)throw Error(message);};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const stagingCli='node ../cli/bin/aglit.cjs server deploy staging --apply';
 function canonical(file){
  need(path.isAbsolute(file));for(let p=file;;p=path.dirname(p)){
   try{const s=fs.lstatSync(p);need(!s.isSymbolicLink());}catch(e){if(e.code!=='ENOENT')throw e;}
@@ -35,7 +36,7 @@ function producerShape(p){
  need(p&&Object.keys(p).sort().join(',')==='attemptId,configRevision,deviceId,launchSha256,pipelineId,runId,script,sourceSha,supervisorIdentity,tokenSha256');
  need(uuid.test(p.attemptId)&&uuid.test(p.runId)&&uuid.test(p.deviceId)&&hex.test(p.tokenSha256)&&
   /^pipeline-[a-f0-9]{32}$/.test(p.pipelineId)&&/^[a-f0-9]{40}$/.test(p.sourceSha)&&hex.test(p.configRevision)&&hex.test(p.launchSha256)&&
-  ['deploy','deploy:staging','deploy:staging:artifact'].includes(p.script)&&Number.isSafeInteger(p.supervisorIdentity?.pid)&&p.supervisorIdentity.pid>1&&
+  ['deploy','deploy:staging','deploy:staging:artifact',stagingCli].includes(p.script)&&Number.isSafeInteger(p.supervisorIdentity?.pid)&&p.supervisorIdentity.pid>1&&
   typeof p.supervisorIdentity.birth==='string'&&p.supervisorIdentity.birth.length>0&&p.supervisorIdentity.birth.length<100);
  return p;
 }
@@ -47,13 +48,20 @@ function nativeProducer(stateRoot,pipelineId,runId,attemptId,closed=false){
  const launch=read(path.join(at,'launch.json')),receipt=read(path.join(at,'receipt.json'));
  const run=read(path.join(stateRoot,'runs',pipelineId,runId+'.json')).value,plan=launch.value,exit=receipt.value;
  const command=run.commands?.find(c=>c.attempts?.some(a=>a.id===attemptId)),attempt=command?.attempts.find(a=>a.id===attemptId);
+ const node=run.nodes.find(n=>n.key===command?.key);
  need(run.id===runId&&run.pipelineId===pipelineId&&attempt&&attempt.kind==='command'&&plan.runId===runId&&
-  plan.sourceCommit===run.sourceCommit&&plan.configRevision===run.configRevision&&plan.script===run.nodes.find(n=>n.key===command.key)?.command&&
+  plan.sourceCommit===run.sourceCommit&&plan.configRevision===run.configRevision&&plan.script===node?.command&&plan.shellCommand===node?.shellCommand&&
   plan.receiptPath===path.join(at,'receipt.json')&&plan.stateDirectory===stateRoot&&
   uuid.test(exit.token)&&plan.token===exit.token&&attempt.token===exit.token&&attempt.supervisorPid===exit.supervisorPid&&exit.supervisorIdentity?.pid===exit.supervisorPid);
  return attestProducer({pipelineId,runId,attemptId,deviceId:attempt.notificationScope?.deviceId},attempt,launch,receipt,closed);
 }
 
+function remoteRequest(row){
+ const request=row.request;
+ return row.verified?.targetDeviceId===row.targetDeviceId&&row.verified?.sourceDeviceId===row.sourceDeviceId&&
+  request&&row.requestSha256===sha(JSON.stringify(request))&&Object.keys(request).every(key=>row[key]===request[key])&&
+  ['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind'].every(key=>Object.hasOwn(request,key));
+}
 function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirectory,expectedPipelineId){
  need(uuid.test(attemptId)&&uuid.test(runId),'Original remote Pipeline attempt required');
  directory(stateRoot);
@@ -64,14 +72,12 @@ function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirecto
   (!expectedDirectory||at===expectedDirectory),'Original remote Pipeline command directory differs');
  const launch=read(path.join(at,'launch.json')),receipt=read(path.join(at,'receipt.json'));
  const plan=launch.value,exit=receipt.value;
- const request=row.request;
  need(row.id===attemptId&&row.kind==='command'&&row.runId===runId&&
   (!expectedPipelineId||row.pipelineId===expectedPipelineId)&&uuid.test(row.sourceAttemptId)&&
-  row.verified?.targetDeviceId===row.targetDeviceId&&row.verified?.sourceDeviceId===row.sourceDeviceId&&
-  request&&row.requestSha256===sha(JSON.stringify(request))&&
-  ['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256'].every(key=>row[key]===request[key])&&
+  remoteRequest(row)&&Object.hasOwn(row.request,'command')&&Object.hasOwn(row.request,'scriptSha256')&&
   plan.stateDirectory===stateRoot&&plan.receiptPath===path.join(at,'receipt.json')&&plan.runId===runId&&
   plan.sourceCommit===row.sourceCommit&&plan.configRevision===row.configRevision&&plan.script===row.command&&
+  (plan.script!=='exec'||typeof plan.shellCommand==='string'&&sha(plan.shellCommand)===row.scriptSha256)&&
   uuid.test(row.token)&&plan.token===row.token&&exit.token===row.token&&row.executionStarted===true&&
   exit.supervisorIdentity?.pid===exit.supervisorPid,'Original remote Pipeline producer binding differs');
  return attestProducer({pipelineId:row.pipelineId,runId,attemptId,deviceId:row.targetDeviceId},row,launch,receipt,closed);
@@ -79,13 +85,15 @@ function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirecto
 
 function attestProducer(identity,attempt,launch,receipt,closed){
  const plan=launch.value,exit=receipt.value;
+ if(plan.script==='exec')need(plan.shellCommand===stagingCli,'Exact staging CLI command required');
  const producer=producerShape({...identity,sourceSha:plan.sourceCommit,configRevision:plan.configRevision,
-  script:plan.script,launchSha256:launch.sha256,tokenSha256:sha(exit.token),supervisorIdentity:exit.supervisorIdentity});
+  script:plan.script==='exec'?plan.shellCommand:plan.script,launchSha256:launch.sha256,tokenSha256:sha(exit.token),supervisorIdentity:exit.supervisorIdentity});
  if(closed){
-  need(attempt.closureConfirmed===true&&exit.closureConfirmed===true&&attempt.status==='failed'&&exit.status==='failed'&&
-   Number.isInteger(exit.exitCode)&&exit.exitCode!==0&&attempt.exitCode===exit.exitCode&&
+  const succeeded=closed==='succeeded',status=succeeded?'succeeded':'failed';
+  need(attempt.closureConfirmed===true&&exit.closureConfirmed===true&&attempt.status===status&&exit.status===status&&
+   Number.isInteger(exit.exitCode)&&(exit.exitCode===0)===succeeded&&attempt.exitCode===exit.exitCode&&
    typeof exit.completedAt==='string'&&Number.isFinite(Date.parse(exit.completedAt))&&attempt.completedAt===exit.completedAt,
-   'Original failed native producer exit is not confirmed');
+   'Original '+status+' native producer exit is not confirmed');
   return {kind:'staging-native-exit-v1',producer,receiptSha256:receipt.sha256,exitCode:exit.exitCode,completedAt:exit.completedAt};
  }
  need(attempt.status==='running'&&exit.status==='running'&&exit.executionStarted===true,'Original running native producer required');
@@ -106,6 +114,49 @@ function currentProducer(sourceSha,env=process.env){
  }
  need(producer.sourceSha===sourceSha&&producer.sourceSha===env.AGLIT_PIPELINE_SOURCE_COMMIT&&producer.configRevision===env.AGLIT_PIPELINE_CONFIG_REVISION);
  return producer;
+}
+function requireReplacement(previous,next){
+ producerShape(previous);producerShape(next);
+ need(previous.pipelineId===next.pipelineId&&previous.deviceId===next.deviceId&&previous.attemptId!==next.attemptId,
+  'A new attempt on the original Staging Pipeline runner is required');
+}
+function candidateFailure(stateRoot,previous,next){
+ requireReplacement(previous,next);
+ // A new run cannot be admitted while the prior run owns open work. Trusted
+ // retries of an older run also require confirmed closure of the new run.
+ need(previous.runId!==next.runId,'The current Staging run still owns the candidate');
+ const root=path.join(stateRoot,'external');
+ const index=read(path.join(root,'index.json')).value;
+ need(index.version===1&&Array.isArray(index.active)&&index.requests&&Object.keys(index.requests).length<=1000);
+ const receipt=id=>{need(uuid.test(id));return read(path.join(root,'receipts',id+'.json'));};
+ const installation=receipt(previous.attemptId).value,current=receipt(next.attemptId).value;
+ const producer=externalProducer(stateRoot,previous.attemptId,previous.runId,'succeeded',undefined,previous.pipelineId);
+ need(same(producer.producer,previous)&&installation.nodeKey==='staging'&&current.nodeKey==='staging'&&
+  current.sourceDeviceId===installation.sourceDeviceId&&remoteRequest(current)&&
+  same(current.verified,installation.verified),'Original Staging controller or installation differs');
+ const rows={readiness:[],acceptance:[]};
+ for(const [key,id] of Object.entries(index.requests)){
+  const record=receipt(id),row=record.value;
+  if(row.pipelineId!==previous.pipelineId||row.runId!==previous.runId)continue;
+  const stage={'staging-readiness':'readiness','staging-acceptance':'acceptance'}[row.nodeKey];
+  if(!['staging','staging-readiness','staging-acceptance'].includes(row.nodeKey))continue;
+  need(row.id===id&&remoteRequest(row)&&uuid.test(row.sourceAttemptId)&&
+   key===sha(JSON.stringify([row.authorizationId,row.runId,row.nodeKey,row.sourceAttemptId]))&&
+   row.sourceCommit===previous.sourceSha&&row.configRevision===previous.configRevision&&
+   same(row.verified,installation.verified)&&row.closureConfirmed===true&&
+   !row.custodyReleasePending&&!index.active.includes(id)&&Number.isFinite(Date.parse(row.completedAt)),
+   'Original Staging work has no confirmed closure');
+  if(stage)rows[stage].push(record);
+ }
+ const attempts=rows.acceptance.length?rows.acceptance:rows.readiness;
+ attempts.sort((a,b)=>Date.parse(b.value.completedAt)-Date.parse(a.value.completedAt));
+ const [latest,prior]=attempts;
+ need(latest?.value.status==='failed'&&latest.value.kind===(rows.acceptance.length?'agent':'command')&&
+  Date.parse(latest.value.completedAt)>Date.parse(prior?.value.completedAt??producer.completedAt)&&
+  !rows.acceptance.some(record=>record.value.status==='succeeded'),
+  'Original Staging acceptance or readiness has no confirmed failure');
+ return {kind:'staging-candidate-failure-v1',producer:previous,receiptId:latest.value.id,
+  nodeKey:latest.value.nodeKey,receiptSha256:latest.sha256,completedAt:latest.value.completedAt};
 }
 function createCustody({hardwareUuid,processIdentity}={}){
  hardwareUuid??=()=>require('node:child_process').execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
@@ -128,6 +179,58 @@ function createCustody({hardwareUuid,processIdentity}={}){
   host(state);if(owner)need(uuid.test(owner));const archived=owner&&path.join(state,'closed-transfers',owner);
   let saved;try{saved=read(path.join(archived&&fs.existsSync(archived)?archived:path.join(state,'transfer.lock'),'reservation/binding.json'));}catch(e){if(e.code==='ENOENT')throw Error('Legacy transfer lacks immutable producer ownership attestation');throw e;}
   return {binding:binding(saved.value),bindingSha256:saved.sha256};
+ }
+ function pending(state){
+  host(state);
+  if(fs.existsSync(path.join(state,'transfer.lock')))return {transfer:inspect(state)};
+  if(!fs.existsSync(path.join(state,'candidate.lock')))return null;
+  return {candidate:installedCandidate(state)};
+ }
+ function installedCandidate(state){
+  const lease=path.join(state,'candidate.lock');directory(lease);
+  const owner=read(path.join(lease,'owner.json')),value=owner.value;
+  const {sourceSha,artifactSha256,transferOwner}=value;
+  need(value.version===1&&/^[a-f0-9]{40}$/.test(sourceSha)&&hex.test(artifactSha256)&&Number.isFinite(Date.parse(value.createdAt)));
+  const live=fs.realpathSync(path.join(state,'current'));
+  need(['a','b'].some(slot=>live===path.join(state,'releases',slot)),'Original live Staging slot required');
+  const manifest=path.join(live,'manifest.json');canonical(manifest);
+  const stat=fs.lstatSync(manifest);
+  need(stat.isFile()&&stat.size<=8*1024*1024&&sha(fs.readFileSync(manifest))===artifactSha256,'Live Staging artifact differs');
+  const archive=path.join(state,'closed-transfers');directory(archive);
+  if(transferOwner!==undefined)need(uuid.test(transferOwner));
+  // Older candidates recorded source and artifact but did not store the transfer owner.
+  const ids=transferOwner?[transferOwner]:fs.readdirSync(archive).filter(id=>uuid.test(id));
+  const matches=[];
+  for(const id of ids){
+   const root=path.join(archive,id);
+   const exit=read(path.join(root,'recovery.json')).value;
+   if(exit.status!=='installed-transfer-closed'||exit.sourceSha!==sourceSha||exit.artifactSha256!==artifactSha256)continue;
+   need(installed(state,id,exit.bindingSha256),'Original installed transfer receipt differs');
+   matches.push({binding:load(state,id,exit.bindingSha256,root).value,leaseSha256:owner.sha256,slot:path.basename(live)});
+  }
+  need(matches.length===1,'Exactly one original installed Staging transfer is required');
+  return matches[0];
+ }
+ function recoverCandidate(state,leaseSha256,next,proof){
+  host(state);
+  need(hex.test(leaseSha256)&&!fs.existsSync(path.join(state,'transfer.lock')),'Transfer custody must close before candidate recovery');
+  const candidate=installedCandidate(state),previous=candidate.binding.producer;
+  requireReplacement(previous,next);
+  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&
+   proof?.kind==='staging-candidate-failure-v1'&&same(proof.producer,previous)&&
+   ['staging-readiness','staging-acceptance'].includes(proof.nodeKey)&&uuid.test(proof.receiptId)&&
+   hex.test(proof.receiptSha256)&&Number.isFinite(Date.parse(proof.completedAt)),
+   'Matching original Staging candidate failure required');
+  const archive=path.join(state,'closed-candidates');directory(archive,true);
+  const lease=path.join(state,'candidate.lock'),closed=path.join(archive,leaseSha256);
+ directory(closed,true);syncDirectory(archive);
+ const journal=path.join(closed,'disposition.json');
+  const result={version:1,disposition:'superseded-with-failed-acceptance',leaseSha256,
+   artifactSha256:candidate.binding.artifactSha256,liveSlot:candidate.slot,transferOwner:candidate.binding.owner,proof};
+  try{exclusive(journal,result);}catch(e){if(e.code!=='EEXIST'||!same(read(journal).value,result))throw e;}
+  need(candidateHash(state)===leaseSha256&&!fs.existsSync(path.join(state,'transfer.lock')),'Staging custody changed before recovery');
+  fs.renameSync(lease,path.join(closed,'lease'));syncDirectory(closed);syncDirectory(state);
+  return {leaseSha256,status:'failed-candidate-closed',nodeKey:proof.nodeKey};
  }
  function reserve(state,value){
   host(state);binding(value);need(value.receiverHardwareUuid===hardwareUuid());
@@ -230,6 +333,6 @@ function createCustody({hardwareUuid,processIdentity}={}){
   fs.renameSync(root,closed);syncDirectory(archive);syncDirectory(state);
   return publicResult(result);
  }
- return {identity,inspect,reserve,claim,candidate,abortUpload,complete,recover,installed};
+ return {identity,inspect,pending,reserve,claim,candidate,abortUpload,complete,recover,recoverCandidate,installed};
 }
-module.exports={createCustody,currentProducer,nativeProducer,sha};
+module.exports={createCustody,currentProducer,nativeProducer,candidateFailure,requireReplacement,sha};
