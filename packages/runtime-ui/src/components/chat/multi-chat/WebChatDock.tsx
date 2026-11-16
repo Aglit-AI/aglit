@@ -20,11 +20,7 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { customerHostChatDeviceMatches } from '../../../api/customer-host-transport';
-import {
-  readChatRouteSession,
-  warmChatHistorySnapshot,
-  type AuthorizedChatHistorySnapshot,
-} from '../../../utils/chatRouteSessionRead';
+import { warmChatHistorySnapshot } from '../../../utils/chatRouteSessionRead';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import {
@@ -160,7 +156,6 @@ type ChatHydrationFailureReason =
   | 'native-unavailable' | 'scope-changed' | 'invalid-response' | 'unknown';
 type ChatHydrationFailure = {
   scopeKey: string;
-  stage: 'initial' | 'latest-tail';
   reason: ChatHydrationFailureReason;
 };
 
@@ -203,7 +198,6 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
 
 function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string): string | undefined {
   if (!failure || failure.scopeKey !== scopeKey) return undefined;
-  const stage = failure.stage === 'initial' ? 'Opening chat' : 'Refreshing latest messages';
   const explanations: Record<ChatHydrationFailureReason, string> = {
     'http-401': 'Sign in again to access this chat.',
     'http-403': 'Access to this chat was denied.',
@@ -221,7 +215,7 @@ function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, s
     'invalid-response': 'The chat response could not be verified.',
     unknown: 'This chat could not be loaded for an unknown reason.',
   };
-  return `${stage}: ${explanations[failure.reason]}`;
+  return `Opening chat: ${explanations[failure.reason]}`;
 }
 
 type WebChatDockProps = {
@@ -371,7 +365,6 @@ const MiniChat = memo(function MiniChat({
     string | null
   >(null);
   const [deniedHydrationScopeKey, setDeniedHydrationScopeKey] = useState<string | null>(null);
-  const [latestTailScopeKey, setLatestTailScopeKey] = useState<string | null>(null);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const deniedAttemptRef = useRef(0);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
@@ -466,46 +459,23 @@ const MiniChat = memo(function MiniChat({
       .run(hydrationScopeKey, async () => {
         if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
         setHydrationError(null);
-        if (!chat.deviceId || hasPendingApproval) {
-          const result = await getRuntimeAPI().getChat(
-            chat.sessionId,
-            chat.employeeId,
-            {
-              includeMessages: true,
-              includeToolExecutions: true,
-              includeFullToolData: false,
-              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-              messageOffset: 0,
-              toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-              toolExecutionOffset: 0,
-            },
-            chat.deviceId,
-            { timeoutMs: 15_000 }
-          );
-          return { ...result, freshHistory: true };
-        }
-        const delivered: { value: AuthorizedChatHistorySnapshot | null } = { value: null };
-        const readable = await readChatRouteSession(
-          getRuntimeAPI(),
+        // One protected read supplies both authorization and the latest history.
+        // Warm history can remain visible while it runs; no second loader replaces it.
+        return getRuntimeAPI().getChat(
           chat.sessionId,
-          { deviceId: chat.deviceId, employeeId: chat.employeeId },
+          chat.employeeId,
           {
-            account: accountScopeKey,
-            retryTransient: false,
-            cachedConversation: useSessionConversationStore.getState()
-              .getConversation(chat.sessionId, chat),
-            onAuthorized: snapshot => { delivered.value = snapshot; },
-          }
+            includeMessages: true,
+            includeToolExecutions: true,
+            includeFullToolData: false,
+            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            messageOffset: 0,
+            toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+            toolExecutionOffset: 0,
+          },
+          chat.deviceId,
+          { revalidateAuthorization: true, timeoutMs: 15_000 }
         );
-        if (!readable) throw Object.assign(new Error('Chat unavailable'), { status: 404 });
-        if (!delivered.value) throw new Error('Chat history was not returned');
-        return {
-          success: true,
-          chat: undefined,
-          error: undefined,
-          conversation: delivered.value.conversation,
-          freshHistory: delivered.value.freshHistory,
-        };
       }, { prefetch: historyAdmission.current?.foreground === false })
       .then(result => {
         if (!isCurrentScope() || !result) return;
@@ -533,13 +503,8 @@ const MiniChat = memo(function MiniChat({
             deviceId: chat.deviceId ?? undefined,
           },
         });
-        // Reveal the cache only after its protected read succeeds. A separate effect refreshes
-        // the latest page: ChatDialog can accept initialSession without issuing another read.
-        if (result.freshHistory) {
-          store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
-        }
+        store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
         setDeniedHydrationScopeKey(null);
-        setLatestTailScopeKey(result.freshHistory ? null : hydrationScopeKey);
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const launchStore = useRemoteNewChatLaunchStore.getState();
         const hydrationLaunch = launchStore.peekLaunch(chat.sessionId);
@@ -572,7 +537,7 @@ const MiniChat = memo(function MiniChat({
           retryTimer = setTimeout(retryWhenNearby, 2000);
           return;
         }
-        setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'initial', reason: classifyChatHydrationFailure(error) });
+        setHydrationFailure({ scopeKey: hydrationScopeKey, reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         setHydrationError(hydrationScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
@@ -617,77 +582,6 @@ const MiniChat = memo(function MiniChat({
     chat.deviceId,
     hydrationQueue,
   ]);
-
-  useEffect(() => {
-    if (latestTailScopeKey !== hydrationScopeKey || !hasAuthoritativeConversation ||
-      !isDocumentVisible || minimized || !isViewportRuntimeActive) return;
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let attempts = 0;
-    const refreshLatest = async (): Promise<void> => {
-      try {
-        const result = await hydrationQueue.run(`${hydrationScopeKey}:latest`, () =>
-          getRuntimeAPI().getChat(chat.sessionId, chat.employeeId, {
-            includeMessages: true,
-            includeToolExecutions: true,
-            includeFullToolData: false,
-            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            messageOffset: 0,
-            toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-            toolExecutionOffset: 0,
-          }, chat.deviceId, { timeoutMs: 15_000 })
-        );
-        if (cancelled) return;
-        if (result.success === false) {
-          throw Object.assign(new Error(result.error || 'Chat refresh failed'), {
-            status: (result as { status?: number }).status,
-          });
-        }
-        const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
-        if (!hydrated) throw new Error('Chat history was not returned');
-        if (hydrated.id !== chat.sessionId || hydrated.employeeId !== chat.employeeId ||
-          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.employeeId)) {
-          throw Object.assign(new Error('Chat history owner does not match the requested scope'), { code: 'chat_identity_mismatch' });
-        }
-        const store = useSessionConversationStore.getState();
-        // The shared merge retains paginated history and optimistic rows and reconciles actual
-        // approval state; never replace the transcript or manufacture a cleared pause here.
-        const current = store.getConversation(chat.sessionId, chat);
-        store.updateConversation(chat.sessionId, {
-          ...hydrated,
-          ...(!Object.prototype.hasOwnProperty.call(hydrated, 'pausedAction') && current
-            ? { pausedAction: current.pausedAction } : {}),
-          sessionContext: { ...hydrated.sessionContext, deviceId: chat.deviceId ?? undefined },
-        });
-        store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
-        setHydrationError(null);
-        setLatestTailScopeKey(null);
-      } catch (error) {
-        if (cancelled) return;
-        setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'latest-tail', reason: classifyChatHydrationFailure(error) });
-        if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
-        const denied = shouldRevokeChatRead(error);
-        if (denied) {
-          deniedAttemptRef.current = hydrationAttempt;
-          setDeniedHydrationScopeKey(hydrationScopeKey);
-          setAuthoritativeHydrationScopeKey(null);
-          setLatestTailScopeKey(null);
-          setHydrationError(hydrationScopeKey);
-          return;
-        }
-        const delay = [2000, 10_000][attempts++];
-        if (delay !== undefined) retryTimer = setTimeout(() => void refreshLatest(), delay);
-        else setHydrationError(hydrationScopeKey);
-      }
-    };
-    void refreshLatest();
-    return () => {
-      cancelled = true;
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, [latestTailScopeKey, hydrationScopeKey, hasAuthoritativeConversation, isDocumentVisible,
-    minimized, isViewportRuntimeActive, hydrationAttempt, hydrationQueue,
-    chat.sessionId, chat.employeeId, chat.deviceId]);
 
   useEffect(() => {
     if (!conversation) return;
