@@ -91,4 +91,4 @@ Return private dev entrypoints, the rolling PR, observed edit-to-screen behavior
 
 ## Pipelines
 
-When defining or reviewing package Pipelines, read [Pipeline conventions](references/pipeline-conventions.md) for stage names, workflows, platform lanes, cache reuse, and release gates.
+When creating a pipeline, use the [Pipeline setup guide](references/pipeline-conventions.md) to write the YAML, select the orchestrator in Console, and verify the first run.
