@@ -115,7 +115,7 @@ export function RemoteEmployeeUnavailable({
     <div className="safe-area-container aglit-new-chat-surface relative flex min-h-screen flex-col overflow-hidden bg-[#fbfbfc] text-neutral-950">
       <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex min-h-0 w-full flex-1 flex-col px-1 pt-1 sm:px-3.5 sm:pt-2">
         <EmployeePageHeader
-          selector={showChatShell ? null : selector}
+          selector={showChatShell || routeView === 'tasks' ? null : selector}
           recentChatDeviceId={selectedDeviceId ?? undefined}
           chatsOpen={chatsOpen}
           chatsPanel={
