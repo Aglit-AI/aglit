@@ -14,6 +14,16 @@ stages:
             - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution
           workflows:
+            - id: store-screenshots
+              name: Prepare Mac store screenshots
+              task:
+                employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+                message: |
+                  Read the exact Mac App Store Upload candidate from this run's native command result.
+                  Use the approved App Store 6754395814 MAC_OS gallery from the same frozen source.
+                  Follow packages/store-screenshots/README.md to validate the pack,
+                  reconcile the exact App Store version draft, and read back its saved placements.
+                  Leave review and publication to the existing release stage.
             - id: qa-version
               name: Candidate installation
               acceptance:
@@ -393,6 +403,10 @@ stages:
                   the observed state without submitting again. A different active
                   submission stays protected; continue this same task after it closes.
 
+                  Before submitting, reconcile this exact Partner Center draft's Desktop
+                  gallery using packages/store-screenshots/README.md and the approved
+                  Windows images from this run's frozen source. Verify saved placements,
+                  captions and order and preserve the manual Publish now setting.
                   Submit the saved, validated candidate for certification. Reopen
                   its exact submission and verify that Microsoft reports a review
                   state. Record its URL/ID, package/source and actual status in the

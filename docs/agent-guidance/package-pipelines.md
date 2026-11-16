@@ -278,24 +278,18 @@ The runner uses a reusable checkout on its assigned device. Build commands choos
 which outputs to reuse. Runs record immutable source revisions, and the controller
 stores queue, gate and task history locally.
 
-The six original binary/service deployment configs are Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times. The separate [Store screenshots](../../packages/store-screenshots/.aglit/pipelines.yaml) agent workflow runs on Agle without building app binaries.
+The six original binary/service deployment configs are Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times.
 
-### Image-only agent delivery
-
-Approved iPhone, iPad, Android, Mac and Windows images live in
+Approved store screenshots and their catalog live in
 [`packages/store-screenshots/images/`](../../packages/store-screenshots/images/catalog.json).
-Its catalog specifies order, captions, locale and device groups. The package
-Pipeline prepares the pack and runs an Agle agent using the store-screenshot skill.
-It reconciles existing uploads, updates only changed groups, saves and reads back
-actual placements, and submits screenshot-only metadata through normal store review.
-Locked reviews are deferred in the same task; automatic delivery does not cancel
-certification or alter existing release settings. Read the package README for
-receipts and the distinction between library staging, placement and publication.
+Mobile and Host prepare the approved images on the matching store draft and
+submit the listing with their existing store releases. The
+[store screenshots package](../../packages/store-screenshots/README.md) describes
+draft verification, receipts and continuation for locked placements.
 
 An optional `watch` list narrows subsequent automatic source admission to literal
-package-relative files/directories. The image pipeline uses `watch: [images]`, so
-code, root dependency and definition-only changes update its definition without
-starting a delivery run. Initial discovery still admits the current pack once.
+package-relative files/directories. Initial discovery admits the current source;
+the watch list filters later changes.
 Inputs remain available in the frozen source; `watch` changes trigger selection,
 not source custody or access. Native publishers always retain mandatory publisher
 input freshness, and `selfUpdate: false`/existing operator gates still take priority.
