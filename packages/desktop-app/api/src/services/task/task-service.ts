@@ -52,7 +52,7 @@ import {
   type DurableTaskExecutionEvidence,
 } from '../../runtime/desktop-task-runtime';
 import { projectTaskExecution } from './task-execution-projection';
-import { completedTodoTaskUpdate } from './task-todo-completion';
+import { completedTodoTaskUpdate, taskTodoItems } from './task-todo-completion';
 import { createTaskProjectResolver } from './task-project-reference';
 
 // Type-safe tool IDs to catch renames at compile time
@@ -1955,14 +1955,23 @@ export class TaskService {
   async reconcileChatSessionTaskTodos(sessionId: string, employeeId: string): Promise<Task | null> {
     const task = await this.resolveTaskBySessionId(sessionId);
     if (!task || getTaskDefinitionEmployeeId(task) !== employeeId) return null;
+    return this.reconcileTaskTodos(task, sessionId, employeeId);
+  }
+
+  private async reconcileTaskTodos(task: Task, sessionId: string, employeeId: string): Promise<Task | null> {
     try {
+      // Re-read the definition so cached list metadata cannot complete a paused or edited task.
+      const current = await this.getTaskForLifecycle(task.id);
+      if (!current || getTaskDefinitionEmployeeId(current) !== employeeId ||
+          getTaskChatSessionId(current) !== sessionId) return null;
       const sessionPath = resolveSessionPath(this.storageManager, { sessionId, employeeId });
-      const todoList = JSON.parse(
+      const items = taskTodoItems(JSON.parse(
         await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
-      );
-      if (!Array.isArray(todoList?.items)) return null;
-      const updates = completedTodoTaskUpdate(task, todoList.items);
-      return updates ? this.updateTask(task.id, updates) : null;
+      ));
+      if (!items || !completedTodoTaskUpdate(current, items)) return null;
+      const [withProgress] = await this.attachCanonicalProgress([current]);
+      const updates = completedTodoTaskUpdate(withProgress, items);
+      return updates ? await this.updateTask(current.id, updates) : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('[TaskService] Failed to reconcile completed task todos:', error);
@@ -2827,9 +2836,24 @@ export class TaskService {
         latestRunMs: Math.round(completedAt - enrichedAt),
       });
     }
-    return this.attachResolvedProjectReferences(
-      this.sortTasks(this.omitAmbiguousSharedSessionTodoSummaries(enriched))
-    );
+    const unambiguous = this.omitAmbiguousSharedSessionTodoSummaries(enriched);
+    // Repair missed completion events for historical chats as their progress is loaded.
+    // Keep scheduler-only reads free of session IO and bound writes per refresh.
+    let completionBudget = 10;
+    for (let index = 0; index < unambiguous.length && completionBudget > 0; index += 1) {
+      const task = unambiguous[index];
+      const summary = asRecord((task as Record<string, unknown>).todoSummary);
+      const sessionId = getTaskChatSessionId(task);
+      const employeeId = getTaskDefinitionEmployeeId(task);
+      if (task.status !== 'active' || !sessionId || !employeeId || !summary ||
+          !summary.total || summary.completed !== summary.total) continue;
+      const completed = await this.reconcileTaskTodos(task, sessionId, employeeId);
+      if (completed) {
+        completionBudget -= 1;
+        unambiguous[index] = { ...task, ...completed };
+      }
+    }
+    return this.attachResolvedProjectReferences(this.sortTasks(unambiguous));
   }
 
   private attachResolvedProjectReferences(tasks: Task[]): Task[] {
