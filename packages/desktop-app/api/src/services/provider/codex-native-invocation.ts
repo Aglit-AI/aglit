@@ -939,9 +939,9 @@ export class CodexNativeConversation {
       });
       if (tokens.chatgptAccountId !== this.developmentAccountId)
         throw new Error('Original development account changed');
-      if (!this.stopped) this.options.write({ id: message.id, result: tokens });
+      this.reply({ id: message.id, result: tokens });
     } catch {
-      if (!this.stopped) this.options.write({ id: message.id, error: {
+      this.reply({ id: message.id, error: {
         code: -32000, message: 'Original development Codex account tokens unavailable',
       } });
     }
@@ -995,7 +995,7 @@ export class CodexNativeConversation {
           }
           const callId = randomUUID();
           this.pendingMcpCalls.add(callId);
-          void backend(params.tool, params.arguments, this.toolsAbort.signal).then(result => {
+          void Promise.resolve().then(() => backend(params.tool, params.arguments, this.toolsAbort.signal)).then(result => {
             this.reply({ id: message.id, result: {
               contentItems: [{ type: 'inputText', text: JSON.stringify(result) }], success: true,
             } });
@@ -1020,7 +1020,7 @@ export class CodexNativeConversation {
             return;
           }
           this.pendingMcpCalls.add(callId);
-          void this.options.tools.execute(params.tool, params.arguments, callId, this.toolsAbort.signal).then(result => {
+          void Promise.resolve().then(() => this.options.tools.execute(params.tool, params.arguments, callId, this.toolsAbort.signal)).then(result => {
             this.reply({ id: message.id, result: {
               contentItems: (Array.isArray(result.content) ? result.content : []).flatMap((item: any): Array<{ type: 'inputText'; text: string } | { type: 'inputImage'; imageUrl: string }> => {
                 if (item.type === 'text') return [{ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) }];
