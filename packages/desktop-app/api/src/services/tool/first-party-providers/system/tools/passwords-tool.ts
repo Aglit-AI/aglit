@@ -568,7 +568,10 @@ export class PasswordsTool extends BaseTool {
         } else if (username) {
           const team = await currentEnrollmentTeam(storage, getLocalSessionDeviceId(), true);
           if (team?.computers.some(peer => peer.deviceId === username)) {
-            const shared = await readTeamDeviceCredential(storage, context, website);
+            // Legacy website entries explicitly keyed by the target device ID
+            // may be held by another trusted computer in this same team.
+            const shared = await readTeamDeviceCredential(storage, context, website, undefined, username)
+              ?? await readTeamDeviceCredential(storage, context, 'remotedesktop.google.com', username);
             if (shared) credential = {username,...shared};
           }
         }

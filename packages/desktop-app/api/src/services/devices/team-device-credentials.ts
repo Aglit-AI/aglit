@@ -262,16 +262,19 @@ export async function readLocalSharedDeviceCredential(storage: FileStorageManage
 /** No recursion: peers execute get_shared, which reads only explicit local grants.
  * A failed, revoked or unpaired device is never replaced by an untrusted route. */
 export async function readTeamDeviceCredential(storage: FileStorageManager, context: ToolExecutionContext,
-  service: string, username?: string): Promise<SharedDeviceCredential | null> {
+  service: string, username?: string, sourceDeviceId?: string): Promise<SharedDeviceCredential | null> {
   context = { ...context, abortSignal: context.abortSignal
     ? AbortSignal.any([context.abortSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) };
   const current = await scope(storage, context);
-  const local = await readLocalSharedDeviceCredential(storage, context, service, current.team.teamId, username);
-  if (local) return local;
-  const roster = await privateEmployeeRoster(storage, context, current.team);
+  if (sourceDeviceId && !current.team.computers.some(peer => peer.deviceId === sourceDeviceId)) return null;
+  if (!sourceDeviceId || sourceDeviceId === current.deviceId) {
+    const local = await readLocalSharedDeviceCredential(storage, context, service, current.team.teamId, username);
+    if (local || sourceDeviceId) return local;
+  }
+  const roster = await privateEmployeeRoster(storage, context, current.team, sourceDeviceId);
   const found: SharedDeviceCredential[] = [];
-  let unavailable = roster.unavailable.length > 0;
-  for (const employee of roster.employees.filter(peer => !peer.local)) {
+  let unavailable = roster.unavailable.some(peer => !sourceDeviceId || !peer.device_id || peer.device_id === sourceDeviceId);
+  for (const employee of roster.employees.filter(peer => !peer.local && (!sourceDeviceId || peer.deviceId === sourceDeviceId))) {
     try {
       const result = await executePrivateEmployeeTool(storage, employee, 'p1_passwords',
         { action: 'get_shared', website: service, team_id: current.team.teamId,
