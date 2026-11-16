@@ -44,6 +44,10 @@ test('employee selection and readiness do not reset existing chat hydration', ()
   f.scope({ ...scope, deviceId: 'device-b', authReady: false, activeContext: null }, scope);
   f.event('credentials', { detail: { key: 'aglit.remoteSession.token' } });
   f.event('storage', { key: 'aglit.remoteSession.sessionId.scope.v2.other-device' });
+  // Another authenticated tab publishes its binding during ordinary renewal.
+  for (let renewal = 0; renewal < 5; renewal++) {
+    f.event('storage', { key: 'aglit.remoteSession.binding.v1.scope.v2.other-device' });
+  }
   assert.equal(f.api.warmChatReadInvalidation(account, 'device-a', 'chat'), before);
   assert.equal(f.api.hasWarmChatRead(account, 'device-a', f.chat), true);
 });
