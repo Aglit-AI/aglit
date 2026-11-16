@@ -1449,32 +1449,13 @@ export class TaskService {
     const derivedExistingTicketNumber = getTaskTicketNumberFromId(existingTicketId);
     const resolvedExistingTicketNumber = existingTicketNumber ?? derivedExistingTicketNumber;
     task = normalizeTask(task);
-    const taskEmployeeId = getTaskDefinitionEmployeeId(task);
-
     if (existingTicketId && resolvedExistingTicketNumber) return {...task,ticketNumber:resolvedExistingTicketNumber};
 
     const teamId = await getConfiguredTeamId(this.storageManager);
-    if (teamId) {
-      // Fail visibly if the shared allocator is unavailable. A local counter must
-      // never silently become authoritative for an enrolled team's namespace.
-      const reserved = await teamTaskIds(this.storageManager, teamId, { action: 'reserve', taskId: task.id });
-      return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
-    }
-
-    const prefix = await this.resolveAgentTicketPrefix(taskEmployeeId);
-    const ticketNumber =
-      resolvedExistingTicketNumber ??
-      (await this.getNextTicketNumber(taskEmployeeId, prefix));
-    const ticketId =
-      existingTicketId && resolvedExistingTicketNumber
-        ? existingTicketId
-        : `${prefix}-${ticketNumber}`;
-    return {
-      ...task,
-      ticketId,
-      ticketNumber,
-      updatedAt: options?.now ?? task.updatedAt,
-    } as Task;
+    if (!teamId) throw Error('Current enrolled team unavailable. Reconnect this computer before creating a task.');
+    // Allocation failures must not silently change the enrolled team's namespace.
+    const reserved = await teamTaskIds(this.storageManager, teamId, { action: 'reserve', taskId: task.id });
+    return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
   }
 
   private async resolveEmailTriggerRuntimeKeys(taskId: string): Promise<{
