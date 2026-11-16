@@ -103,7 +103,9 @@ export function useWebChatAttentionNotifications(options: {
           ? (notification.data as NotificationData)
           : {};
       const attentionKind = resolveAttentionKind(notificationType, data);
-      if (!attentionKind) return;
+      // Ordinary replies still update unread state. Only actionable attention
+      // should insert a window; a completed turn must not reopen a closed chat.
+      if (!attentionKind || attentionKind === 'reply') return;
 
       const sessionId = readString(data.sessionId);
       const employeeId = readString(data.employeeId);

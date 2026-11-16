@@ -711,9 +711,15 @@ if (typeof window !== 'undefined') {
     if (event.key !== null && event.key !== STORAGE_KEY_PREFIX + state.accountScopeKey) return;
     // Storage only synchronizes presentation. Restored identities still require the same
     // authenticated server checks as a fresh page; never infer access from a saved descriptor.
+    const currentByIdentity = new Map(state.chats.map(chat => [miniChatIdentityKey(chat), chat]));
     const chats = filterDismissedSavedChats(
       readPersistedChats(state.accountScopeKey), state.chats, state.accountScopeKey
-    );
+    ).map(chat => {
+      const current = currentByIdentity.get(miniChatIdentityKey(chat));
+      // Another tab's layout write must not downgrade a mounted chat while
+      // its first send is being handed off. New identities still reauthorize.
+      return current ? { ...chat, openReason: current.openReason } : chat;
+    });
     if (JSON.stringify(chats) !== JSON.stringify(state.chats)) {
       useWebChatDockStore.setState({ chats });
     }
