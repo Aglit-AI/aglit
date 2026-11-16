@@ -15,7 +15,8 @@ function load(name, state, dependencies = {}) {
     require(path) {
       if (path === 'react') return { useEffect: (fn, deps) => effects.push({ fn, deps }), useState: () => [undefined, () => {}] };
       if (path.endsWith('/remoteScopeStore')) return { useRemoteScopeStore: select => select(state) };
-      if (path.endsWith('/remoteBootstrapStore')) return { useRemoteBootstrapStore: select => select({ remoteAuthenticated: true, remoteAccountLabel: 'allen@aglit.ai' }) };
+      if (path.endsWith('/remoteBootstrapStore')) return { useRemoteBootstrapStore: select => select(state.bootstrap ?? { remoteAuthenticated: true, remoteAccountLabel: 'allen@aglit.ai' }) };
+      if (path.endsWith('/webChatDockStore')) return { useWebChatDockStore: select => select({ accountScopeKey: state.dockAccount ?? null }) };
       if (path.endsWith('/private-native-runtime')) return { isMobileNativeRuntimeView: () => false };
       if (path.endsWith('/remote-runtime')) return { getRemoteRuntime: () => ({ enabled: true, authReady: state.authReady }), hasRemoteWorkspaceContext: () => true };
       return dependencies[path] ?? {};
@@ -57,4 +58,24 @@ test('voice discovery for an open chat stays bound to its own device', async () 
   api.useCodexVoiceAvailability('openai', undefined, 'mike-employee', null);
   assert.equal(effects.at(-1).deps[3], 'mike', 'the new-chat composer follows its selected recipient');
   dispose();
+});
+
+test('an unavailable selected employee cannot replace an open chat account partition', () => {
+  const state = {
+    cacheEpoch: 0, authReady: true,
+    activeContext: { authenticatedEmail: 'allen@aglit.ai' },
+    dockAccount: 'email:allen@aglit.ai',
+  };
+  const { api } = load('useTaskQueryIdentity.ts', state);
+  const before = api.useTaskQueryIdentity('agle');
+  Object.assign(state, {
+    authReady: false, activeContext: null,
+    bootstrap: { remoteAuthenticated: false, remoteAccountLabel: null },
+  });
+  const after = api.useTaskQueryIdentity('agle');
+  assert.equal(after.key, before.key);
+  assert.equal(after.ready, true);
+  assert.equal(api.useTaskQueryIdentity().ready, false);
+  state.dockAccount = null;
+  assert.equal(api.useTaskQueryIdentity('agle').ready, false, 'account logout still suspends the read');
 });
