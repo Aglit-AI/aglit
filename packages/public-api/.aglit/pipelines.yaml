@@ -8,7 +8,7 @@ stages:
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: staging
     name: Staging
-    command: pnpm run deploy:staging:artifact
+    command: node ../cli/bin/aglit.cjs server deploy staging --apply
     metadata:
       - label: Staging website
         url: https://staging.aglit.ai
@@ -33,7 +33,7 @@ stages:
     enabledByDefault: false
     manualApproval: true
     name: Production
-    command: pnpm run deploy
+    command: node ../cli/bin/aglit.cjs server deploy production --apply
     metadata:
       - label: Public API
         url: https://console.aglit.ai
