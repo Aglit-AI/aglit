@@ -44,7 +44,7 @@ async function request(storage: FileStorageManager, device: Device, employeeId: 
   return value as Record<string, any>;
 }
 /** Device inventory supplies routing; the existing paired, signed private channel supplies authority. */
-export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam) {
+export async function privateEmployeeRoster(storage: FileStorageManager, context: ToolExecutionContext, enrolledTeam?: EnrollmentTeam, sourceDeviceId?: string) {
   if (!context.employeeId) throw Error('Original employee session required');
   const ownDevice = getLocalSessionDeviceId();
   const local = await container.resolve(EmployeeManagementService).getAgent(context.employeeId, { skipProviderHydration: true });
@@ -59,7 +59,7 @@ export async function privateEmployeeRoster(storage: FileStorageManager, context
         .update(createPublicKey(peer.publicKey).export({type:'spki',format:'der'})).digest('hex'),
     })) : await privateEmployeeDevices(storage);
     team = enrolledTeam ?? await personalDeviceEnrollmentTeam(storage, ownDevice, enrolled);
-    devices = enrolled.filter(d => d.deviceId !== ownDevice);
+    devices = enrolled.filter(d => d.deviceId !== ownDevice && (!sourceDeviceId || d.deviceId === sourceDeviceId));
   }
   catch (error) {
     unavailable.push({device_id:'',employee_id:'',employee_name:null,availability:'unavailable',
