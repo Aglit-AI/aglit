@@ -101,11 +101,12 @@ export function EmployeePageHeader({
             style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
           />
         </a>
+        {isConsoleWeb ? <UpgradeToProButton /> : null}
         {selector && !isConsoleWeb ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
         {selector ? <div className="aglit-remote-workspace-selector hidden min-w-0 flex-1 sm:block lg:w-[220px] lg:flex-none">
           {selector}
         </div> : null}
-        <UpgradeToProButton />
+        {!isConsoleWeb ? <UpgradeToProButton /> : null}
         {reviewSummary ? (
           <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
             {reviewSummary}

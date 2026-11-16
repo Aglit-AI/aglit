@@ -51,7 +51,7 @@ export function HomeHeroNavigation({ consoleHref, onConsoleClick }: { consoleHre
         onConsoleClick();
       }}>
         <Terminal size={16} aria-hidden="true" />
-        Console
+        Control Console
       </a>
       <HomeSandboxDownload />
     </div>
