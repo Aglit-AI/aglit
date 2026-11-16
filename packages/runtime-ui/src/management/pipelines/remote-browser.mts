@@ -88,6 +88,10 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
 }
 const id = (device: Device, pipeline: Json) => 'device:' + device.deviceId + ':' + pipeline.id;
 
+function pipelineDescription(device: Device, pipeline: Json) {
+  return [pipeline.packagePath, 'Orchestrated by ' + (device.name || device.deviceId), pipeline.branch].filter(Boolean).join(' · ');
+}
+
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
 function attemptError(attempt: Json): string | undefined {
   // Authored capability errors contain no provider body, key, URL credential or
@@ -263,7 +267,7 @@ async function aggregate(options?: RefreshOptions) {
             const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
             const latest = pipeline.currentRun;
             const projected = project(device, pipeline, latest, aggregateEpoch);
-            views.set(key, { definition: { id: key, name: pipeline.name, description: [pipeline.packagePath, device.name, pipeline.branch].filter(Boolean).join(' · '),
+            views.set(key, { definition: { id: key, name: pipeline.name, description: pipelineDescription(device, pipeline),
               packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : (latest?.config || pipeline.config).stages,
               targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
               reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable || projected.configurationError ? 'unknown' : projected.run?.status || 'queued',
@@ -308,7 +312,7 @@ async function aggregate(options?: RefreshOptions) {
 }
 function pageRoutes() {
   return [...owners.values()].map(({ device, pipeline }) => ({
-    name: pipeline.name, description: [pipeline.packagePath, device.name, pipeline.branch].filter(Boolean).join(' · '),
+    name: pipeline.name, description: pipelineDescription(device, pipeline),
     path: '/p/' + encodeURIComponent(device.deviceId) + '/' + encodeURIComponent(pipeline.id),
     aliases: [], pipelineId: id(device, pipeline),
   }));
@@ -455,7 +459,7 @@ function setupRegistration() {
   const employee = document.createElement('select'); employee.required = true;
   const repository = document.createElement('input'); repository.required = true; repository.placeholder = 'git@github.com:organization/repository.git'; repository.autocomplete = 'off';
   const branch = document.createElement('input'); branch.placeholder = 'Repository default branch'; branch.autocomplete = 'off';
-  const hint = document.createElement('p'); hint.textContent = 'The controller uses its existing Git access to initialize every .aglit/pipelines.yaml in this repository. Steps run on their assigned devices after their dependencies finish.';
+  const hint = document.createElement('p'); hint.textContent = 'The orchestrator uses its existing Git access to initialize every .aglit/pipelines.yaml in this repository. Steps run on their assigned devices after their dependencies finish.';
   const inspect = document.createElement('button'); inspect.type = 'button'; inspect.textContent = 'Discover Pipeline files';
   const file = document.createElement('ul');
   const selected = document.createElement('p'); selected.setAttribute('role', 'status');
@@ -471,7 +475,7 @@ function setupRegistration() {
   const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Initialize repository pipelines';
   const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel'; cancel.onclick = () => dialog.close();
   const field = (text: string, control: HTMLElement) => { const label = document.createElement('label'); label.append(text, control); return label; };
-  form.append(heading, field('Controller device', employee), field('Git repository', repository), field('Branch (optional)', branch), hint, file, selected, status, cancel, submit);
+  form.append(heading, field('Orchestrator device', employee), field('Git repository', repository), field('Branch (optional)', branch), hint, file, selected, status, cancel, submit);
   dialog.append(form); (root instanceof Document ? root.body : root).append(dialog);
   let busy = false, selectionRevision = 0, dialogRevision = 0;
   let permission: { deviceId: string; epoch: number; revision: number } | null = null;
