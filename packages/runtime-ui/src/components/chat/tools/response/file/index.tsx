@@ -18,6 +18,7 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { describeSearchQuery, truncatePathPrefix } from '../../searchPreviewText';
 const Model3DPreview = lazy(() => import('./Model3DPreview').then(module => ({ default: module.Model3DPreview })));
 
 function extractContentText(content: unknown): string | null {
@@ -409,9 +410,9 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       />
       {subject || displaySearchPath ? (
         <div className="break-words text-[10px] leading-[14px] text-black/55">
-          {subject ? `“${redactSessionPathsInText(subject)}”` : ''}
+          {subject ? describeSearchQuery(redactSessionPathsInText(subject) ?? subject, isContentSearch) : ''}
           {subject && displaySearchPath ? ' in ' : ''}
-          {displaySearchPath}
+          {displaySearchPath ? <span title={displaySearchPath}>“{truncatePathPrefix(displaySearchPath)}”</span> : null}
         </div>
       ) : null}
       {previewLines.length > 0 ? (

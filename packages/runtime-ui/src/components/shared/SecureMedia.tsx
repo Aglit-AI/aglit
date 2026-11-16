@@ -1947,6 +1947,8 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
   src: string | undefined;
   /** Optional stable asset identifier to key the cache */
   assetId?: string;
+  /** Retain decoded pixels only while frames belong to this same explicit preview target. */
+  retainPreviousImageFor?: string;
   /** Optional fallback to show while signing/loading */
   fallback?: React.ReactNode;
   /** Enable the retry button in standalone viewers, outside clickable thumbnails. */
@@ -1965,6 +1967,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   {
     src,
     assetId,
+    retainPreviousImageFor,
     fallback,
     showRetry = false,
     onSignedUrlReady,
@@ -1994,6 +1997,10 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   const secureFetchErrorCountsRef = useRef<Map<string, number>>(new Map());
   // Keep last good src to prevent flash - simple approach
   const lastGoodSrcRef = useRef<string | undefined>(undefined);
+  const retainedScopeRef = useRef<string | null>(null);
+  const retentionScope = retainPreviousImageFor
+    ? JSON.stringify([retainPreviousImageFor, remoteScopeDeviceId, remoteScopeApiBasePath])
+    : null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2019,16 +2026,36 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
     const cacheKey = getAssetCacheKey(resolvedSrc, assetId);
     const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
-    if (currentUrlRef.current !== resolvedSrc) {
+    if (currentUrlRef.current !== resolvedSrc || retainedScopeRef.current !== retentionScope) {
       // A previous proof is not a fallback for a different file or device.
-      lastGoodSrcRef.current = undefined;
-      setDataSrc(undefined);
+      if (!retentionScope || retainedScopeRef.current !== retentionScope) {
+        lastGoodSrcRef.current = undefined;
+        setDataSrc(undefined);
+      }
       signedUrlFailedSourcesRef.current.clear();
       signedUrlErrorCountsRef.current.clear();
       secureFetchErrorCountsRef.current.clear();
     }
     currentUrlRef.current = resolvedSrc;
     currentAssetKeyRef.current = cacheKey;
+    retainedScopeRef.current = retentionScope;
+
+    const publishImage = async (nextSrc: string) => {
+      if (retentionScope && lastGoodSrcRef.current) {
+        try {
+          const image = new Image();
+          image.src = nextSrc;
+          await image.decode();
+        } catch {
+          return; // Keep the last decoded frame if its replacement cannot decode.
+        }
+      }
+      if (!mountedRef.current || currentUrlRef.current !== resolvedSrc ||
+          retainedScopeRef.current !== retentionScope) return;
+      setDataSrc(nextSrc);
+      lastGoodSrcRef.current = nextSrc;
+      onSignedUrlReadyRef.current?.(nextSrc);
+    };
 
     if (!needsSecureFetch) {
       if (isHtmlDataUrl(resolvedSrc)) {
@@ -2039,9 +2066,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           }
         };
       }
-      setDataSrc(resolvedSrc);
-      lastGoodSrcRef.current = resolvedSrc;
-      onSignedUrlReadyRef.current?.(resolvedSrc);
+      void publishImage(resolvedSrc);
       return () => {
         if (retryTimeout !== null) {
           window.clearTimeout(retryTimeout);
@@ -2086,9 +2111,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
           if (hasUrlSignature(signedUrl)) {
             if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
-              setDataSrc(signedUrl);
-              lastGoodSrcRef.current = signedUrl;
-              onSignedUrlReadyRef.current?.(signedUrl);
+              await publishImage(signedUrl);
             }
             return;
           }
@@ -2105,9 +2128,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         const cached = getCachedAssetDataUrl(cacheKey);
         if (cached && !isHtmlDataUrl(cached)) {
           if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
-            setDataSrc(cached);
-            lastGoodSrcRef.current = cached;
-            onSignedUrlReadyRef.current?.(cached);
+            await publishImage(cached);
           }
           return;
         }
@@ -2116,10 +2137,8 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       try {
         const dataUrl = await fetchWithSignedHeaders(resolvedSrc, { assetId: cacheKey });
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
-          setDataSrc(dataUrl);
-          lastGoodSrcRef.current = dataUrl;
+          await publishImage(dataUrl);
           secureFetchErrorCountsRef.current.delete(cacheKey ?? resolvedSrc);
-          onSignedUrlReadyRef.current?.(dataUrl);
         }
       } catch (error) {
         if (isAssetStillProcessingError(error)) {
@@ -2189,6 +2208,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     remoteScopeApiBasePath,
     workspaceMediaAuthReady,
     isDocumentVisible,
+    retentionScope,
   ]);
 
   // Show last good src while loading to prevent flash
@@ -2222,7 +2242,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     [assetId, displaySrc, onError]
   );
 
-  if (loadError) {
+  if (loadError && (!retentionScope || !displaySrc)) {
     if (fallback && !showRetry) {
       return <>{fallback}</>;
     }
@@ -2262,7 +2282,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   }
 
   if (!displaySrc) {
-    return fallback ? <>{fallback}</> : null;
+    return <span className="contents" data-secure-image-loading>{fallback ?? null}</span>;
   }
 
   return (
