@@ -122,6 +122,7 @@ import {
   AgentConfig,
   isHiddenEmployeeId,
   isHiddenSessionId,
+  isProviderDefaultModelSelection,
   Provider,
   ProviderReasoningEffort,
   SessionPausedAction,
@@ -4854,11 +4855,16 @@ export class ChatOrchestratorService {
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
-    const customerCatalog = provider === 'codex'
+    // The router has already pinned the execution model. Discovery must not
+    // become a second availability gate immediately before launching Codex.
+    const pinnedCodexModel = provider === 'codex' && rawRequestedModel &&
+      !isProviderDefaultModelSelection(rawRequestedModel) &&
+      /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(rawRequestedModel);
+    const customerCatalog = provider === 'codex' && !pinnedCodexModel
       ? await readCustomerModelCatalog(baseEnv.AGLIT_MODEL_CONNECTION_ID)
       : null;
     const preferredRequestedModel = normalizeRequestedProviderModel(provider, rawRequestedModel);
-    const requestedModel = customerCatalog ? rawRequestedModel : preferredRequestedModel
+    const requestedModel = pinnedCodexModel || customerCatalog ? rawRequestedModel : preferredRequestedModel
       ? normalizeRequestedProviderModel(
           provider,
           resolveProviderModelSelection(provider, preferredRequestedModel) ??

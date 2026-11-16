@@ -135,6 +135,13 @@ export async function resolveCustomerHarnessSelection(options: {
     if (options.provider === 'codex') return null;
     throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
   }
+  // A pinned Codex model needs no discovery. Account routing and the actual
+  // inference request still enforce ownership and model access.
+  const pinnedModel = typeof options.model === 'string' ? options.model.trim() : '';
+  if (options.provider === 'codex' && pinnedModel && !isProviderDefaultModelSelection(pinnedModel) &&
+      /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(pinnedModel)) {
+    return { provider: 'codex', accountProvider: 'codex', model: pinnedModel };
+  }
   const catalog = await readCustomerModelCatalog(options.connectionId);
   if(!catalog)throw new Error('Connected provider catalog unavailable');
   const selected=resolveModelExecutionSelection({provider:options.provider,
