@@ -25,18 +25,19 @@ export function createComputerUseUpdateControl(deps: {
   status: () => Promise<Record<string, unknown>>;
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
   checkpointChats?: () => void;
+  stopProviders?: (checkpoint: () => void) => Promise<void>;
   quit: () => void;
 }) {
   let accepted: Record<string, unknown> | null = null;
+  let restartScheduled = false;
   const readiness = async () => {
     const drain = await deps.drain();
     const syncing = process.env.NODE_ENV === 'development' && Boolean(deps.installation.sourceRoot)
       ? activeFolderSyncTransfers(deps.profile) : 0;
-    // Counts are diagnostic only. They do not prove queue or session
-    // quiescence, or authorize retiring this native owner.
+    const restartOnUpdate = Boolean(deps.checkpointChats && deps.stopProviders);
     const busy = false;
     const source = (process as any)[Symbol.for('aglit.native-source-router-handoff.v1')];
-    return { supported: true, restartOnUpdate: false, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
+    return { supported: true, restartOnUpdate, busy, pid: deps.pid, activeProviderInvocations: drain.activeProviderInvocations, activeFolderSyncTransfers: syncing,
       ...(process.env.NODE_ENV === 'development' && source?.version === 1 && Object.isFrozen(source)
         ? { sourceApi: source.read() } : {}),
       // Report the loaded entry, not source-app/package.json: preparation can
@@ -48,10 +49,25 @@ export function createComputerUseUpdateControl(deps: {
   return async (action: string) => {
     if (action === 'update-status') return readiness();
     if (action === 'update-prepare') {
-      // A chat checkpoint does not transfer live provider stdio, routing or
-      // native session ownership. Preserve this occurrence until a validated
-      // retained-generation handoff can make adoption safe.
-      return { ...await readiness(), quitting: false, activation: 'next-launch' };
+      const { checkpointChats, stopProviders } = deps;
+      if (!checkpointChats || !stopProviders)
+        return { ...await readiness(), quitting: false, activation: 'next-launch' };
+      if (!restartScheduled) {
+        checkpointChats();
+        restartScheduled = true;
+        // Give the CLI time to receive the acknowledgement. Take the final
+        // checkpoint after closing provider admission and before any signals.
+        setTimeout(async () => {
+          try {
+            await stopProviders(checkpointChats);
+            deps.quit();
+          } catch (error) {
+            restartScheduled = false;
+            console.warn('[ComputerUseUpdate] Could not retire the original provider processes', error);
+          }
+        }, 500);
+      }
+      return { quitting: true, pid: deps.pid };
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
     const current = await deps.status();

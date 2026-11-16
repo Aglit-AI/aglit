@@ -1,6 +1,6 @@
 /** Installed native UI capability. Public IDs select only within the native account. */
 export type MobileComputerPage = { computers: { id: string; name: string; preview?: string; background?: string; canDelete?: boolean; canSelect?: boolean }[]; nextCursor?: string };
-export type MobileRemoteEmployee = { id: string; name: string; team?: string; lastDesktopFrameUrl?: string; lastDesktopFrameUpdatedAt?: string; platform?: 'mac' | 'win' | 'linux' };
+export type MobileRemoteEmployee = { id: string; name: string; team?: string; connectionWarning?: 'disconnected' | 'pairing'; lastDesktopFrameUrl?: string; lastDesktopFrameUpdatedAt?: string; platform?: 'mac' | 'win' | 'linux' };
 export interface MobileComputersBridge {
   version: 1; kind: 'mobile-computers';
   /** App-owned, account-bound disk adapter for the shared synchronization engine. */
@@ -10,7 +10,7 @@ export interface MobileComputersBridge {
   list(input?: { cursor?: string }): Promise<MobileComputerPage>;
   /** Return to the native account sign-in screen; grants no remote access. */
   signIn?(): Promise<void>;
-  listRemote?(): Promise<{ employees: MobileRemoteEmployee[] }>;
+  listRemote?(input?: { includeConnectionWarnings: true }): Promise<{ employees: MobileRemoteEmployee[] }>;
   editRemote?(input: { id: string }): Promise<void>;
   removeRemote?(input: { id: string }): Promise<void>;
   selectRemote?(input: { id: string }): Promise<void>;

@@ -283,12 +283,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const deviceOwnerEmployeeId = useDeviceDesktopEmployeeId({ deviceId: suppliedDeviceId }) ??
     (isPrivateNativeRuntimeView() ? suppliedEmployeeId : null);
   const assignedDevices = useAssignedStreamDevices({
-    enabled: streamType === 'desktop',
+    enabled: streamType === 'desktop' && (!deviceDesktop || Boolean(deviceOwnerEmployeeId)),
     sessionId: webRtcSignalingSessionId,
-    // The route employee is only an inventory lookup hint until bootstrap resolves.
-    // The existing authenticated endpoint returns the authoritative assignment;
-    // media/input below continue to use that admitted owner, never this hint.
-    employeeId: deviceDesktop ? (deviceOwnerEmployeeId ?? suppliedEmployeeId) : suppliedEmployeeId,
+    // A device-only session must use the owner resolved for that exact device.
+    // During a switch the stream event can still carry the previous employee.
+    employeeId: deviceDesktop ? deviceOwnerEmployeeId : suppliedEmployeeId,
     deviceId: suppliedDeviceId,
     initialDeviceId: (!lockStreamTarget ? readDeviceViewLaunchIntent({
       employeeId: suppliedEmployeeId,

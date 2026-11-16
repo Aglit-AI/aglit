@@ -306,7 +306,9 @@ const MiniChat = memo(function MiniChat({
   const isRuntimeInRange = !virtualizeRuntime || isRuntimeSurfaceVisible;
   const isHydrationInRange = !virtualizeRuntime || isHydrationSurfaceVisible;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
+  const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
+    enabled: automaticTask || isRuntimeInRange,
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
@@ -319,7 +321,6 @@ const MiniChat = memo(function MiniChat({
   useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
   const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
   const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
-  const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const participantEmails = persistedTaskMetadata?.participantEmails ??
     (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined) ??
     (chat.handoffWindowKey && conversation ? normalizeParticipantEmails([
@@ -333,7 +334,7 @@ const MiniChat = memo(function MiniChat({
       useWebChatDockStore.getState().removeAutomaticChat(chat);
     }
   }, [automaticTask, participantEmails, belongsToViewer, chat]);
-  const viewedUpdate = useChatViewedUpdate(chat);
+  const viewedUpdate = useChatViewedUpdate(chat, isRuntimeInRange && !hideAutomaticTask);
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
     enabled: isDocumentVisible && isRuntimeInRange && !minimized,
@@ -999,6 +1000,7 @@ const MiniChat = memo(function MiniChat({
       <CompactChatHeader
         chat={renderedChat}
         density="mini"
+        loadTaskMetadata={isRuntimeInRange}
         attention={attention}
         active={
           isSessionActive ||

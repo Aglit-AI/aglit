@@ -12,6 +12,8 @@ import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
+import { useEmployeeConnectionWarnings } from '@/hooks/useEmployeeConnectionWarnings';
+import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
@@ -60,6 +62,8 @@ export function EmployeePageHeader({
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
+  const accountWarning = connectionWarnings.size ? 'Some computers need attention in Teams.' : undefined;
   const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
     && !isElectronDesktopContext() && !detectMobileEmbed();
@@ -237,13 +241,14 @@ export function EmployeePageHeader({
               if (signIn) void signIn().catch(() => openSettings('account'));
               else openSettings('account');
             }}
-            className="aglit-new-chat-account-button"
-            aria-label="Account"
-            title="Account"
+            className="aglit-new-chat-account-button relative"
+            aria-label={accountWarning ? `Account. ${accountWarning}` : "Account"}
+            title={accountWarning ?? "Account"}
           >
             <span className="aglit-new-chat-account-avatar">
               <User className="h-4 w-4" aria-hidden="true" />
             </span>
+            {accountWarning && <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" />}
           </button>
         </div>
       </header>

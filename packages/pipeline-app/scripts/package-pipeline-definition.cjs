@@ -23,7 +23,7 @@ function parsePipelineConfig(value) {
   const keys = new Set(),candidateCommands=new Set();
   function command(item, workflow, scope) {
     const common = ['id', 'name', 'command', 'task', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
-    object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualApproval'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualPromotion', 'manualApproval'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'task')) !== 1) throw Error('Pipeline steps require an id and exactly one execution kind');
     if (Object.hasOwn(item,'command')) text(item.command, 4096, 'shell command');
     if (item.workingDirectory !== undefined && (typeof item.workingDirectory !== 'string' ||
@@ -56,7 +56,10 @@ function parsePipelineConfig(value) {
     }
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
     if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
+    if (item.manualPromotion !== undefined && typeof item.manualPromotion !== 'boolean') throw Error('Invalid pipeline manual promotion');
     if (item.manualApproval !== undefined && typeof item.manualApproval !== 'boolean') throw Error('Invalid pipeline manual approval');
+    if (item.manualPromotion !== undefined && item.manualApproval !== undefined && item.manualPromotion !== item.manualApproval)
+      throw Error('Pipeline manualPromotion and manualApproval must agree during migration');
     const key = scope + '/' + item.id;
     if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!id.test(dependency)||!keys.has(scope+'/'+dependency))||item.enabledByDefault!==false||item.workflows?.length))throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
     if (keys.has(key) || ++commands > 128) throw Error('Duplicate or oversized pipeline command plan');
@@ -131,7 +134,7 @@ function compilePipelineConfig(input) {
         nodes.push({key, branch:scope, stageId:item.id, ...executionFields(item),
           ...(item.acceptance?{acceptance:{...item.acceptance}}:{}),
           ...(item.workingDirectory ? {packageSource:item.workingDirectory} : {}),
-          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(employeeId ? {employeeId} : {})});
+          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...((item.manualPromotion ?? item.manualApproval) === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];
         const workflowKeys = [];
         for (const workflow of item.workflows ?? []) {

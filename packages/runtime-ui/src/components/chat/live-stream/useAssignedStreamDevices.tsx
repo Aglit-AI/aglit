@@ -24,13 +24,18 @@ const inventoryRequests = new RemoteRequestGate();
 export function useDeviceDesktopEmployeeId(scope: {
   deviceId?: string | null;
 }): string | null {
-  return useRemoteScopeStore(state => {
+  const resolvedOwner = useRemoteScopeStore(state => {
     const context = state.activeContext;
-    if (!context) return null;
     return context?.deviceId === scope.deviceId
-      ? context.resolvedEmployeeId?.trim() || null
+      ? context?.resolvedEmployeeId?.trim() || null
       : null;
   });
+  const registeredOwner = useRemoteBootstrapStore(state =>
+    scope.deviceId
+      ? state.remoteHeaderDevices.find(device => device.deviceId === scope.deviceId)?.employeeId?.trim() || null
+      : null
+  );
+  return resolvedOwner ?? registeredOwner;
 }
 
 export function useAssignedStreamDevices(scope: {

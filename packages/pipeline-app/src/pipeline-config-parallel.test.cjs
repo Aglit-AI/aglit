@@ -4,10 +4,23 @@ const assert = require('node:assert/strict');
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const config = stages => ({version:1,name:'Parallel workflows',stages});
 
+test('manual promotion preserves the legacy approval semantics during migration', () => {
+  const stages = (gate) => config([{ id: 'production', command: 'publish', ...gate }]);
+  const oldOnly = compilePipelineConfig(stages({ manualApproval: true })).nodes;
+  const newOnly = compilePipelineConfig(stages({ manualPromotion: true })).nodes;
+  const both = compilePipelineConfig(stages({ manualPromotion: true, manualApproval: true })).nodes;
+  assert.deepEqual(newOnly, oldOnly);
+  assert.deepEqual(both, oldOnly);
+  assert.equal(newOnly[0].manualApproval, true);
+  assert.equal(compilePipelineConfig(stages({ manualPromotion: false, manualApproval: false })).nodes[0].manualApproval, undefined);
+  assert.throws(() => compilePipelineConfig(stages({ manualPromotion: false, manualApproval: true })), /must agree/);
+  assert.throws(() => compilePipelineConfig(stages({ manualPromotion: 'true' })), /manual promotion/);
+});
+
 test('same-stage workflows fork after the stage and all join before the next stage', () => {
   const {nodes} = compilePipelineConfig(config([
     {id:'staging',command:'deploy',workflows:[{id:'health',command:'verify:health'},{id:'browser',task:{employeeId:'browser-employee',message:'Inspect the staged app'}}]},
-    {id:'production',command:'publish',manualApproval:true}
+    {id:'production',command:'publish',manualPromotion:true}
   ]));
   const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
   assert.deepEqual(byKey.health.needs,['staging']);

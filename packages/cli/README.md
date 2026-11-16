@@ -24,11 +24,11 @@ already use Node.js 22 or later and npm, `npm install -g @aglit-ai/cli && aglit 
 For staging, install the separate `aglit-staging` command and profile:
 
 ```sh
-curl -fsSL https://aglit.ai/install-staging.sh | sh -s -- staging
+curl -fsSL https://staging.aglit.ai/install.sh | sh -s -- staging
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://aglit.ai/install-staging.ps1))) staging
+& ([scriptblock]::Create((irm -UseBasicParsing https://staging.aglit.ai/install.ps1))) staging
 ```
 
 Follow the setup prompts to name the computer, choose an AI provider, and grant

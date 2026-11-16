@@ -39,6 +39,7 @@ import { createComputerUseUpdateControl } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
+import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
 import { getDesktopBuildInfo } from '../api/src/build-info';
 
@@ -231,6 +232,9 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
     checkpointChats: updateChatRecovery?.checkpoint,
+    stopProviders: updateChatRecovery
+      ? checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint)
+      : undefined,
     quit: () => {
       app.emit('before-quit-for-update');
       // Cleanup can be blocked on an active tool. Bound the exit transition.

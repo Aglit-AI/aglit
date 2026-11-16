@@ -8,12 +8,13 @@ import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { isElectronDesktopContext } from '../../config/electron-desktop-context';
+import { isEmployeeConnectionError } from '../../utils/employeeConnectionError';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 
 type Device = { deviceId: string; employeeId?: string; name: string; platform?: string };
 type Catalog = { devices: Device[]; nativeSelf?: { deviceId: string; employeeId: string } };
 type Json = Record<string, any>;
-export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string }) {
+export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string; connectionWarning?: (deviceId: string) => string | undefined }) {
 const host = window as unknown as { aglitPipelineBrowserStart?: () => void; aglitPipelineRemote?: unknown };
 
 let account: string | null = null, epoch = 0, catalog: Catalog | null = null;
@@ -27,9 +28,9 @@ function assertScope(deviceId: string, expectedEpoch: number) {
   if (epoch !== expectedEpoch || !catalog?.devices.some(device => device.deviceId === deviceId))
     throw Error('Employee access changed. Refresh to inspect the current pipeline state.');
 }
-function forgetDevice(deviceId: string) {
+function forgetDevice(deviceId: string, invalidateOtherDevices = true) {
   if (catalog?.devices.some(device => device.deviceId === deviceId)) {
-    epoch++;
+    if (invalidateOtherDevices) epoch++;
     catalog = { ...catalog, devices: catalog.devices.filter(device => device.deviceId !== deviceId) };
   }
   for (const [key, value] of owners) if (value.device.deviceId === deviceId) { owners.delete(key); views.delete(key); }
@@ -215,6 +216,8 @@ async function aggregate(options?: RefreshOptions) {
   const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const timeout = setTimeout(() => controller.abort(new DOMException('Pipeline refresh timed out.', 'TimeoutError')), 20000);
   const initialAccount = account;
+  const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
+  const selectedDeviceUnavailable = () => selectedDeviceId && client.connectionWarning?.(selectedDeviceId);
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
   const failures: string[] = [];
   const activity: Array<PipelineRunnerActivityView & { ownerKey?: string }> = [];
@@ -234,7 +237,10 @@ async function aggregate(options?: RefreshOptions) {
     let current: Catalog;
     try { current = await discover(); }
     catch (error) {
-      check(); failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.'); publish(); return;
+      check();
+      if (isEmployeeConnectionError(error) || selectedDeviceUnavailable()) received = true;
+      else failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.');
+      publish(); return;
     }
     signal.throwIfAborted();
     if (!accepting) return;
@@ -243,7 +249,6 @@ async function aggregate(options?: RefreshOptions) {
     // Retained device results remain unknown until this refresh reads them again.
     for (const [key, view] of views) views.set(key, { ...view, available: false, status: 'unknown', reportedAt: null });
     publish();
-    const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
     const queue = [...current.devices].sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId));
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (queue.length && !signal.aborted && accepting && epoch === aggregateEpoch) {
@@ -290,8 +295,9 @@ async function aggregate(options?: RefreshOptions) {
           for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
         } catch (error) {
           if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
-          failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
-          if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); return; }
+          if (!isEmployeeConnectionError(error) && !client.connectionWarning?.(device.deviceId))
+            failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
+          if ((error as { status?: number })?.status === 403) forgetDevice(device.deviceId, false);
         }
         publish();
       }
@@ -303,7 +309,8 @@ async function aggregate(options?: RefreshOptions) {
   } catch (error) {
     if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
     if (!signal.aborted) throw error;
-    failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
+    if (selectedDeviceUnavailable()) received = true;
+    else if (!catalogReady) failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
   } finally {
     accepting = false; clearTimeout(timeout); controller.abort();
   }

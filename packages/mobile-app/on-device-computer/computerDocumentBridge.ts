@@ -25,7 +25,7 @@ export function createComputerDocumentBridge(options: {
     function pump(){while(alive&&pending.size<4&&queued.length){const item=queued.shift(),timer=setTimeout(()=>{pending.delete(item.id);item.reject(new Error('Computer request timed out'));pump();},60000);pending.set(item.id,{resolve:item.resolve,reject:item.reject,timer});post('bootstrap','hello');post(item.id,item.method,item.payload);}}
     function call(method,payload){return new Promise((resolve,reject)=>{if(!alive){reject(new Error('Mobile account changed'));return;}if(pending.size+queued.length>=256){reject(new Error('Too many queued computer requests'));return;}queued.push({id:'computer-'+(++sequence),method,payload,resolve,reject});pump();});}
     window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(new Error(frame.error));else item.resolve(frame.result);pump();};
-    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input)${options.computers.syncStorage ? ",syncStorage:input=>call('syncStorage',input)" : ''}${options.computers.create ? ",create:()=>call('create')" : ''}${options.computers.delete ? ",delete:input=>call('delete',input)" : ''},select:input=>call('select',input)${options.computers.signIn ? ",signIn:()=>call('signIn')" : ''}${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.editRemote ? ",editRemote:input=>call('editRemote',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:()=>call('listRemote'),selectRemote:input=>call('selectRemote',input)" : ''}})});
+    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input)${options.computers.syncStorage ? ",syncStorage:input=>call('syncStorage',input)" : ''}${options.computers.create ? ",create:()=>call('create')" : ''}${options.computers.delete ? ",delete:input=>call('delete',input)" : ''},select:input=>call('select',input)${options.computers.signIn ? ",signIn:()=>call('signIn')" : ''}${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.editRemote ? ",editRemote:input=>call('editRemote',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:input=>call('listRemote',input),selectRemote:input=>call('selectRemote',input)" : ''}})});
     window.__aglitMobileComputersBootstrap=(candidate,id)=>{if(!alive||candidate!==token||id!==installationId)return false;post('bootstrap','hello');return true;};
     post('bootstrap','hello');
     window.dispatchEvent(new Event('aglit-mobile-computers-changed'));
@@ -52,7 +52,13 @@ export function createComputerDocumentBridge(options: {
           else if (frame.method === 'create' && frame.payload === undefined && options.computers.create) result = await options.computers.create();
           else if (frame.method === 'delete' && options.computers.delete) result = await options.computers.delete(parseMobileComputerSelection(frame.payload));
           else if (frame.method === 'signIn' && frame.payload === undefined && options.computers.signIn) result = await options.computers.signIn();
-          else if (frame.method === 'listRemote' && frame.payload === undefined && options.computers.listRemote) result = await options.computers.listRemote();
+          else if (frame.method === 'listRemote' && options.computers.listRemote) {
+            const input = frame.payload as { includeConnectionWarnings?: unknown } | undefined;
+            if (input === undefined) result = await options.computers.listRemote();
+            else if (input && Object.keys(input).join(',') === 'includeConnectionWarnings' && input.includeConnectionWarnings === true) {
+              result = await options.computers.listRemote({ includeConnectionWarnings: true });
+            } else throw new Error('Closed remote employee list required');
+          }
           else if (frame.method === 'editRemote' && options.computers.editRemote) result = await options.computers.editRemote(parseMobileRemoteEmployeeSelection(frame.payload));
           else if (frame.method === 'selectRemote' && options.computers.selectRemote) result = await options.computers.selectRemote(parseMobileRemoteEmployeeSelection(frame.payload));
           else if (frame.method === 'list') result = await options.computers.list(parseMobileComputerPageInput(frame.payload));

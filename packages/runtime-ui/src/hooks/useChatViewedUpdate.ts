@@ -13,13 +13,13 @@ import {
 const attentionRequests = new RemoteRequestGate();
 
 /** Read-only hydration. Only viewChatUpdate, called from an explicit UI action, writes a receipt. */
-export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
+export function useChatViewedUpdate(chat: MiniChatDescriptor | null, enabled = true) {
   const visible = useDocumentVisibility();
   const key = chat ? viewedUpdateScopeKey(chat) : '';
   const state = useWebChatDockStore(store => store.viewedUpdates[key]);
   const refresh = useWebChatDockStore(store => store.refreshViewedUpdate);
   useEffect(() => {
-    if (!visible || !chat?.deviceId) return;
+    if (!enabled || !visible || !chat?.deviceId) return;
     const read = () => {
       void attentionRequests
         .run(JSON.stringify([key, getRemotePublicApiAuthHeaders()]), () => refresh(chat))
@@ -43,6 +43,6 @@ export function useChatViewedUpdate(chat: MiniChatDescriptor | null) {
       window.removeEventListener('focus', read);
       window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, read);
     };
-  }, [key, refresh, visible]);
+  }, [enabled, key, refresh, visible]);
   return state;
 }

@@ -34,7 +34,7 @@ const staging = stagingOverride || publicWebSetting('VITE_DOMAIN_NAME') === 'sta
   (typeof window !== 'undefined' && window.location.hostname === 'staging.aglit.ai');
 
 export function installerCommand(platform: 'windows' | 'mac', stagingRelease = staging): string {
-  const stem = 'https://aglit.ai/install' + (stagingRelease ? '-staging' : '');
+  const stem = stagingRelease ? 'https://staging.aglit.ai/install' : 'https://aglit.ai/install';
   if (platform === 'windows') {
     return stagingRelease
       ? `& ([scriptblock]::Create((irm -UseBasicParsing ${stem}.ps1))) staging`

@@ -853,6 +853,7 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.connectionPending === next.connectionPending &&
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.deviceId === next.deviceId &&
+    previous.employeeId === next.employeeId &&
     previous.employeeName === next.employeeName &&
     previous.streamControlSessionId === next.streamControlSessionId &&
     previous.failureSessionId === next.failureSessionId &&
@@ -5230,7 +5231,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
                       primaryStream={participantPrimaryStream}
-                      employeeId={focusedEmployeeDesktop?.employeeId ?? employeeId}
+                      employeeId={
+                        focusedEmployeeDesktop?.employeeId ??
+                        (isRemoteScopedRoute ? deviceDesktopEmployeeId : employeeId)
+                      }
                       streamControlSessionId={
                         focusedEmployeeDesktop?.sessionId ??
                         (isRemoteScopedRoute

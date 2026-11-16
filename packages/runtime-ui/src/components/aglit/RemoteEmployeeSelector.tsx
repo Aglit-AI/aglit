@@ -1,3 +1,5 @@
+import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
+import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeRemovalDialog } from './EmployeeRemovalDialog';
 import { useEmployeeDeviceInventory } from './useEmployeeDeviceInventory';
 import { HoverScrollTitle } from '../chat/shared/HoverScrollTitle';
@@ -131,6 +133,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [actionError, setActionError] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const deviceInventory = useEmployeeDeviceInventory(isOpen,selectedDeviceId);
+  const connectionWarnings = useEmployeeConnectionWarnings(devices);
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
@@ -496,11 +499,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                     const deviceTypeLine = formatDeviceTypeLine(device);
                     const tooltip = getDeviceTooltip(device, option.email, metaLine);
                     const href = getEmployeeOptionHref(device);
+                    const warning = connectionWarnings.get(device.deviceId);
                     return (
                       <div key={device.deviceId} className="group relative">
                         <a
                           href={href}
-                          title={tooltip}
+                          title={warning ?? tooltip}
                           onClick={event => {
                             if (!shouldHandleEmployeeOptionClickInApp(event)) {
                               return;
@@ -527,14 +531,15 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
 
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                              {isPendingSelection ? (
+                            <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-neutral-950">
+                              {warning && <EmployeeConnectionWarning message={warning} />}
+                              <span className="truncate">{isPendingSelection ? (
                                 `Contacting ${option.label}...`
                               ) : (
                                 <>
                                   {option.label}
                                 </>
-                              )}
+                              )}</span>
                             </span>
                             {metaLine ? (
                               <span className="mt-0.5 block truncate text-[11px] text-neutral-500">

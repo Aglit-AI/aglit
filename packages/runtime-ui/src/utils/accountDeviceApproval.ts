@@ -216,14 +216,14 @@ export async function listAccountApprovalTeams(account: string, destination: str
   requireDestination = true): Promise<AccountApprovalTeam[]> {
   const inventory = await loadRemoteDeviceInventory(undefined, { force: true }).catch(() => null);
   if (!current()) return [];
-  const teams = new Map<string, AccountApprovalTeam>();
+  const teams = new Map<string, AccountApprovalTeam & { ownerEmail?: string }>();
   for (const device of inventory?.devices ?? []) {
     if (device.enabled === false || device.localOnly) continue;
     const team = device.employeeTeam;
     const teamId = typeof team?.id === 'string' && team.id && typeof team.name === 'string' ? team.id : undefined;
     const id = teamId ?? device.deviceId;
-    const row = teams.get(id) ?? { id, teamId, label: teamId && team ? formatTeamDisplayName(team.name, team.ownerEmail) : device.deviceName,
-      deviceIds: [], verified: false };
+    const row = teams.get(id) ?? { id, teamId, label: teamId && team ? team.name.trim() : device.deviceName,
+      ownerEmail: team?.ownerEmail, deviceIds: [], verified: false };
     row.deviceIds.push(device.deviceId);
     teams.set(id, row);
   }
@@ -232,6 +232,15 @@ export async function listAccountApprovalTeams(account: string, destination: str
   if (!teams.size && !inventory) throw Error('Could not load your Aglit devices. Try again.');
   const identity = await approvalIdentity(account);
   const rows = [...teams.values()];
+  const labelCounts = new Map<string, number>();
+  for (const row of rows) {
+    const label = row.label.normalize('NFKC').toLowerCase();
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  for (const row of rows) {
+    if ((labelCounts.get(row.label.normalize('NFKC').toLowerCase()) ?? 0) > 1)
+      row.label = formatTeamDisplayName(row.label, row.ownerEmail);
+  }
   await eachBounded(rows, async row => {
     if (row.teamId && (!requireDestination || !destination || !row.deviceIds.includes(destination))) {
       row.verified = await hasVerifiedTeamEnrollment(account, row.teamId, row.deviceIds, identity);
