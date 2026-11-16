@@ -1,6 +1,4 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -20,8 +18,8 @@ import type { ToolExecutionContext } from '../tool/tool-provider-types';
 type Runtime = { abort: AbortController; run: (input: Record<string, unknown>) => Promise<MobileFrame>;
   connection: string; idle?: NodeJS.Timeout };
 
-/** The existing employee VM is the code boundary. The physical host receives only
- * registered screenshot/input operations, never JavaScript, paths or commands. */
+/** Runs on the authorized employee computer. Every phone operation revalidates
+ * the original enrolled employee, assigned device and required capability. */
 export class MobileComputerService {
   constructor(private readonly authorize: (context: ToolExecutionContext) => Promise<void>) {}
   private runtimes = new Map<string, Runtime>();
@@ -66,10 +64,6 @@ export class MobileComputerService {
     const key = this.key(employeeId, sessionId, deviceId);
     if (args.action === 'close') { this.close(key); return { content: [{ type: 'text' as const, text: 'Phone runtime closed.' }], structuredContent: { success: true } }; }
     if (context.abortSignal?.aborted) throw Error('Phone control cancelled.');
-    // Node's vm is not a security boundary. Refuse to evaluate phone code on a physical Mac.
-    const hardware = process.platform === 'darwin'
-      ? (await promisify(execFile)('/usr/sbin/sysctl', ['-n', 'hw.model'], { timeout: 2000, maxBuffer: 4096 })).stdout.trim() : '';
-    if (!/^VirtualMac[0-9,]+$/.test(hardware)) throw Error('Mobile code must run inside the employee’s Mac VM.');
     const connection = await this.connection(context, deviceId);
     const binding = JSON.stringify(connection);
     assertCanonicalChatScope({ userDataPath: PathManager.getUserDataPath(), sessionId,

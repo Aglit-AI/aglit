@@ -1,6 +1,6 @@
 # Attached iPhone controls
 
-Employees keep their existing VM, accounts and chat runtime. Attach an iPhone in
+Employees keep their existing computer, accounts and chat runtime. Attach an iPhone in
 the existing **Agent settings → Equipment** section. The original physical host
 owns pairing, native video capture and the private iOS bridge.
 
@@ -13,11 +13,11 @@ existing computer behavior.
 Phone video uses the existing registered-device viewer and continuous native
 H.264 transport; these controls do not start screenshot polling.
 
-`MobileComputerService` refuses phone JavaScript execution outside a Mac VM.
-Node's `vm` context is not a security boundary. The existing VM provides that
-boundary. Every low-level phone operation rechecks the current employee,
-original host, assignment, capabilities and control profiles. The physical
-host receives only fixed screenshot/input requests for the assigned UDID.
+`MobileComputerService` runs on the authorized employee computer, including a
+physical Mac. Node's `vm` context is not a security boundary; execution requires
+the existing unrestricted control profiles. Every low-level phone operation
+rechecks the current employee, original host, assignment and capabilities. The
+phone bridge receives only fixed screenshot/input requests for the assigned UDID.
 Caller-provided bridge addresses, filesystem paths and shell commands are not
 part of the phone protocol. Model authentication stays in the existing agent
 runtime; this adapter adds no model proxy or account copy.
