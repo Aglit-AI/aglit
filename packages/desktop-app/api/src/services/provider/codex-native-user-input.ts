@@ -66,6 +66,13 @@ export async function requestCodexUserInput(options: {
     approvals.registerUserInputRequest(entry);
     registered = Boolean(approvals.getPendingApproval(entry.id));
     if (!registered) throw new Error('Native question could not be registered');
+    // Notification delivery must not delay the original native answer waiter.
+    void import('../agent/employee-management-service').then(({ EmployeeManagementService }) => {
+      if (options.signal.aborted || !approvals.getPendingApproval(entry.id)) return;
+      return container.resolve(EmployeeManagementService).sendTaskClarificationRequiredPushNotification(
+        options.employeeId, '', options.sessionId, entry.message!, undefined, entry.id
+      );
+    }).catch(error => console.warn('[CodexUserInput] Failed to notify pending question:', error));
     const resolution = await approvals.waitForApprovalResolution(entry.id, { abortSignal: options.signal });
     if (resolution.status !== 'approved' || !resolution.entry?.userInputAnswers)
       throw new Error('Native question cancelled');

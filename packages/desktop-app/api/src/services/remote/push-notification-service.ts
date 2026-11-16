@@ -1861,11 +1861,14 @@ export class PushNotificationService {
       taskName?: string;
       taskTicketId?: string;
       deviceId?: string;
+      toolExecutionId?: string;
           imageUrl?: string;
       allowedNotificationRecipientEmails?: string[];
     }
   ): Promise<PushNotificationDeliveryResult[]> {
-    const dedupeKey = options?.taskId?.trim()
+    const dedupeKey = options?.toolExecutionId
+      ? `${employeeId}:session:${sessionId}:question:${options.toolExecutionId}`
+      : options?.taskId?.trim()
       ? `task:${options.taskId.trim()}`
       : `${employeeId.trim()}:session:${sessionId.trim()}`;
     const clarificationDedupe = await this.reserveNotificationDedupe(
@@ -1898,6 +1901,7 @@ export class PushNotificationService {
       sessionId,
       taskId: options?.taskId,
       deviceId: notificationDeviceId,
+      toolExecutionId: options?.toolExecutionId,
     });
     const sensitivePayload = {
       type: 'task_clarification_required',

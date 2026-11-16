@@ -388,6 +388,7 @@ export class EmployeeNotifications {
           agentName: notificationAgentName,
           ...taskContext,
           imageUrl,
+          toolExecutionId: sourceEventId,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...this.resolveNotificationSessionScope(notificationEmployeeId, sessionId),
         }

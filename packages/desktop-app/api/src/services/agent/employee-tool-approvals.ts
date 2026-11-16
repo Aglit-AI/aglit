@@ -276,6 +276,7 @@ export class EmployeeToolApprovals {
   public async resolvePendingApprovalFromUserMessage(options: {
     sessionId: string;
     message: string;
+    expectedUserInput?: { toolExecutionId: string; employeeId: string };
     language?: string;
     unknownIntentBehavior?: 'reject' | 'ignore';
     explicitIntentOnly?: boolean;
@@ -307,6 +308,15 @@ export class EmployeeToolApprovals {
     let pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length === 0) {
       pendingApprovals = await toolApprovalService.rehydratePendingApprovalsForSession(sessionId);
+    }
+    if (options.expectedUserInput) {
+      const expected = options.expectedUserInput;
+      pendingApprovals = pendingApprovals.filter(entry => entry.id === expected.toolExecutionId &&
+        entry.employeeId === expected.employeeId && entry.sessionId === sessionId && entry.userInputRequest);
+      if (pendingApprovals.length !== 1) {
+        return { handled: true, success: false, action: 'reply',
+          error: 'The original question is no longer waiting. Open the conversation.' };
+      }
     }
     if (pendingApprovals.length === 0) {
       return { handled: false, success: false };

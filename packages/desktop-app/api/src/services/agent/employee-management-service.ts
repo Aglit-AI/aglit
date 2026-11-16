@@ -1226,6 +1226,7 @@ export class EmployeeManagementService {
   public async resolvePendingApprovalFromUserMessage(options: {
     sessionId: string;
     message: string;
+    expectedUserInput?: { toolExecutionId: string; employeeId: string };
     language?: string;
     unknownIntentBehavior?: 'reject' | 'ignore';
     explicitIntentOnly?: boolean;
