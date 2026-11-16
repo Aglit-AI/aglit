@@ -48,7 +48,6 @@ import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
 import { clearAnsweredNativeInput, getPendingNativeInput } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
-import { isApprovalDialogDismissed } from '../dialog/useToolApprovalUI';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolIcon } from '../shared/ToolIcon';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
@@ -1684,7 +1683,8 @@ export interface TextChatTimelineItem {
  * Props moved to useTextChatTimelineController hook:
  * - isStreaming (from useSessionStreamingStore)
  * - collapsedMessages (local UI state in hook)
- * - pendingToolApproval, approvingToolId (from useVoiceSessionStore)
+ * Approval state and Review come directly from the owning ChatDialog, so a cleared
+ * approval cannot fall back to an older voice or streaming snapshot.
  * - onToggleMessageCollapsed (handler in hook)
  */
 interface TextChatTimelineProps {
@@ -1718,7 +1718,9 @@ interface TextChatTimelineProps {
   // Optional UI props
   streamingText?: string;
   isStreamingTextSyntheticFiller?: boolean;
-  pendingToolApprovalOverride?: SessionPausedAction | null;
+  pendingToolApproval: SessionPausedAction | null;
+  approvingToolId: string | null;
+  onReviewPendingApproval: () => void;
   /** Task fallback for the same area that displays pending tool approvals. */
   taskActionCard?: ReactNode;
   showHiddenMessages?: boolean;
@@ -2326,7 +2328,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Optional UI props
   streamingText,
   isStreamingTextSyntheticFiller,
-  pendingToolApprovalOverride,
+  pendingToolApproval,
+  approvingToolId,
+  onReviewPendingApproval,
   taskActionCard,
   showHiddenMessages,
   conversationOnly = false,
@@ -2541,10 +2545,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isStreamingTextSyntheticFiller ??
     voiceSessionState?.textTimelineStreamingIsSyntheticFiller ??
     false;
-  const effectivePendingToolApprovalOverride =
-    pendingToolApprovalOverride ??
-    voiceSessionState?.textTimelinePendingApprovalOverride ??
-    undefined;
   const effectiveRequestInFlight = isRequestInFlight ?? Boolean(voiceSessionState?.isLoading);
   const effectiveHasOlderHistory =
     hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false;
@@ -2559,22 +2559,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const requestTextTimelineTodoDialogOpen = useVoiceSessionStore(
     state => state.requestTextTimelineTodoDialogOpen
   );
-  const requestTextTimelineApprovalDialogOpen = useVoiceSessionStore(
-    state => state.requestTextTimelineApprovalDialogOpen
-  );
   const requestTextTimelineExamplePhraseSelect = useVoiceSessionStore(
     state => state.requestTextTimelineExamplePhraseSelect
   );
   const triggerStreamClick = useVoiceSessionStore(state => state.triggerStreamClick);
   const canRequestOlderHistory = Boolean(onLoadOlderHistory || sessionId);
-  const approvalDialogSessionId = session.id ?? sessionId ?? null;
-  const canOpenApprovalDialog = Boolean(approvalDialogSessionId);
-  const handleOpenApprovalDialog = useCallback(() => {
-    if (!approvalDialogSessionId) {
-      return;
-    }
-    requestTextTimelineApprovalDialogOpen(approvalDialogSessionId);
-  }, [approvalDialogSessionId, requestTextTimelineApprovalDialogOpen]);
 
   // ============================================================================
   // Derived state - timeline items and latest assistant message
@@ -2642,14 +2631,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Use controller hook to get store values and local UI state
   const controller = useTextChatTimelineController({
     sessionId,
-    pendingToolApprovalOverride: effectivePendingToolApprovalOverride,
   });
 
   // Destructure controller state
   const {
     isStreaming,
-    pendingToolApproval,
-    approvingToolId,
     collapsedMessages,
     onToggleMessageCollapsed,
   } = controller;
@@ -2732,18 +2718,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     pendingToolApproval?.status === 'pending' &&
     !isFinalizationApproval;
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
-  const autoOpenedApprovalKeysRef = useRef(new Set<string>());
-  useEffect(() => {
-    if (!approvalDialogSessionId || !isNativeApprovalPausedAction(pendingApproval) ||
-        pendingApproval.status !== 'pending' || !pendingApproval.id) return;
-    const key = JSON.stringify([approvalDialogSessionId, pendingApproval.id]);
-    if (autoOpenedApprovalKeysRef.current.has(key) ||
-        isApprovalDialogDismissed(approvalDialogSessionId, pendingApproval.id)) return;
-    // Native on-device approvals can reach the timeline before the dialog controller.
-    // Use the same bridge as Review, once per exact request, without undoing dismissal.
-    autoOpenedApprovalKeysRef.current.add(key);
-    handleOpenApprovalDialog();
-  }, [approvalDialogSessionId, pendingApproval, handleOpenApprovalDialog]);
   const hasUserMessage = hasVisibleUserMessage;
   const hasLocalPendingRequest = effectiveRequestInFlight;
   const hasInProgressToolExecution = useMemo(
@@ -2849,22 +2823,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
   ]);
   useEffect(() => {
-    const hasApprovalDebugState =
-      Boolean(effectivePendingToolApprovalOverride) ||
-      Boolean(pendingToolApproval) ||
-      shouldShowPendingApprovalBanner;
+    const hasApprovalDebugState = Boolean(pendingToolApproval);
     if (!ENABLE_TOOL_APPROVAL_DEBUG_LOGS || !hasApprovalDebugState) {
       return;
     }
     console.warn(
       `[ToolApprovalDebug][TextChatTimeline] ${JSON.stringify({
         sessionId,
-        pendingToolApprovalOverride: effectivePendingToolApprovalOverride
-          ? {
-              id: effectivePendingToolApprovalOverride.id,
-              status: effectivePendingToolApprovalOverride.status,
-            }
-          : effectivePendingToolApprovalOverride,
         pendingToolApproval: pendingToolApproval
           ? { id: pendingToolApproval.id, status: pendingToolApproval.status }
           : null,
@@ -2873,15 +2838,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ? { id: pendingApproval.id, status: pendingApproval.status }
           : null,
         isFinalizationApproval,
-        hasOpenApprovalDialogHandler: canOpenApprovalDialog,
       })}`
     );
   }, [
-    canOpenApprovalDialog,
     isFinalizationApproval,
     pendingApproval,
     pendingToolApproval,
-    effectivePendingToolApprovalOverride,
     sessionId,
     shouldShowPendingApprovalBanner,
   ]);
@@ -4264,14 +4226,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       className={timelineMessagePaddingClass}
       approvalPending={isNativeApprovalPausedAction(pendingToolApproval) && pendingToolApproval.status === 'pending'}
       approval={
-        isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog
+        isNativeApprovalPausedAction(pendingApproval)
           ? {
               title: t('chat.timeline.toolApprovalPending'),
               description: t('chat.timeline.reviewRequestApproveReject'),
               reviewLabel: t('chat.timeline.review'),
               reviewTestId: 'tool-approval-review-button',
               testId: 'tool-approval-banner',
-              onReview: handleOpenApprovalDialog,
+              onReview: onReviewPendingApproval,
             }
           : null
       }
