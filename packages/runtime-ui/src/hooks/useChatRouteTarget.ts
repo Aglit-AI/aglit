@@ -18,8 +18,7 @@ export function useChatRouteTarget(
   if (
     generation.current.key !== key ||
     generation.current.ready !== ready ||
-    generation.current.resumeRevision !== resumeRevision ||
-    (awaitingAuthentication && !generation.current.awaitingAuthentication)
+    generation.current.resumeRevision !== resumeRevision
   ) {
     generation.current = {
       key,
@@ -29,6 +28,9 @@ export function useChatRouteTarget(
       revision: generation.current.revision + 1,
     };
   }
+  // Transport readiness can drop during a same-scope reconnect. It is not an
+  // authorization expiry: account/scope invalidation is already part of key.
+  // Keep a completed chat mounted, and let an in-flight protected read finish.
   generation.current.awaitingAuthentication = awaitingAuthentication;
   const revision = generation.current.revision;
   // The explicit key owns the read generation. Parent callback identities can
