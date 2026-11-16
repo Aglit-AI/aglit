@@ -266,10 +266,14 @@
         "id"
       ],
       "properties": {
+        "manualPromotion": {
+          "type": "boolean",
+          "description": "Require explicit promotion approval for this stage in every new build. Approval never carries over to a later candidate."
+        },
         "manualApproval": {
           "type": "boolean",
-          "default": false,
-          "description": "Require explicit progression approval for this stage in every new build. Approval never carries over to a later candidate."
+          "deprecated": true,
+          "description": "Temporary compatibility alias for manualPromotion. If both fields are present, their values must agree."
         },
         "enabledByDefault": {
           "type": "boolean",
