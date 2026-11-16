@@ -41,6 +41,8 @@ export type UseSessionEventProcessorParams = {
   sessionId: string | null;
   deviceId?: string | null;
   currentSession: SessionConversation | null;
+  authoritativeConversation: SessionConversation | null;
+  authoritativeHydratedAt: number;
   storeSessionKey: string | null;
   employeeId: string | null | undefined;
   resolvedAgent: { id: string } | null;
@@ -84,6 +86,8 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     sessionId,
     deviceId,
     currentSession,
+    authoritativeConversation,
+    authoritativeHydratedAt,
     storeSessionKey,
     employeeId,
     resolvedAgent,
@@ -301,6 +305,17 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       return;
     }
 
+    // Hydrated pausedAction is current approval state. Opening snapshots and tool
+    // history can still contain the old pending receipt after a decision; falling
+    // back to those records fights ChatDialog's authoritative clear on every render.
+    if (
+      authoritativeConversation?.id === targetSessionId &&
+      Number.isFinite(authoritativeHydratedAt) &&
+      authoritativeHydratedAt > 0
+    ) {
+      return;
+    }
+
     const pendingExecutionCandidates = (() => {
       const candidates = approvalExecutionCandidates;
       if (candidates.length <= 1) {
@@ -386,6 +401,8 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     storeActiveSession?.pausedAction,
     storeActiveSession?.hasPendingApproval,
     currentSession?.toolExecutions,
+    authoritativeConversation,
+    authoritativeHydratedAt,
     currentSession?.sessionContext?.hasPendingApproval,
     currentSession?.id,
     currentSession?.employeeId,

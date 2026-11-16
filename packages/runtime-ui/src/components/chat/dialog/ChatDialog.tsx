@@ -2529,6 +2529,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     deviceId: effectiveRemoteDeviceId,
     currentSession,
+    authoritativeConversation: conversationFromStore,
+    authoritativeHydratedAt: conversationHydratedAt,
     storeSessionKey,
     employeeId,
     resolvedAgent: agent,
