@@ -1,8 +1,7 @@
-import { isCustomerHostGuestView } from '../../api/customer-host-transport';
 import { useEffect, useId, useState } from 'react';
 import { typedApi } from '../../api/desktop-api';
-import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useAuth } from '../../hooks/useAuth';
+import { executeTool } from '../../hooks/useToolsAPI';
 
 /** Uses the existing device setting and OAuth boundary; agent IDs grant no access. */
 export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnly = false }: {
@@ -10,8 +9,6 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
   onSignInRequired?: () => Promise<void>;
   securityOnly?: boolean;
 }) {
-  const localDesktop = isCustomerHostGuestView() ||
-    (!getRemoteRuntime().enabled && typeof window.electronAPI?.invoke === 'function');
   const { user, signIn, isSigningIn } = useAuth();
   const titleId = useId();
   const descriptionId = useId();
@@ -20,7 +17,6 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
-    if (!localDesktop) return;
     let current = true;
     setEnabled(null);
     setError(null);
@@ -32,23 +28,27 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
       }
     }).catch(() => { if (current) setError('Unable to load Anywhere Access.'); });
     return () => { current = false; };
-  }, [user?.id, reload, localDesktop, onChange]);
+  }, [user?.id, reload, onChange]);
   async function toggle() {
-    if (!localDesktop || busy || isSigningIn) return;
+    if (busy || isSigningIn) return;
     setBusy(true);
     setError(null);
     try {
       if (!user) { await (onSignInRequired ?? signIn)(); return; }
       if (enabled === null) { setReload(value => value + 1); return; }
-      const result = await typedApi.put('/system/settings/anywhere-access', {
-        enableAnywhereAccess: !enabled,
+      const execution = await executeTool({
+        toolName: 'p1_system',
+        args: { action: enabled ? 'disable_anywhere_access' : 'enable_anywhere_access' },
+        x_aglit_ai_tool_reason: 'Change Anywhere Access',
+        x_aglit_ai_risk_score: 85,
       });
-      if (!result.success || typeof result.enableAnywhereAccess !== 'boolean')
-        throw new Error('Unable to update Anywhere Access.');
+      const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean } | undefined;
+      if (!execution.success || !result?.success || typeof result.enabled !== 'boolean')
+        throw new Error(execution.error || 'Unable to update Anywhere Access.');
       const readback = await typedApi.call<{ success: boolean; settings?: {
         enableAnywhereAccess?: boolean; requireTwoFactor?: boolean;
       } }>({ method: 'GET', path: '/system/settings', skipCache: true });
-      if (!readback.success || readback.settings?.enableAnywhereAccess !== result.enableAnywhereAccess ||
+      if (!readback.success || readback.settings?.enableAnywhereAccess !== result.enabled ||
         readback.settings?.requireTwoFactor !== result.requireTwoFactor)
         throw new Error('Unable to confirm the saved Anywhere Access setting.');
       setEnabled(readback.settings.enableAnywhereAccess);
@@ -60,15 +60,10 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
         if (onSignInRequired) await onSignInRequired();
         return;
       }
-      setError(/cancel/i.test(message) ? 'Authentication was cancelled. Anywhere Access was not changed.' :
-        /OS authentication timed out/i.test(message) ? 'System authentication timed out. If you couldn’t see the prompt, retry from the computer’s local desktop.' :
-        /OS authentication did not complete/i.test(message) ? 'System authentication did not complete. Please retry from this computer.' :
-        /Touch ID|Hello|OS authentication/i.test(message) ? 'System authentication is required to change Anywhere Access. Retry from this computer.' :
-        'Unable to update Anywhere Access. Please try again.');
+      setError('Unable to update Anywhere Access. Please try again.');
     }
     finally { setBusy(false); }
   }
-  if (!localDesktop) return null;
   const pending = busy || isSigningIn;
   return <section aria-labelledby={titleId} className="rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950">
     <div className="flex items-center justify-between gap-5">
@@ -80,7 +75,7 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
       </div>
       {!securityOnly && (user && enabled !== null ? (
         <div className="flex shrink-0 items-center gap-3">
-          <span role="status" className="text-xs text-neutral-500">{pending ? 'Waiting for system authentication…' : enabled ? 'On' : 'Off'}</span>
+          <span role="status" className="text-xs text-neutral-500">{pending ? 'Saving…' : enabled ? 'On' : 'Off'}</span>
           <button type="button" role="switch" aria-checked={enabled} aria-labelledby={titleId} aria-describedby={descriptionId}
             disabled={pending} onClick={() => void toggle()}
             className={`inline-flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50 ${enabled ? 'bg-neutral-950' : 'bg-neutral-200'}`}>

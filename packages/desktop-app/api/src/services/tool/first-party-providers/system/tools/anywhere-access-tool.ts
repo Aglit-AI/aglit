@@ -42,7 +42,7 @@ export class AnywhereAccessTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Inspect Anywhere Access status and local device metadata. Access changes require local user settings with OS authentication.';
+    return 'Inspect or change Anywhere Access for the authorized computer and its signed-in owner. Device enrollment verification remains required; no additional local OS authentication is needed.';
   }
 
   get categories(): string[] {
@@ -67,8 +67,16 @@ export class AnywhereAccessTool extends BaseTool {
       let result: Record<string, unknown>;
       switch (action) {
         case 'enable_anywhere_access':
-        case 'disable_anywhere_access':
-          return this.createErrorResult('Change Anywhere Access in local user settings with OS authentication. Remote access uses your signed-in account and device signing.', { windowId: 'system' });
+        case 'disable_anywhere_access': {
+          const enabled = action === 'enable_anywhere_access';
+          const response = await this.requestJson('PUT', '/system/settings/anywhere-access', {
+            enableAnywhereAccess: enabled,
+          }) as { success?: boolean; enableAnywhereAccess?: boolean; requireTwoFactor?: boolean; publicUrl?: string };
+          if (response.success !== true || response.enableAnywhereAccess !== enabled)
+            throw Error('Anywhere Access change was not confirmed');
+          result = { enabled, requireTwoFactor: response.requireTwoFactor, publicUrl: response.publicUrl, response };
+          break;
+        }
         case 'enable_anywhere_access_two_factor':
         case 'disable_anywhere_access_two_factor':
           return this.createErrorResult('Manage device 2FA in Teams. Changes require one verified device code and acknowledgements from every team device.', { windowId: 'system' });
