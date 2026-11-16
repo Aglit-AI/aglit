@@ -5,7 +5,7 @@
     "packages/host-setup-shared/src/billing/release-policy.json": "712d6945c35e92c78ef4aea0bddc92de9b8d284bc1a3ce96687eb50a959a14bb",
     "packages/host-setup-shared/src/ui/ProductIntroduction.tsx": "019a524e8c7d813044679adcaca9ef61c6b0731b6ff8cea8952dec8bf88b0bac",
     "packages/host-setup-shared/src/ui/product-intro-assets.ts": "afbef489ea11272df6e0ef943fb7190df04a85f004859e6f02fc683e3e448cd3",
-    "packages/host-setup-shared/src/ui/product-intro-copy.json": "7ff6a1c0cce2d71d82a0314c29bfa50b04da3ea34b434b8837d9f9584c6ea7a7",
+    "packages/host-setup-shared/src/ui/product-intro-copy.json": "26d222bb2ed932f7bd6268ae0b5abc49ed43c25d4eb8a655f677d16ec7409570",
     "packages/host-setup-shared/src/ui/product-introduction.css": "98bd129cbb60d5324e02f0ffedb3b1e86ad7a8863f4ac30f34c81c8930367e43",
     "scripts/mobile/build-product-welcome.cjs": "129b9d8fdf8bed6c78353969df2430f831ea929252e0c49c7774e29a69e7c29d"
   },
