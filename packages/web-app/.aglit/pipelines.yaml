@@ -6,6 +6,7 @@ cache:
   directory: ~/.aglit-ai/pipelines/web-app
 inputs:
   - ../desktop-app/api/src/services/devices/folder-sync-core.cjs
+  - ../desktop-app/api/src/services/devices/folder-sync-policy.cjs
   - ../desktop-app/api/src/services/devices/aglit-project-drive.cjs
   - ../desktop-app/api/src/services/devices/folder-sync-document.cjs
   - ../desktop-app/shared/native/native-chat-read.ts
