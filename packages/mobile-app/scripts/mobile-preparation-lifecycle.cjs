@@ -14,7 +14,7 @@ function createLifecycle(options={}) {
  function id(output){return hash(Buffer.from(output));}
  function write(file,value){const temp=file+'.'+process.pid+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
  function locked(kind,fn){const dir=catalog(kind),lock=path.join(dir,'.lock');fs.mkdirSync(lock,{mode:0o700});try{return fn(dir);}finally{fs.rmdirSync(lock);}}
- const generated=(parent,name)=>name==='node_modules'||['.nx','.expo','.gradle'].includes(name)||(['Pods','build','DerivedData'].includes(name)&&['ios','android'].includes(path.basename(parent)))||(name==='target'&&fs.existsSync(path.join(parent,'Cargo.toml')));
+ const generated=(parent,name)=>name==='node_modules'||['.nx','.expo','.gradle'].includes(name)||(['.cxx','build'].includes(name)&&path.basename(parent)==='app'&&path.basename(path.dirname(parent))==='android')||(['Pods','build','DerivedData'].includes(name)&&['ios','android'].includes(path.basename(parent)))||(name==='target'&&fs.existsSync(path.join(parent,'Cargo.toml')));
  function sourceIdentity(output,originalGenerated){const root=path.join(output,'source');if(!fs.existsSync(root))return null;owned(root,true);const rows=[];let bytes=0;
   function visit(p){if(rows.length>50000)throw Error('Source inventory bound exceeded');const rel=path.relative(root,p),s=fs.lstatSync(p);if(uid!==undefined&&s.uid!==uid)throw Error('Foreign preparation member');if(originalGenerated?.has(rel)){if(!s.isFile()||s.isSymbolicLink())throw Error('Generated preparation role changed');const digest=originalGenerated.get(rel);if(digest!==null)rows.push([rel,s.mode,digest]);return;}if(s.isSymbolicLink()){rows.push([rel,'link',fs.readlinkSync(p)]);return;}if(s.isDirectory()){if(path.basename(p)==='.git')throw Error('Authored Git source is never disposable');for(const n of fs.readdirSync(p).sort())if(!generated(p,n))visit(path.join(p,n));return;}if(!s.isFile())throw Error('Unknown preparation source member');bytes+=s.size;if(bytes>8*1024**3)throw Error('Source hash budget exceeded');rows.push([rel,s.mode,hash(fs.readFileSync(p))]);}
   visit(root);return hash(Buffer.from(JSON.stringify(rows)));
@@ -49,11 +49,11 @@ function createLifecycle(options={}) {
  ];
  const preparationPaths=[...generatedConsumerPaths,...archiveGeneratedPaths];
  const closedPid=pid=>{if(!Number.isSafeInteger(pid)||pid<2)return false;try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
- function privateEvidence(file){
+ function privateEvidence(file,json=true){
   const s=owned(file),stamp=x=>[x.dev,x.ino,x.size,x.mtimeMs,x.ctimeMs,x.mode,x.nlink].join(':');
   if(s.nlink!==1||s.mode&0o077||s.size<1||s.size>16*1024**2||fs.realpathSync(file)!==file)throw Error('Original private consumer evidence required');
   const bytes=fs.readFileSync(file);if(stamp(fs.lstatSync(file))!==stamp(s))throw Error('Consumer evidence changed');
-  return {value:JSON.parse(bytes),bytes,sha256:hash(bytes),assertCurrent(){if(stamp(fs.lstatSync(file))!==stamp(s)||!fs.readFileSync(file).equals(bytes))throw Error('Consumer evidence changed');}};
+  return {value:json?JSON.parse(bytes):undefined,bytes,sha256:hash(bytes),assertCurrent(){if(stamp(fs.lstatSync(file))!==stamp(s)||!fs.readFileSync(file).equals(bytes))throw Error('Consumer evidence changed');}};
  }
  function stagingRegistration(output){
   const receipt=privateEvidence(path.join(output,'staging-client.json')),v=receipt.value;
@@ -118,7 +118,8 @@ function createLifecycle(options={}) {
   if(!r.snapshot||JSON.stringify(first.entries)!==JSON.stringify(r.snapshot.entries)||first.payloadIdentity!==r.snapshot.payloadIdentity||sourceIdentity(r.output,original.originals)!==r.snapshot.sourceSha256)throw Error('Non-generated preparation source changed');
   original.receipt.assertCurrent();return {first,registration:original.receipt};
  }
- function stagingIosBuild(key,script){
+ function stagingIosBuild(key,script,pool='staging-ios'){
+  if(pool==='staging-android')return key==='android/build'&&script==='build:apps:android';
   return key==='staging-ios/build'&&script==='build:staging:ios'||(key==='ios/build'||key==='ios/build-apps')&&script==='build:apps:ios';
  }
  function failedExternalPipelineEvidence(r,run,attempt){
@@ -134,11 +135,12 @@ function createLifecycle(options={}) {
    const launchFile=path.join(directory,'launch.json');
    if(!fs.existsSync(launchFile))continue;
    const externalReceipt=privateEvidence(path.join(receipts,name)),row=externalReceipt.value;
-   if(row.id!==receiptId||row.runId!==run||!stagingIosBuild(row.nodeKey,row.command)||row.attemptDirectory!==directory||row.status!=='failed'||row.executionStarted!==true||row.closureConfirmed!==true||row.exitCode===0)continue;
+   if(row.id!==receiptId||row.runId!==run||!stagingIosBuild(row.nodeKey,row.command,r.pool)||row.attemptDirectory!==directory||row.status!=='failed'||row.executionStarted!==true||row.closureConfirmed!==true||row.exitCode===0)continue;
    const launch=privateEvidence(launchFile),v=launch.value,receiptFile=path.join(directory,'receipt.json');
    if(v.runId!==run||v.sourceCommit!==row.sourceCommit||!/^[a-f0-9]{40}$/.test(v.sourceCommit)||v.script!==row.command||v.stateDirectory!==device||v.receiptPath!==receiptFile||v.logPath!==path.join(directory,'log.json')||typeof v.buildDirectory!=='string'||v.cwd!==path.join(v.buildDirectory,'packages/mobile-app')||typeof v.token!=='string'||!v.token||v.token!==row.token)continue;
    const source=path.relative(path.join(pipeline,'mobile-app'),v.buildDirectory);
-   if(!/^external-[a-f0-9]{32}\/branches\/(?:staging-ios|ios)\/builds\/[^/]+\/reusable-v1\/source$/.test(source))continue;
+   const sourcePattern=r.pool==='staging-android'?/^external-[a-f0-9]{32}\/branches\/android\/builds\/[^/]+\/reusable-v1\/source$/:/^external-[a-f0-9]{32}\/branches\/(?:staging-ios|ios)\/builds\/[^/]+\/reusable-v1\/source$/;
+   if(!sourcePattern.test(source))continue;
    const receipt=privateEvidence(receiptFile),q=receipt.value;
    if(q.token!==v.token||q.status!=='failed'||q.closureConfirmed!==true||q.exitCode===0||(q.exitCode??null)!==(row.exitCode??null)||q.supervisorIdentity?.pid!==q.supervisorPid||!closedPid(q.supervisorPid))continue;
    if(found)throw Error('Ambiguous external preparation consumer');
@@ -187,7 +189,36 @@ function createLifecycle(options={}) {
   for(const file of directories)fs.rmSync(file,{recursive:true});
   return true;
  }
+ function androidRegistration(output){
+  const receipt=privateEvidence(path.join(output,'staging-client.json')),v=receipt.value;
+  if(v.kind!=='aglit-isolated-staging-client-v1'||v.platform!=='android'||v.bundleId!=='ai.aglit.mobile.staging'||v.javascriptSource!=='frozen-commit'||!/^[a-f0-9]{40}$/.test(v.sourceCommit))throw Error('Original Android preparation identity required');
+  return receipt;
+ }
+ function reconcileAndroidConsumers(dir,kind){
+  for(const {file,r}of records(dir,kind)){
+   if(r.status!=='prepared'||path.dirname(r.output)!==path.join(pipeline,'mobile-staging-android')||!fs.existsSync(path.join(r.output,'source')))continue;
+   try{
+    const match=pipelinePreparationName.exec(path.basename(r.output));
+    if(!match||!closedPid(r.ownerPid)||!r.snapshot||!r.generatedSource)continue;
+    const record=privateEvidence(file),registration=androidRegistration(r.output),environment=privateEvidence(path.join(r.output,'staging.env'),false);
+    const {receiptSha256,environmentSha256,hashes}=r.generatedSource;
+    if(receiptSha256!==registration.sha256||environmentSha256!==environment.sha256||!Array.isArray(hashes)||hashes.length!==generatedConsumerPaths.length||hashes.some(digest=>digest!==null&&!/^[a-f0-9]{64}$/.test(digest)))continue;
+    const evidence=failedExternalPipelineEvidence(r,...match.slice(1));
+    if(!evidence||evidence.sourceCommit!==registration.value.sourceCommit)continue;
+    const originals=new Map(generatedConsumerPaths.map((name,i)=>[name,hashes[i]]));
+    const unchanged=()=>sourceIdentity(r.output,originals)===r.snapshot.sourceSha256;
+    if(!unchanged()||pinned(r.output)||!native(r.output))continue;
+    record.assertCurrent();registration.assertCurrent();environment.assertCurrent();evidence.assertCurrent();
+    if(!unchanged()||!native(r.output)||pinned(r.output))continue;
+    // Only the unchanged frozen source is disposable. Signed APKs, build
+    // receipts and any other output remain under their original custody.
+    fs.rmSync(path.join(r.output,'source'),{recursive:true});
+    write(file,{...r,status:'consumer-trimmed',consumerFailure:evidence.summary,sourceRetiredAt:Date.now()});
+   }catch{/* Missing, changed, active or unknown consumer evidence preserves source. */}
+  }
+ }
  function reconcileConsumers(dir,kind){
+  if(kind==='staging-android'&&process.platform==='darwin')return reconcileAndroidConsumers(dir,kind);
   if(kind!=='staging-ios'||process.platform!=='darwin')return;
   for(const {file,r}of records(dir,kind)){
    if(r.status!=='prepared'||!fs.existsSync(r.output))continue;
@@ -263,14 +294,16 @@ function createLifecycle(options={}) {
  function prepared(handle,status){return locked(handle.r.pool,()=>{
   const r=read(handle.file);if(r.ownerPid!==process.pid||r.status!=='preparing')throw Error('Original preparation owner required');
   let generatedSource;
-  if(status==='prepared'&&r.pool==='staging-ios'){
-   const receipt=stagingRegistration(r.output);
-   const hashes=preparationPaths.map(name=>{
+  if(status==='prepared'&&['staging-ios','staging-android'].includes(r.pool)){
+   const receipt=r.pool==='staging-ios'?stagingRegistration(r.output):androidRegistration(r.output);
+   const paths=r.pool==='staging-ios'?preparationPaths:generatedConsumerPaths;
+   const hashes=paths.map(name=>{
     const file=path.join(r.output,'source',name);
     if(!fs.existsSync(file))return null;
     owned(file);return hash(fs.readFileSync(file));
    });
    generatedSource={receiptSha256:receipt.sha256,hashes};
+   if(r.pool==='staging-android')generatedSource.environmentSha256=privateEvidence(path.join(r.output,'staging.env'),false).sha256;
   }
   write(handle.file,{...r,status,generatedSource,snapshot:fs.existsSync(r.output)?snapshot(r.output):null});
  });}

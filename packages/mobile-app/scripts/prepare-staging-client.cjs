@@ -277,12 +277,14 @@ with open(p,'wb') as f: plistlib.dump(info,f)
 }
 async function prepare(output, options, {pipelineSource = false, consume} = {}) {
   const lifecycle = require('./mobile-preparation-lifecycle.cjs').createLifecycle();
-  const prepared = await lifecycle.withPreparation(output, 'staging-'+options.platform, async () => {
-    const candidate = await prepareInput(output, options, settings, pipelineSource);
-    if (consume) await consume();
-    return candidate;
-  });
-  if (consume) lifecycle.complete(output);
+  // Seal the frozen source before native consumers can be interrupted. Keeping
+  // the preparation open across a build loses its recovery snapshot on SIGTERM.
+  const prepared = await lifecycle.withPreparation(output, 'staging-'+options.platform,
+    () => prepareInput(output, options, settings, pipelineSource));
+  if (consume) {
+    await consume();
+    lifecycle.complete(output);
+  }
   return prepared;
 }
 async function prepareAndroidDevelopment(output, options) {
