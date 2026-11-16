@@ -15,7 +15,7 @@ function target(){
  }else if(value.mode!=='ssh'||!/^[-a-zA-Z0-9_.]+@[-a-zA-Z0-9_.]+$/.test(value.sshTarget))throw Error('Existing authorized staging SSH target required');
  return value;
 }
-function command(executable,args,input='inherit'){const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout:180000});if(result.status!==0)throw Error('Staging '+path.basename(executable)+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
+function command(executable,args,input='inherit',timeout=180000){const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout});if(result.status!==0)throw Error('Staging '+path.basename(executable)+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
 function targetCommand(selected,script){
  if(selected.mode==='local')return ['/bin/sh',['-c',script]];
  if(selected.mode==='aglit-ssh')return [path.join(os.homedir(),'.local/bin/aglit-staging'),['ssh',selected.deviceId,'--command',script]];
@@ -67,8 +67,10 @@ async function deploy(reuseOnly=false){
    // One archive avoids a network round trip for every renderer asset.
    command('/usr/bin/tar',['-czf',archive,'-C',path.dirname(artifact),path.basename(artifact)]);
    if(selected.mode==='aglit-ssh'){
+    const [executable,args]=targetCommand(selected,'/usr/bin/tar -xzf - -C "$HOME/.aglit-ai/staging/incoming"');
     const input=fs.openSync(archive,'r');
-    try{onTarget(selected,'/usr/bin/tar -xzf - -C "$HOME/.aglit-ai/staging/incoming"',input);}
+    // The private tunnel can take more than three minutes for a full artifact.
+    try{command(executable,args,input,10*60*1000);}
     finally{fs.closeSync(input);}
    }else{
     command('scp',['-q',archive,selected.sshTarget+':.aglit-ai/staging/incoming/transfer.tar.gz']);
