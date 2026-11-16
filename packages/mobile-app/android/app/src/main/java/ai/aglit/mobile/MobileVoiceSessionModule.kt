@@ -13,11 +13,13 @@ import android.util.Log
 import android.util.Base64
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.common.LifecycleState
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,7 +38,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext) :
-  ReactContextBaseJavaModule(reactContext) {
+  ReactContextBaseJavaModule(reactContext), LifecycleEventListener {
   private var activeSession: ReadableMap? = null
   private val okHttpClient = OkHttpClient.Builder()
     .pingInterval(20, TimeUnit.SECONDS)
@@ -76,9 +78,21 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   init {
     activeModuleRef = WeakReference(this)
+    reactContext.addLifecycleEventListener(this)
   }
 
+  override fun onHostResume() {}
+
+  override fun onHostPause() {
+    if (!BuildConfig.AGLIT_FOREGROUND_SERVICES_ENABLED && (activeSession != null || lastTransportOptions != null)) {
+      stopFromForegroundNotification("app_backgrounded")
+    }
+  }
+
+  override fun onHostDestroy() { onHostPause() }
+
   override fun invalidate() {
+    reactContext.removeLifecycleEventListener(this)
     if (activeModuleRef?.get() === this) {
       activeModuleRef = null
     }
@@ -123,6 +137,10 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   @ReactMethod
   fun updateVoiceSessionState(options: ReadableMap, promise: Promise) {
+    if (!BuildConfig.AGLIT_FOREGROUND_SERVICES_ENABLED) {
+      promise.resolve(false)
+      return
+    }
     val session = activeSession
     val sessionId = options.getStringOrNull("sessionId")
     if (session == null || sessionId != session.getStringOrNull("sessionId")) {
@@ -319,6 +337,10 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   }
 
   private fun startForegroundSession(employeeId: String, sessionId: String, title: String?) {
+    if (!BuildConfig.AGLIT_FOREGROUND_SERVICES_ENABLED) {
+      check(reactContext.lifecycleState == LifecycleState.RESUMED) { "Keep Aglit open to use Voice." }
+      return
+    }
     val intent = Intent(reactContext, MobileVoiceForegroundService::class.java).apply {
       putExtra(MobileVoiceForegroundService.EXTRA_EMPLOYEE_ID, employeeId)
       putExtra(MobileVoiceForegroundService.EXTRA_SESSION_ID, sessionId)
@@ -332,18 +354,19 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   }
 
   private fun stopForegroundSession() {
+    if (!BuildConfig.AGLIT_FOREGROUND_SERVICES_ENABLED) return
     reactContext.stopService(Intent(reactContext, MobileVoiceForegroundService::class.java))
   }
 
-  private fun stopFromForegroundNotification() {
-    val endedSessionId = activeSession?.getStringOrNull("sessionId")
+  private fun stopFromForegroundNotification(reason: String = "notification_action") {
+    val endedSessionId = activeSession?.getStringOrNull("sessionId") ?: lastTransportOptions?.getStringOrNull("sessionId")
     transportStoppedExplicitly = true
     stopVoiceTransportInternal()
     activeSession = null
     emitEvent(Arguments.createMap().apply {
       putString("type", "voice_session_stopped")
       putString("sessionId", endedSessionId)
-      putString("reason", "notification_action")
+      putString("reason", reason)
     })
   }
 

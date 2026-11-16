@@ -30,6 +30,7 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
       if (input.requireActive) {
         await activateNativeVoiceAudio(input, {
           setAudioMode: setAudioModeAsync,
+          backgroundAudioAllowed: Platform.OS !== 'android',
           module: MobileVoiceSessionModule,
         });
         return;
@@ -38,7 +39,7 @@ export function useMobileNativeVoiceSession(options: MobileNativeVoiceSessionOpt
         await setAudioModeAsync({
           allowsRecording: true,
           playsInSilentMode: true,
-          shouldPlayInBackground: true,
+          shouldPlayInBackground: Platform.OS !== 'android',
           interruptionMode: 'mixWithOthers',
         });
       } catch (error) {

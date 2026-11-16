@@ -130,6 +130,8 @@ android {
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
         buildConfigField "String", "AGLIT_QA_NATIVE_RUNTIME_UI_URL", '""'
         buildConfigField "boolean", "AGLIT_NATIVE_COMPUTER_ENABLED", computerEnabled.toString()
+        // Keep aligned with the temporary Play foreground-service manifest removal.
+        buildConfigField "boolean", "AGLIT_FOREGROUND_SERVICES_ENABLED", "false"
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     sourceSets { main { assets.srcDir new File(codexRoot, 'licenses') } }

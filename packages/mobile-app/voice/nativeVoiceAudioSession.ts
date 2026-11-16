@@ -12,6 +12,7 @@ type AudioMode = {
 };
 type Dependencies = {
   setAudioMode(mode: AudioMode): Promise<unknown>;
+  backgroundAudioAllowed?: boolean;
   module?: {
     startVoiceSession(scope: Scope): Promise<{ active: boolean; platform?: string; sessionId?: string }>;
     stopVoiceSession(): Promise<unknown>;
@@ -49,7 +50,7 @@ export async function startNativeVoiceAudioSession(
   }
 }
 
-/** Native background Voice may start only after both audio and native session activation succeed. */
+/** Voice may start only after audio and the app's native session activation succeed. */
 export async function activateNativeVoiceAudio(
   scope: Scope,
   dependencies: Dependencies
@@ -61,7 +62,7 @@ export async function activateNativeVoiceAudio(
     await dependencies.setAudioMode({
       allowsRecording: true,
       playsInSilentMode: true,
-      shouldPlayInBackground: true,
+      shouldPlayInBackground: dependencies.backgroundAudioAllowed !== false,
       interruptionMode: 'mixWithOthers',
     });
     const result = await startNativeVoiceAudioSession(scope, dependencies.module);

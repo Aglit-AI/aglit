@@ -134,6 +134,11 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
         promise.reject("EXECUTION_ALREADY_ACTIVE", "This work ID is already active.")
         return@runOnUiQueueThread
       }
+      if (!BuildConfig.AGLIT_FOREGROUND_SERVICES_ENABLED) {
+        // JS retains its existing app-active lifetime and cancels when backgrounded.
+        promise.resolve("foreground")
+        return@runOnUiQueueThread
+      }
       if (!MobileComputerExecutionService.notificationsEnabled(context)) {
         promise.reject("EXECUTION_NOTIFICATIONS_REQUIRED", "Enable Computer work notifications before running work in the background.")
         return@runOnUiQueueThread
