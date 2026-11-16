@@ -387,13 +387,13 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
   return Boolean(resolveExecutionToolId(execution)?.trim());
 };
 
-/** Prompt inspections have an exact window image only after the action runs. */
-export const isImageOnlySystemPromptRequest = (execution: ToolExecutionRecord | null): boolean =>
+/** System prompts have a safe structured preview before execution as well as image proof afterward. */
+export const isSystemPromptRequest = (execution: ToolExecutionRecord | null): boolean =>
   Boolean(execution && ['p1_computer_use', 'p1_codex_computer'].includes(resolveExecutionToolId(execution)) &&
     ['inspect_system_prompt', 'respond_system_prompt'].includes(String(execution.arguments?.action ?? '')));
 
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
-  if (!hasFormattedView(execution) || isImageOnlySystemPromptRequest(execution)) {
+  if (!hasFormattedView(execution)) {
     return false;
   }
   const executionToolId = resolveExecutionToolId(execution);
@@ -972,7 +972,7 @@ function FormattedToolRequestAndResponseComponent({
     ['p1_computer_use', 'p1_codex_computer'].includes(typedToolId ?? '') &&
     (standardVisualAction === 'inspect_system_prompt' || standardVisualAction === 'respond_system_prompt')
   ) {
-    return <SystemPromptPreview result={result} metadata={componentPreviewMeta}
+    return <SystemPromptPreview args={argsRecord} result={result} metadata={componentPreviewMeta}
       showResponse={showResponse} />;
   }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
