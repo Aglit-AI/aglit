@@ -4,13 +4,17 @@ import { JSDOM } from 'jsdom';
 import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import { managementComponents } from '../../../../shared-ui/src/management/index';
 import { teamManagementBrowser } from './browser';
+import { DISCONNECTED_COMPUTER_WARNING } from '../../utils/employeeConnectionError';
 
 function browserFixture(t: TestContext, fetch: typeof globalThis.fetch) {
   const dom = new JSDOM('<main><div id="message"></div><div id="teams"></div><div id="team-title"></div><a id="team-back"></a><div id="team-breadcrumb-separator"></div></main>',
     { url: 'https://dev.aglit.ai' });
   t.after(() => dom.window.close());
   const { document } = dom.window;
-  Object.assign(dom.window.HTMLDialogElement.prototype, { showModal() {}, close() {} });
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true; },
+    close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new dom.window.Event('close')); },
+  });
   const globals = { window: dom.window, document, Document: dom.window.Document, fetch };
   for (const [name, value] of Object.entries(globals)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -63,29 +67,32 @@ test('moving a computer uses its displayed source and refreshes the destination 
     return Response.json({ partial: false, teams: [source, target] });
   });
   const { document } = dom.window;
-  let confirmed = false;
-  const management: typeof managementComponents = () => ({
-    ...managementComponents(),
-    confirmDialog: async (_title, content) => {
-      assert.match(content.textContent ?? '', /Demo Windows will leave Personal Team and join Demo Team/);
-      return confirmed;
-    },
-  });
-  await teamManagementBrowser(management, document, () => ({}), '/api/team/access',
+  await teamManagementBrowser(managementComponents, document, () => ({}), '/api/team/access',
     () => true, undefined, { selected: target.teamId, select() {} }, createTeamAccessClient);
-  const picker = document.querySelector<HTMLSelectElement>('select[aria-label="Computer to move"]')!;
-  const move = [...document.querySelectorAll('button')].find(button => button.textContent === 'Move computer here')!;
-  assert.equal(move.disabled, true);
-  picker.value = '0';
+  const transfer = document.querySelector<HTMLButtonElement>('.team-roster-heading button')!;
+  assert.equal(transfer.textContent, 'Transfer');
+  assert.equal(transfer.previousElementSibling?.textContent, 'AI Team');
+  transfer.click();
+  let dialog = document.querySelector('dialog')!;
+  const picker = dialog.querySelector('select')!;
+  const submit = dialog.querySelector<HTMLButtonElement>('[type=submit]')!;
+  assert.equal(submit.disabled, true);
+  picker.value = 'demo-windows';
   picker.dispatchEvent(new dom.window.Event('change'));
-  const click = () => move.onclick!.call(move, new dom.window.MouseEvent('click') as unknown as Parameters<NonNullable<typeof move.onclick>>[0]);
-  await click();
+  assert.equal(submit.disabled, false);
+  assert.match(dialog.textContent ?? '', /Demo Windows will leave Personal Team and join Demo Team/);
+  dialog.querySelector<HTMLButtonElement>('[type=button]')!.click();
   assert.deepEqual(requests, []);
-  confirmed = true;
-  await click();
+  await Promise.resolve();
+
+  transfer.click();
+  dialog = document.querySelector('dialog')!;
+  dialog.querySelector('select')!.value = 'demo-windows';
+  const form = dialog.querySelector('form')!;
+  await form.onsubmit!.call(form, new dom.window.Event('submit', { cancelable: true }) as unknown as SubmitEvent);
   assert.deepEqual(requests, [{ action: 'move_device', sourceTeamId: 'personal:own', teamId: 'demo', deviceId: 'demo-windows' }]);
-  assert.match(document.querySelector('#teams')!.textContent ?? '', /AI TeamDemo Windows/);
-  assert.equal(document.querySelector('select[aria-label="Computer to move"]'), null);
+  assert.deepEqual([...document.querySelectorAll('.team-roster li')].map(item => item.textContent), ['Demo Windows']);
+  assert.equal(document.querySelector('dialog'), null);
 });
 
 test('team pages stay separate from expanded rosters and the edit link', async t => {
@@ -121,7 +128,29 @@ test('members cannot move AI employees even when device permission is present', 
   const dom = browserFixture(t, async () => Response.json({ partial: false, teams }));
   await teamManagementBrowser(managementComponents, dom.window.document, () => ({}), '/api/team/access',
     () => true, undefined, { selected: 'target', select() {} }, createTeamAccessClient);
-  assert.equal(dom.window.document.querySelector('[aria-label="Computer to move"]'), null);
+  assert.equal(dom.window.document.querySelector('.team-roster-heading button'), null);
+});
+
+test('team and roster warnings name one or more disconnected computers', async t => {
+  const agents = [{ deviceId: '1', name: 'Eglit' }, { deviceId: '2', name: 'Agle' }, { deviceId: '3', name: 'Milly' }];
+  const dom = browserFixture(t, async () => Response.json({ partial: false, teams: [
+    { teamId: 'demo', teamName: 'Demo Team', agents, members: [] },
+  ] }));
+  const { document } = dom.window;
+  const disconnected = new Set(['1']);
+  await teamManagementBrowser(managementComponents, document, () => ({}), '/api/team/access',
+    () => true, undefined, { selected: null, select() {},
+      connectionWarning: id => disconnected.has(id) ? DISCONNECTED_COMPUTER_WARNING : undefined,
+    }, createTeamAccessClient);
+  const badge = document.querySelector<HTMLElement>('summary .team-connection-warning')!;
+  assert.equal(badge.title, 'Eglit is disconnected.');
+  assert.equal(document.querySelector<HTMLElement>('li .team-connection-warning')!.title, 'Eglit is disconnected.');
+  disconnected.add('2');
+  document.dispatchEvent(new dom.window.Event('aglit:team-connection-status'));
+  assert.equal(badge.title, 'Eglit and Agle are disconnected.');
+  disconnected.add('3');
+  document.dispatchEvent(new dom.window.Event('aglit:team-connection-status'));
+  assert.equal(badge.getAttribute('aria-label'), 'Eglit, Agle, and Milly are disconnected.');
 });
 
 test('collapsed teams show the shared password count and Team Edit uses the same list', async t => {

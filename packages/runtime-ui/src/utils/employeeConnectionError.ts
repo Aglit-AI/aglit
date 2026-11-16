@@ -1,3 +1,5 @@
+export const DISCONNECTED_COMPUTER_WARNING = 'This computer is disconnected.';
+
 /** These are per-computer reads. Keep task and pipeline operation errors visible. */
 export function isEmployeeConnectionError(error: unknown): boolean {
   if (typeof error !== 'string' && (!error || typeof error !== 'object')) return false;

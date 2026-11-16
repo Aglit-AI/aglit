@@ -19,6 +19,7 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-list-name{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px}
 .team-edit{color:#1756b6;font-size:12px;text-decoration:none}.team-edit:hover{text-decoration:underline}
 .team-roster h3{font-size:13px;margin:16px 0 8px}.team-roster ul{padding-left:20px;overflow-wrap:anywhere}
+.team-roster-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 8px}.team-roster-heading h3{margin:0}.team-roster-heading button{padding:5px 10px}
 .team-pagination{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:8px 0}
 .team-pagination[hidden],.team-list[hidden],.access-table tr[hidden]{display:none}.team-list details>summary::-webkit-details-marker{display:none}
 .team-list details[open]>summary{border-bottom:1px solid var(--line)}.team-list details[open] .team-list-arrow{transform:rotate(90deg)}
