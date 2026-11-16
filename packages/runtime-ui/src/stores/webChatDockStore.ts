@@ -401,6 +401,26 @@ const pruneTimestampRecord = (value: Record<string, number>): Record<string, num
       .slice(0, MAX_ATTENTION_RECEIPTS)
   );
 
+const filterDismissedSavedChats = (
+  chats: MiniChatDescriptor[],
+  current: MiniChatDescriptor[],
+  accountScopeKey: string | null
+): MiniChatDescriptor[] => {
+  const { dismissedAtBySessionId } = readAttentionState(accountScopeKey);
+  return chats.filter(chat =>
+    !dismissedAtBySessionId[miniChatIdentityKey(chat)] ||
+    current.some(existing => sameDockEntry(existing, chat))
+  );
+};
+
+const clearChatDismissal = (chat: MiniChatDescriptor, accountScopeKey: string | null): void => {
+  const attentionState = readAttentionState(accountScopeKey);
+  const key = miniChatIdentityKey(chat);
+  if (!attentionState.dismissedAtBySessionId[key]) return;
+  delete attentionState.dismissedAtBySessionId[key];
+  persistAttentionState(attentionState, accountScopeKey);
+};
+
 export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   accountScopeKey: null,
   chatRevealRequest: null,
@@ -440,7 +460,13 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   replaceSavedChats: candidates =>
     set(state => {
       const chats = uniqueDockChats(
-        candidates.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+        // A saved account layout can lag a close, including after the short-lived
+        // layout acknowledgement expires. Restoration is not new chat activity.
+        filterDismissedSavedChats(
+          candidates.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat)),
+          state.chats,
+          state.accountScopeKey
+        )
           .map(chat => {
             const existing = state.chats.find(current => sameChat(current, chat));
             return {
@@ -506,6 +532,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         return state;
       }
       const existing = state.chats.find(item => sameDockEntry(item, normalized));
+      clearChatDismissal(normalized, state.accountScopeKey);
       const next = {
         ...normalized,
         openReason: 'explicit' as const,
@@ -537,6 +564,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       if (normalized.length === 0) {
         return state;
       }
+      normalized.forEach(chat => clearChatDismissal(chat, state.accountScopeKey));
       const chats = normalized.reduce(
         (opened, chat) => mergeOpenedDockChat(opened, { ...chat, minimized: false }),
         state.chats
@@ -573,6 +601,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         outcome = 'dismissed';
         return state;
       }
+      clearChatDismissal(normalized, state.accountScopeKey);
       const existing = state.chats.find(item => sameDockEntry(item, normalized));
       const next = {
         ...normalized,
@@ -682,7 +711,9 @@ if (typeof window !== 'undefined') {
     if (event.key !== null && event.key !== STORAGE_KEY_PREFIX + state.accountScopeKey) return;
     // Storage only synchronizes presentation. Restored identities still require the same
     // authenticated server checks as a fresh page; never infer access from a saved descriptor.
-    const chats = readPersistedChats(state.accountScopeKey);
+    const chats = filterDismissedSavedChats(
+      readPersistedChats(state.accountScopeKey), state.chats, state.accountScopeKey
+    );
     if (JSON.stringify(chats) !== JSON.stringify(state.chats)) {
       useWebChatDockStore.setState({ chats });
     }
