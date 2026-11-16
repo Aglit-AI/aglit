@@ -3,6 +3,8 @@
 @import '@fontsource/parisienne';
 @import '@fontsource/sora';
 
+@import './aglit-brand.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -1992,10 +1994,7 @@ h6 {
 .aglit-new-chat-surface {
   min-height: 100dvh;
   background-color: #f3f4f7;
-  background:
-    radial-gradient(circle at 18% 8%, rgba(255, 255, 255, 0.98), transparent 36%),
-    radial-gradient(circle at 82% 88%, rgba(218, 236, 250, 0.48), transparent 42%),
-    linear-gradient(180deg, #fbfbfc 0%, #f3f4f7 100%);
+  background: var(--aglit-workspace-background);
   background-attachment: fixed;
   background-repeat: no-repeat;
   background-size: 100% 100dvh;
@@ -4802,6 +4801,27 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   bottom: auto !important;
   flex: 0 0 auto !important;
   padding-inline: 0 !important;
+}
+
+.aglit-remote-workspace-header.is-console-web {
+  --console-shell-gutter: 8px;
+  --console-shell-top: 8px;
+  min-height: max(36px, calc((var(--aglit-header-top) + 20px - var(--console-shell-top)) * 2));
+  padding-inline-start: calc(
+    max(0px, (100vw - var(--aglit-header-max-width)) / 2)
+    + max(0px, var(--aglit-header-gutter) - var(--console-shell-gutter))
+  );
+}
+
+.is-console-web .aglit-remote-workspace-wordmark {
+  width: var(--aglit-wordmark-width);
+}
+
+@media (min-width: 640px) {
+  .aglit-remote-workspace-header.is-console-web {
+    --console-shell-gutter: 28px;
+    --console-shell-top: 16px;
+  }
 }
 
 /* Header whitespace moves the native window; controls remain interactive. */

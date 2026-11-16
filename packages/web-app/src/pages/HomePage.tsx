@@ -30,12 +30,13 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
+import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
-import { HomeHeroInstallCommand, HomeHeroNavigation } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeSandboxDownload } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   APP_ORIGIN,
@@ -1878,24 +1879,18 @@ function MarketingHomePage() {
 
         <section className="home-landing-hero" aria-labelledby="home-hero-title">
           <div className="home-hero-layout">
-            <div className="home-hero-content">
-              <div className="home-landing-brand">
-                <a href="/" aria-label="Aglit home">
-                  <img src={aglitWordmark} alt="Aglit" width={1583} height={152} />
-                </a>
-              </div>
-              <div className="home-hero-copy">
-                <p className="home-hero-kicker">AGENTIC DEVICE CONTROL</p>
-                <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
-                <p className="home-hero-description">Connect your devices so agentic swarms can build, test, and run work where it belongs.</p>
-                <HomeHeroInstallCommand />
-              </div>
-              <HomeHeroNavigation onConsoleClick={() => { void handleConsoleClick(); }} />
-              <div className="home-hero-horizon" aria-hidden="true" />
+            <div className="home-landing-brand">
+              <a href="/" aria-label="Aglit home">
+                <img src={aglitWordmark} alt="Aglit" width={1583} height={152} />
+              </a>
             </div>
-            <div className="home-hero-scene">
-              <HomeHeroDepth />
+            <div className="home-hero-copy">
+              <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
+              <p className="home-hero-description">Connect your devices so agentic swarms can build, test, and run work where it belongs.</p>
+              <HomeHeroInstallCommand />
             </div>
+            <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
+            <HomeHeroTerrain />
           </div>
         </section>
 
@@ -1911,6 +1906,7 @@ function MarketingHomePage() {
             {PRODUCT_SCENES.map((scene, index) => (
               <article
                 key={scene.id}
+                id={scene.id === 'download-sandbox' ? scene.id : undefined}
                 className={scene.preview ? 'home-capability-with-preview' : undefined}
               >
                 <span>{String(index + 1).padStart(2, '0')}</span>
@@ -1919,7 +1915,11 @@ function MarketingHomePage() {
                   <h2>{scene.title}</h2>
                 </div>
                 <p>{scene.caption}</p>
-                {scene.preview ? (
+                {scene.id === 'multi-chat' ? (
+                  <HomeHeroDepth />
+                ) : scene.id === 'download-sandbox' ? (
+                  <div className="home-sandbox-call-to-action"><HomeSandboxDownload /></div>
+                ) : scene.preview ? (
                   <ProductPreview image={scene.preview} />
                 ) : (
                   <CapabilityMachine visual={scene.visual} />

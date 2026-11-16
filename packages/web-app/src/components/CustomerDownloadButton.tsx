@@ -6,10 +6,11 @@ type CustomerDownloadButtonProps = {
   className?: string;
   label?: string;
   leadingIcon?: ReactNode;
+  fallbackHref?: string;
 };
 
 /** Every enabled control opens the published native app store listing. */
-export function CustomerDownloadButton({ state, className, label, leadingIcon }: CustomerDownloadButtonProps) {
+export function CustomerDownloadButton({ state, className, label, leadingIcon, fallbackHref }: CustomerDownloadButtonProps) {
   const content = <>{leadingIcon}{label ?? 'Download'}</>;
   if (state.kind === 'store') {
     return <a href={state.url} className={className}
@@ -25,6 +26,7 @@ export function CustomerDownloadButton({ state, className, label, leadingIcon }:
       {content}
     </a>;
   }
+  if (fallbackHref) return <a href={fallbackHref} className={className}>{content}</a>;
   return <button type="button" disabled className={className}
     aria-label={`${label ?? 'Download'} — ${customerDownloadCaption(state)}`} title={customerDownloadCaption(state) ?? undefined}
     style={{ background: '#e5e5e5', borderColor: '#b8b8b8', color: '#737373', cursor: 'not-allowed', transform: 'none' }}>

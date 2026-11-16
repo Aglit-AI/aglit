@@ -129,6 +129,23 @@ export const PRODUCT_SCENES: ProductScene[] = [
     mode: 'chat',
     visual: 'mobile',
   },
+  {
+    id: 'multi-chat',
+    preview: HERO_PREVIEW,
+    title: 'Multi Chat',
+    shortTitle: 'Parallel conversations',
+    caption: 'Keep multiple chats open at once, each with its own preview and files.',
+    mode: 'chat',
+    visual: 'browser',
+  },
+  {
+    id: 'download-sandbox',
+    title: 'Give your AI agent a mini computer',
+    shortTitle: 'Sandbox',
+    caption: 'Download Sandbox to give your agent its own workspace to use a browser, run commands, and work with files.',
+    mode: 'new-chat',
+    visual: 'terminal',
+  },
 ];
 
 export function ProductPreview({image, priority = false}: {image: ProductPreviewImage; priority?: boolean}) {
