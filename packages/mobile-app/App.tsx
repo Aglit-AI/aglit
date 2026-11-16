@@ -2616,24 +2616,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       activeRemoteDeviceIdRef.current = targetDeviceId;
       setActiveRemoteDeviceId(targetDeviceId);
 
-      const session = remoteSessionByDeviceRef.current[targetDeviceId];
-      const hasRemoteMaterial = Boolean(
-        session?.sessionToken &&
-        session.serverPublicKey &&
-        signingKeysRef.current?.privateKeyBase64 &&
-        encryptionKeysRef.current?.privateKeyBase64
-      );
-      if (!hasRemoteMaterial && !target.loginToken) {
-        const repaired = await bootstrapOrRepairAnywhereAccessSession('missing_session');
-        if (!repaired) {
-          console.warn('[Notifications] Scoped chat session repair failed', {
-            deviceId: targetDeviceId,
-            sessionId: target.sessionId,
-          });
-          return false;
-        }
-      }
-
+      // Save the verified destination before the selected device's session is
+      // restored. On a cold start or device switch, repair still sees the old
+      // native scope and can return false; consuming the tap there loses the chat.
+      // The shared chat bootstrap restores auth for this explicit target.
       setExternalLaunchRevision(value => value + 1);
       setNotificationChatTarget({
         employeeId: target.employeeId,
