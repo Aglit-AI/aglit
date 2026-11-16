@@ -195,7 +195,7 @@ export function createMobileEmployeeTool(
     async reserveTicket(taskId) {
       const initial = getContext();
       if (!initial.accountId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(taskId)) return null;
-      const managed = roster().filter(entry => entry.teamKind !== 'personal' && entry.teamId && initial.deviceIds.includes(entry.id));
+      const managed = roster().filter(entry => entry.teamId && initial.deviceIds.includes(entry.id));
       if (new Set(managed.map(entry=>entry.teamId)).size !== 1 || !managed.length) return null;
       const target = managed[0];
       const controller = new AbortController();
@@ -203,13 +203,11 @@ export function createMobileEmployeeTool(
       const { signal } = controller;
       try {
         await ensureSession(target.id,signal,false);
-        const client = createRuntimeApiClient({baseUrl:initial.runtimeBaseUrl,context:'remote'});
-        const reply = await performVerifiedMobileDeviceRequest(initial.scopeId,target.id,{method:'POST',
-          path:client.url(RuntimeApiEndpoint.ALLOCATE_TEAM_TASK_TICKET,{}, {query:{deviceId:target.id}}),body:{taskId},timeoutMs:4000},()=>({...getContext(),signal}));
-        if (getContext().accountId !== initial.accountId || getContext().scopeId !== initial.scopeId || reply.available !== true ||
-            typeof reply.ticketId !== 'string' || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(reply.ticketId)) return null;
+        const reply = await employeeToolCall(target.id, 'p1_employee', { action: 'team_task_ids', team_id: target.teamId, task_id: taskId });
+        if (getContext().accountId !== initial.accountId || getContext().scopeId !== initial.scopeId ||
+            typeof reply.ticketId !== 'string' || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(reply.ticketId)) throw Error('Team task reservation could not be confirmed');
         return reply.ticketId;
-      } catch { return null; }
+      }
       finally { clearTimeout(timer); }
     },
     ssh,

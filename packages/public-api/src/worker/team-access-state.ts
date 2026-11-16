@@ -8,6 +8,19 @@ import {
 } from '@aglit-ai/types';
 
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
+export type TeamTaskIdSettings = { prefix: string; nextNumber: number; revision: number };
+export type TeamTaskIdOperation = { email: string } & (
+  | { action: 'read' }
+  | { action: 'write'; prefix: string; expectedRevision: number }
+  | { action: 'reserve'; taskId: string }
+);
+export async function requestTeamTaskIds(env: TeamAccessEnv, team: TeamDefinition, operation: TeamTaskIdOperation) {
+  if (!env.TEAM_ACCESS_STATE) throw Error('Team task storage unavailable');
+  const stub = env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as Pick<TeamAccessDurableObject, 'taskIds'>;
+  const result = await stub.taskIds(team, operation);
+  if (!result.ok) throw new TeamPolicyError(result.message, result.status);
+  return result.value;
+}
 /** Internal trusted-worker contract; not a public team access action. */
 export type TeamRealtimeVoicePreferenceOperation =
   | { action: 'read'; email: string }
@@ -563,6 +576,43 @@ export function applyInvitationConversationOperation(
 /** Private team binding. Only authenticated server principals and trusted catalog seeds cross this boundary. */
 export class TeamAccessState {
   constructor(private readonly ctx: DurableObjectState) {}
+  async taskIds(team: TeamDefinition, operation: TeamTaskIdOperation) {
+    if (!operation || !['read', 'write', 'reserve'].includes(operation.action) ||
+      typeof operation.email !== 'string' || !singleEmail(normalizedEmail(operation.email)) ||
+      Object.keys(operation).some(key => !['action', 'email', ...(operation.action === 'write' ? ['prefix', 'expectedRevision'] : operation.action === 'reserve' ? ['taskId'] : [])].includes(key)) ||
+      (operation.action === 'write' && (!/^[A-Z][A-Z0-9]{1,9}$/.test(operation.prefix) || !Number.isSafeInteger(operation.expectedRevision) || operation.expectedRevision < 0)) ||
+      (operation.action === 'reserve' && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operation.taskId)))
+      throw new TeamPolicyError('Invalid task ID inputs', 400);
+    return this.ctx.storage.transaction(async transaction => {
+      const policy = await transaction.get<TeamPolicy>('policy');
+      if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
+      const access = applyTeamOperation(policy, team, { action: 'view', email: operation.email }) as TeamPolicyView;
+      const key = 'task-ids:v1';
+      const settings = await transaction.get<TeamTaskIdSettings>(key) ?? { prefix: 'TASK', nextNumber: 1, revision: 0 };
+      if (operation.action === 'write') {
+        if (!access.canManage) throw new TeamPolicyError('Accepted team administrator required');
+        if (settings.revision !== operation.expectedRevision) throw new TeamPolicyError('Task ID settings changed. Refresh before saving.', 409);
+        if (settings.prefix !== operation.prefix) {
+          settings.prefix = operation.prefix;
+          settings.revision++;
+          await transaction.put(key, settings);
+        }
+      }
+      if (operation.action === 'reserve') {
+        const reservationKey = `task-id:v1:${operation.taskId.toLowerCase()}`;
+        const existing = await transaction.get<{ ticketId: string; ticketNumber: number }>(reservationKey);
+        if (existing) return { ...settings, ...existing, canManage: access.canManage };
+        if (!Number.isSafeInteger(settings.nextNumber) || settings.nextNumber < 1 || settings.nextNumber >= Number.MAX_SAFE_INTEGER)
+          throw new TeamPolicyError('Team task sequence exhausted', 409);
+        const ticketNumber = settings.nextNumber++;
+        const reservation = { ticketId: `${settings.prefix}-${ticketNumber}`, ticketNumber };
+        await transaction.put(key, settings);
+        await transaction.put(reservationKey, reservation);
+        return { ...settings, ...reservation, canManage: access.canManage };
+      }
+      return { ...settings, canManage: access.canManage };
+    });
+  }
   /** Membership comes from the policy; the caller supplies only its authenticated principal. */
   async updateRealtimeVoicePreference(
     team: TeamDefinition,

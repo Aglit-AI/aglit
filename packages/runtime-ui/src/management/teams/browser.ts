@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; saveTaskPrefix?: (team: components['schemas']['TeamManagementTeam'], prefix: string) => Promise<void>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -256,6 +256,45 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const countLabel = el('small', counts(team));
       append(heading, el('h2', team.teamName), connectionBadge(team.agents), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       append(card, heading);
+      {
+        const taskSettings = el('section'); taskSettings.className = 'team-roster';
+        taskSettings.setAttribute('aria-label', 'Task IDs');
+        append(taskSettings, el('h3', 'Task IDs'), el('p', 'One task sequence shared by every computer on this team. Existing task IDs stay the same.'));
+        if (team.taskIds) {
+          const form = el('form'); form.className = 'access-add task-id-form';
+          const label = el('label', 'Task prefix');
+          const prefix = el('input'); prefix.value = team.taskIds.prefix; prefix.maxLength = 10;
+          prefix.pattern = '[A-Z][A-Z0-9]{1,9}'; prefix.required = true;
+          prefix.setAttribute('aria-label', 'Task prefix'); prefix.autocomplete = 'off';
+          prefix.disabled = !team.canManage || !navigation?.saveTaskPrefix;
+          append(label, prefix);
+          const preview = el('p', 'Next task: ' + team.taskIds.prefix + '-' + team.taskIds.nextNumber); preview.className = 'muted';
+          const save = el('button', 'Save task prefix'); save.type = 'submit'; save.className = 'primary';
+          save.disabled = true;
+          prefix.oninput = () => {
+            prefix.value = prefix.value.toUpperCase();
+            preview.textContent = 'Next task: ' + prefix.value + '-' + team.taskIds!.nextNumber;
+            save.disabled = !prefix.validity.valid || prefix.value === team.taskIds!.prefix;
+          };
+          append(form, label);
+          if (team.canManage && navigation?.saveTaskPrefix) append(form, save);
+          append(taskSettings, form, preview, el('p', 'Use 2–10 letters or numbers, starting with a letter. Numbers continue when the prefix changes.'));
+          let saving = false;
+          form.onsubmit = async event => {
+            event.preventDefault();
+            if (saving || !prefix.validity.valid || !team.canManage || !navigation?.saveTaskPrefix) return;
+            saving = true; save.disabled = true; prefix.disabled = true; save.textContent = 'Saving…';
+            try {
+              await navigation.saveTaskPrefix(team, prefix.value);
+              await load();
+              if (current()) message.textContent = 'Task prefix saved.';
+            } catch (error) {
+              if (current()) message.textContent = error instanceof Error ? error.message : 'Task prefix could not be saved. Refresh before trying again.';
+            } finally { saving = false; save.textContent = 'Save task prefix'; prefix.disabled = false; }
+          };
+        } else append(taskSettings, el('p', 'Task ID settings are unavailable on this server.'));
+        append(card, taskSettings);
+      }
       const people = el('section'), ai = roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.');
       people.className = 'team-roster';
       append(people, el('h3', 'Human Team'));
