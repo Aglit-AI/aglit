@@ -316,7 +316,9 @@ function createExternalNodeService(deps,options){
       return publicReceipt(row);
     }catch(error){
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
-      const closed=error.pipelineNativeExecutionNotStarted===true||row.executionStarted!==true&&!error.nativeClosureUnconfirmed;
+      const closed=error.pipelineNativeExecutionNotStarted===true||
+        row.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true)||
+        row.executionStarted!==true&&!error.nativeClosureUnconfirmed;
       if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
       if(handle&&!held.has(row.id))held.set(row.id,handle);if(await observeRetainedRepair(row))return publicReceipt(row);
       if(closed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}

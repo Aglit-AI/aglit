@@ -786,7 +786,7 @@ function createDevicePipelineService(options = {}) {
       }
     } catch(error) {
       const beforeAdmission=attempt.kind==='remote'&&error.pipelineAdmissionNotStarted===true||
-        attempt.kind==='agent'&&error.pipelineAgentAdmissionNotStarted===true;
+        attempt.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true);
       if(beforeAdmission){
         command.attempts.pop();command.status='pending';command.admissionNotStarted=true;
         command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;
