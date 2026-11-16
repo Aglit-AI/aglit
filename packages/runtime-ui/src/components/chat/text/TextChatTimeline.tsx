@@ -3494,7 +3494,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           tool.id === pendingApproval.id);
       if (hasActivePendingApproval && isClickedPendingTool) {
         setSelectedTool(null);
-        handleOpenApprovalDialog();
+        onReviewPendingApproval();
         return;
       }
       setSelectedTool(tool);
@@ -3504,7 +3504,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     },
     [
       hydrateToolDetailExecution,
-      handleOpenApprovalDialog,
+      onReviewPendingApproval,
       pendingApproval?.id,
       pendingApproval?.status,
       trackTimelineEvent,
