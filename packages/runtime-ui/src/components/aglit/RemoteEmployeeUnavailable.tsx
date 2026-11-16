@@ -113,7 +113,7 @@ export function RemoteEmployeeUnavailable({
   );
   return (
     <div className="safe-area-container aglit-new-chat-surface relative flex min-h-screen flex-col overflow-hidden bg-[#fbfbfc] text-neutral-950">
-      <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex min-h-0 w-full flex-1 flex-col px-2 pt-2 sm:px-7 sm:pt-4">
+      <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex min-h-0 w-full flex-1 flex-col px-1 pt-1 sm:px-3.5 sm:pt-2">
         <EmployeePageHeader
           selector={showChatShell ? null : selector}
           recentChatDeviceId={selectedDeviceId ?? undefined}
@@ -150,7 +150,7 @@ export function RemoteEmployeeUnavailable({
           onToggleTasks={() => openPage('tasks')}
         />
         {showChatShell ? (
-          <main className="relative flex min-h-[24rem] flex-1 flex-col pt-3 sm:pt-4">
+          <main className="relative flex min-h-[24rem] flex-1 flex-col pt-1.5 sm:pt-2">
             <section className="aglit-new-chat-desktop-frame has-stream-surface has-mobile-stream relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-white sm:rounded-[20px]">
               <section className="aglit-new-chat-stream-stage text-white" aria-label="Desktop stream">
                 <div className="aglit-new-chat-connection-feedback absolute inset-x-0 bottom-28 top-0 flex overflow-y-auto px-6 py-4">

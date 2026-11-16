@@ -4832,25 +4832,8 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   padding-inline: 0 !important;
 }
 
-.aglit-remote-workspace-header.is-console-web {
-  --console-shell-gutter: 8px;
-  --console-shell-top: 8px;
-  min-height: max(36px, calc((var(--aglit-header-top) + 20px - var(--console-shell-top)) * 2));
-  padding-inline-start: calc(
-    max(0px, (100vw - var(--aglit-header-max-width)) / 2)
-    + max(0px, var(--aglit-header-gutter) - var(--console-shell-gutter))
-  );
-}
-
 .is-console-web .aglit-remote-workspace-wordmark {
   width: var(--aglit-wordmark-width);
-}
-
-@media (min-width: 640px) {
-  .aglit-remote-workspace-header.is-console-web {
-    --console-shell-gutter: 28px;
-    --console-shell-top: 16px;
-  }
 }
 
 /* Header whitespace moves the native window; controls remain interactive. */
