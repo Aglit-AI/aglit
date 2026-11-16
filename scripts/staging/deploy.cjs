@@ -34,7 +34,7 @@ function onTarget(selected,script,input=selected.mode==='aglit-ssh'?'ignore':'in
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
- if(!['identity','inspect','reserve','abortUpload','recover','installed'].includes(operation))throw Error('Unsupported staging custody operation');
+ if(!['identity','inspect','pending','reserve','abortUpload','recover','recoverCandidate','installed'].includes(operation))throw Error('Unsupported staging custody operation');
  const source=fs.readFileSync(path.join(__dirname,'transfer-custody.cjs'),'utf8');
  return "const custody=(()=>{const module={exports:{}};"+source+";return module.exports.createCustody();})();const state=require('path').join(require('os').homedir(),'.aglit-ai/staging');"+
   'const result=custody.'+operation+'(state,...'+JSON.stringify(args)+');console.log(JSON.stringify(result||null));';
@@ -73,6 +73,27 @@ async function recoverTransfer(owner,hash){
  if(JSON.stringify(proof.producer)!==JSON.stringify(p))throw Error('Original native producer binding changed');
  console.log(readOnTarget(selected,remote(receiverScript('recover',[owner,hash,proof]))));
 }
+function recoverClosedFailures(selected,producer){
+ const remote=(operation,args)=>quote(selected.nodeBinary)+' -e '+quote(receiverScript(operation,args));
+ const pending=()=>{
+  try{return JSON.parse(readOnTarget(selected,remote('pending',[])));}
+  catch{throw Error('Cannot verify original Staging custody; inspect the receiver records');}
+ };
+ const stateRoot=process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY;
+ let held=pending();
+ if(held?.transfer){
+  const {binding,bindingSha256}=held.transfer,previous=binding.producer;
+  transfer.requireReplacement(previous,producer);
+  const proof=transfer.nativeProducer(stateRoot,previous.pipelineId,previous.runId,previous.attemptId,true);
+  onTarget(selected,remote('recover',[binding.owner,bindingSha256,proof]));
+  held=pending();
+ }
+ if(held?.candidate){
+  const {binding,leaseSha256}=held.candidate;
+  const proof=transfer.candidateFailure(stateRoot,binding.producer,producer);
+  onTarget(selected,remote('recoverCandidate',[leaseSha256,producer,proof]));
+ }
+}
 async function deploy(reuseOnly=false){
  const selected=target();
  // Confirm the target is already provisioned before spending resources on a build.
@@ -85,6 +106,7 @@ async function deploy(reuseOnly=false){
  const archive=path.join(artifact,'../transfer.tar.gz');
  let installStarted=false,uploadAdmitted=false;
  try{
+  recoverClosedFailures(selected,binding.producer);
   onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('reserve',[binding])));
   uploadAdmitted=true;
   if(selected.mode==='local')fs.cpSync(artifact,path.join(os.homedir(),'.aglit-ai/staging/incoming/artifact'),{recursive:true});
@@ -110,8 +132,8 @@ async function deploy(reuseOnly=false){
    console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
   }
  }catch(error){
-  // Fence a failed copy before installer admission. All failed transfers keep
-  // custody until explicit recovery validates the original native exit receipt.
+  // A failed local copy does not establish that the remote writer has exited.
+  // Fence late installer admission and retain custody until closure is proven.
   if(uploadAdmitted&&!installStarted){
    try{onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('abortUpload',[owner,bindingHash])));}catch(recovery){error.message+='; transfer cleanup requires inspection: '+recovery.message;}
   }
