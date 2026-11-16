@@ -32,6 +32,8 @@ const OBFUSCATION_CONFIG = {
   log: false,
   numbersToExpressions: true,
   renameGlobals: false, // Keep exports accessible
+  // Preserve the exact virtual preview example for inspection in the packed SDK.
+  reservedStrings: ['aglit-workspace://preview/home/mobile/<project>/index[.]html'],
   selfDefending: false,
   simplify: true,
   splitStrings: true,
