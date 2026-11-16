@@ -30,6 +30,9 @@ function fixture(t, status = 'active') {
       if (ctor === TaskService) return service;
       if (ctor === EmployeeManagementService) return { getInstalledEmployee: async () => ({ id: 'destination', name: 'Destination' }) };
       if (ctor === TaskSchedulerService) return { runTaskNow: async (id, options) => {
+        // Match the durable startup transaction: a staged paused definition cannot launch.
+        assert.ok(['active', 'draft'].includes(rows.get(id)?.status),
+          'Startup activation requires an active or draft definition');
         // Simulate the durable runtime's exact-run idempotency, including a lost response.
         launches.set(options.runtime.runId, id);
         events.push('activate');
@@ -99,6 +102,20 @@ test('stage persists the original identity and open todos without starting a pro
   const todos = JSON.parse(fs.readFileSync(path.join(f.root, 'agents', 'destination', 'sessions', f.input.request_id, 'todo-list.json')));
   assert.equal(todos.items[0].id, 'original-todo');
   await f.invoke(f.stage); assert.equal(f.events.filter(x => x === 'created').length, 1);
+});
+test('active work is paused while staged and admitted only after ownership cutover', async t => {
+  const f = fixture(t); await f.invoke(f.stage);
+  assert.equal(f.rows.get(f.input.task_id).status, 'paused');
+  assert.equal(f.launches.size, 0);
+  assert.equal((await f.invoke({ ...f.input, operation: 'activate' })).status, 'activated');
+  assert.equal(f.rows.get(f.input.task_id).status, 'active');
+  assert.deepEqual([...f.launches.keys()], [f.input.request_id]);
+});
+test('draft transfers remain drafts without launching a provider', async t => {
+  const f = fixture(t, 'draft'); await f.invoke(f.stage);
+  await f.invoke({ ...f.input, operation: 'activate' });
+  assert.equal(f.rows.get(f.input.task_id).status, 'draft');
+  assert.equal(f.launches.size, 0);
 });
 test('a lost activation response retries the exact preallocated run without duplicate execution', async t => {
   const f = fixture(t); await f.invoke(f.stage); f.loseActivation();
