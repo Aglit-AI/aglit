@@ -190,10 +190,8 @@ async function main({source,preview=false,verifyOnly=false}={}){
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
  need(selector&&path.isAbsolute(selector),'Original pinned native Host input descriptor required');
  const original=files.read(selector);need(original,'Original Host descriptor unavailable');
- const native=require('./cd-native-inputs.cjs').parse(original.bytes),pin=native.macAppStore;
- need(pin,'Original pinned Mac Store descriptor required');
- const descriptor=files.read(pin.path);need(descriptor?.sha256===pin.sha256,'Pinned Mac Store descriptor changed');
- const value=require('./mac-store-release-inputs.cjs').parseRelease(JSON.parse(descriptor.bytes));
+ require('./cd-native-inputs.cjs').parse(original.bytes);
+ const {pin,original:descriptor,value}=require('./mac-store-release-inputs.cjs').readMacStoreRelease(root);
  const work=path.join(root,'.deploy-state/mac-app-store',value.marketingVersion+'-'+value.buildNumber);
  const snapshots=new Map([[selector,original],[pin.path,descriptor]]);
  const recordFile=path.join(work,'build-complete.json'),uploadedFile=path.join(work,'uploaded-build.json'),intentFile=path.join(work,'upload-intent.json');

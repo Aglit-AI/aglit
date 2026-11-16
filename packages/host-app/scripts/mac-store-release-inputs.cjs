@@ -21,4 +21,14 @@ function readProfile(pin){
  return {bytes,stamp:profileStamp(before)};
 }
 function unchangedProfile(pin,original){const current=readProfile(pin);need(current.stamp===original.stamp&&current.bytes.equals(original.bytes));}
-module.exports={parseRelease,readProfile,unchangedProfile};
+function readMacStoreRelease(sourceRoot){
+ const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+ const {operatorPackageRoot}=operatorConfigurationRoots({sourceRoot,packagePath:'packages/host-app'});
+ const file=path.join(operatorPackageRoot,'mac-store-release.json');
+ const bytes=readOperatorFile(file,{bound:true,optional:false,maximumBytes:65536});
+ const original=files.read(file);
+ if(!original?.bytes.equals(bytes))throw Error('Mac App Store operator release configuration changed');
+ const value=parseRelease(JSON.parse(bytes));
+ return {pin:{path:file,sha256:original.sha256},original,value};
+}
+module.exports={parseRelease,readMacStoreRelease,readProfile,unchangedProfile};

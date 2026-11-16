@@ -65,7 +65,7 @@ async function prepare({config,target,state,stateFile,nextSource,assertCurrentTa
   need(worker?.kind==='package-dispatch-current-host-preparation-v1'&&worker.owner==='host-app'&&worker.targetId===target.id&&worker.sourceCommit===nextSource&&worker.worker?.pid===process.pid&&typeof worker.worker.birth==='string'&&worker.worker.birth);
   // Both original selector/resource sets pass the EXISTING native producer
   // admission. No producer selection, vendor rebuild or source relabel occurs.
-  admissions.push(await native.admit(previousTarget));admissions.push(await native.admit(target));
+  admissions.push(await native.admit(previousTarget,undefined,{archivedStoreRelease:true}));admissions.push(await native.admit(target,undefined,{archivedStoreRelease:true}));
   need(admissions[0].identity===oldInput.sha256&&admissions[1].identity===input.sha256);
   const workDirectory=path.join(target.directory,'.deploy-state/mac-app-store',current.marketingVersion+'-'+current.buildNumber);
   const controllerDirectory=path.join(target.directory,'packages/host-app/.build','customer-controller-mac-store-'+current.marketingVersion+'-'+current.buildNumber);
