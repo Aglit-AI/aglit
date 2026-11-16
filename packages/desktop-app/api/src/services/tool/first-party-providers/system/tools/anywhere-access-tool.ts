@@ -116,18 +116,6 @@ export class AnywhereAccessTool extends BaseTool {
     const localDeviceInfo = getDeviceInfo(status.deviceName);
 
     const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();
-    // Read only the native setup facts through the existing authenticated SDK.
-    // Older runtimes may not implement these reads; unavailable is not missing.
-    const [native, browser] = await Promise.allSettled([
-      this.requestJson('POST', '/computer-use/control', { action: 'status' }),
-      this.requestJson('POST', '/computer-use/control', { action: 'browser-status' }),
-    ]);
-    const nativeStatus = native.status === 'fulfilled' ? native.value as {
-      permissions?: { supported?: boolean; screenRecording?: string; accessibility?: string };
-    } : undefined;
-    const browserStatus = browser.status === 'fulfilled' ? browser.value as {
-      installed?: boolean; enabled?: boolean; connected?: boolean; detectionAvailable?: boolean;
-    } : undefined;
     return {
       employeeId: employee.id,
       deviceId: await container.resolve(RemoteAccessService).getRegisteredDeviceId(),
@@ -136,22 +124,11 @@ export class AnywhereAccessTool extends BaseTool {
       enabled: status.enabled === true,
       tunnelUrl: typeof status.tunnelUrl === 'string' ? status.tunnelUrl : undefined,
       status,
-      setup: {
-        permissions: nativeStatus?.permissions && {
-          supported: nativeStatus.permissions.supported,
-          screenRecording: nativeStatus.permissions.screenRecording,
-          accessibility: nativeStatus.permissions.accessibility,
-        },
-        browser: browserStatus && {
-          installed: browserStatus.installed, enabled: browserStatus.enabled,
-          connected: browserStatus.connected, detectionAvailable: browserStatus.detectionAvailable,
-        },
-      },
     };
   }
 
   private async requestJson(
-    method: 'GET' | 'PUT' | 'POST',
+    method: 'GET' | 'PUT',
     path: string,
     body?: Record<string, unknown>
   ): Promise<unknown> {

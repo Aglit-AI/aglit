@@ -36,10 +36,10 @@ let setupRead: { key: string; expires: number; result: Promise<string | undefine
 function readSetupWarning(deviceId: string, account: string | null) {
   const key = JSON.stringify([account, deviceId]);
   if (setupRead?.key === key && setupRead.expires > Date.now()) return setupRead.result;
-  const result = executeTool({ toolName: 'p1_system', deviceId, args: { action: 'get_device_metadata' },
+  const result = executeTool({ toolName: 'p1_employee', deviceId, args: { action: 'list_devices' },
     persistExecution: false, x_aglit_ai_tool_reason: 'Check computer setup', x_aglit_ai_risk_score: 0,
   }).then(result => result.success && !result.isError && !result.deferred
-    ? setupWarning((result.data as { setup?: ComputerSetup } | undefined)?.setup) : undefined).catch(() => undefined);
+    ? setupWarning((result.data as { employees?: Array<{ device_id?: string; setup?: ComputerSetup }> } | undefined)?.employees?.find(employee => employee.device_id === deviceId)?.setup) : undefined).catch(() => undefined);
   const read = setupRead = { key, expires: Infinity, result };
   void result.then(() => { read.expires = Date.now() + 30_000; });
   return result;
@@ -65,7 +65,7 @@ export function useEmployeeConnectionWarnings(devices?: readonly RemoteHeaderDev
   const [revision, setRevision] = useState(0);
   const [setup, setSetup] = useState<{ deviceId: string; account: typeof account; message?: string }>();
   useEffect(() => {
-    if (!includeSetup || !ready || !selected) return;
+    if (!includeSetup || !account || !selected || status === 'needs_2fa') return;
     let active = true;
     const refresh = () => void readSetupWarning(selected, account).then(message => {
       if (active) setSetup({ deviceId: selected, account, message });
@@ -74,7 +74,7 @@ export function useEmployeeConnectionWarnings(devices?: readonly RemoteHeaderDev
     const timer = window.setInterval(refresh, 30_000);
     window.addEventListener('focus', refresh);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, [includeSetup, ready, selected, account]);
+  }, [includeSetup, status, selected, account]);
   useEffect(() => {
     const update = () => setRevision(value => value + 1);
     window.addEventListener('storage', update);
@@ -98,7 +98,7 @@ export function useEmployeeConnectionWarnings(devices?: readonly RemoteHeaderDev
       } else if (!(isSelected && ready) && !native && account && device.employeeTeam &&
         browserNeedsPairing(device.deviceId, account)) {
         warnings.set(device.deviceId, employeeConnectionWarnings.pairing);
-      } else if (includeSetup && isSelected && ready && setup?.deviceId === selected && setup.account === account && setup.message) {
+      } else if (includeSetup && isSelected && setup?.deviceId === selected && setup.account === account && setup.message) {
         warnings.set(device.deviceId, setup.message);
       }
     }
