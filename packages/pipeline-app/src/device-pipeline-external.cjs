@@ -68,7 +68,8 @@ function createExternalNodeService(deps,options){
       if(grant.ownerId!==ownerId||grant.targetDeviceId!==deviceId||row.targetDeviceId!==deviceId||
         grant.sourceDeviceId!==row.sourceDeviceId||grant.sourcePipelineId!==row.pipelineId)continue;
       const {sourceDeviceId,pipelineId,runId,nodeKey,sourceCommit,kind,status,createdAt,startedAt,completedAt,closureConfirmed,executionStarted}=row;
-      activity.push({id,deviceId,sourceDeviceId,pipelineId,runId,nodeKey,sourceCommit,kind,status,createdAt,startedAt,completedAt,closureConfirmed,executionStarted});
+      const packagePath=path.posix.dirname(path.posix.dirname(grant.configPath));
+      activity.push({id,deviceId,sourceDeviceId,pipelineId,packagePath,runId,nodeKey,sourceCommit,kind,status,createdAt,startedAt,completedAt,closureConfirmed,executionStarted});
     }
     return activity;
   }

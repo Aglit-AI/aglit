@@ -217,9 +217,10 @@ async function aggregate(options?: RefreshOptions) {
   const initialAccount = account;
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
   const failures: string[] = [];
-  const activity: PipelineRunnerActivityView[] = [];
+  const activity: Array<PipelineRunnerActivityView & { ownerKey?: string }> = [];
   const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])],
-    runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) });
+    runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
+      .map(({ ownerKey, ...row }) => ({ ...row, packagePath: row.packagePath ?? (ownerKey ? owners.get(ownerKey)?.pipeline.packagePath : undefined) })) });
   const check = () => {
     signal.throwIfAborted();
     if (!accepting || epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
@@ -257,8 +258,13 @@ async function aggregate(options?: RefreshOptions) {
                   typeof row.sourceCommit !== 'string' || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
                   !['agent', 'command'].includes(row.kind) ||
                   !['preparing', 'running', 'waiting', 'succeeded', 'failed', 'interrupted'].includes(row.status)) continue;
-              activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit,
+              const ownerKey = isPipelineDeviceId(row.sourceDeviceId) && typeof row.pipelineId === 'string'
+                ? id({ ...device, deviceId: row.sourceDeviceId }, { id: row.pipelineId }) : undefined;
+              activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit, ownerKey,
+                packagePath: typeof row.packagePath === 'string' ? row.packagePath : undefined,
                 createdAt: row.createdAt, kind: row.kind, status: row.status, executionStarted: row.executionStarted === true,
+                startedAt: typeof row.startedAt === 'string' ? row.startedAt : undefined,
+                completedAt: typeof row.completedAt === 'string' ? row.completedAt : undefined,
                 closureConfirmed: row.closureConfirmed === true });
             }
           }
