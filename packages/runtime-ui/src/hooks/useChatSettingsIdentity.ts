@@ -30,5 +30,6 @@ export function useChatSettingsIdentity(scope: {
   const kind =
     metadata.data?.kind || (metadata.data?.project?.isSelf ? 'project' : taskId ? 'task' : 'chat');
   const label = kind === 'project' ? 'Project' : kind === 'task' ? 'Task' : 'Chat';
-  return { kind, label, settingsLabel: `${label} settings`, taskId, employeeId };
+  return { kind, label, settingsLabel: `${label} settings`, taskId, employeeId,
+    isLoading: metadata.isLoading, error: metadata.error, refetch: metadata.refetch };
 }

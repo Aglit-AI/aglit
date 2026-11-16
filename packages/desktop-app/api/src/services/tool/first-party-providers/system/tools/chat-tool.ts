@@ -35,6 +35,7 @@ import { clearSessionTerminalState } from '../../../../../runtime/desktop-conver
 import { randomUUID } from 'crypto';
 import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
 import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
+import { TaskTool } from './task-tool';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 // Extract variant types from discriminated union
@@ -182,6 +183,7 @@ type ChatAction =
   | 'errors'
   | 'set_agent_mode'
   | 'set_voice_mode'
+  | 'set_type'
   | 'set_provider_settings';
 
 // History actions delegated to ChatHistoryTool
@@ -213,6 +215,7 @@ const VALID_CHAT_ACTIONS: readonly ChatAction[] = [
   'errors',
   'set_agent_mode',
   'set_voice_mode',
+  'set_type',
   'set_provider_settings',
 ] as const;
 
@@ -264,7 +267,7 @@ import {
   updateSessionProviderSettings,
   updateSessionVoiceMode,
 } from '../../../../chat/chat-history-service';
-import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
@@ -623,6 +626,8 @@ export class ChatTool extends ChatInvocationTool {
         return this.setVoiceMode(normalizedArgs as SetVoiceModeInput, context);
       case 'set_provider_settings':
         return this.setProviderSettings(normalizedArgs as SetProviderSettingsInput, context);
+      case 'set_type':
+        return this.setType(normalizedArgs as Extract<P1ChatInput, { action: 'set_type' }>, context);
 
       // History actions delegated to ChatHistoryTool
       case 'list':
@@ -4375,6 +4380,54 @@ export class ChatTool extends ChatInvocationTool {
       console.error('[ChatTool] Failed to update provider settings:', error);
       return this.createErrorResult(`Failed to update provider settings: ${message}`);
     }
+  }
+
+  private async setType(
+    args: Extract<P1ChatInput, { action: 'set_type' }>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const resolved = this.resolveExistingSession(args.employee_id, args.session_id);
+    if (!resolved) return this.createErrorResult('Chat not found.');
+    const tasks = this.resolveTaskService();
+    if (!tasks) return this.createErrorResult('Task settings are unavailable.');
+    if (args.project_id && args.type !== 'task')
+      return this.createErrorResult('Only Tasks can be linked to a Project.');
+    const taskTool = container.resolve(TaskTool);
+    // Reuse the task tool's current-principal checks for both sides of the link.
+    if (args.project_id) {
+      const projectResult = await taskTool.execute({ action: 'get', taskId: args.project_id }, context);
+      if (projectResult.isError) return projectResult;
+      const project = await tasks.getTaskForLifecycle(args.project_id);
+      if (project?.kind !== 'project') return this.createErrorResult('Project not found.');
+    }
+    const existing = await tasks.resolveTaskBySessionId(args.session_id);
+    if (!existing && args.type === 'chat')
+      return this.createSuccessResult({ action: 'set_type', success: true, type: 'chat' }, 'system', 'Chat settings saved.');
+    const config = readSessionConfig(resolved.sessionPath);
+    const metadata = existing ? { taskId: existing.id } : await tasks.ensureTaskForChatSession({
+      sessionId: args.session_id,
+      employeeId: args.employee_id,
+      title: config?.title,
+      requestedByEmail: config?.remoteAuth?.userEmail,
+    });
+    if (!metadata) return this.createErrorResult('Unable to link this chat to a task.');
+    const result = await taskTool.execute({
+      action: 'update', taskId: metadata.taskId, kind: args.type,
+      ...(args.type !== 'task' ? { parentTaskId: null, cycle_start_date: null } :
+        args.project_id !== undefined ? { parentTaskId: args.project_id } : {}),
+    }, context);
+    if (result.isError) return result;
+    const persisted = await tasks.getTaskForLifecycle(metadata.taskId);
+    if (persisted?.kind !== args.type)
+      return this.createErrorResult('Unable to verify the saved conversation type.');
+    await patchSessionConfigFile(path.join(resolved.sessionPath, 'session-config.json'), () => ({
+      taskId: metadata.taskId, updatedAt: new Date().toISOString(),
+    }));
+    emitEventToSession(args.session_id, { type: 'session_title_updated',
+      ...(config?.title ? { title: config.title } : {}),
+      taskId: metadata.taskId, taskListChanged: true, timestamp: new Date().toISOString() });
+    return this.createSuccessResult({ action: 'set_type', success: true, type: args.type,
+      task_id: metadata.taskId }, 'system', 'Chat settings saved.');
   }
 
   private sessionExists(sessionPath: string): boolean {
