@@ -52,6 +52,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const page = () => pageRoutes.find(route => pageKey(route) === selectedPage);
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
   const date = (value: string) => new Date(value).toLocaleString();
+  function runnerDuration(row: PipelineRunnerActivityView) {
+    const start = Date.parse(row.startedAt ?? '');
+    const end = row.status === 'running' && row.executionStarted ? Date.now() : Date.parse(row.completedAt ?? '');
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start ||
+        (row.status !== 'running' && !row.closureConfirmed)) return undefined;
+    const seconds = Math.floor((end - start) / 1000);
+    if (seconds < 60) return seconds ? `${seconds}s` : '<1s';
+    return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+  }
   const reportCurrent = (queue?: Queue) => {
     const age = queue?.reportedAt ? Date.now() - Date.parse(queue.reportedAt) : Infinity;
     return readAvailable && age >= 0 && age <= Math.max(120000, (queue?.intervalSeconds ?? 60) * 3000);
@@ -614,8 +623,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
             failed: row.closureConfirmed ? 'Failed' : 'Closure unconfirmed',
             interrupted: row.closureConfirmed ? 'Interrupted' : 'Closure unconfirmed',
           }[row.status];
-          append(activity, stageCard(row.nodeKey, status,
-            [row.runnerName, row.kind === 'agent' ? 'Workflow' : 'Command', short(row.sourceCommit), date(row.createdAt)].join(' · '),
+          const name = row.packagePath && row.packagePath !== '.' ? `${row.packagePath}/${row.nodeKey}` : row.nodeKey;
+          append(activity, stageCard(name, status,
+            [row.runnerName, row.kind === 'agent' ? 'Workflow' : 'Command', short(row.sourceCommit), date(row.createdAt),
+              runnerDuration(row)].filter(Boolean).join(' · '),
             readAvailable && status === 'Running'));
         }
         append(list, activity);
