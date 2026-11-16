@@ -42,7 +42,6 @@ export function RemoteEmployeeUnavailable({
   const routeView = useRemoteRouteStore(state => state.view);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const showChatShell = Boolean(selectedDeviceId) && !authError && routeView !== 'tasks';
-  const showComposerEmployeeSelector = showChatShell && !routeSessionId;
   const pushRoute = useRemoteRouteStore(state => state.pushRoute);
   const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
   const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
@@ -52,7 +51,7 @@ export function RemoteEmployeeUnavailable({
   const noComputers = error === 'No remote devices are available for this account.' &&
     devices.length === 0 && !selectedDeviceId;
   const newChatHref = selectedDeviceId
-    ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'new-chat' })
+    ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'new-chat', employeeId: selectedDevice?.employeeId })
     : '/chats';
   const tasksHref = selectedDeviceId
     ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'tasks' })
@@ -83,9 +82,9 @@ export function RemoteEmployeeUnavailable({
     <div className="m-auto flex flex-col items-center gap-4 text-center">
       <div className="flex max-w-md flex-col gap-4" role="status">
         <h1 className="text-xl font-semibold">
-          {noComputers ? 'Set up a computer' : authError ? 'Sign-in didn’t finish' : enrollmentRequired ? `${name} needs to reconnect` : updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : `${name} is unavailable`}
+          {noComputers ? 'Set up a computer' : authError ? 'Sign-in didn’t finish' : enrollmentRequired ? `${name} needs to reconnect` : updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : 'This employee is unavailable'}
         </h1>
-        <p className="max-w-md text-sm text-neutral-600">
+        <p className={`max-w-md text-sm ${showChatShell ? 'text-neutral-300' : 'text-neutral-600'}`}>
           {noComputers
             ? 'Open Aglit on your mobile device to use its computer, or install Aglit on your desktop and set up a computer. Sign in with the same account to see it here.'
             : authError || (enrollmentRequired
@@ -98,15 +97,15 @@ export function RemoteEmployeeUnavailable({
       </div>
       {noComputers && <a className="text-sm font-medium underline" href="https://aglit.ai/">Get Aglit for mobile or desktop</a>}
       {updateRequired && selectedDeviceId ? (
-        <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-          href={`${getPublicAppOrigin()}/devices/${encodeURIComponent(selectedDeviceId)}/chats`}
+        <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white ring-1 ring-inset ring-neutral-600 hover:bg-neutral-700"
+          href={new URL(newChatHref, getPublicAppOrigin()).href}
           target="_blank" rel="noopener noreferrer">Open web app</a>
       ) : null}
       <button
         type="button"
         disabled={connecting}
         onClick={onRetry}
-        className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
+        className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white ring-1 ring-inset ring-neutral-600 hover:bg-neutral-700"
       >
         {noComputers ? 'Check again' : connecting ? 'Connecting…' : retryLabel}
       </button>
@@ -116,7 +115,7 @@ export function RemoteEmployeeUnavailable({
     <div className="safe-area-container aglit-new-chat-surface relative flex min-h-screen flex-col overflow-hidden bg-[#fbfbfc] text-neutral-950">
       <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex min-h-0 w-full flex-1 flex-col px-2 pt-2 sm:px-7 sm:pt-4">
         <EmployeePageHeader
-          selector={showComposerEmployeeSelector ? null : selector}
+          selector={showChatShell ? null : selector}
           recentChatDeviceId={selectedDeviceId ?? undefined}
           chatsOpen={chatsOpen}
           chatsPanel={
@@ -152,16 +151,16 @@ export function RemoteEmployeeUnavailable({
         />
         {showChatShell ? (
           <main className="relative flex min-h-[24rem] flex-1 flex-col pt-3 sm:pt-4">
-            <section className="aglit-new-chat-desktop-frame relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-white sm:rounded-[20px]">
-              <div className="aglit-new-chat-stream-stage !bg-[#f3f4f7]" aria-label="Desktop stream">
-                <div className="absolute inset-x-0 bottom-28 top-0 flex overflow-y-auto px-6 py-4 [html[data-aglit-mobile-layout=false]_&]:bottom-0 [html[data-aglit-mobile-layout=false]_&]:top-[max(8rem,33.333%)]">
+            <section className="aglit-new-chat-desktop-frame has-stream-surface has-mobile-stream relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-white sm:rounded-[20px]">
+              <section className="aglit-new-chat-stream-stage text-white" aria-label="Desktop stream">
+                <div className="aglit-new-chat-connection-feedback absolute inset-x-0 bottom-28 top-0 flex overflow-y-auto px-6 py-4">
                   {feedback}
                 </div>
-              </div>
+              </section>
               <div className="aglit-new-chat-composer-dock pointer-events-none flex w-full justify-center px-4">
                 <div className="aglit-new-chat-composer-surface pointer-events-auto relative w-full max-w-[960px]">
                   <NewChatProjectCard
-                    employeeSelector={showComposerEmployeeSelector ? selector : null}
+                    employeeSelector={selector}
                     deviceSelector={
                       <CurrentDevicePill device={{
                         displayName: selectedDevice?.deviceName || 'Current device',

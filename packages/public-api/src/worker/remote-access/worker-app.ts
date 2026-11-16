@@ -1259,7 +1259,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       }
       if (deviceId && !visible.some(device => remoteDeviceIdsMatch(device.deviceId, deviceId))) visible.unshift(devices.get(deviceId)!);
       visible = orderDevicesByHealthAndRecency(visible);
-      const selectedDevice = deviceId ? devices.get(deviceId) ?? null : selectPrimaryDevice(visible);
+      const employeePage = inputs.isPage && inputs.pathname.startsWith('/employees/');
+      const selectedDevice = deviceId ? devices.get(deviceId) ?? null
+        : employeePage ? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
       if (!pipelineCatalog && deviceId) {
         try {
@@ -1983,6 +1985,7 @@ const createProxiedRequest = async (
       : safeCookies;
   if (
     originalUrl.pathname.startsWith('/devices/') ||
+    originalUrl.pathname.startsWith('/employees/') ||
     isRemoteRuntimeApiPath(originalUrl.pathname)
   ) {
     forwardedCookies = removeCookiesByName(forwardedCookies, new Set([EMPLOYEE_ID_COOKIE]));
@@ -2296,7 +2299,7 @@ const serveRemoteAccessPageEntry = async (
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
   const isLocalDevRequest = isLocalDevRemoteSurfaceRequest(c.req.raw, env);
-  // Local remote surfaces should use Vite so scoped /devices/... pages HMR like
+  // Local remote surfaces should use Vite so employee pages HMR like
   // the rest of the desktop UI. Mobile keeps same-origin proxied module URLs so
   // the WebView does not need to reach the raw Vite loopback host directly.
   const allowViteDev =

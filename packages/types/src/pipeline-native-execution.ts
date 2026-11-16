@@ -33,6 +33,19 @@ export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeRe
     throw Error('Invalid native pipeline receipt selector');
   return value as unknown as PipelineNativeReceiptRead;
 }
+export type PipelineNativeReceiptReady = {
+  authorizationId: string; pipelineId: string; runId: string; nodeKey: string; sourceAttemptId: string; receiptId: string;
+};
+
+/** A routing hint only. The controller must still read the receipt from the original runner. */
+export function parsePipelineNativeReceiptReady(value: unknown): PipelineNativeReceiptReady {
+  exact(value, ['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceAttemptId', 'receiptId']);
+  if (!id.test(String(value.pipelineId)) || !uuid.test(String(value.receiptId))) throw Error('Invalid native receipt event');
+  parsePipelineNativeReceiptRead({ authorizationId: value.authorizationId, runId: value.runId,
+    nodeKey: value.nodeKey, sourceAttemptId: value.sourceAttemptId });
+  return value as PipelineNativeReceiptReady;
+}
+
 export function parsePipelineNativeAuthorizationRequest(value: unknown): PipelineNativeAuthorizationRequest {
   exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath', 'scopeKind']);
   if (value.scopeKind !== 'owner-account') throw Error('Invalid native pipeline scope');

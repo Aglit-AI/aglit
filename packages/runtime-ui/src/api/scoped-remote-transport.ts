@@ -84,7 +84,7 @@ type Session = ScopedConnection;
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
 let sessionAccount: string | null = null;
-let rosterRefresh: { account: string; epoch: number; at: number; pending: Promise<unknown> } | undefined;
+let rosterRefresh: { account: string; issuer: string; epoch: number; at: number; pending: Promise<unknown> } | undefined;
 
 function isScopedChannelHeader(key: string): boolean {
   return key.startsWith('x-aglit-request-') || [
@@ -135,6 +135,29 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
+async function getTeamApprovalKeys(deviceId: string, account: string, refresh = true) {
+  const epoch = getAuthorizationEpoch();
+  const current = () => getRemoteUserEmail()?.trim().toLowerCase() === account && getAuthorizationEpoch() === epoch;
+  if (isNativeRemoteSessionContext() || !current()) return null;
+  const clientId = getRemoteSessionClientId();
+  const read = () => getRemoteClientEnrollmentKeys(deviceId, account, clientId, { reuseOtherTrustedClients: true });
+  const keys = await read();
+  if (!current()) return null;
+  const issuer = !keys && refresh && getRemoteEnrollmentRefreshIssuer(deviceId, account);
+  if (!issuer) return keys;
+
+  // Only the already-approved issuer may refresh the roster. The target still verifies the grant.
+  const at = Date.now();
+  if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.issuer !== issuer ||
+      rosterRefresh.epoch !== epoch || at - rosterRefresh.at >= 60_000) {
+    rosterRefresh = { account, issuer, epoch, at,
+      pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
+  }
+  await rosterRefresh.pending;
+  const refreshed = current() ? await read() : null;
+  return current() ? refreshed : null;
+}
+
 async function authenticate(
   scope: Scope,
   account: string,
@@ -155,28 +178,8 @@ async function authenticate(
   // A transport retry is still the same requesting browser. Creating an ephemeral
   // identity here produces unrelated native approval codes that the page cannot use.
   // Local keys do not establish enrollment; the PAKE and verified-device checks below do.
-  // A trusted peer may be covered by another approved tab's certificate.
-  // Keep its exact stored keys and client ID confined to this connection.
-  const readApprovedKeys = () => getRemoteClientEnrollmentKeys(scope.deviceId, account, sharedClientId,
-    { reuseOtherTrustedClients: true });
-  let approvedKeys = await readApprovedKeys();
+  const approvedKeys = await getTeamApprovalKeys(scope.deviceId, account, allowRosterRefresh);
   assertAccount();
-  if (!approvedKeys && allowRosterRefresh) {
-    const issuer = getRemoteEnrollmentRefreshIssuer(scope.deviceId, account);
-    if (issuer) {
-      // A single signed bootstrap on an already approved issuer can advance a
-      // roster for all waiting peers. The target still verifies its own grant.
-      if (!rosterRefresh || rosterRefresh.account !== account || rosterRefresh.epoch !== authorizationEpoch ||
-          Date.now() - rosterRefresh.at >= 60_000) {
-        rosterRefresh = { account, epoch: authorizationEpoch, at: Date.now(),
-          pending: authenticate({ deviceId: issuer }, account, undefined, true, false).catch(() => undefined) };
-      }
-      await rosterRefresh.pending;
-      assertAccount();
-      approvedKeys = await readApprovedKeys();
-      assertAccount();
-    }
-  }
   const enrollmentKeys = approvedKeys ?? (enrollmentOnly ? null : await getOrCreateRemoteEnrollmentKeys(account, sharedClientId));
   assertAccount();
   if (!enrollmentKeys) {
@@ -533,5 +536,20 @@ const requestScopedRemoteRaw = (
   });
 };
 
-return { requestScopedRemoteJson, requestScopedRemoteRaw };
+async function rememberVerifiedTeamConnection(account: string, session: Session): Promise<void> {
+  if (getRemoteUserEmail()?.trim().toLowerCase() !== account ||
+      session.identityScope !== JSON.stringify([account, session.deviceId]))
+    throw Error('Remote approval account changed.');
+  if (sessionAccount !== account) {
+    sessions.clear();
+    if (sessionAccount !== null) clearWarmChatReads();
+    sessionAccount = account;
+  }
+  const id = connectionCacheId(account, session.deviceId);
+  await persistScopedConnectionCache(id, session);
+  if (getRemoteUserEmail()?.trim().toLowerCase() !== account)
+    throw Error('Remote approval account changed.');
+  sessions.set(JSON.stringify([session.deviceId, null]), Promise.resolve(session));
+}
+return { getTeamApprovalKeys, rememberVerifiedTeamConnection, requestScopedRemoteJson, requestScopedRemoteRaw };
 }

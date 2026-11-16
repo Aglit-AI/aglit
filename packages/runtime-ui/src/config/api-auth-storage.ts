@@ -36,7 +36,7 @@ export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 export const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 export const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 export const REMOTE_SESSION_BINDING_STORAGE_KEY = 'aglit.remoteSession.binding.v1';
-const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
+export const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 
 // Browser credentials belong to one account/client/device. An origin-wide slot
@@ -357,7 +357,8 @@ const getPublicChatStorageScope = (): string | null => {
   }
 
   try {
-    const deviceId = sanitizeToken(matchRemoteRoute(window.location.pathname).deviceId);
+    const route = matchRemoteRoute(window.location.pathname);
+    const deviceId = sanitizeToken(route.employeeId ? getRemoteDeviceId() : route.deviceId);
     if (deviceId) {
       return `device:${deviceId}`;
     }

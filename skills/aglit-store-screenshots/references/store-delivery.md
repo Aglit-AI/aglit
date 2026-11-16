@@ -49,9 +49,9 @@ Final approved upload assets belong in `packages/store-screenshots/images/`, wit
 their exact destinations, order and captions in `images/catalog.json`. This is a
 functional store-asset directory, not a QA capture archive. Keep raw captures,
 prompts, credentials and receipts in the owning task/artifact space outside Git.
-The package's image-only Pipeline routes its agent workflow to Agle. Refer to
-`packages/store-screenshots/README.md` and its committed workflow for delivery
-authority, idempotent per-group receipts and continuation of locked placements.
+The Mobile and Host Pipelines prepare these images on the matching store release
+draft through Agle. Follow `packages/store-screenshots/README.md` for exact
+candidate binding, per-group receipts and continuation of locked placements.
 Use the catalog's approved artwork faithfully, including explicitly authorized
 reuse across platform listings; retain edited-artwork provenance and never treat
 it as native platform acceptance. A newly merged definition is not proof that the

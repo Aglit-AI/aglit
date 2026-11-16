@@ -1118,7 +1118,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           action: 'open',
           file_path: filePath,
         },
-        'UI: Open file in editor from live stream',
+        'Open file in editor from live stream from Console',
         {
           employeeId: employeeId ?? undefined,
           sessionId: sessionId ?? undefined,

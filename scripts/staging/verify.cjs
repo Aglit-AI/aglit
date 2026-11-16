@@ -26,10 +26,11 @@ function verificationFetch(){
  });
 }
 async function verifyRenderer(origin,files,readOrigin=fetch){
- async function read(route,file,type){
+ const consoleOrigin='https://console.'+new URL(origin).hostname;
+ async function read(route,file,type,host=origin){
   const expected=files?.[file];
   if(!/^[a-f0-9]{64}$/.test(expected||''))throw Error('Staging renderer is missing from the manifest: '+file);
-  const response=await readOrigin(origin+route,{redirect:'error',headers:{'Accept-Encoding':'identity'},signal:AbortSignal.timeout(15000)});
+  const response=await readOrigin(host+route,{redirect:'error',headers:{'Accept-Encoding':'identity'},signal:AbortSignal.timeout(15000)});
   if(response.status!==200||!(response.headers.get('content-type')||'').startsWith(type))throw Error('Staging renderer unavailable: '+route+' (HTTP '+response.status+')');
   const bytes=Buffer.from(await response.arrayBuffer());
   if(createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Staging renderer differs from the manifest: '+route);
@@ -37,16 +38,23 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
  }
  const website=Boolean(files?.['website/index.html']);
  const home=await read('/',website?'website/index.html':'assets/index.html','text/html');
- await read('/login','assets/index.html','text/html');
- const consoleIndex=await read('/remote-access/','assets/index.html','text/html');
+ if(website)await read('/oauth/callback','website/index.html','text/html');
+ const consoleIndex=await read('/','assets/index.html','text/html',consoleOrigin);
+ await read('/login','assets/index.html','text/html',consoleOrigin);
+ await read('/remote-access/','assets/index.html','text/html',consoleOrigin);
  await read('/?client=mobile','assets/index.html','text/html');
- for(const [index,prefix,base] of [[home,website?'website':'assets',origin+'/'],[consoleIndex,'assets',origin+'/remote-access/']]){
+ for(const route of ['/remote-access/','/employees/00000000-0000-4000-8000-000000000000/chats?mode=text']){
+  const response=await readOrigin(origin+route,{redirect:'manual',signal:AbortSignal.timeout(15000)});
+  await response.body?.cancel();
+  if(response.status!==307||response.headers.get('location')!==consoleOrigin+route)throw Error('Staging website did not redirect to the Console: '+route);
+ }
+ for(const [index,prefix,base] of [[home,website?'website':'assets',origin+'/'],[consoleIndex,'assets',consoleOrigin+'/']]){
   const startupAssets=new Set(Array.from(index.toString('utf8').matchAll(/\b(?:src|href)=["']((?:\.\/|\/(?:remote-access\/)?)?assets\/[A-Za-z0-9_.-]+\.(?:js|css))["']/g),match=>match[1]));
   if(!Array.from(startupAssets).some(file=>file.endsWith('.js')))throw Error('Staging renderer has no startup script');
   for(const reference of startupAssets){
-   const route=new URL(reference,base).pathname;
-   const file=route.replace(/^\/(?:remote-access\/)?/,'');
-   await read(route,prefix+'/'+file,file.endsWith('.css')?'text/css':'text/javascript');
+   const url=new URL(reference,base);
+   const file=url.pathname.replace(/^\/(?:remote-access\/)?/,'');
+   await read(url.pathname,prefix+'/'+file,file.endsWith('.css')?'text/css':'text/javascript',url.origin);
   }
  }
  if(website)await read('/web-environment.js','website/web-environment.js','text/javascript');
@@ -72,9 +80,6 @@ async function verify(){
  const discovery=await providers.json();
  if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||JSON.stringify(discovery.providers.map(p=>p.id).sort())!==JSON.stringify(['apple','google'])||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise/provider/reporting configuration differs');
  await verifyRenderer(ORIGIN,expected.files,readOrigin);
- if(process.argv.includes('--verify-console-alias')){
-  await verifyRenderer('https://console.staging.aglit.ai',expected.files,readOrigin);
- }
  if(process.argv.includes('--release')){
   const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
   const cases=['google-login','apple-login','inventory','stream-input','chat','reopen','notification'];

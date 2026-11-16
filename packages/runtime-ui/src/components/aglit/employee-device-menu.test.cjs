@@ -45,11 +45,11 @@ test('preserves peripheral-only assignments and deduplicates logical devices', (
 });
 
 test('viewer links preserve exact employee and registered-device IDs without automatic fullscreen', () => {
-  const href = employeeDeviceViewHref('/devices/control-host-1/chats?desktopFullscreen=1', scope, 'printer:one');
+  const href = employeeDeviceViewHref('/employees/employee-1/chats?desktopFullscreen=1', scope, 'printer:one');
   const url = new URL(href, 'https://console.example');
-  assert.equal(url.pathname, '/devices/control-host-1/chats');
-  assert.equal(url.searchParams.get('employeeId'), scope.employeeId);
-  assert.equal(url.searchParams.get('registeredDeviceId'), 'printer:one');
+  assert.equal(url.pathname, '/employees/employee-1/chats');
+  assert.equal(url.searchParams.has('employeeId'), false);
+  assert.equal(url.searchParams.get('deviceId'), 'printer:one');
   assert.equal(url.searchParams.has('desktopFullscreen'), false);
   assert.equal(url.origin, 'https://console.example');
 });

@@ -169,3 +169,83 @@ Validate registration/heartbeat counts separately from account totals. Namespace
 metrics alone cannot distinguish registrations, telemetry and other device writes.
 Do not claim dollar savings until the source-bound release and a comparable live
 billing window have been observed.
+
+## Background Pipeline requests
+
+The runner queues a signed receipt-ready event on device when an attempt
+closes. The controller reads the original receipt and logs on that event
+and uses the existing closure checks before admitting dependent steps.
+The hint is authenticated and coalesced at the controller. It does not
+require an R2 replay marker because it cannot authorize or apply a result.
+Existing attempts get one recovery read and newly requested cancellations
+trigger an observation. Failed delivery retries remain device-owned.
+Roll this out with the relay and both endpoint versions together.
+
+The device outbox retries failed Pipeline push delivery after one minute,
+then doubles the delay up to 15 minutes while the same controller owns the
+outbox. A successful acknowledgment clears the retry. Device inventory
+and chat-star authorization use the authenticated subject and checked team
+catalog directly, without separately loading unused legacy company memberships.
+
+## Estimate the cost of API requests locally
+
+Run the [cost meter](../../scripts/dev/cloudflare-cost.cjs) against an isolated
+loopback Wrangler runtime with local bindings and Local Explorer tracing. The
+replay was qualified with Wrangler 4.116.0 and Miniflare 4.20260730.0. Enable
+`X_LOCAL_OBSERVABILITY=true` for the Wrangler instance. Use a disposable
+`--persist-to` directory and a separate listener. The trace store can contain
+URLs, storage identifiers and text captured by the runtime, so keep the
+Explorer on loopback and keep its state private. The report emits only operation
+names, binding names, counts and timings.
+
+```sh
+node scripts/dev/cloudflare-cost.cjs --origin http://127.0.0.1:PORT --trace \
+  --case providers=/auth/providers --samples 15
+node scripts/dev/cloudflare-cost.cjs --origin https://staging.aglit.ai --samples 15
+```
+
+The staging URL gives HTTP timing only. To meter the actual staged Worker
+bundles, run [the staging replay](../../scripts/dev/cloudflare-cost-replay.cjs)
+on the staging host with its verified installed server `dist` directory and a
+temporary installation of the tracing-capable Miniflare version.
+
+```sh
+node scripts/dev/cloudflare-cost-replay.cjs --dist "$STAGING_SERVER_DIST" \
+  --miniflare-root "$TEMP_MINIFLARE_INSTALL" --samples 15
+```
+
+The staging replay uses generated account credentials, empty device state and
+local bindings. It blocks outbound app requests and cleans up its temporary
+state. For a read-only signed-in endpoint on an authorized instance, the meter
+accepts the session from the `AGLIT_COST_SESSION` environment variable when
+called with `--session`. Reports show the HTTP statuses alongside the meter
+results, so compare the same response path across runs.
+
+Costs are USD per million calls at marginal rates before account allowances.
+Price Worker CPU by passing a production mean with `--cpu-ms`. The estimator
+uses traced KV key counts, R2 Standard operation classes, Durable Object calls
+and observed SQLite row counters. Unknown operations appear under `unpriced`.
+Production cache hit rates, storage volume, Durable Object active duration,
+WebSocket traffic and background invocations require separate measurements.
+Binding times may overlap. Compare median and tail response latency separately
+from total time spent in binding calls.
+
+Rates: [Workers](https://developers.cloudflare.com/workers/platform/pricing/),
+[KV](https://developers.cloudflare.com/kv/platform/pricing/),
+[R2](https://developers.cloudflare.com/r2/pricing/), and
+[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+
+### Save estimates for comparison
+
+Add `--save` to either command to keep a dated JSON record under
+`~/.aglit-ai/cloudflare-cost/` on the machine running the command. Each
+successful run has its own file, so a new measurement preserves earlier
+results. Files retain case labels, status codes, usage counts, timing, and
+the pricing rates and CPU assumption used for estimates. Staging replays
+also record the Worker and binding manifest hashes. The public staging
+timing command can save latency observations. Those records carry no cost
+estimate because the public endpoint supplies no trace data.
+
+The history stays on the device. It omits custom URL paths, request
+headers, response bodies, raw traces, and storage keys. Run comparisons
+with the same cases, mode, price assumptions and workload.

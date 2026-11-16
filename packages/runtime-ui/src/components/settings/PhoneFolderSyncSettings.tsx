@@ -55,7 +55,7 @@ export function PhoneFolderSyncSettings({ employeeId, folders, sourceInventoryKn
           <button type="button" className={button} disabled={busy} onClick={()=>void perform(async()=>{
             const targetEmployee=isMobileNativeRuntimeView()?mobileNativeRuntimeEmployeeId():employeeId;
             if(!targetEmployee)throw Error('Original project employee unavailable');
-            const result=await p1_systemTools.system({action:'remove_project',employee_id:targetEmployee,project_id:projectId,...((source?.team_id??local?.team_id)?{team_id:source?.team_id??local?.team_id}:{})},'UI: Remove project',
+            const result=await p1_systemTools.system({action:'remove_project',employee_id:targetEmployee,project_id:projectId,...((source?.team_id??local?.team_id)?{team_id:source?.team_id??local?.team_id}:{})},'Remove project from Console',
               {employeeId:targetEmployee,userInitiated:true,source:'user',userHidden:true,persistExecution:false});
             if(!result.success)throw Error('Could not remove project.');
             setConfirmRemoval(null);window.dispatchEvent(new Event('aglit-projects-changed'));

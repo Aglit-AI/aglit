@@ -361,6 +361,10 @@ def read_source_input(raw, source):
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
         optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'scripts/deploy/desktop-release-environment.schema.json', 'packages/root-workspace/src/tools/custom_web_microsoft_365/actions/generated/impl.ts', 'packages/root-workspace/src/tools/custom_web_gmail/actions/generated/impl.ts', 'packages/root-workspace/skills/aglit-connect-devices/references/connection-guide.md', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
+        environment = value.get('aglitDesktopEnvironment')
+        if type(environment) is dict and environment.get('environment') in ('dev', 'staging'):
+            suffix = 'icns' if TARGET_PLATFORM == 'mac' else 'ico'
+            optional.add(f"assets/icons/icon-{environment['environment']}.{suffix}")
         if TARGET_PLATFORM == 'mac':
             optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
@@ -473,9 +477,10 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                          if name in owned_blobs})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
+    environment = DESKTOP_ENVIRONMENT['environment'] if DESKTOP_ENVIRONMENT else None
     if TARGET_PLATFORM == 'win':
         need(type(owned_blobs) is dict and type(owned_blobs.get('assets/icons/icon.ico')) is bytes, 'source-icon-proof')
-        WINDOWS_ICON_SOURCE_BLOB = owned_blobs['assets/icons/icon.ico']
+        WINDOWS_ICON_SOURCE_BLOB = owned_blobs.get(f'assets/icons/icon-{environment}.ico', owned_blobs['assets/icons/icon.ico'])
         need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes and 0 < len(owned_blobs[TRAY_SOURCE_PATH]) <= 2 * 1024**2 and
              owned_blobs[TRAY_SOURCE_PATH].startswith(b'\x89PNG\r\n\x1a\n'), 'source-tray-proof')
         TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
@@ -483,7 +488,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                               if owned_blobs is not None and name in owned_blobs}
     if TARGET_PLATFORM == 'mac':
         need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
-        ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
+        ICON_SOURCE_BLOB = owned_blobs.get(f'assets/icons/icon-{environment}.icns', owned_blobs[ICON_SOURCE_PATH])
         need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes, 'source-tray-proof')
         TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
         try:
@@ -649,8 +654,8 @@ def inspect_icon_entry(name, stream, length):
     # Only the exact copied, selected-source public icon has one compressed-data
     # coincidence. This is not an image-wide or IDAT-wide privacy exemption.
     if TARGET_PLATFORM != 'mac' or name not in (
-            'Aglit AI.app/Contents/Resources/icon.icns', 'Contents/Resources/icon.icns',
-            '.VolumeIcon.icns'):
+            application_name() + '/Contents/Resources/icon.icns',
+            'Contents/Resources/icon.icns', '.VolumeIcon.icns'):
         return None
     need(0 < length <= 2 * 1024**2 and count < MAX_ENTRIES and
          total + length <= MAX_TOTAL, 'inspection-budget')

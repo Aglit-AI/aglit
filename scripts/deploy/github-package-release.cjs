@@ -390,6 +390,11 @@ function sourceInspectionInput(source,platform,environment) {
     const contract=optionalSourceBlob(source,name,65536);
     if(contract)owned[name]=contract.toString('base64');
   }
+  if (environment && ['dev', 'staging'].includes(environment.environment)) {
+    const name = `assets/icons/icon-${environment.environment}.${platform === 'mac' ? 'icns' : 'ico'}`;
+    const icon = optionalSourceBlob(source, name, 2 * 1024**2);
+    if (icon) owned[name] = icon.toString('base64');
+  }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
   const privacy=require('./release-privacy-policy.cjs').readPolicy();
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy,...(environment?{aglitDesktopEnvironment:environment}:{})});

@@ -50,35 +50,52 @@ function holdPosixFiles(files:string[]){
   }
  },async close(){if(closed)return;closed=true;for(const {fd}of descriptors)fs.closeSync(fd);}};
 }
-/** Re-admits only this process's real packaged resources, never env or Git HEAD. */
-export async function holdInstalledControllerCandidate(candidate:ControllerCandidate) {
- const root=installedRoot();
- if(path.resolve(candidate.root)!==root)throw Error('Installed native custody cannot admit another controller source.');
+function verifyControllerBuildReceipt(root:string,manifest:ControllerCandidate['manifest']) {
+ const manifestFile=path.join(root,'pipeline-controller-manifest.json');
+ const info=boundedJson(path.join(root,'..','build-info.json')) as {gitCommit?:unknown;dirty?:unknown;files?:{path:string;sha256:string;bytes:number}[]};
+ if(info.dirty!==false||info.gitCommit!==manifest.sourceCommit||!Array.isArray(info.files))throw Error('Installed controller source differs from its native build receipt.');
+ const manifestBytes=fs.readFileSync(manifestFile),manifestRow=info.files.find(file=>file.path.replace(/\\/g,'/')==='electron/pipeline-controller-manifest.json');
+ if(!manifestRow||manifestRow.bytes!==manifestBytes.length||manifestRow.sha256!==crypto.createHash('sha256').update(manifestBytes).digest('hex'))throw Error('Installed controller manifest is absent from its native build receipt.');
+ for(const file of manifest.files){const row=info.files.find(record=>record.path.replace(/\\/g,'/')==='electron/'+file.path);
+  if(!row||row.sha256!==file.sha256||row.bytes!==file.size)throw Error('Installed worker closure differs from its native build receipt.');
+ }
+}
+
+async function holdPackagedController(candidate:ControllerCandidate,root:string) {
+ if(path.resolve(candidate.root)!==root||fs.realpathSync(root)!==root)throw Error('Installed native custody cannot admit another controller source.');
  const actual=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
  if(JSON.stringify(actual)!==JSON.stringify(candidate.manifest))throw Error('Installed controller manifest changed.');
  const files=[...actual.files.map(file=>path.join(root,file.path)),path.join(root,'pipeline-controller-manifest.json'),path.join(root,'..','build-info.json')];
- if(process.platform==='win32')return await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>};
- return holdPosixFiles(files);
+ const custody=process.platform==='win32'
+  ? await holdPublicFiles(path.dirname(root),files) as {assertCurrent():void;close():Promise<void>}
+  : holdPosixFiles(files);
+ try{verifyControllerBuildReceipt(root,actual);verifyManifest(root,actual,{nativeCustody:custody});return custody;}
+ catch(error){await custody.close();throw error;}
+}
+
+export async function holdInstalledControllerCandidate(candidate:ControllerCandidate) {
+ return holdPackagedController(candidate,installedRoot());
 }
 export async function getInstalledControllerCandidate():Promise<ControllerCandidate> {
- const root=installedRoot(),manifestFile=path.join(root,'pipeline-controller-manifest.json');
- const manifest=validateManifest(boundedJson(manifestFile)),candidate={root,manifest};
- const custody=await holdInstalledControllerCandidate(candidate);
- try{
-  const info=boundedJson(path.join(root,'..','build-info.json')) as {gitCommit?:unknown;dirty?:unknown;files?:{path:string;sha256:string;bytes:number}[]};
-  if(info.dirty!==false||info.gitCommit!==manifest.sourceCommit||!Array.isArray(info.files))throw Error('Installed controller source differs from its native build receipt.');
-  const manifestBytes=fs.readFileSync(manifestFile),manifestRow=info.files.find(file=>file.path.replace(/\\/g,'/')==='electron/pipeline-controller-manifest.json');
-  if(!manifestRow||manifestRow.bytes!==manifestBytes.length||manifestRow.sha256!==crypto.createHash('sha256').update(manifestBytes).digest('hex'))throw Error('Installed controller manifest is absent from its native build receipt.');
-  for(const file of manifest.files){const row=info.files.find(record=>record.path.replace(/\\/g,'/')==='electron/'+file.path);
-   if(!row||row.sha256!==file.sha256||row.bytes!==file.size)throw Error('Installed worker closure differs from its native build receipt.');
-  }
-  verifyManifest(root,manifest,{nativeCustody:custody});return candidate;
- }finally{await custody.close();}
+ const root=installedRoot(),manifest=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
+ const candidate={root,manifest},custody=await holdInstalledControllerCandidate(candidate);
+ await custody.close();
+ return candidate;
 }
 
-
 export async function holdControllerGenerationFiles(candidate:ControllerCandidate) {
- if(process.platform==='win32')return holdInstalledControllerCandidate(candidate);
+ if(process.platform==='win32'){
+  const root=installedRoot();
+  if(path.resolve(candidate.root)===root)return holdPackagedController(candidate,root);
+  // A watched runtime may need to restore the exact controller still selected
+  // from its signed baseline before its worker can hand off durable ownership.
+  const suffix=path.join('runtime','resources','app.asar.unpacked','dist-electron','desktop-app','electron');
+  const generation=path.resolve(root,'../../../../../..');
+  const generations=path.dirname(generation);
+  if(path.join(generation,suffix)!==root||path.basename(generations)!=='runtimes')
+   throw Error('Previous installed Windows controller generation is unavailable.');
+  return holdPackagedController(candidate,path.join(path.dirname(generations),suffix));
+ }
  const manifest=validateManifest(candidate.manifest);
  return holdPosixFiles(manifest.files.map(file=>path.join(candidate.root,file.path)));
 }

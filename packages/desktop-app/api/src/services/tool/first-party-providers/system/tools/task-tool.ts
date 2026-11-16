@@ -24,7 +24,7 @@ import {
   CreateTaskRequest,
   P1TaskInput,
   P1TaskGetRunOutput,
-  buildRemoteBrowserRoutePath,
+  buildEmployeeChatPath,
   Task,
   TaskStatus,
   UpdateTaskRequest,
@@ -2400,11 +2400,10 @@ this.notifyTaskCreated(
         }),
       });
       if (item) {
-        const chatUrl = target ? new URL(buildRemoteBrowserRoutePath('deviceChatSession', {
+        const chatUrl = target ? new URL(buildEmployeeChatPath(target.employeeId, {
           deviceId: target.deviceId, sessionId: target.sessionId,
         }), getAppBaseUrl()) : undefined;
         if (chatUrl) {
-          chatUrl.searchParams.set('employeeId', target!.employeeId);
           chatUrl.searchParams.set('taskId', task.id);
         }
         attention.push({ ...item, ...(chatUrl ? { chatUrl: chatUrl.toString() } : {}) });

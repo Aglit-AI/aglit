@@ -926,9 +926,9 @@ export function TaskBoardPanel({
                 action: 'approve_all',
                 sessionId,
                 skipTouchId: true,
-                reason: `UI: approve all pending tools in ${column.title}`,
+                reason: `approve all pending tools in ${column.title} from Console`,
               },
-              x_aglit_ai_tool_reason: 'UI: Approve all pending task column tools',
+              x_aglit_ai_tool_reason: 'Approve all pending task column tools from Console',
               x_aglit_ai_risk_score: 55,
             })
           )
@@ -984,7 +984,7 @@ export function TaskBoardPanel({
               executeTool({
                 toolName: 'p1_task',
                 args: { action: 'cancel', taskId },
-                x_aglit_ai_tool_reason: 'UI: Stop task column tasks',
+                x_aglit_ai_tool_reason: 'Stop task column tasks from Console',
                 x_aglit_ai_risk_score: 45,
               })
             );
@@ -998,7 +998,7 @@ export function TaskBoardPanel({
                 toolName: 'p1_system',
                 args: { action: 'stop_session', sessionId },
                 employeeId: summary.employeeId?.trim() || undefined,
-                x_aglit_ai_tool_reason: 'UI: Stop task column sessions',
+                x_aglit_ai_tool_reason: 'Stop task column sessions from Console',
                 x_aglit_ai_risk_score: 70,
               })
             );
@@ -1053,7 +1053,7 @@ export function TaskBoardPanel({
             executeTool({
               toolName: 'p1_task',
               args: { action: 'delete', taskId },
-              x_aglit_ai_tool_reason: 'UI: Delete task column tasks',
+              x_aglit_ai_tool_reason: 'Delete task column tasks from Console',
               x_aglit_ai_risk_score: 80,
             })
           )

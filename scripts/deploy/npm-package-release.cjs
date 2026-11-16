@@ -8,11 +8,16 @@ const root = path.resolve(__dirname, '../..');
 const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs', 'src/software-retention.cjs'];
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
-files.push('src/management.cjs');
+files.push('src/management.cjs', 'src/setup-team.cjs');
+const serverFiles = ['src/server.cjs', 'src/server-deploy.cjs', 'src/server-kubernetes.cjs', 'src/server-local-testing.cjs', 'src/server-env.cjs', 'src/server-managed.cjs'];
+files.push(...serverFiles);
+const installers = ['bin/install.sh', 'bin/install.ps1'];
+const vendorFile = 'src/npm-vendors.json';
+files.push(...installers);
 // Only these historical closed inventories are supported: the original CLI,
  // the scoped startup owner, and that owner plus the native Codex helper pair.
-const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs']);
-function sourceFiles(revision){
+const featureFiles=new Set(['src/startup.cjs','src/native-codex.cjs','src/native-codex-harness.cjs','src/software-retention.cjs','src/staging-host-recovery.cjs','src/devices.cjs','src/screen-control.cjs','src/screen-control-identity.cjs','src/management.cjs','src/setup-team.cjs',...serverFiles,...installers]);
+function sourceFiles(revision, bootstrap = false){
  const source=path.join(root,'packages/cli');
  let present,modes;
  if(revision){
@@ -25,13 +30,15 @@ function sourceFiles(revision){
   }
   present=new Set(modes.keys());
  }else{
-  present=new Set(fs.readdirSync(path.join(source,'src')).map(name=>'src/'+name));
+  present=new Set(['src','bin'].flatMap(dir=>fs.readdirSync(path.join(source,dir)).map(name=>dir+'/'+name)));
  }
  const native=present.has('src/native-codex.cjs')||present.has('src/native-codex-harness.cjs');
  need(!native||present.has('src/startup.cjs')&&present.has('src/native-codex.cjs')&&present.has('src/native-codex-harness.cjs'),'RELEASE_SOURCE_COHORT');
  const screenControl=present.has('src/screen-control.cjs')||present.has('src/screen-control-identity.cjs');
  need(!screenControl||present.has('src/screen-control.cjs')&&present.has('src/screen-control-identity.cjs'),'RELEASE_SOURCE_COHORT');
- const selected=files.filter(name=>!featureFiles.has(name)||present.has(name));
+ need(serverFiles.every(name=>present.has(name))||serverFiles.every(name=>!present.has(name)),'RELEASE_SERVER_COHORT');
+ need(installers.every(name=>present.has(name))||installers.every(name=>!present.has(name)),'RELEASE_INSTALLER_COHORT');
+ const selected=files.filter(name=>(!bootstrap||!installers.includes(name))&&(!featureFiles.has(name)||present.has(name)));
  if(modes)need(selected.every(name=>['100644','100755'].includes(modes.get(name))),'RELEASE_SOURCE_TREE');
  return selected;
 }
@@ -64,7 +71,7 @@ function stagingVersion(core, revision, platform, iteration) {
 function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
-  const selectedFiles = sourceFiles(revision);
+  const selectedFiles = sourceFiles(revision, bootstrap);
   if (selectedFiles.includes('src/screen-control-identity.cjs')) {
     const readIdentity = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
     need(readIdentity('packages/cli/src/screen-control-identity.cjs') === readIdentity('packages/desktop-app/shared/screen-control-identity.cjs'), 'RELEASE_SCREEN_CONTROL_IDENTITY_STALE');
@@ -209,9 +216,29 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
   }
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
 }
+async function bundleVendors(stage, manifest, revision) {
+  const source = 'scripts/deploy/customer-cli-bootstrap-vendors.json';
+  const pins = JSON.parse(revision ? run('git', ['show', revision + ':' + source], {cwd: root})
+    : fs.readFileSync(path.join(root, source), 'utf8'));
+  need(pins.kind === 'aglit-cli-bootstrap-vendors-v1', 'RELEASE_CLI_VENDOR_PINS');
+  const entries = Object.entries(pins.packages).filter(([name]) => name !== 'npm');
+  need(Object.entries(manifest.dependencies).every(([name, version]) => pins.packages[name]?.version === version),
+    'RELEASE_CLI_VENDOR_PINS');
+  const {registryArchive} = require(path.join(stage, 'src/runtime-download.cjs'));
+  const vendors = await Promise.all(entries.map(async ([name, {version, integrity}]) => {
+    need(/^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/.test(name) && /^\d+\.\d+\.\d+$/.test(version), 'RELEASE_CLI_VENDOR_PINS');
+    const tarball = registry + name + '/-/' + name.split('/').pop() + '-' + version + '.tgz';
+    const bytes = await registryArchive({tarball, integrity}, 1024 ** 2);
+    return [name, {version, integrity, archive: bytes.toString('base64')}];
+  }));
+  fs.writeFileSync(path.join(stage, vendorFile), JSON.stringify(Object.fromEntries(vendors)) + '\n', {flag: 'wx'});
+  manifest.aglitCliVendorBundle = 1;
+  fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+}
+
 function registryMetadata(value, manifest, receipt, tag = 'latest') {
   const version = value?.versions?.[manifest.version];
-  need(version?.dist?.integrity === receipt.integrity && (tag === null || value['dist-tags']?.[tag] === manifest.version) && require('node:util').isDeepStrictEqual(version.aglitDesktopRuntimeVersions, manifest.aglitDesktopRuntimeVersions) && version.aglitDesktopRuntimeEnvironmentsVersion === manifest.aglitDesktopRuntimeEnvironmentsVersion && require('node:util').isDeepStrictEqual(version.aglitDesktopRuntimeEnvironments, manifest.aglitDesktopRuntimeEnvironments), 'RELEASE_REGISTRY_INTEGRITY');
+  need(version?.dist?.integrity === receipt.integrity && version.aglitCliVendorBundle === manifest.aglitCliVendorBundle && (tag === null || value['dist-tags']?.[tag] === manifest.version) && require('node:util').isDeepStrictEqual(version.aglitDesktopRuntimeVersions, manifest.aglitDesktopRuntimeVersions) && version.aglitDesktopRuntimeEnvironmentsVersion === manifest.aglitDesktopRuntimeEnvironmentsVersion && require('node:util').isDeepStrictEqual(version.aglitDesktopRuntimeEnvironments, manifest.aglitDesktopRuntimeEnvironments), 'RELEASE_REGISTRY_INTEGRITY');
   need(!('_from' in version) && !('_resolved' in version), 'RELEASE_PRIVATE_REGISTRY_PATH');
   need(version._npmUser && Object.keys(version._npmUser).sort().join(',') === 'email,name' && version._npmUser.name === 'aglit-ai-dev' && version._npmUser.email === 'developers@aglit.ai', 'RELEASE_PUBLISHER_IDENTITY');
   for (const person of [...(value.maintainers || []), ...(version.maintainers || [])]) {
@@ -376,12 +403,17 @@ async function main() {
       console.log(JSON.stringify({sourceCommit: revision, runtimePins: manifest.aglitDesktopRuntimeEnvironments?.staging, ready: true}));
       return;
     }
+    const members = sourceFiles(preparation.revision);
+    if (installers.every(name => members.includes(name))) {
+      await bundleVendors(stage, manifest, preparation.revision);
+      members.push(vendorFile);
+    }
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
     const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
     need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
     const artifact = path.join(directory, packed[0].filename);
-    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:privacy.readPolicy(),cliMembers:sourceFiles(preparation.revision).map(name=>'package/'+name).sort()})}));
+    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:privacy.readPolicy(),cliMembers:members.map(name=>'package/'+name).sort()})}));
     need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
     if(promotionCandidate?.tag==='staging')need(receipt.integrity===promotionCandidate.integrity&&receipt.sha256===promotionCandidate.sha256&&JSON.stringify(manifest.aglitDesktopRuntimeVersions)===JSON.stringify(promotionCandidate.runtimePins)&&JSON.stringify(manifest.aglitDesktopRuntimeEnvironments)===JSON.stringify(promotionCandidate.runtimeEnvironmentPins),'RELEASE_STAGING_ACCEPTED_BYTES_CHANGED');
     manifestForReadback = manifest; receiptForReadback = receipt;

@@ -10,7 +10,8 @@ const compiled = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
 ).outputText;
 
-function fixture(statuses, approvedClientId) {
+function fixture(statuses, approvedClientId, issuer) {
+  let refreshed = false;
   const api = {};
   const revoked = [];
   const receipts = [];
@@ -26,9 +27,9 @@ function fixture(statuses, approvedClientId) {
     '@aglit-ai/crypto/remote-http-channel': { decodeRemoteHttpResponse: async response => response },
     '@aglit-ai/public-api-client/browser-native-bootstrap': { isNativeRemoteSessionContext: () => false },
     '@aglit-ai/public-api-client/browser-device-identity': {
-      getRemoteClientEnrollmentKeys: async (_device, _account, _preferred, options) => {
+      getRemoteClientEnrollmentKeys: async (device, _account, _preferred, options) => {
         assert.equal(options.reuseOtherTrustedClients, true);
-        return approvedClientId ? {
+        return approvedClientId && (!issuer || issuer === device || refreshed) ? {
           clientInstanceId: approvedClientId, encryption: { privateKey: {}, publicKeyBase64: 'approved-encryption' },
           signing: { privateKey: {}, publicKeyBase64: 'approved-signing' },
         } : null;
@@ -38,6 +39,7 @@ function fixture(statuses, approvedClientId) {
         return { clientInstanceId: 'fixture-client', encryption: { privateKey: {}, publicKeyBase64: 'fixture-encryption' },
           signing: { privateKey: {}, publicKeyBase64: 'fixture-signing' } };
       },
+      getRemoteEnrollmentRefreshIssuer: () => issuer ?? null,
       prepareRemoteClientEnrollment: async () => ({}),
       requiresRemoteDevicePairing: () => false,
     },
@@ -45,7 +47,10 @@ function fixture(statuses, approvedClientId) {
       createRemoteBootstrapNonce: () => 'fixture-nonce',
       openPublicApiSecurityBootstrapResponse: async value => value,
     },
-    './verified-device-identity': { verifyRemoteBootstrapIdentity: async () => ({ verifiedIdentityFingerprint: 'fixture-fingerprint' }) },
+    './verified-device-identity': { verifyRemoteBootstrapIdentity: async (_payload, { deviceId }) => {
+      if (issuer === deviceId) refreshed = true;
+      return { verifiedIdentityFingerprint: 'fixture-fingerprint' };
+    } },
     '@aglit-ai/types': {
       RuntimeApiEndpoint: { AUTHENTICATE: 'auth', GET_CHAT: 'chat' },
       buildRuntimeApiPath: (endpoint, params) => endpoint === 'auth' ? '/auth' : '/chats/' + params.sessionId,
@@ -92,6 +97,7 @@ function fixture(statuses, approvedClientId) {
   });
   return {
     revoked, receipts, bootstraps, handshakes: () => handshakes,
+    getTeamApprovalKeys: transport.getTeamApprovalKeys,
     read: () => transport.requestScopedRemoteJson(
       { deviceId: 'agle-device' }, '/chats/agle-chat', 'GET', undefined,
       { sessionId: 'agle-chat', protectedChatRead: { sessionId: 'agle-chat', employeeId: 'agle' } }
@@ -133,4 +139,14 @@ test('repairing a peer session reuses the already approved browser key and its c
   assert.equal(f.bootstraps[0].clientInstanceId, 'other-approved-tab');
   assert.equal(f.bootstraps[0].signingPublicKey, 'approved-signing');
   assert.equal(f.bootstraps[0].encryptionPublicKey, 'approved-encryption');
+});
+
+test('team approval refresh uses one signed issuer handshake for two device callers', async () => {
+  const f = fixture([], 'approved-client', 'original-device');
+  const keys = await Promise.all(['new-teammate', 'another-teammate'].map(device =>
+    f.getTeamApprovalKeys(device, 'allen@aglit.ai')));
+  assert.equal(f.handshakes(), 1);
+  assert.equal(f.bootstraps[0].deviceId, 'original-device');
+  assert.ok(f.bootstraps[0].enrollment);
+  assert.deepEqual(keys.map(key => key?.clientInstanceId), ['approved-client', 'approved-client']);
 });

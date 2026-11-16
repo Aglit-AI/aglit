@@ -71,10 +71,18 @@ const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle')
 const GOOGLE_SERVICES_JSON_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'google-services.json');
 const useOperatorSigner = operatorRoots.bound || operatorRoots.operatorRoot !== repoRoot;
 const RELEASE_KEYSTORE_PATH = useOperatorSigner ? path.join(operatorRoots.operatorPackageRoot,'android/app/release.keystore') : path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
-if(useOperatorSigner){
-  readOperatorFile(RELEASE_KEYSTORE_PATH,{bound:true,optional:false,maximumBytes:1048576});
-  process.env.ANDROID_RELEASE_KEYSTORE_PATH=RELEASE_KEYSTORE_PATH;
-  process.env.AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER='1';
+const { withReleaseSigner } = require('./android-release-signer.cjs');
+
+function buildWithReleaseSigner(use) {
+  return withReleaseSigner(envPreset, signer => {
+    if (signer) return use(signer);
+    if (useOperatorSigner) {
+      readOperatorFile(RELEASE_KEYSTORE_PATH, { bound: true, optional: false, maximumBytes: 1048576 });
+      return use({ AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER: '1', ANDROID_RELEASE_KEYSTORE_PATH: RELEASE_KEYSTORE_PATH });
+    }
+    ensureReleaseKeystore();
+    return use({});
+  });
 }
 const PLAY_CONSOLE_REVIEW_SCRIPT = path.join(__dirname, 'google-play-console-review.js');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
@@ -115,7 +123,11 @@ function run(command, options = {}) {
       const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
       error(`Command failed: ${sanitizedCommand}`);
       error(options.sanitize ? sanitizeCommand(err.message) : err.message);
-      if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))throw new Error('Android native command failed; preserve its original release output');
+      if (options.env?.AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER === '1' ||
+          process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined ||
+          process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT !== undefined) {
+        throw new Error('Android native command failed; preserve its original release output');
+      }
       process.exit(1);
     }
     return null;
@@ -630,11 +642,16 @@ function ensureReleaseKeystore() {
   return true;
 }
 
-function cleanBuild() {
+function cleanBuild(signer = {}) {
   log('Cleaning previous builds...');
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const env = { GRADLE_USER_HOME: process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME };
-  const result = run(`${gradlew} clean`, { cwd: ANDROID_PROJECT_PATH, env, allowFail: true });
+  if (signer.ANDROID_RELEASE_KEYSTORE_PATH) {
+    env.ANDROID_RELEASE_KEYSTORE_PATH = signer.ANDROID_RELEASE_KEYSTORE_PATH;
+    env.AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER = '1';
+  }
+  const cleanArgs = signer.ANDROID_RELEASE_KEYSTORE_PATH ? '--no-daemon clean' : 'clean';
+  const result = run(`${gradlew} ${cleanArgs}`, { cwd: ANDROID_PROJECT_PATH, env, allowFail: true });
   if (result !== null) {
     return;
   }
@@ -657,7 +674,7 @@ function cleanBuild() {
   success('Build artifacts deleted.');
 }
 
-function buildAAB() {
+function buildAAB(signer = {}) {
   log('Building Android App Bundle (AAB)...');
   log('This may take several minutes...');
 
@@ -677,6 +694,7 @@ function buildAAB() {
     env.ANDROID_KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
     env.ANDROID_KEY_PASSWORD = process.env.ANDROID_KEY_PASSWORD;
   }
+  Object.assign(env, signer);
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   run(`${gradlew} --no-daemon --build-cache bundleRelease`, {
@@ -697,8 +715,7 @@ function buildAAB() {
 
   if (!fs.existsSync(aabPath)) {
     error(`AAB not found at expected location: ${aabPath}`);
-    if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))throw new Error('Android native bundle output is unavailable');
-    process.exit(1);
+    throw new Error('Android native bundle output is unavailable');
   }
 
   success(`AAB built: ${aabPath}`);
@@ -717,7 +734,7 @@ function validateQaBuildArgs(args) {
   return true;
 }
 
-function buildAPK({ qaDebugSigning = false } = {}) {
+function buildAPK({ qaDebugSigning = false, signer = {} } = {}) {
   log(qaDebugSigning ? 'Building bundled QA APK with the existing debug signer (local install only)...' : 'Building Android APK...');
   log('This may take several minutes...');
 
@@ -737,6 +754,7 @@ function buildAPK({ qaDebugSigning = false } = {}) {
     env.ANDROID_KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
     env.ANDROID_KEY_PASSWORD = process.env.ANDROID_KEY_PASSWORD;
   }
+  Object.assign(env, signer);
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const variant = qaDebugSigning ? 'Qa' : 'Release';
@@ -758,7 +776,7 @@ function buildAPK({ qaDebugSigning = false } = {}) {
 
   if (!fs.existsSync(apkPath)) {
     error(`APK not found at expected location: ${apkPath}`);
-    process.exit(1);
+    throw new Error('Android native APK output is unavailable');
   }
 
   success(`APK built: ${apkPath}`);
@@ -1462,6 +1480,9 @@ async function main() {
       return;
     }
 
+    // Keep signing admission before version changes or provider allocations.
+    if (!submitOnly && useOperatorSigner) buildWithReleaseSigner(() => {});
+
     // 1. Bump version and version code (unless submit-only or skipVersionBump)
     let newVersion = getCurrentVersion();
     let newVersionCode = packageProductionReceipt ? null : getCurrentVersionCode(buildOnly&&!freshVersionCode);
@@ -1485,12 +1506,11 @@ async function main() {
     // 2. Build (unless submit-only)
     let artifactPath = artifactOverride;
     if (!submitOnly) {
-      // Keep the existing local release signer and artifact security scan.
-      if (!qaDebugSigning) ensureReleaseKeystore();
-      if (!skipClean) {
-        cleanBuild();
-      }
-      artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();
+      const build = (signer = {}) => {
+        if (!skipClean) cleanBuild(signer);
+        return buildAPKFlag ? buildAPK({ qaDebugSigning, signer }) : buildAAB(signer);
+      };
+      artifactPath = qaDebugSigning && !useOperatorSigner ? build() : buildWithReleaseSigner(build);
       if(freshVersionCode||buildOnly&&!buildAPKFlag){
         const identity=require('./android-package-identity.cjs').readAndroidIdentity(artifactPath);
         if(identity.version!==newVersion||Number(identity.build)!==newVersionCode)throw new Error('Built AAB differs from its admitted native version');

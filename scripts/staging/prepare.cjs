@@ -64,7 +64,7 @@ async function prepare({reuseOnly=false}={}){
   if(copy.status!==0)throw Error('Staging renderer asset preparation failed');
   // Serve the shared website at / and retain the trusted Console at /remote-access/.
   const website=path.join(root,'packages/web-app');
-  const websiteEnv={...process.env,VITE_APP_HOST:ORIGIN+'/remote-access',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN+'/remote-access',VITE_OAUTH_CALLBACK_ORIGIN:ORIGIN,VITE_CLI_INSTALL_COMMAND:'npm install -g @aglit-ai/cli@staging'};
+  const websiteEnv={...process.env,VITE_APP_HOST:ORIGIN+'/remote-access',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN+'/remote-access',VITE_OAUTH_CALLBACK_ORIGIN:ORIGIN,VITE_CLI_INSTALL_COMMAND:''};
   const previousEnv=process.env;
   try{
    process.env=websiteEnv;

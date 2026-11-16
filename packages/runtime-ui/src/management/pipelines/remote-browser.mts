@@ -8,12 +8,13 @@ import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { isElectronDesktopContext } from '../../config/electron-desktop-context';
+import { isEmployeeConnectionError } from '../../utils/employeeConnectionError';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 
 type Device = { deviceId: string; employeeId?: string; name: string; platform?: string };
 type Catalog = { devices: Device[]; nativeSelf?: { deviceId: string; employeeId: string } };
 type Json = Record<string, any>;
-export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string }) {
+export function mountPipelineRemote(root: Document | ShadowRoot, client: { executeTool: typeof executeTool; requestScopedRemoteRaw: typeof requestScopedRemoteRaw; scopeIdentity: () => string; connectionWarning?: (deviceId: string) => string | undefined }) {
 const host = window as unknown as { aglitPipelineBrowserStart?: () => void; aglitPipelineRemote?: unknown };
 
 let account: string | null = null, epoch = 0, catalog: Catalog | null = null;
@@ -27,9 +28,9 @@ function assertScope(deviceId: string, expectedEpoch: number) {
   if (epoch !== expectedEpoch || !catalog?.devices.some(device => device.deviceId === deviceId))
     throw Error('Employee access changed. Refresh to inspect the current pipeline state.');
 }
-function forgetDevice(deviceId: string) {
+function forgetDevice(deviceId: string, invalidateOtherDevices = true) {
   if (catalog?.devices.some(device => device.deviceId === deviceId)) {
-    epoch++;
+    if (invalidateOtherDevices) epoch++;
     catalog = { ...catalog, devices: catalog.devices.filter(device => device.deviceId !== deviceId) };
   }
   for (const [key, value] of owners) if (value.device.deviceId === deviceId) { owners.delete(key); views.delete(key); }
@@ -87,6 +88,10 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
   return result.data as T;
 }
 const id = (device: Device, pipeline: Json) => 'device:' + device.deviceId + ':' + pipeline.id;
+
+function pipelineDescription(device: Device, pipeline: Json) {
+  return [pipeline.packagePath, 'Orchestrated by ' + (device.name || device.deviceId), pipeline.branch].filter(Boolean).join(' · ');
+}
 
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
 function attemptError(attempt: Json): string | undefined {
@@ -211,11 +216,14 @@ async function aggregate(options?: RefreshOptions) {
   const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const timeout = setTimeout(() => controller.abort(new DOMException('Pipeline refresh timed out.', 'TimeoutError')), 20000);
   const initialAccount = account;
+  const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
+  const selectedDeviceUnavailable = () => selectedDeviceId && client.connectionWarning?.(selectedDeviceId);
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
   const failures: string[] = [];
-  const activity: PipelineRunnerActivityView[] = [];
+  const activity: Array<PipelineRunnerActivityView & { ownerKey?: string }> = [];
   const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])],
-    runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100) });
+    runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
+      .map(({ ownerKey, ...row }) => ({ ...row, packagePath: row.packagePath ?? (ownerKey ? owners.get(ownerKey)?.pipeline.packagePath : undefined) })) });
   const check = () => {
     signal.throwIfAborted();
     if (!accepting || epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
@@ -229,7 +237,10 @@ async function aggregate(options?: RefreshOptions) {
     let current: Catalog;
     try { current = await discover(); }
     catch (error) {
-      check(); failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.'); publish(); return;
+      check();
+      if (isEmployeeConnectionError(error) || selectedDeviceUnavailable()) received = true;
+      else failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.');
+      publish(); return;
     }
     signal.throwIfAborted();
     if (!accepting) return;
@@ -238,7 +249,6 @@ async function aggregate(options?: RefreshOptions) {
     // Retained device results remain unknown until this refresh reads them again.
     for (const [key, view] of views) views.set(key, { ...view, available: false, status: 'unknown', reportedAt: null });
     publish();
-    const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
     const queue = [...current.devices].sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId));
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (queue.length && !signal.aborted && accepting && epoch === aggregateEpoch) {
@@ -253,8 +263,13 @@ async function aggregate(options?: RefreshOptions) {
                   typeof row.sourceCommit !== 'string' || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
                   !['agent', 'command'].includes(row.kind) ||
                   !['preparing', 'running', 'waiting', 'succeeded', 'failed', 'interrupted'].includes(row.status)) continue;
-              activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit,
+              const ownerKey = isPipelineDeviceId(row.sourceDeviceId) && typeof row.pipelineId === 'string'
+                ? id({ ...device, deviceId: row.sourceDeviceId }, { id: row.pipelineId }) : undefined;
+              activity.push({ id: row.id, runnerName: device.name, nodeKey: row.nodeKey, sourceCommit: row.sourceCommit, ownerKey,
+                packagePath: typeof row.packagePath === 'string' ? row.packagePath : undefined,
                 createdAt: row.createdAt, kind: row.kind, status: row.status, executionStarted: row.executionStarted === true,
+                startedAt: typeof row.startedAt === 'string' ? row.startedAt : undefined,
+                completedAt: typeof row.completedAt === 'string' ? row.completedAt : undefined,
                 closureConfirmed: row.closureConfirmed === true });
             }
           }
@@ -263,7 +278,7 @@ async function aggregate(options?: RefreshOptions) {
             const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
             const latest = pipeline.currentRun;
             const projected = project(device, pipeline, latest, aggregateEpoch);
-            views.set(key, { definition: { id: key, name: pipeline.name, description: [pipeline.packagePath, device.name, pipeline.branch].filter(Boolean).join(' · '),
+            views.set(key, { definition: { id: key, name: pipeline.name, description: pipelineDescription(device, pipeline),
               packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : (latest?.config || pipeline.config).stages,
               targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
               reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable || projected.configurationError ? 'unknown' : projected.run?.status || 'queued',
@@ -280,8 +295,9 @@ async function aggregate(options?: RefreshOptions) {
           for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
         } catch (error) {
           if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
-          failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
-          if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); return; }
+          if (!isEmployeeConnectionError(error) && !client.connectionWarning?.(device.deviceId))
+            failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
+          if ((error as { status?: number })?.status === 403) forgetDevice(device.deviceId, false);
         }
         publish();
       }
@@ -293,7 +309,8 @@ async function aggregate(options?: RefreshOptions) {
   } catch (error) {
     if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
     if (!signal.aborted) throw error;
-    failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
+    if (selectedDeviceUnavailable()) received = true;
+    else if (!catalogReady) failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
   } finally {
     accepting = false; clearTimeout(timeout); controller.abort();
   }
@@ -308,7 +325,7 @@ async function aggregate(options?: RefreshOptions) {
 }
 function pageRoutes() {
   return [...owners.values()].map(({ device, pipeline }) => ({
-    name: pipeline.name, description: [pipeline.packagePath, device.name, pipeline.branch].filter(Boolean).join(' · '),
+    name: pipeline.name, description: pipelineDescription(device, pipeline),
     path: '/p/' + encodeURIComponent(device.deviceId) + '/' + encodeURIComponent(pipeline.id),
     aliases: [], pipelineId: id(device, pipeline),
   }));
@@ -389,7 +406,7 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       args: { action: 'cancel', taskId: task.taskId },
       deviceId: device.deviceId,
       employeeId: device.employeeId,
-      x_aglit_ai_tool_reason: 'UI: Cancel the selected Pipeline task',
+      x_aglit_ai_tool_reason: 'Cancel the selected Pipeline task from Console',
       x_aglit_ai_risk_score: 45,
     });
     assertScope(device.deviceId, requestEpoch);
@@ -455,7 +472,7 @@ function setupRegistration() {
   const employee = document.createElement('select'); employee.required = true;
   const repository = document.createElement('input'); repository.required = true; repository.placeholder = 'git@github.com:organization/repository.git'; repository.autocomplete = 'off';
   const branch = document.createElement('input'); branch.placeholder = 'Repository default branch'; branch.autocomplete = 'off';
-  const hint = document.createElement('p'); hint.textContent = 'The controller uses its existing Git access to initialize every .aglit/pipelines.yaml in this repository. Steps run on their assigned devices after their dependencies finish.';
+  const hint = document.createElement('p'); hint.textContent = 'The orchestrator uses its existing Git access to initialize every .aglit/pipelines.yaml in this repository. Steps run on their assigned devices after their dependencies finish.';
   const inspect = document.createElement('button'); inspect.type = 'button'; inspect.textContent = 'Discover Pipeline files';
   const file = document.createElement('ul');
   const selected = document.createElement('p'); selected.setAttribute('role', 'status');
@@ -471,7 +488,7 @@ function setupRegistration() {
   const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Initialize repository pipelines';
   const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel'; cancel.onclick = () => dialog.close();
   const field = (text: string, control: HTMLElement) => { const label = document.createElement('label'); label.append(text, control); return label; };
-  form.append(heading, field('Controller device', employee), field('Git repository', repository), field('Branch (optional)', branch), hint, file, selected, status, cancel, submit);
+  form.append(heading, field('Orchestrator device', employee), field('Git repository', repository), field('Branch (optional)', branch), hint, file, selected, status, cancel, submit);
   dialog.append(form); (root instanceof Document ? root.body : root).append(dialog);
   let busy = false, selectionRevision = 0, dialogRevision = 0;
   let permission: { deviceId: string; epoch: number; revision: number } | null = null;

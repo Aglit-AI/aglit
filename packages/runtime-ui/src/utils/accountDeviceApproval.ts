@@ -1,17 +1,22 @@
 import {
-  prepareRemoteDevicePairing, getOrCreateRemoteEnrollmentKeys,
-  type PreparedRemoteDevicePairing,
+  prepareRemoteDevicePairing, getOrCreateRemoteEnrollmentKeys, authenticateRemoteDevicePairing,
+  hasVerifiedTeamEnrollment, verifyRemoteBootstrapIdentity, type PreparedRemoteDevicePairing,
 } from '@aglit-ai/public-api-client/browser-device-identity';
-import { getNativeRemoteBootstrapKeys, getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
-import { createRemoteBootstrapNonce } from '@aglit-ai/public-api-client/browser-remote-session-manager';
+import { commitNativeRemoteBootstrap, getNativeRemoteBootstrapKeys, getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse, readPublicApiSecurityBootstrapPayload } from '@aglit-ai/public-api-client/browser-remote-session-manager';
+import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE } from '@aglit-ai/types';
 import { getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
+import { deriveScopedConnectionAesKey } from '../api/scoped-remote-connection-cache';
+import { rememberVerifiedTeamConnection } from '../api/scoped-remote-request';
+import { verifyClientEnrollment, type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from './remoteSurfaceAuthApi';
 
-export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number };
+export type DeviceApprovalChallenge = { deviceId: string; challengeId: string; clientInstanceId: string; expiresAt?: number; teamLabel?: string };
+export type AccountApprovalTeam = { id: string; label: string; deviceIds: string[]; teamId?: string; verified: boolean };
 export type AcceptedDeviceApproval = {
   account: string; deviceId: string; challengeId: string; clientInstanceId: string;
   signingPublicKey: string; encryptionPublicKey: string;
@@ -54,29 +59,35 @@ async function eachBounded<T>(items: T[], run: (item: T) => Promise<void>, done:
 }
 
 export async function requestAccountDeviceApprovals(account: string, currentDeviceId: string | null,
-  current: () => boolean, reset = false): Promise<DeviceApprovalChallenge[]> {
+  current: () => boolean, reset = false, only?: readonly string[]): Promise<DeviceApprovalChallenge[]> {
   account = account.trim().toLowerCase();
   const identity = await approvalIdentity(account);
   if (!current()) return [];
   // An approval retry must see devices that have just connected.
-  const inventory = await loadRemoteDeviceInventory(undefined, { force: true }).catch(() => null);
+  const inventory = await loadRemoteDeviceInventory(undefined, { force: !only || reset }).catch(() => null);
   if (!current()) return [];
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
   const ids = [...new Set([currentDeviceId, ...devices.map(device => device.deviceId)]
-    .filter((id): id is string => typeof id === 'string' && !!id.trim()))];
+    .filter((id): id is string => typeof id === 'string' && !!id.trim() && (!only || only.includes(id))))];
+  const teamLabels = new Map(devices.flatMap(device => {
+    const team = device.employeeTeam;
+    return typeof team?.name === 'string' && team.name.trim() ? [[device.deviceId, formatTeamDisplayName(team.name, team.ownerEmail)] as const] : [];
+  }));
+  const labelChallenges = (challenges: DeviceApprovalChallenge[]) =>
+    challenges.map(challenge => ({ ...challenge, teamLabel: teamLabels.get(challenge.deviceId) }));
   const key = JSON.stringify([account, identity.clientInstanceId, identity.signingPublicKey,
     identity.encryptionPublicKey, [...ids].sort()]);
   const existing = approvalRequests.get(key);
   if (existing) {
-    await existing.promise;
+    const pending = await existing.promise;
     if (!current()) return [];
     // A normal read can join a resend. A resend must still rotate a normal read's
     // pending challenges, but concurrent resends must perform that rotation once.
-    if (reset && !existing.reset) return requestAccountDeviceApprovals(account, currentDeviceId, current, true);
-    return current() ? existing.promise : [];
+    if (reset && !existing.reset) return requestAccountDeviceApprovals(account, currentDeviceId, current, true, only);
+    return current() ? labelChallenges(pending) : [];
   }
   const cached = pendingChallengeSets.get(key);
-  if (!reset && cached && cached.expiresAt > Date.now()) return cached.challenges;
+  if (!reset && cached && cached.expiresAt > Date.now()) return labelChallenges(cached.challenges);
   pendingChallengeSets.delete(key);
   const epoch = approvalRequestEpoch;
   const scopeCurrent = () => epoch === approvalRequestEpoch &&
@@ -148,7 +159,7 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   });
   approvalRequests.set(key, request);
   const result = await request.promise;
-  return current() ? result : [];
+  return current() ? labelChallenges(result) : [];
 }
 
 export async function findAcceptedDevice(account: string, challenges: DeviceApprovalChallenge[], code: string,
@@ -199,6 +210,115 @@ export async function findAcceptedDevice(account: string, challenges: DeviceAppr
     throw Error('That code does not match a pending approval. Request a new code.');
   }
   return accepted;
+}
+
+export async function listAccountApprovalTeams(account: string, destination: string | null, current: () => boolean,
+  requireDestination = true): Promise<AccountApprovalTeam[]> {
+  const inventory = await loadRemoteDeviceInventory(undefined, { force: true }).catch(() => null);
+  if (!current()) return [];
+  const teams = new Map<string, AccountApprovalTeam & { ownerEmail?: string }>();
+  for (const device of inventory?.devices ?? []) {
+    if (device.enabled === false || device.localOnly) continue;
+    const team = device.employeeTeam;
+    const teamId = typeof team?.id === 'string' && team.id && typeof team.name === 'string' ? team.id : undefined;
+    const id = teamId ?? device.deviceId;
+    const row = teams.get(id) ?? { id, teamId, label: teamId && team ? team.name.trim() : device.deviceName,
+      ownerEmail: team?.ownerEmail, deviceIds: [], verified: false };
+    row.deviceIds.push(device.deviceId);
+    teams.set(id, row);
+  }
+  if (destination && ![...teams.values()].some(team => team.deviceIds.includes(destination)))
+    teams.set(destination, { id: destination, label: 'Selected computer', deviceIds: [destination], verified: false });
+  if (!teams.size && !inventory) throw Error('Could not load your Aglit devices. Try again.');
+  const identity = await approvalIdentity(account);
+  const rows = [...teams.values()];
+  const labelCounts = new Map<string, number>();
+  for (const row of rows) {
+    const label = row.label.normalize('NFKC').toLowerCase();
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  for (const row of rows) {
+    if ((labelCounts.get(row.label.normalize('NFKC').toLowerCase()) ?? 0) > 1)
+      row.label = formatTeamDisplayName(row.label, row.ownerEmail);
+  }
+  await eachBounded(rows, async row => {
+    if (row.teamId && (!requireDestination || !destination || !row.deviceIds.includes(destination))) {
+      row.verified = await hasVerifiedTeamEnrollment(account, row.teamId, row.deviceIds, identity);
+    }
+  }, () => !current());
+  return current() ? rows : [];
+}
+
+/** Finalize an approval in its own device scope without changing the current route. */
+export async function commitAccountTeamApproval(approval: AcceptedDeviceApproval, teamId: string | undefined, current: () => boolean) {
+  const { account, deviceId, clientInstanceId, challengeId } = approval;
+  const nativeKeys = await getNativeRemoteBootstrapKeys();
+  const browserKeys = nativeKeys ? null : await getOrCreateRemoteEnrollmentKeys(account, clientInstanceId);
+  const encryption = nativeKeys?.encryptionKeyPair ?? browserKeys!.encryption;
+  const signing = nativeKeys?.signingKeyInfo ?? browserKeys!.signing;
+  const assertCurrent = () => {
+    if (!current() || getRemoteUserEmail()?.trim().toLowerCase() !== account || getRemoteSessionClientId() !== clientInstanceId)
+      throw Error('Approval account or client changed.');
+  };
+  assertCurrent();
+  if (signing.publicKeyBase64 !== approval.signingPublicKey || encryption.publicKeyBase64 !== approval.encryptionPublicKey)
+    throw Error('Approval keys changed. Request a new code.');
+  const body = { deviceId, challengeId, clientInstanceId, signingPublicKey: signing.publicKeyBase64,
+    signingKeyAlgorithm: signing.algorithm, encryptionPublicKey: encryption.publicKeyBase64, encryptionKeyAlgorithm: 'ECDH-P256' };
+  const requestNonce = createRemoteBootstrapNonce();
+  const outer = await authenticateRemoteDevicePairing({ code: '', prepared: approval.prepared,
+    binding: { deviceId, authenticatedEmail: account, challengeId, clientInstanceId,
+      clientSigningPublicKey: body.signingPublicKey, clientEncryptionPublicKey: body.encryptionPublicKey },
+    request: async pairing => {
+      assertCurrent();
+      const response = await authenticateRemoteSurface({ deviceId, includeRemoteSessionToken: false, bootstrapNonce: requestNonce,
+        body: { ...body, pairing }, headers: headers() });
+      assertCurrent();
+      if (!response.ok) throw Error('The approving computer could not finish verification. Request a new code.');
+      return response.payload;
+    },
+  });
+  const payload = await openPublicApiSecurityBootstrapResponse(outer, {
+    requestNonce, httpStatus: 200, path: '/remote-access/api/auth', deviceId, authenticatedEmail: account,
+    clientSigningPublicKey: body.signingPublicKey, clientEncryptionPublicKey: body.encryptionPublicKey,
+  }, encryption);
+  assertCurrent();
+  const { sessionId, sessionToken, serverEncryptionPublicKey, clientEnrollment, authenticatedEmail } =
+    readPublicApiSecurityBootstrapPayload(payload);
+  if (!sessionId || !sessionToken || !serverEncryptionPublicKey || payload.authenticated !== true ||
+      authenticatedEmail !== account ||
+      (teamId && clientEnrollment && (clientEnrollment as RemoteClientEnrollment).teamId !== teamId))
+    throw Error('The computer returned a different approval. Refresh the team list.');
+  const identityScope = JSON.stringify([account, deviceId]);
+  const identity = await verifyRemoteBootstrapIdentity(payload, { deviceId, identityScope, authenticatedEmail: account,
+    sessionId, sessionToken, serverEncryptionPublicKey, clientSigningPublicKey: signing.publicKeyBase64,
+    clientEncryptionPublicKey: encryption.publicKeyBase64 });
+  assertCurrent();
+  const certificate = clientEnrollment as RemoteClientEnrollment | undefined;
+  if (certificate) {
+    if (certificate.issuerDeviceId !== deviceId || certificate.clientInstanceId !== clientInstanceId)
+      throw Error('The team approval does not match this viewer.');
+    await verifyClientEnrollment(certificate, { account, targetDeviceId: deviceId,
+      signingPublicKey: signing.publicKeyBase64, encryptionPublicKey: encryption.publicKeyBase64,
+      issuerFingerprint: identity.verifiedIdentityFingerprint });
+  }
+  assertCurrent();
+  const bootstrap = { authenticatedEmail: account, sessionId, sessionToken, serverEncryptionPublicKey,
+    clientEnrollment, deviceIdentityProof: payload.deviceIdentityProof, ...identity };
+  if (nativeKeys) {
+    await commitNativeRemoteBootstrap(bootstrap, encryption.publicKeyBase64, { deviceId, accountId: account, detached: true });
+  } else if (browserKeys) {
+    const aesKey = await deriveScopedConnectionAesKey(browserKeys.encryption.privateKey, serverEncryptionPublicKey);
+    assertCurrent();
+    await rememberVerifiedTeamConnection(account, { deviceId, identityScope, token: sessionToken, clientInstanceId,
+      verifiedIdentityFingerprint: identity.verifiedIdentityFingerprint, signingKey: browserKeys.signing.privateKey, aesKey,
+      cacheMaterial: { encryptionKey: browserKeys.encryption.privateKey, serverPublicKey: serverEncryptionPublicKey } });
+  }
+  return { deviceId, sessionId, sessionToken, publicKeyBase64: signing.publicKeyBase64,
+    enrolledDeviceIds: new Set([deviceId, ...(certificate?.computers ?? [])
+      .map(computer => computer.deviceId)]),
+    activate: nativeKeys && getNativeRemoteDeviceId() === deviceId ? () =>
+      commitNativeRemoteBootstrap(bootstrap, encryption.publicKeyBase64, { deviceId, accountId: account }) : undefined };
 }
 
 /** Only a successful code proof can choose the destination of this sign-in. */

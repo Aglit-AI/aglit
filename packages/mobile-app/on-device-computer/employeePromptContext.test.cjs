@@ -10,7 +10,7 @@ function harness({offline=false,changeAccount=false}={}) {
     './remoteManagerTasks':{createMobileRemoteManagerTasks:()=>({description:''})},
     './remoteManagerTerminal':{createMobileRemoteManagerTerminal:()=>({description:''})},
     '@aglit-ai/types/schema/mobile-native-employee-tool.schema.json':{},
-    '@aglit-ai/types':{createRuntimeApiClient:()=>({url:()=>'/tool'}),RuntimeApiEndpoint:{EXECUTE_TOOL_PUBLIC:'tool'}},
+    '@aglit-ai/types':{buildEmployeeChatPath:(id, options)=>'/employees/'+id+'/chats?deviceId='+options.deviceId,createRuntimeApiClient:()=>({url:()=>'/tool'}),RuntimeApiEndpoint:{EXECUTE_TOOL_PUBLIC:'tool'}},
     './schemaValidation':{validateNativeInput:()=>{}},
     '../utils/verifiedMobileDeviceRequest':{performVerifiedMobileDeviceRequest:async(scope,device,request)=>{
       calls.push(request.body);
@@ -56,9 +56,8 @@ test('a peripheral fullscreen link keeps the owning computer in the path',async(
   const result=await tool.execute({action:'list_devices',employee_id:'device'});
   const url=new URL(result.devices[0].fullscreen_url);
   assert.equal(url.origin,'https://console.example.test');
-  assert.equal(url.pathname,'/devices/device/chats');
-  assert.equal(url.searchParams.get('employeeId'),'actual-employee');
-  assert.equal(url.searchParams.get('registeredDeviceId'),'phone');
+  assert.equal(url.pathname,'/employees/actual-employee/chats');
+  assert.equal(url.searchParams.get('deviceId'),'phone');
   assert.equal(url.searchParams.get('desktopFullscreen'),'1');
   assert.equal(tool.devicePresentation('device','actual-employee','phone').name,'iPhone');
   assert.equal(tool.devicePresentation('device','wrong-employee','phone'),undefined);

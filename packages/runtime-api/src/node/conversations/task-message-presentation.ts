@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from "@aglit-ai/types";
 import type {
   ConversationLogEntry,
   MessageOrigin,
@@ -47,7 +48,7 @@ export function buildTaskMessagePresentation(
     } satisfies NonNullable<ToolResultMeta["taskMessage"]>,
     navigation: {
       kind: "chat",
-      path: `/devices/${encodeURIComponent(destination.deviceId)}/chats/${encodeURIComponent(destination.sessionId)}`,
+      path: buildEmployeeChatPath(destination.employeeId, destination),
       sessionId: destination.sessionId,
       employeeId: destination.employeeId,
       deviceId: destination.deviceId,
@@ -94,27 +95,18 @@ export function projectTaskMessagePresentation(
   const message = text(receipt.message);
   if (!senderName || !destinationLabel || !message) return {};
   const nav = record(source.navigation);
-  const fields = ["path", "sessionId", "employeeId", "deviceId"] as const;
-  const navigation = Object.fromEntries(
-    fields.map((key) => [key, text(nav[key], 1000)]),
-  );
-  const workspaceId = text(nav.workspaceId, 1000);
-  const validNavigation =
-    nav.kind === "chat" &&
-    fields.every((key) => navigation[key]) &&
-    ((workspaceId &&
-      navigation.path ===
-        `/devices/${encodeURIComponent(navigation.deviceId!)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(navigation.sessionId!)}`) ||
-      navigation.path ===
-        `/devices/${encodeURIComponent(navigation.deviceId!)}/chats/${encodeURIComponent(navigation.sessionId!)}`);
+  const sessionId = text(nav.sessionId, 1000);
+  const employeeId = text(nav.employeeId, 1000);
+  const deviceId = text(nav.deviceId, 1000);
+  const validNavigation = nav.kind === "chat" && sessionId && employeeId && deviceId;
   return {
     taskMessage: { senderName, destinationLabel, message },
     ...(validNavigation
       ? {
           navigation: {
             kind: "chat",
-            ...navigation,
-            ...(workspaceId ? { workspaceId } : {}),
+            sessionId, employeeId, deviceId,
+            path: buildEmployeeChatPath(employeeId, { sessionId, deviceId }),
           },
         }
       : {}),

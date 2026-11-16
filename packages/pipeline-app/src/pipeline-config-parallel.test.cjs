@@ -2,12 +2,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
-const config = stages => ({version:1,name:'Parallel workflows',cache:{directory:'~/.aglit-ai/pipelines/parallel-fixture'},stages});
+const config = stages => ({version:1,name:'Parallel workflows',stages});
+
+test('manual promotion preserves the legacy approval semantics during migration', () => {
+  const stages = (gate) => config([{ id: 'production', command: 'publish', ...gate }]);
+  const oldOnly = compilePipelineConfig(stages({ manualApproval: true })).nodes;
+  const newOnly = compilePipelineConfig(stages({ manualPromotion: true })).nodes;
+  const both = compilePipelineConfig(stages({ manualPromotion: true, manualApproval: true })).nodes;
+  assert.deepEqual(newOnly, oldOnly);
+  assert.deepEqual(both, oldOnly);
+  assert.equal(newOnly[0].manualApproval, true);
+  assert.equal(compilePipelineConfig(stages({ manualPromotion: false, manualApproval: false })).nodes[0].manualApproval, undefined);
+  assert.throws(() => compilePipelineConfig(stages({ manualPromotion: false, manualApproval: true })), /must agree/);
+  assert.throws(() => compilePipelineConfig(stages({ manualPromotion: 'true' })), /manual promotion/);
+});
 
 test('same-stage workflows fork after the stage and all join before the next stage', () => {
   const {nodes} = compilePipelineConfig(config([
-    {id:'staging',command:'deploy',workflows:[{id:'health',command:'verify:health'},{id:'browser',agent:'Inspect the staged app'}]},
-    {id:'production',command:'publish',manualApproval:true}
+    {id:'staging',command:'deploy',workflows:[{id:'health',command:'verify:health'},{id:'browser',task:{employeeId:'browser-employee',message:'Inspect the staged app'}}]},
+    {id:'production',command:'publish',manualPromotion:true}
   ]));
   const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
   assert.deepEqual(byKey.health.needs,['staging']);
@@ -20,14 +33,14 @@ test('same-stage workflows fork after the stage and all join before the next sta
 test('parallel platform branches retain independent workflow fan-out and their outer join', () => {
   const {nodes} = compilePipelineConfig(config([
     {id:'build',command:'build'},
-    {parallel:{mac:[{id:'stage',command:'stage',runner:{platform:'darwin',employeeId:'fixture-mac'},workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',runner:{platform:'win32'},workflows:[{id:'qa',agent:'Inspect Windows'}]}]}},
+    {parallel:{mac:[{id:'stage',command:'stage',employeeId:'fixture-mac',workflows:[{id:'a',command:'verify:a'},{id:'b',command:'verify:b'}]}],windows:[{id:'stage',command:'stage',employeeId:'fixture-win',workflows:[{id:'qa',task:{employeeId:'fixture-win',message:'Inspect Windows'}}]}]}},
     {id:'publish',command:'publish'}
   ]));
   const byKey = Object.fromEntries(nodes.map(node => [node.key,node]));
   assert.deepEqual(byKey['mac/a'].needs,['mac/stage']);
   assert.deepEqual(byKey['mac/b'].needs,['mac/stage']);
   assert.equal(byKey['mac/b'].employeeId,'fixture-mac');
-  assert.equal(byKey['mac/b'].platform,'darwin');
+  assert.equal(byKey['windows/qa'].employeeId,'fixture-win');
   assert.deepEqual(byKey['windows/qa'].needs,['windows/stage']);
   assert.deepEqual(byKey.publish.needs,['mac/a','mac/b','windows/qa']);
 });
@@ -40,7 +53,7 @@ test('a stage with no workflows remains sequential', () => {
 test('an explicit-needs terminal stage retains earlier independent workflows in an outer join', () => {
   const {nodes} = compilePipelineConfig(config([
     {parallel:{mac:[
-      {id:'stage',command:'stage',workflows:[{id:'health',command:'verify:health'},{id:'browser',agent:'Inspect browser'}]},
+      {id:'stage',command:'stage',workflows:[{id:'health',command:'verify:health'},{id:'browser',task:{employeeId:'browser-employee',message:'Inspect browser'}}]},
       {id:'optional',command:'capture',needs:['stage'],enabledByDefault:false}
     ],windows:[{id:'stage',command:'stage'}]}},
     {id:'publish',command:'publish'}

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 
 import { navigateEmployeeChatLink } from '../employeeChatLinkNavigation';
 
@@ -16,12 +16,9 @@ export function resolveTaskChatHref(task: Record<string, unknown>): string | nul
   const target = record(task.chatTarget);
   const deviceId = text(target?.deviceId);
   const sessionId = text(target?.sessionId);
-  if (!deviceId || !sessionId) return null;
-  const path = buildRemoteBrowserRoutePath('deviceChatSession', {
-    deviceId: deviceId,
-    sessionId,
-  });
-  return path;
+  const employeeId = text(target?.employeeId);
+  if (!deviceId || !sessionId || !employeeId) return null;
+  return buildEmployeeChatPath(employeeId, { deviceId, sessionId });
 }
 
 export function TaskChatLink({

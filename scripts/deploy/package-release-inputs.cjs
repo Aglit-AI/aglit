@@ -65,6 +65,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/macos-signing-shim.cjs',
  'packages/desktop-app/scripts/utils/macos-signing-hook.cjs',
  'scripts/dev/deployer-file-secrets.cjs',
+ 'scripts/dev/deployer-secret-bundle.cjs',
  'scripts/deploy/release-credentials.cjs',
  'scripts/deploy/managed-chrome-extension-version.cjs',
  'scripts/deploy/managed-controller-entry.schema.json',
@@ -260,6 +261,8 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'assets/icons/icon.ico',
+ 'assets/icons/icon-dev.ico',
+ 'assets/icons/icon-staging.ico',
  // Watch all shipped icon assets; source paths are also bundled into the controller.
  'packages/desktop-app/resources/assets/icons',
  'packages/pipeline-app/scripts/package-pipeline-config.cjs',

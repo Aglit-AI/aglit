@@ -156,7 +156,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
-import { verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
+import { readMobilePairedDevices, verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
   matchesNotificationChatScope,
@@ -1373,13 +1373,29 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return target;
     };
     return { ...localComputers.computers,
-      async listRemote() {
+      async listRemote(input) {
         const current = mobileRosterRef.current;
         if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
         // Retry must refresh the authenticated inventory, not replay its cached error.
         const devices = await loadRemoteDevices();
         if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
-        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}), ...(device.lastDesktopFrameUrl ? { lastDesktopFrameUrl: device.lastDesktopFrameUrl } : {}), ...(device.lastDesktopFrameUpdatedAt ? { lastDesktopFrameUpdatedAt: device.lastDesktopFrameUpdatedAt } : {}), ...(device.platform ? { platform: device.platform } : {}) })) };
+        let paired: Set<string> | undefined;
+        if (input?.includeConnectionWarnings) {
+          paired = await readMobilePairedDevices(remoteEmployeeAccount, clientInstanceIdRef.current ?? '',
+            signingKeysRef.current?.publicKeyBase64, encryptionKeysRef.current?.publicKeyBase64);
+        }
+        if (mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        return { employees: devices.map(device => {
+          const session = remoteSessionByDeviceRef.current[device.deviceId];
+          const hasSession = session?.verifiedAccountId === remoteEmployeeAccount && Boolean(session.sessionToken);
+          let connectionWarning: 'disconnected' | 'pairing' | undefined;
+          if (paired) {
+            if (device.enabled === false || device.isHealthy === false) connectionWarning = 'disconnected';
+            else if (nativeVerificationRequiredRef.current.has(device.deviceId) ||
+                (device.employeeTeam && !hasSession && !paired.has(device.deviceId))) connectionWarning = 'pairing';
+          }
+          return { id: device.deviceId, name: device.deviceName, ...(connectionWarning ? { connectionWarning } : {}), ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}), ...(device.lastDesktopFrameUrl ? { lastDesktopFrameUrl: device.lastDesktopFrameUrl } : {}), ...(device.lastDesktopFrameUpdatedAt ? { lastDesktopFrameUpdatedAt: device.lastDesktopFrameUpdatedAt } : {}), ...(device.platform ? { platform: device.platform } : {}) };
+        }) };
       },
       async editRemote({ id }: { id: string }) {
         const { employeeId } = await inspectEmployee(id);

@@ -1,7 +1,7 @@
 'use strict';
 // Shared, dependency-free contract. YAML is decoded only at the source boundary.
 const id = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const script = /^[a-z0-9][a-z0-9:-]{0,127}$/;
+const employee = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).some(key => !keys.includes(key))) throw Error('Invalid pipeline ' + label);
@@ -10,53 +10,45 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'sources', 'stages', 'repair'], 'configuration');
+  object(value, ['version', 'name', 'description', 'watch', 'stages'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
-  if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
-  if(value.repair!==undefined){object(value.repair,['enabled','notify'],'repair policy');if(Object.values(value.repair).some(item=>typeof item!=='boolean'))throw Error('Invalid pipeline repair policy');}
   if (value.description !== undefined) text(value.description, 2000, 'description');
-  object(value.cache, ['directory'], 'cache');
-  text(value.cache.directory, 1024, 'cache directory');
-  if (value.inputs !== undefined && (!Array.isArray(value.inputs) || value.inputs.length > 128 ||
-      value.inputs.some(input => typeof input !== 'string' || !input || input.length > 1024 || !/^[A-Za-z0-9._/*?{}-]+$/.test(input) || input.startsWith('/')))) throw Error('Invalid pipeline inputs');
   if (value.watch !== undefined) {
     if (!Array.isArray(value.watch) || !value.watch.length || value.watch.length > 128 ||
         new Set(value.watch).size !== value.watch.length || value.watch.some(input => typeof input !== 'string' || input.length > 1024 ||
           !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
   }
-  if (value.sources !== undefined) {
-    if (!value.sources || typeof value.sources !== 'object' || Array.isArray(value.sources))
-      throw Error('Invalid pipeline package sources');
-    const sources = Object.entries(value.sources);
-    if (!sources.length || sources.length > 16 ||
-        sources.some(([name, directory]) => !id.test(name) || typeof directory !== 'string' ||
-          directory.length > 1024 || !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(directory) ||
-          directory.split('/').some(part => part === '.' || part === '..')))
-      throw Error('Invalid pipeline package sources');
-  }
   let commands = 0, branches = 0;
   const keys = new Set(),candidateCommands=new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','agentModel','source','runner','retry','acceptance'] : ['id','name','command','source','runner','url','text','metadata','workflows','retry','enabledByDefault','needs','manualApproval'], workflow ? 'workflow' : 'stage');
-    if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
-    if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
-    if (item.source !== undefined && (typeof item.source !== 'string' ||
-        (!item.command && item.acceptance?.target !== 'cli') ||
-        !value.sources || !Object.hasOwn(value.sources, item.source)))
-      throw Error('Pipeline command requires a declared package source');
-    if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
-    if(item.agentModel!==undefined){
-      object(item.agentModel,['provider','model','reasoningEffort'],'workflow model');
-      const selected=item.agentModel;
-      if(!workflow||!item.agent||!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(selected.provider)||
-        typeof selected.model!=='string'||selected.model.length>160||!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(selected.model)||
-        !['low','medium','high','xhigh'].includes(selected.reasoningEffort))throw Error('Invalid pipeline workflow model');
+    const common = ['id', 'name', 'command', 'task', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
+    object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualPromotion', 'manualApproval'], workflow ? 'workflow' : 'stage');
+    if (!id.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'task')) !== 1) throw Error('Pipeline steps require an id and exactly one execution kind');
+    if (Object.hasOwn(item,'command')) text(item.command, 4096, 'shell command');
+    if (item.workingDirectory !== undefined && (typeof item.workingDirectory !== 'string' ||
+        item.workingDirectory.length > 1024 ||
+        !/^(?:\.|[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)$/.test(item.workingDirectory) ||
+        item.workingDirectory !== '.' && item.workingDirectory.split('/').some(part => ['.','..','.git','node_modules'].includes(part))))
+      throw Error('Pipeline working directory must be relative to the repository root');
+    if (Object.hasOwn(item,'employeeId') && (Object.hasOwn(item,'task') || typeof item.employeeId !== 'string' || !employee.test(item.employeeId)))
+      throw Error('Pipeline commands use employeeId and tasks use task.employeeId');
+    if (Object.hasOwn(item,'task')) {
+      object(item.task, ['employeeId', 'message', 'model'], 'task');
+      const { employeeId, message, model } = item.task;
+      if (typeof employeeId !== 'string' || !employee.test(employeeId)) throw Error('Pipeline task requires an employeeId');
+      if (typeof message !== 'string' || !message.trim() || message.length > 16000 || message.includes('\0')) throw Error('Invalid pipeline task message');
+      if (model !== undefined) {
+        object(model,['provider','model','reasoningEffort'],'task model');
+        if (!['aglit','claude','codex','gemini','grok','qwen','copilot','ollama','custom'].includes(model.provider) ||
+            typeof model.model !== 'string' || model.model.length > 160 || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model.model) ||
+            !['low','medium','high','xhigh'].includes(model.reasoningEffort)) throw Error('Invalid pipeline task model');
+      }
     }
     if(item.acceptance!==undefined){
       const policy=item.acceptance;
-      object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'agent acceptance');
-      if(!workflow||!item.agent||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline agent acceptance');
+      object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'task acceptance');
+      if(!item.task||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline task acceptance');
       if(policy.target!=='cli'){
         if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!id.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
         if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['mac','windows'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
@@ -64,7 +56,10 @@ function parsePipelineConfig(value) {
     }
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
     if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
+    if (item.manualPromotion !== undefined && typeof item.manualPromotion !== 'boolean') throw Error('Invalid pipeline manual promotion');
     if (item.manualApproval !== undefined && typeof item.manualApproval !== 'boolean') throw Error('Invalid pipeline manual approval');
+    if (item.manualPromotion !== undefined && item.manualApproval !== undefined && item.manualPromotion !== item.manualApproval)
+      throw Error('Pipeline manualPromotion and manualApproval must agree during migration');
     const key = scope + '/' + item.id;
     if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!id.test(dependency)||!keys.has(scope+'/'+dependency))||item.enabledByDefault!==false||item.workflows?.length))throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
     if (keys.has(key) || ++commands > 128) throw Error('Duplicate or oversized pipeline command plan');
@@ -91,11 +86,6 @@ function parsePipelineConfig(value) {
         }
       }
     }
-    if (item.runner !== undefined) {
-      object(item.runner, ['platform','employeeId'], 'runner');
-      if (!['darwin','win32','linux'].includes(item.runner.platform)) throw Error('Invalid pipeline runner platform');
-      if (item.runner.employeeId !== undefined && (typeof item.runner.employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.runner.employeeId))) throw Error('Invalid pipeline runner employee');
-    }
     if (item.workflows !== undefined) {
       if (!Array.isArray(item.workflows) || item.workflows.length > 16) throw Error('Invalid pipeline workflows');
       for (const child of item.workflows) command(child, true, scope);
@@ -118,33 +108,41 @@ function parsePipelineConfig(value) {
   }
   sequence(value.stages, '', 0);
   // Clone so a caller cannot mutate a validated persisted plan through aliases.
-  return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true,repair:{enabled:value.repair?.enabled ?? true,notify:value.repair?.notify ?? true}}));
+  return JSON.parse(JSON.stringify(value));
 }
 /** Lists are sequential, named parallel members split, following entries join.
  * Same-stage workflows fork after their stage and all join before the next stage. */
 function compilePipelineConfig(input) {
   const config = parsePipelineConfig(input), nodes = [];
-  function sequence(items, scope, predecessors, platform, employeeId) {
+  const executionFields = item => {
+    if (item.task) return {agent:item.task.message,...(item.task.model ? {agentModel:{...item.task.model}} : {})};
+    // The exact pnpm form keeps the existing script hash, specialized publisher
+    // authorization and bundled pnpm execution for Aglit's existing packages.
+    const script = /^pnpm run ([a-z0-9][a-z0-9:-]{0,127})$/.exec(item.command);
+    if (script) return {command:script[1]};
+    return {command:'exec', shellCommand:item.command};
+  };
+  function sequence(items, scope, predecessors, employeeId) {
     let tail = predecessors;
     for (const item of items) {
       if (Object.hasOwn(item, 'parallel')) {
         tail = Object.entries(item.parallel).flatMap(([name, children]) =>
-          sequence(children, scope ? scope + '/' + name : name, tail, platform, employeeId));
+          sequence(children, scope ? scope + '/' + name : name, tail, employeeId));
       } else {
-        platform = item.runner?.platform ?? platform;
-        employeeId = item.runner ? item.runner.employeeId : employeeId;
+        employeeId = item.task?.employeeId ?? item.employeeId ?? employeeId;
         const key = (scope ? scope + '/' : '') + item.id;
-        nodes.push({key, branch:scope, stageId:item.id, command:item.command,
-          ...(item.source ? {packageSource: config.sources[item.source]} : {}),
-          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...(item.manualApproval === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
+        nodes.push({key, branch:scope, stageId:item.id, ...executionFields(item),
+          ...(item.acceptance?{acceptance:{...item.acceptance}}:{}),
+          ...(item.workingDirectory ? {packageSource:item.workingDirectory} : {}),
+          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:item.needs?item.needs.map(dependency=>(scope?scope+'/':'')+dependency):[...tail], ...((item.manualPromotion ?? item.manualApproval) === true ? {manualApproval:true,enabledByDefault:false} : item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(employeeId ? {employeeId} : {})});
         tail = item.needs ? [...new Set([...tail,key])] : [key];
         const workflowKeys = [];
         for (const workflow of item.workflows ?? []) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
-          const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
+          const workflowEmployee=workflow.task?.employeeId ?? workflow.employeeId ?? employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workflow.source ? {packageSource: config.sources[workflow.source]} : {}),
-            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.agentModel?{agentModel:{...workflow.agentModel}}:{}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+            ...(workflow.workingDirectory ? {packageSource:workflow.workingDirectory} : {}),
+            ...executionFields(workflow), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[key], ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           workflowKeys.push(workflowKey);
         }
         if (workflowKeys.length) tail = tail.flatMap(predecessor => predecessor === key ? workflowKeys : [predecessor]);

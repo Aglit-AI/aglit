@@ -6,8 +6,8 @@ import { OneTimeCodeField } from '../shared/OneTimeCodeField';
 import { RemoteSecurityCodeDialog } from './RemoteSecurityCodeDialog';
 
 /** Same any-device PAKE as enrollment. The code never enters a tool or relay payload. */
-export function TeamSecurityChange({ snapshot, required, onClose, onComplete }: {
-  snapshot:TeamSecuritySnapshot;required:boolean;onClose():void;onComplete(value:TeamSecuritySnapshot):void;
+export function TeamSecurityChange({ snapshot, required, teamLabel, onClose, onComplete }: {
+  snapshot:TeamSecuritySnapshot;required:boolean;teamLabel:string;onClose():void;onComplete(value:TeamSecuritySnapshot):void;
 }) {
   const active=useRef(true);
   useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
@@ -38,7 +38,7 @@ export function TeamSecurityChange({ snapshot, required, onClose, onComplete }: 
     }catch(reason){setError(reason instanceof Error?reason.message:'Unable to confirm the security request. Check its original action before retrying.');}
     finally{setBusy(false);}
   };
-  return <RemoteSecurityCodeDialog isOpen entry onClose={onClose} zIndex={100040}>
+  return <RemoteSecurityCodeDialog isOpen entry description={`Team: ${teamLabel}`} onClose={onClose} zIndex={100040}>
     <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={event=>{event.preventDefault();void submit();}}>
       <p className="text-sm leading-relaxed text-neutral-600">{submitted
         ? 'The verified device broadcasts this request. Every team device must acknowledge it before the change applies. Offline devices keep it pending.'

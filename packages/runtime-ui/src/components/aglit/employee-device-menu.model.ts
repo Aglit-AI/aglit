@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
 /** Only the original host's exact employee inventory may populate this menu. */
@@ -19,15 +20,17 @@ export function selectEmployeeDeviceInventory(
   return [...new Map(employees[0].devices.map(device => [device.deviceId, device])).values()];
 }
 
-/** A presentation link, using the normal authenticated device route. Never opens fullscreen automatically. */
+/** A presentation link, using the normal authenticated employee route. Never opens fullscreen automatically. */
 export function employeeDeviceViewHref(
   chatPath: string,
   scope: { employeeId: string; deviceId: string },
   registeredDeviceId: string
 ): string {
   const url = new URL(chatPath, 'https://device-view.invalid');
-  url.searchParams.set('employeeId', scope.employeeId);
-  url.searchParams.set('registeredDeviceId', registeredDeviceId);
+  url.pathname = buildEmployeeChatPath(scope.employeeId);
+  url.searchParams.delete('employeeId');
+  if (registeredDeviceId !== scope.deviceId) url.searchParams.set('deviceId', registeredDeviceId);
+  else url.searchParams.delete('deviceId');
   url.searchParams.delete('desktopFullscreen');
   return url.pathname + url.search;
 }

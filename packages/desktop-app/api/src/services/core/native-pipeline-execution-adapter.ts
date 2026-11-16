@@ -5,7 +5,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import { parsePipelineNativeAdmission, parsePipelineNativeCliAcceptanceRead, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeCliAcceptanceRead, type PipelineNativeAdmission, type PipelineNativeReceipt, type PipelineNativeReceiptReady } from '@aglit-ai/types/pipeline-native-execution';
 import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from './file-storage-manager';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
@@ -14,7 +14,7 @@ import { resolveOwnerPipelineEndpoints, ownerPipelineEmployeeId } from './native
 
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
-  admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; agent?: string; platform?: string; employeeId?:string; acceptance?:{target:string} };
+  admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; shellCommand?: string; agent?: string; platform?: string; employeeId?:string; acceptance?:{target:string} };
   beforeSubmit?(): void;
 };
 export type NativePipelineBinding = {
@@ -54,7 +54,18 @@ export function createNativePipelineExecutionAdapter(options: {
     return {employeeId:matches[0].employeeId,primaryLaptopDeviceId:matches[0].deviceId};
   }
 
-  async function request(binding: Omit<NativePipelineBinding, 'authorizationId' | 'sourcePipelineId'>, operation: 'authorizations' | 'admissions' | 'cancellations' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown,
+  async function platformFor(node: Context['node'], employee: Awaited<ReturnType<typeof selectedEmployee>>): Promise<Platform> {
+    if (node.platform === 'darwin' || node.platform === 'win32' || node.platform === 'linux') return node.platform;
+    if (!employee) throw Error('Registered native runner required.');
+    const inventory = await resolveOwnerPipelineEndpoints(storage(), [getLocalSessionDeviceId(), employee.primaryLaptopDeviceId]);
+    const platform = inventory.devices.find(device => device.deviceId === employee.primaryLaptopDeviceId)?.platform.toLowerCase();
+    if (platform === 'darwin' || platform === 'macos' || platform === 'mac') return 'darwin';
+    if (platform === 'win32' || platform === 'windows') return 'win32';
+    if (platform === 'linux') return 'linux';
+    throw Error('The enrolled Pipeline runner platform is unavailable.');
+  }
+
+  async function request(binding: Omit<NativePipelineBinding, 'authorizationId' | 'sourcePipelineId'>, operation: 'authorizations' | 'admissions' | 'cancellations' | 'receipts' | 'logs' | 'cli-acceptance' | 'receipt-ready', body: unknown,
     onSubmit?: () => void): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     if (binding.scopeKind === 'owner-account') {
@@ -84,8 +95,8 @@ export function createNativePipelineExecutionAdapter(options: {
     ]);
     const node = run.nodes.find(value => value.key === input.node.key);
     if (run.pipelineId !== pipeline.id || run.sourceCommit !== input.sourceCommit || run.configRevision !== input.configRevision ||
-        !node || node.platform !== platform || node.employeeId !== input.node.employeeId ||
-        node.command !== input.node.command || node.agent !== input.node.agent)
+        !node || node.platform !== undefined && node.platform !== platform || node.employeeId !== input.node.employeeId ||
+        node.command !== input.node.command || node.shellCommand !== input.node.shellCommand || node.agent !== input.node.agent)
       throw Error('Native pipeline repository selection changed');
     let targetDeviceId = employee?.primaryLaptopDeviceId;
     if (!targetDeviceId) {
@@ -125,12 +136,11 @@ export function createNativePipelineExecutionAdapter(options: {
     return value as unknown as PipelineNativeReceipt;
   }
   async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
-    if (!input.node.platform || !['win32','darwin','linux'].includes(input.node.platform)) throw Error('Original native platform required.');
-    const platform = input.node.platform as Platform;
+    const employee = await selectedEmployee(input.node);
+    const platform = await platformFor(input.node, employee);
     const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
     if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
       throw Error('Original native admission binding unavailable.');
-    const employee = await selectedEmployee(input.node);
     if (employee && binding.targetDeviceId !== employee.primaryLaptopDeviceId) throw Error('Original native admission target changed.');
     const selector = { authorizationId: binding.authorizationId, runId: input.runId, nodeKey: input.node.key, sourceAttemptId: input.admissionKey };
     // These hashes come from the origin's durable frozen run, never from
@@ -146,11 +156,20 @@ export function createNativePipelineExecutionAdapter(options: {
   return {
     tracksSubmission: true,
     async prepare(input: Pick<Context,'pipelineId'|'runId'|'sourceCommit'|'configRevision'|'node'>) {
-      if (!input.node.platform || !['win32','darwin','linux'].includes(input.node.platform)) throw Error('Native pipeline platform required');
-      const platform = input.node.platform as Platform;
+      const platform = await platformFor(input.node, await selectedEmployee(input.node));
       if (!await resolveBinding({pipelineId:input.pipelineId,platform,nodeKey:input.node.key})) await initializeBinding(input,platform);
     },
     recoverAdmission,
+    async publishReceiptReady(grant: import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization, event: PipelineNativeReceiptReady) {
+      if (grant.id !== event.authorizationId || grant.sourcePipelineId !== event.pipelineId ||
+          grant.targetDeviceId !== getLocalSessionDeviceId()) throw Error('Original runner receipt event scope differs');
+      const result = await request({
+        sourceDeviceId: grant.targetDeviceId, targetDeviceId: grant.sourceDeviceId,
+        scopeKind: 'owner-account', ownerId: grant.ownerId, actorEmail: grant.actorEmail,
+        sourceKeyFingerprint: grant.targetKeyFingerprint, targetKeyFingerprint: grant.sourceKeyFingerprint,
+      }, 'receipt-ready', event);
+      return result.accepted === true;
+    },
     async readOriginCliAcceptance(input:{authorization:import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization;selector:unknown}) {
       const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
       if(grant.scopeKind!=='owner-account')throw Error('Account-owned native pipeline grant required');
@@ -177,9 +196,9 @@ export function createNativePipelineExecutionAdapter(options: {
     async start(input: Context): Promise<Reference> {
       let submitted = false;
       try {
-      if ((!input.node.command && !input.node.agent) || !input.node.platform || !['win32', 'darwin', 'linux'].includes(input.node.platform)) throw Error('Native pipeline package command and platform required.');
-      const platform = input.node.platform as Platform;
+      if (!input.node.command && !input.node.agent) throw Error('Native pipeline command or workflow required.');
       const employee = await selectedEmployee(input.node);
+      const platform = await platformFor(input.node, employee);
       const saved = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
       const binding = saved && (!employee || saved.targetDeviceId === employee.primaryLaptopDeviceId)
         ? saved : await initializeBinding(input, platform);
@@ -194,6 +213,8 @@ export function createNativePipelineExecutionAdapter(options: {
       let execution: Record<string, string>;
       if (input.node.agent) {
         execution = { kind: 'agent', instructionSha256: createHash('sha256').update(input.node.agent).digest('hex') };
+      } else if (input.node.shellCommand) {
+        execution = { kind: 'command', command: input.node.command!, scriptSha256: createHash('sha256').update(input.node.shellCommand).digest('hex') };
       } else {
         const manifest = JSON.parse(execFileSync('git', ['--no-optional-locks', '-C', input.buildDirectory, 'show', input.sourceCommit + ':' + (packagePath ? packagePath + '/' : '') + 'package.json'],
           { encoding: 'utf8', timeout: 10000, maxBuffer: 1048576,
@@ -245,8 +266,10 @@ export function createNativePipelineExecutionAdapter(options: {
       if(receipt.result!==undefined&&(typeof receipt.result?.message!=='string'||receipt.result.message.length>49152||
           typeof receipt.result.truncated!=='boolean'||Object.keys(receipt.result).some(key=>!['message','truncated'].includes(key))))
         throw Error('Native pipeline return message could not be confirmed.');
+      const waiting = receipt.status === 'waiting' && receipt.executionStarted === true &&
+        receipt.exitCode === 0 && closed && Boolean(receipt.result);
       const status = receipt.status === 'interrupted' ? 'interrupted' :
-        terminal && closed ? receipt.status : 'running';
+        (terminal && closed) || waiting ? receipt.status : 'running';
       let logSnapshot;
       try {
         const rawLog = await request(current, 'logs', selector);
@@ -259,10 +282,11 @@ export function createNativePipelineExecutionAdapter(options: {
           chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       } catch (error) {
         // An authenticated terminal receipt is sufficient to settle the attempt.
-        if (!terminal || !closed) throw error;
+        if (!closed || (!terminal && !waiting)) throw error;
       }
       return { status, closureConfirmed: closed,
-        ...((terminal||receipt.status==='interrupted')&&closed&&receipt.result ? {result:receipt.result} : {}),
+        ...((terminal || waiting || receipt.status === 'interrupted') && closed && receipt.result ? {result:receipt.result} : {}),
+        ...(waiting ? { executionStarted: true } : {}),
         ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),

@@ -57,16 +57,17 @@ function createHandler(){
   let url,pathname;
   try{url=new URL(req.url,'https://'+host);pathname=decodeURIComponent(url.pathname);}catch{return false;}
   if(pathname.includes('\\')||pathname.includes('\0')||pathname.split('/').some(p=>p==='.'||p==='..'))return false;
-  // The Dev website keeps the existing live source listener; Staging is immutable.
+  const appleBrowserReturn=pathname==='/'&&['apple_id_token','apple_code','apple_error'].some(key=>url.searchParams.has(key));
+  // The Dev website keeps the live source listener for marketing pages.
   if(host==='dev.aglit.ai'&&(
-    pathname==='/'&&!url.searchParams.has('login')&&!url.searchParams.has('settings')||
+    pathname==='/'&&!appleBrowserReturn&&!url.searchParams.has('login')&&!url.searchParams.has('settings')||
     /^\/(?:download|security|privacy|terms|blog(?:\/[^.]*)?|mobile\/open|subscription-success|subscription-cancelled)\/?$/.test(pathname)||
     /^\/(?:assets\/|@|src\/|node_modules\/|__vite_hmr_website$)/.test(pathname)))return false;
   const consoleHost=host.startsWith('console.');
   const callbackState=String(url.searchParams.get('state')||'');
   const browserCallback=['/oauth/callback','/auth/apple/callback'].includes(pathname)&&!callbackState.startsWith('aglit-native.')&&(callbackState.length>0||!/(?:^|;\s*)aglit_native_google=/.test(req.headers.cookie||''));
   // Preserve native callbacks and the original account/API boundary.
-  const appDocument=(consoleHost&&(pathname==='/'||pathname==='/index.html'))||browserCallback||pathname==='/'&&url.searchParams.get('login')==='1';
+  const appDocument=(consoleHost&&(pathname==='/'||pathname==='/index.html'))||browserCallback||appleBrowserReturn||pathname==='/'&&url.searchParams.get('login')==='1';
   // Account endpoints are path segments. Public files such as the OAuth
   // callback bridge must still come from the verified static manifest.
   if(!appDocument&&/^\/(?:oauth|api|auth|login|account|users|me|companies|session|devices|agents|remote-access|workspace-branding|\.well-known)(?:[/.]|$)/.test(pathname))return false;

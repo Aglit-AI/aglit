@@ -61,14 +61,14 @@ Public Mac Desktop and Host installers are signed and notarized. Desktop builds
 notarize the app before archiving, then notarize and validate the signed DMG
 before sealing the build receipt.
 
-On a device-owned Desktop Pipeline runner, configure
-`~/.aglit-ai/pipelines/operator-credentials/desktop-notarization.env` once as
-an owner-only file. Set `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`, and
-`APPLE_NOTARY_KEY_PATH` to the existing authorized Apple team API credential.
-The path is absolute and identifies its original owner-only `AuthKey_<id>.p8`
-under the same operator-credentials directory. Keep the key in its private
-location outside the source checkout. The Pipeline reads these fields at the
-build boundary and uses the same credential for app and DMG notarization.
+A device-owned Desktop Pipeline runner can bind the named deploy credential
+`aglit-desktop-notarization` described in the
+[deploy secrets guide](../../docs/development/deploy-secrets.md#apple-notarization).
+App and DMG notarization use the same credential. If the name is unconfigured,
+the existing owner-only `~/.aglit-ai/pipelines/operator-credentials/desktop-notarization.env`
+still supplies `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`, and
+`APPLE_NOTARY_KEY_PATH`. The path is absolute and identifies the original
+owner-only `AuthKey_<id>.p8` under that operator directory.
 
 The legacy Package CD Mac Desktop target may set `macNotaryProfile` to an existing Keychain profile
 name. This closed, Mac-only setting overrides `APPLE_NOTARY_PROFILE` for that

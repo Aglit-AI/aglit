@@ -56,8 +56,17 @@ function buildInside(packageName,platform,policy,reservation){
  try{
   if(packageName==='desktop-app'){
    if(platform==='mac'&&env.AGLIT_PIPELINE_SOURCE_COMMIT){
-    try{require('../../packages/desktop-app/scripts/notarize.js').notarizationCredentials(env);}
-    catch(error){fs.writeSync(log,error.message+'\n');throw error;}
+    try {
+     require('../../packages/desktop-app/scripts/notarize.js').withNotarizationCredentials(() => {}, env);
+     const verificationKey = path.join(require('node:os').homedir(), '.aglit-ai/pipelines/operator-credentials/desktop-runtime-verification.pem');
+     const bytes = require('./pipeline-operator-config.cjs').readOperatorFile(verificationKey, {bound: true, maximumBytes: 8192});
+     need(bytes, 'Mac Desktop runtime verification key is missing');
+     const key = crypto.createPublicKey(bytes);
+     const keyId = crypto.createHash('sha256').update(key.export({type: 'spki', format: 'der'})).digest('hex');
+     need(key.asymmetricKeyType === 'ed25519' && keyId === 'aca0642145c9026ddc7be93cecaad7dc02a8f63609a56f8beeaeda13ec551d63',
+      'Mac Desktop runtime verification key differs from the reviewed signer');
+     env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY = key.export({type: 'spki', format: 'pem'});
+    } catch(error){fs.writeSync(log,error.message+'\n');throw error;}
    }
    if(platform==='mac'){
     // Prepare the full frozen graph before the SDK prebuild can replace it.

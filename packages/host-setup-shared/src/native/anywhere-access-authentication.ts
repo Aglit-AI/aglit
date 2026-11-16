@@ -33,7 +33,7 @@ async function requestAuthentication(window: BrowserWindow, body: unknown, macAu
       const bundle = path.resolve(macAuthenticationHelper, '../../..');
       await new Promise<void>((resolve, reject) => {
         execFile('/usr/bin/codesign', ['--verify', '--strict', '-R',
-          '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', bundle],
+          '=anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"', bundle],
           { timeout: 15000, maxBuffer: 4096 }, (error, _stdout, stderr) => {
             if (error) {
               console.warn('[AnywhereAccess] Native helper signature check failed', { code: error.code, detail: stderr.slice(0, 1024) });

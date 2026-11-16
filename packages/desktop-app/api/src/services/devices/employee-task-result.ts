@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskReference } from './employee-task-dispatch';
 import { delegatedTaskExecution } from './canonical-employee-task';
@@ -38,7 +39,7 @@ export function scopeEmployeeTaskResult(
   // without a session cannot produce a link, and a tool result cannot substitute a session.
   const employeeSessionId = managerTask.delegatedExecution.sessionId;
   const chatPath = employeeSessionId
-    ? `/devices/${encodeURIComponent(scope.targetDeviceId)}/chats/${encodeURIComponent(employeeSessionId)}`
+    ? buildEmployeeChatPath(scope.employeeId, { deviceId: scope.targetDeviceId, sessionId: employeeSessionId })
     : undefined;
   const manager = {
     taskId: managerTask.id,

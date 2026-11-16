@@ -36,4 +36,31 @@ $defs:
         type: string
       status:
         type: object
+      setup:
+        type: object
+        description: Read-only native setup status. Missing fields mean the runtime could not check them.
+        properties:
+          permissions:
+            type: object
+            properties:
+              supported:
+                type: boolean
+              screenRecording:
+                type: string
+              accessibility:
+                type: string
+            additionalProperties: false
+          browser:
+            type: object
+            properties:
+              installed:
+                type: boolean
+              enabled:
+                type: boolean
+              connected:
+                type: boolean
+              detectionAvailable:
+                type: boolean
+            additionalProperties: false
+        additionalProperties: false
     additionalProperties: true

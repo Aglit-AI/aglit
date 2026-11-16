@@ -31,6 +31,8 @@ import { typedApi } from '../api/desktop-api';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
+import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
+import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
 import { RemoteEmployeeSelector } from '../components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
 import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
@@ -2602,6 +2604,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       employeeScopeId,
     ]
   );
+  const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices, { includeSetup: false });
+  const selectedComputerUnavailable = Boolean(taskDeviceId && connectionWarnings.has(taskDeviceId));
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
@@ -2972,11 +2976,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       return buildRemoteAccessViewPath(deviceId, {
         page: 'new-chat',
         sessionId: null,
-      });
-    }
-    if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceChat', {
-        deviceId: deviceId,
       });
     }
     return '/';
@@ -3506,7 +3505,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               Loading employee chat…
             </div>
           ) : null}
-          {employeeChatLoadStatus === 'timeout' ? (
+          {employeeChatLoadStatus === 'timeout' && !selectedComputerUnavailable ? (
             <div
               role="status"
               className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-white/85 text-sm text-amber-800"
@@ -3517,7 +3516,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               </button>
             </div>
           ) : null}
-          {employeeDirectory.error ? (
+          {employeeDirectory.error && !selectedComputerUnavailable && !isEmployeeConnectionError(employeeDirectory.error) ? (
             <div role="status" className="mb-2 flex items-center gap-2 text-sm text-amber-800">
               <span>Task employees could not be loaded.</span>
               <button
@@ -3529,7 +3528,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               </button>
             </div>
           ) : null}
-          {tasksQuery.errors.map(({ scopeIndex, scope, retry }) => (
+          {tasksQuery.errors.filter(({ scope, error }) =>
+            !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
+          ).map(({ scopeIndex, scope, retry }) => (
             <div
               key={scopeIndex}
               role="status"
@@ -3737,7 +3738,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                 >
                   Clear filters
                 </button>
-                {projectsQuery.error ? (
+                {projectsQuery.errors.some(({ scope, error }) =>
+                  !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
+                ) ? (
                   <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
                     Projects could not be loaded.
                     <button

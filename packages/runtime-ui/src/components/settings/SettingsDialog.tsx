@@ -4,6 +4,8 @@ import { RemoteAccessDevices } from './RemoteAccessDevices';
 import { PasskeySettings } from './PasskeySettings';
 import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
+import { useEmployeeConnectionWarnings } from '../../hooks/useEmployeeConnectionWarnings';
+import { EmployeeConnectionWarning } from '../aglit/EmployeeConnectionWarning';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import {
   LANGUAGE_METADATA,
@@ -567,6 +569,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
+  const teamConnectionWarning = useEmployeeConnectionWarnings().size ? 'Some computers need attention in Teams.' : undefined;
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const {
     user,
@@ -3154,6 +3157,7 @@ export const SettingsDialog = memo(function SettingsDialog({
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="whitespace-nowrap sm:whitespace-normal">{label}</span>
+                {id === 'account-teams' && teamConnectionWarning && <EmployeeConnectionWarning message={teamConnectionWarning} />}
               </button>
             ))}
           </nav>

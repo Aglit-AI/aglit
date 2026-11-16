@@ -1,4 +1,4 @@
-import { buildRemoteBrowserRoutePath } from './generated/runtime-api-types';
+import { buildEmployeeChatPath } from './employee-chat-path';
 import type { Task } from './task-types';
 
 /** Use the backend's original chat binding; never infer an employee or device from a ticket. */
@@ -13,9 +13,5 @@ export function buildTaskChatRouteLink(
     !target.employeeId
   )
     return null;
-  const path = buildRemoteBrowserRoutePath('deviceChatSession', {
-    deviceId: target.deviceId,
-    sessionId: task.id,
-  });
-  return path;
+  return buildEmployeeChatPath(target.employeeId, { deviceId: target.deviceId, sessionId: task.id });
 }

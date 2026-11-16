@@ -6,6 +6,12 @@ const os = require('node:os');
 const { parseArgs } = require('node:util');
 const { createInterface } = require('node:readline/promises');
 function parseCommandLine() {
+  const args = process.argv.slice(2);
+  const offset = args[0] === '--environment' ? 2 : args[0]?.startsWith('--environment=') ? 1 : 0;
+  if (args[offset] === 'server') {
+    const environment = offset === 2 ? args[1] : offset === 1 ? args[0].slice('--environment='.length) : undefined;
+    return { values: { environment }, serverArguments: args.slice(offset + 1) };
+  }
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, 'request-id':{type:'string'},
@@ -23,93 +29,12 @@ let parsedArguments;
 try { parsedArguments = parseCommandLine(); require('../src/environment.cjs').configure(parsedArguments.values.environment); } catch { process.stderr.write('Invalid command or environment selection. Run aglit --help.\n'); process.exit(1); }
 const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
-const { createUi } = require('../src/ui.cjs');
+const { createUi, documentationHelp } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function assertSetupRuntime(state) {
   if (!Number.isSafeInteger(state.setupVersion) || state.setupVersion < 2)
     throw Error('This CLI requires a newer Aglit Computer Use runtime. Run aglit update, then rerun aglit init.');
 }
-const help = `Aglit Computer Use
-
-  aglit [--environment production|dev|staging] COMMAND
-                                Select a separate installation and account profile
-  aglit                         Interactive setup
-  aglit init                    Set up this computer
-    [--name "Employee name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--anywhere-access] [--channel latest|embedded|staging]
-  aglit install                 Install the verified Desktop runtime
-    --accept-unsigned-windows   Accept company-published unsigned Windows releases
-    --migrate-existing-profile Preserve a stopped standalone Dev/Staging profile
-    --build RECEIPT            Install an original signed local macOS build
-  aglit ui
-  aglit devices list [--json]     List enrolled computers and their employee IDs
-  aglit devices discover [--json] Discover local phones, simulators and emulators
-  aglit devices attached [--json] List this employee's registered devices
-  aglit devices register DEVICE_ID [--json]
-  aglit devices attach DEVICE_ID [--json]
-  aglit devices detach DEVICE_ID [--json]
-  aglit devices interfaces [--json]
-  aglit devices register --file JSON_FILE [--json]
-  aglit ssh status|list
-  aglit ssh DEVICE_ID [--command COMMAND]
-  aglit capture-display         Write a JPEG from the running macOS desktop app to stdout
-  aglit status [--json]
-  aglit screen-control status|setup [--json]
-                                Verify or grant the stable native Screen Control identity
-  aglit account-server [--server HTTPS_ORIGIN] [--auth-provider PROVIDER_ID] [--json]
-  aglit rename --name "Computer name"
-  aglit console
-  aglit web                     Open this environment with account and device verification
-  aglit codex [CODEX_ARGUMENTS...] Run Codex with shared native memories
-  aglit update [--check] [--channel latest|embedded|staging] [--json]
-  aglit update --build /absolute/path/to/built-package-receipt.json [--json]
-  aglit updates status [--json]
-  aglit enable | disable
-  aglit access status|enable|disable [--json]
-  aglit employees list [--capacity] [--json]
-  aglit soul get [--employee EMPLOYEE_ID] [--json]
-  aglit soul set --file UTF8_FILE [--employee EMPLOYEE_ID] [--json]
-  aglit tasks list [--employee EMPLOYEE_ID] [--status STATUS] [--search TEXT]
-    [--limit 1..100] [--cursor CURSOR] [--json]
-  aglit tasks get TASK_ID [--employee EMPLOYEE_ID] [--json]
-  aglit messages send --employee EMPLOYEE_ID --task TASK_ID
-    (--message TEXT | --file UTF8_FILE) [--source-session SESSION_ID] [--json]
-  aglit projects list [--team TEAM_ID] [--json]
-  aglit projects init|register [DIRECTORY] [--name NAME] [--team TEAM_ID] [--json]
-  aglit projects rename DIRECTORY --name NAME [--team TEAM_ID] [--json]
-  aglit projects remove DIRECTORY [--team TEAM_ID] [--json]
-                                Register a project and sync it across your devices
-  aglit teams list
-  aglit teams init --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
-  aglit teams enroll --team TEAM_ID [--codes-file PRIVATE_JSON_FILE]
-  aglit teams invite EMAIL --team TEAM_ID
-  aglit pipelines list | devices
-  aglit pipelines init [--repo GIT_URL] [--branch BRANCH]
-  aglit pipelines promote PIPELINE_ID --to STAGE [--run RUN_ID] [--source COMMIT] [--request-id UUID] [--json]
-                                Approve this candidate once; saved gates stay unchanged
-  aglit browser setup|status [--json]
-  aglit models import codex --home ABSOLUTE_CODEX_HOME --name NAME
-  aglit models proxying on|off
-  aglit models accounts
-  aglit models list | setup | choose
-  aglit models login copilot [--reauth] [--json]
-  aglit models login-status copilot --attempt ATTEMPT_ID [--json]
-  aglit models publish | unpublish --connection CONNECTION_ID --model MODEL_ID
-  aglit models register --device DEVICE_ID --fingerprint SHA256 [--name NAME]
-  aglit models prefer CONNECTION_ID|auto
-  aglit models remove CONNECTION_ID
-  aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B
-  aglit models test --model MODEL_ID [--connection CONNECTION_ID] [--harness]
-  aglit models unserve
-  aglit uninstall
-
-Aglit runs in the background. Use aglit ui to open the Desktop window.
-Use --json with install, init, ui or status for non-interactive JSON output.
-Uninstall revokes access and purges only this installation. Mini Computer,
-VMs, shared browser profiles and original provider logins remain separate.
-Local setup does not require an Aglit account. Anywhere Access and teams require sign-in.
-`;
-
 async function finishUninstall(receipt) {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
@@ -124,10 +49,20 @@ async function finishUninstall(receipt) {
 }
 
 async function main() {
-  const delegated = installation.development || parsedArguments.values.build ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
+  if (parsedArguments.serverArguments) {
+    if (installation.miniComputer) throw Error('Use the separate Aglit CLI to manage a server.');
+    process.exitCode = await require('../src/server.cjs').runServer(
+      parsedArguments.serverArguments, require('../src/environment.cjs').current().name);
+    return;
+  }
   const { values, positionals } = parsedArguments;
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
-  if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
+  if (values.help || !positionals.length && !interactive) {
+    process.stdout.write(documentationHelp());
+    return;
+  }
+  const delegated = installation.development || values.build ? null : updates.delegate(__filename);
+  if (delegated !== null) { process.exitCode = delegated; return; }
   const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
     throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
@@ -171,7 +106,12 @@ async function main() {
   const ui = await createUi(interactive && !management && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'update') {
-    if (values.application !== undefined) throw Error('Standalone application archives are retired. Run aglit update to install the paired Desktop release.');
+    if (values.application !== undefined) {
+      if (values.check || values.channel !== undefined || values.build !== undefined) throw Error('--application requires an explicit archive and cannot be combined with --check, --channel or --build');
+      if (!installed()) throw Error('Install the enrolled Mac Desktop release before applying an application update');
+      ui.result(await ui.step('Apply signed application update', () => require('../src/application-updates.cjs').applyApplication(values.application)));
+      ui.finish('Application update complete'); return;
+    }
     if (values.build && (values.check || values.channel)) throw Error('--build cannot be combined with --check or --channel');
     ui.result(await ui.step(values.build ? 'Activate signed local build' : values.check ? 'Check npm updates' : 'Update Aglit from npm', () => values.build ? updates.updateFromBuild(values.build) : updates.update({check: Boolean(values.check), channel: values.channel})));
     ui.finish('Update check complete'); return;
@@ -368,6 +308,7 @@ async function main() {
   if (command === 'init') {
     assertSetupRuntime(state);
     state = await require('../src/setup-account.cjs').setupAccount(control, ui, state, { interactive, expectedEmail: values.account });
+    const teamSelection = await require('../src/setup-team.cjs').chooseSetupTeam(control, ui, state, interactive);
     if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
@@ -410,6 +351,17 @@ async function main() {
     }
     if (!installation.development) updates.rememberStatus(state);
     if (useAnywhereAccess && (typeof state.deviceId !== 'string' || !state.deviceId)) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    let registrationTeam;
+    if (useAnywhereAccess && teamSelection) {
+      if (teamSelection.accountEmail !== state.email || teamSelection.deviceId && teamSelection.deviceId !== state.deviceId)
+        throw Error('The setup account or computer changed. Rerun aglit init to choose its team.');
+      const { teamId, sourceTeamId, accountEmail } = teamSelection;
+      registrationTeam = await ui.step('Verify computer team registration', () => control('register-team', {
+        teamId, deviceId: state.deviceId, accountEmail, ...(sourceTeamId ? { sourceTeamId } : {}),
+      }));
+    } else if (teamSelection && teamSelection.teamId !== 'personal' && !teamSelection.teamId.startsWith('personal:')) {
+      ui.info('Enable Anywhere Access to register this computer with the selected team.');
+    }
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
     const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
     await control('window', { mode });
@@ -419,7 +371,7 @@ async function main() {
     });
     if (state.setup.modelStatus === 'deferred')
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
-    state = { ...state, ...(ssh ? {ssh} : {}), browser, ...(useAnywhereAccess ?
+    state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
       {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
   }

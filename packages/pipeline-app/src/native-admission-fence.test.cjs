@@ -61,3 +61,30 @@ test('a legacy revoked route continues to bind receipts through Anywhere Access'
  assert.ok(receipt.id);
  await assert.rejects(service.admitExternalNode(input,{...peer,targetKeyFingerprint:'f'.repeat(64)}),/binding differs/);
 });
+
+test('closed runner work sends a receipt hint and ignores the legacy push outbox', async () => {
+ const {records,root,peer,input,deps}=await fixture();
+ const outbox=root+'/notifications.json', legacy={'old:closed':{event:'failed'}};
+ records.set(outbox,legacy);
+ let outboxReads=0,outboxWrites=0,pushes=0;
+ const read=deps.read,atomic=deps.atomic;
+ deps.read=(file,fallback)=>{if(file===outbox)outboxReads++;return read(file,fallback);};
+ deps.atomic=(file,value)=>{if(file===outbox)outboxWrites++;return atomic(file,value);};
+ const settlements=[];
+ const service=createExternalNodeService(deps,{
+  agentAdapter:{notifyExecution:async()=>{pushes++;return {delivered:false};}},
+  executionAdapter:{publishReceiptReady:async(grant,event)=>{settlements.push({grant,event});return true;}},
+ });
+ const queued=await service.admitExternalNode(input,peer);
+ const receipt=await service.cancelExternalNode(input,peer);
+ assert.equal(receipt.id,queued.id);
+ assert.equal(receipt.closureConfirmed,true);
+ await service.tick();
+ await service.tick();
+ assert.equal(settlements.length,1);
+ assert.equal(settlements[0].grant.id,input.authorizationId);
+ assert.equal(settlements[0].event.receiptId,receipt.id);
+ assert.deepEqual({outboxReads,outboxWrites,pushes},{outboxReads:0,outboxWrites:0,pushes:0});
+ assert.deepEqual(records.get(outbox),legacy);
+ assert.deepEqual(records.get(root+'/index.json').receiptReady,{});
+});

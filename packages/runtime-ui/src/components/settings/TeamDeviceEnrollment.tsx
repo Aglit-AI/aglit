@@ -6,7 +6,7 @@ import { enrollTeamComputers } from '../../utils/teamEnrollment';
 import { OneTimeCodeField } from '../shared/OneTimeCodeField';
 import { RemoteSecurityCodeDialog } from './RemoteSecurityCodeDialog';
 
-export function TeamDeviceEnrollment({ teamId, onClose }: { teamId: string; onClose(): void }) {
+export function TeamDeviceEnrollment({ teamId, teamLabel, onClose }: { teamId: string; teamLabel: string; onClose(): void }) {
   const inputId = useId();
   const [proposal, setProposal] = useState<TeamEnrollmentProposal | null>(null);
   const [progress, setProgress] = useState<TeamEnrollmentProgress>({ approvals: [], activated: [] });
@@ -39,11 +39,15 @@ export function TeamDeviceEnrollment({ teamId, onClose }: { teamId: string; onCl
     try {
       const result = await enrollTeamComputers(proposal, requestCode ? '' : code, progress);
       setProgress(result);
-      if (result.complete) { setCode(''); setComplete(true); }
+      if (result.complete) {
+        setCode('');
+        setComplete(true);
+        window.dispatchEvent(new Event('aglit:team-device-verified'));
+      }
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to verify the code.'); }
     finally { setBusy(false); setRequesting(false); }
   };
-  return <RemoteSecurityCodeDialog isOpen entry onClose={onClose} zIndex={100040}>
+  return <RemoteSecurityCodeDialog isOpen entry description={`Team: ${teamLabel}`} onClose={onClose} zIndex={100040}>
     <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={event => { event.preventDefault(); if (complete) onClose(); else if (code.length === 6) void submit(); }}>
       <p className="text-sm leading-relaxed text-neutral-600">
         {complete ? 'Approved. Your trusted devices will connect securely, including when they return online.'

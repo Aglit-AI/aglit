@@ -10,7 +10,7 @@ Each device belongs to exactly one workspace. Team members use the shared worksp
 manifest, including its harness configuration and role defaults; employee selection
 does not select or create a separate workspace. The backend resolves the workspace
 and employee profile from the registered device and its installed identity key.
-Public navigation uses `/devices/<deviceId>/chats` without workspace identifiers.
+Public navigation uses `/employees/<employeeId>/chats` without workspace identifiers.
 Legacy runtime bindings remain a retirement dependency until their original owners
 adopt and verify the current Dev origin through an idle owned restart. Do not
 assume a browser origin change updates a background publisher.

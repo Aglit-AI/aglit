@@ -40,7 +40,7 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
     if (!employeeId) return () => { current = false; };
     {
       void p1_systemTools.system({ action: 'view_action_input_schema', tool_name: 'p1_file' },
-        'UI: Check project folder support', { employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false }
+        'Check project folder support from Console', { employeeId, userInitiated: true, source: 'user', userHidden: true, persistExecution: false }
       ).then(result => {
         const data = result.data;
         publish(result.success && !!data && 'availableActions' in data && Array.isArray(data.availableActions) && data.availableActions.includes('browse'));
@@ -82,11 +82,11 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
       <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot">{deviceSelector}</div>
       <div className="flex shrink-0 items-center gap-2">
-      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a project folder'} aria-label={value ? 'Open project changes and switch projects' : 'Choose a project'} aria-haspopup="dialog" aria-expanded={isOpen}>
+      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a repo folder'} aria-label={value ? 'Open repo changes and switch repos' : 'Choose a repo'} aria-haspopup="dialog" aria-expanded={isOpen}>
         <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">
-          <span className="text-[10px] font-medium leading-3 text-neutral-500">Project</span>
-          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select project'}</span>
+          <span className="text-[10px] font-medium leading-3 text-neutral-500">Repo</span>
+          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select repo'}</span>
         </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
       </button>

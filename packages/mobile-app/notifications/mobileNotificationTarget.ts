@@ -1,4 +1,4 @@
-import type { SessionConversation, SessionMessageAttachment } from '@aglit-ai/types';
+import { buildNativeEmployeeChatLink, type SessionConversation, type SessionMessageAttachment } from '@aglit-ai/types';
 
 export type NotificationTargetData = Record<string, unknown>;
 
@@ -124,19 +124,7 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
       if (!supportedParams.has(key)) url.searchParams.delete(key);
     }
     const deviceId = readNonEmptyString(data, 'deviceId');
-    if (deviceId && url.hostname === 'session') {
-      const sessionId =
-        readNonEmptyString(data, 'sessionId') ?? url.pathname.split('/').filter(Boolean).at(1);
-      if (sessionId) {
-        url.searchParams.delete('deviceId');
-        if (shouldOpenProofAudit(data) && !url.searchParams.has('audit')) {
-          url.searchParams.set('audit', '1');
-        }
-        const query = url.searchParams.toString();
-        return `aglit-ai://devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
-      }
-    }
-    if (deviceId && url.hostname !== 'devices' && !url.searchParams.has('deviceId')) {
+    if (deviceId && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);
     }
     if (shouldOpenProofAudit(data) && !url.searchParams.has('audit')) {
@@ -164,12 +152,9 @@ export function buildMobileNotificationDeepLink(
   const employeeId = readNotificationEmployeeId(notificationData, sessionId) ?? 'root-agent';
   const deviceId = readNonEmptyString(notificationData, 'deviceId');
   if (deviceId) {
-    const params = new URLSearchParams();
-    if (shouldOpenProofAudit(notificationData)) {
-      params.set('audit', '1');
-    }
-    const query = params.toString();
-    return `aglit-ai://devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+    const url = new URL(buildNativeEmployeeChatLink(employeeId, { deviceId, sessionId }));
+    if (shouldOpenProofAudit(notificationData)) url.searchParams.set('audit', '1');
+    return url.toString();
   }
 
   const params = new URLSearchParams();

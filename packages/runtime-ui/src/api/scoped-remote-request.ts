@@ -11,6 +11,9 @@ const transport = createScopedRemoteTransport({
   rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead,
 });
 
+export const getTeamApprovalKeys = transport.getTeamApprovalKeys;
+export const rememberVerifiedTeamConnection = transport.rememberVerifiedTeamConnection;
+
 function selectedConnection(deviceId: string): (() => void) | null {
   const account = getRemoteUserEmail()?.trim().toLowerCase();
   // Selected-device requests belong to the main connection even while it is

@@ -298,10 +298,12 @@ const authenticateManagedDeviceApiRequest = async (
 ): Promise<Response | boolean> => {
   const method = c.req.method.toUpperCase();
   const pathname = new URL(c.req.url).pathname;
+  const isManagedNotificationSend =
+    method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send');
   const isManagedNotificationDelivery =
+    isManagedNotificationSend ||
     (method === 'GET' &&
-      (pathname === '/me/push/devices' || pathname === '/api/users/me/push/devices')) ||
-    (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
+      (pathname === '/me/push/devices' || pathname === '/api/users/me/push/devices'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
   const isDeviceRelay = method === 'GET' && pathname === '/api/devices/relay' && c.env.AGLIT_DEPLOYMENT_MODE === 'self-hosted';
@@ -395,7 +397,8 @@ const authenticateManagedDeviceApiRequest = async (
     if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
   }
 
-  if (isManagedNotificationDelivery) {
+  // Device discovery is read-only. Only sending can repeat a push delivery.
+  if (isManagedNotificationSend) {
     if (!c.env.AGLIT_ARTIFACTS) {
       return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
     }

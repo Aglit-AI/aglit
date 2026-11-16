@@ -72,11 +72,11 @@ x-aglit-browser-routes:
   deviceTasks:
     path: /devices/{deviceId}/tasks
     page: tasks
-  deviceChat:
-    path: /devices/{deviceId}/chats
+  employeeChat:
+    path: /employees/{employeeId}/chats
     page: new-chat
-  deviceChatSession:
-    path: /devices/{deviceId}/chats/{sessionId}
+  employeeChatSession:
+    path: /employees/{employeeId}/chats/{sessionId}
     page: chat
 components:
   securitySchemes:
@@ -529,6 +529,8 @@ paths:
   /system/user-settings:
     get:
       $ref: 'runtime-api.openapi.yaml#/paths/~1system~1user-settings/get'
+  /agents/{employeeId}/passwords:
+    $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1passwords"
   /agents/{employeeId}/folder-sync:
     $ref: "runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1folder-sync"
   /agents/{employeeId}/folder-sync/run:

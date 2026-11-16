@@ -7,6 +7,7 @@ import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-ope
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { validateModelOperation } from './model-connections-router';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { createAgentPasswordSettingsHandlers } from './agent-password-settings-handlers';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import { createAgentFolderSyncHandlers } from './agent-folder-sync-handlers';
 import { container } from 'tsyringe';
@@ -402,7 +403,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const deviceSettings = createAgentDeviceSettingsHandlers(() => storageManager);
   const syncedFolders = createAgentFolderSyncHandlers(storageManager, settingsWriteScope);
+  const passwords = createAgentPasswordSettingsHandlers(storageManager);
   const metadataRoutes: RouteDefinition[] = [
+    { path: '/:employeeId/passwords', method: 'GET', handler: passwords.list },
+    { path: '/:employeeId/passwords', method: 'POST', handler: passwords.action },
     { path: '/:employeeId/folder-sync', method: 'GET', handler: syncedFolders.get },
     { path: '/:employeeId/folder-sync', method: 'PUT', handler: syncedFolders.configure },
     { path: '/:employeeId/folder-sync/run', method: 'POST', handler: syncedFolders.run },

@@ -45,6 +45,50 @@ interface ResidentCodexOwner {
 @singleton()
 export class ProviderProcessManagerService {
   private readonly residentCodex = new Map<string, ResidentCodexOwner>();
+  private readonly nativeInvocations = new Map<CodexNativeInvocationHandle, Promise<void>>();
+  private stoppingForUpdate = false;
+
+  private assertProviderAdmission(): void {
+    if (this.stoppingForUpdate) throw new Error('Desktop update is closing provider processes');
+  }
+
+  private spawnNative(options: CodexNativeInvocationOptions): CodexNativeInvocationHandle {
+    this.assertProviderAdmission();
+    let markClosed!: () => void;
+    const closed = new Promise<void>(resolve => { markClosed = resolve; });
+    const handle = spawnCodexNativeInvocation({
+      ...options,
+      onNativeClosed: () => {
+        this.nativeInvocations.delete(handle);
+        markClosed();
+        options.onNativeClosed?.();
+      },
+    });
+    this.nativeInvocations.set(handle, closed);
+    return handle;
+  }
+
+  async stopForDesktopUpdate(checkpoint: () => void): Promise<void> {
+    this.stoppingForUpdate = true;
+    let deadline: NodeJS.Timeout | undefined;
+    try {
+      checkpoint();
+      await Promise.race([
+        Promise.all(Array.from(this.nativeInvocations, async ([handle, closed]) => {
+          await handle.kill('SIGKILL');
+          await closed;
+        })),
+        new Promise<never>((_, reject) => {
+          deadline = setTimeout(() => reject(new Error('Provider process exit was not confirmed')), 5000);
+        }),
+      ]);
+    } catch (error) {
+      this.stoppingForUpdate = false;
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
 
   private retireResident(key: string, owner: ResidentCodexOwner): Promise<void> {
     if (!owner.retiring && !owner.handle.isResidentIdle?.())
@@ -87,6 +131,7 @@ export class ProviderProcessManagerService {
   }
 
   async spawnInvocation(options: SpawnInvocationOptions): Promise<ProviderInvocationHandle> {
+    this.assertProviderAdmission();
     const { provider, command, args, env, cwd, displayCommand, cleanupFn, terminateFn } = options;
     if (provider !== 'codex' || !options.codexNative) throw new Error('Only native Codex invocations are supported');
 
@@ -105,7 +150,7 @@ export class ProviderProcessManagerService {
         if (previous) { await this.retireResident(previousKey!, previous); }
         if (!previousKey) throw Error('Original Codex home required');
         const release = await reserveCodexHistoryHomeForLaunch(previousKey);
-        try { return spawnCodexNativeInvocation(nativeOptions); }
+        try { return this.spawnNative(nativeOptions); }
         catch (error) { release(); throw error; }
       }
       // A fresh caller resolves this tuple before the original per-chat process is selected.
@@ -152,11 +197,14 @@ export class ProviderProcessManagerService {
         };
         if (previous) {
           if (previous.employeeId === options.codexNative.employeeId && previous.fingerprint === fingerprint && previous.threadId === options.codexNative.input.resumeSessionId && previous.handle.canRetainNative()) {
+            this.assertProviderAdmission();
             try {
               const handle = await previous.handle.reattachNative(nativeOptions);
+              this.assertProviderAdmission();
               previous.handle = handle;
               return handle;
             } catch (error) {
+              this.assertProviderAdmission();
               await this.retireResident(key, previous);
               const known = ['Original native owner is not idle', 'Original idle native owner required',
                 'Original native process identity changed', 'Native owner changed before next turn',
@@ -186,7 +234,7 @@ export class ProviderProcessManagerService {
       };
       const release = await reserveCodexHistoryHomeForLaunch(home);
       let handle: CodexNativeInvocationHandle;
-      try { handle = spawnCodexNativeInvocation(nativeOptions); }
+      try { handle = this.spawnNative(nativeOptions); }
       catch (error) { release(); throw error; }
       nativePid = handle.pid;
       this.residentCodex.set(key, {employeeId: options.codexNative.employeeId, fingerprint, handle});

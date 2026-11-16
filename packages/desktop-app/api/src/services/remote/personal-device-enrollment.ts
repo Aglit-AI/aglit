@@ -8,7 +8,7 @@ import type { EnrollmentTeam } from './remote-client-enrollment';
 export type EnrolledAccountDevice = {
   deviceId: string; deviceName?: string; publicKey?: string; publicKeyFingerprint: string;
   enabled?: boolean; localOnly?: boolean;
-  employeeTeam?: { id: string; kind: string };
+  employeeTeam?: { id: string; kind: string; name?: string; ownerEmail?: string };
 };
 export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);

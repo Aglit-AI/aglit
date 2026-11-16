@@ -3,7 +3,7 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string) => void; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -32,6 +32,31 @@ export async function teamManagementBrowser(management: typeof managementCompone
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Team access update failed'; },
   });
   const personalOpen = new Set<string>();
+  const updateWarnings = () => {
+    for (const element of root.querySelectorAll<HTMLElement>('[data-team-warning-devices]')) {
+      const ids: string[] = JSON.parse(element.dataset.teamWarningDevices ?? '[]');
+      const warnings = [...new Set(ids.flatMap(id => navigation?.connectionWarning?.(id) ?? []))];
+      const message = warnings.join(' ');
+      element.hidden = !message;
+      element.textContent = message ? '!' : '';
+      element.title = message;
+      element.setAttribute('aria-label', message);
+    }
+  };
+  scope.addEventListener('aglit:team-connection-status', updateWarnings, { signal });
+  const connectionBadge = (devices: Team['agents']) => {
+    const badge = el('span');
+    badge.className = 'team-connection-warning';
+    badge.dataset.teamWarningDevices = JSON.stringify(devices.map(device => device.deviceId));
+    badge.setAttribute('role', 'img');
+    badge.hidden = true;
+    return badge;
+  };
+  const deviceRoster = (devices: Team['agents']) => devices.map(device => {
+    const label = el('span');
+    append(label, el('span', device.name), connectionBadge([device]));
+    return label;
+  });
   const counts = (team: Team) => team.members.filter(member => member.status === 'accepted').length + ' collaborators · ' + team.agents.length + ' employees';
   const paginate = (rows: HTMLElement[], controls: HTMLElement, label: string) => {
     const pageSize = 8;
@@ -55,12 +80,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
     next.onclick = () => { if (!next.disabled) { page++; show(); } };
     show();
   };
-  const roster = (label: string, names: string[], empty: string) => {
+  const roster = (label: string, names: (string | HTMLElement)[], empty: string) => {
     const section = el('section'), list = el('ul'), controls = el('div');
     section.className = 'team-roster';
     append(section, el('h3', label));
     if (!names.length) { append(section, el('p', empty)); return section; }
-    const rows = names.map(name => el('li', name));
+    const rows = names.map(name => {
+      if (typeof name === 'string') return el('li', name);
+      const item = el('li');
+      append(item, name);
+      return item;
+    });
     append(list, ...rows);
     append(section, list, controls);
     paginate(rows, controls, label + ' pages');
@@ -109,6 +139,20 @@ export async function teamManagementBrowser(management: typeof managementCompone
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     dialog.showModal(); name.focus();
   });
+  let passwordsRender: AbortController | undefined;
+  const mountPasswords = (team: Team, container: HTMLElement, countLabel: HTMLElement) => {
+    if (!navigation?.mountPasswords || !passwordsRender) return;
+    const renderSignal = signal ? AbortSignal.any([signal, passwordsRender.signal]) : passwordsRender.signal;
+    const host = el('div');
+    append(container, host);
+    countLabel.textContent = counts(team) + ' · Loading shared passwords…';
+    return navigation.mountPasswords(host, team, renderSignal, (count, incomplete) => {
+      if (!current() || renderSignal.aborted || !countLabel.isConnected) return;
+      const label = count === null || incomplete && count === 0 ? 'Shared passwords unavailable' :
+        count + ' shared password' + (count === 1 ? '' : 's') + (incomplete ? ' available' : '');
+      countLabel.textContent = counts(team) + ' · ' + label;
+    });
+  };
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
@@ -120,7 +164,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
     scope.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (scope.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
     (scope.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
+    passwordsRender?.abort();
+    passwordsRender = new AbortController();
     root.replaceChildren();
+    queueMicrotask(updateWarnings);
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
 
     if (selectedId === null) {
@@ -140,13 +187,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const edit = el('a', '(Edit)'); edit.className = 'team-edit'; edit.href = '#team=' + encodeURIComponent(team.teamId);
         edit.setAttribute('aria-label', 'Edit ' + team.teamName);
         if (navigation) edit.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
-        append(name, el('strong', team.teamName), edit);
-        append(copy, name, el('small', counts(team)));
+        append(name, el('strong', team.teamName), connectionBadge(team.agents), edit);
+        const countLabel = el('small', counts(team));
+        append(copy, name, countLabel);
         const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
         append(summary, copy, arrow);
         const content = el('div'); content.className = 'team-personal-content';
         append(content,
-          roster('AI Team', team.agents.map(agent => agent.name), 'No AI employees yet.'),
+          roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.'),
           roster('Human Team', team.members.filter(member => member.status === 'accepted').map(member => member.email), 'No human members yet.'));
         const security = el('label'); security.className = 'team-security-control';
         const securityCopy = el('span'); append(securityCopy,el('strong','Require device 2FA'));
@@ -169,10 +217,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
         toggle.onchange = async () => {
           if(!snapshot||!navigation?.changeSecurity)return;
           const required=toggle.checked;toggle.checked=snapshot.requireTwoFactor;toggle.disabled=true;
-          try {const value=await navigation.changeSecurity(snapshot,required);if(current()&&details.isConnected)showSecurity(value);}
+          try {const value=await navigation.changeSecurity(snapshot,required,team.teamName);if(current()&&details.isConnected)showSecurity(value);}
           catch(error){if(current()&&details.isConnected){securityStatus.textContent=error instanceof Error?error.message:'Unable to confirm the security change.';await loadSecurity();}}
         };
-        details.ontoggle=()=>{if(details.open){personalOpen.add(team.teamId);void loadSecurity();}else personalOpen.delete(team.teamId);};
+        const passwords = mountPasswords(team, content, countLabel);
+        details.ontoggle = () => {
+          if (details.open) { personalOpen.add(team.teamId); void loadSecurity(); }
+          else { personalOpen.delete(team.teamId); passwords?.clear(); }
+        };
         append(details, summary, content);
         append(list, details);
         rows.push({ node: details, text: (team.teamName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
@@ -202,12 +254,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
       const countLabel = el('small', counts(team));
-      append(heading, el('h2', team.teamName), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
+      append(heading, el('h2', team.teamName), connectionBadge(team.agents), countLabel, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       append(card, heading);
-      const people = el('section'), ai = roster('AI Team', team.agents.map(agent => agent.name), 'No AI employees yet.');
+      const people = el('section'), ai = roster('AI Team', deviceRoster(team.agents), 'No AI employees yet.');
       people.className = 'team-roster';
       append(people, el('h3', 'Human Team'));
       append(card, people, ai);
+      mountPasswords(team, card, countLabel);
       const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
         .flatMap(source => source.agents.filter(agent => source.teamId.startsWith('personal:') || agent.deviceId !== source.managerDeviceId)
           .map(agent => ({ source, agent })));
@@ -236,7 +289,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         picker.onchange = () => { move.disabled = !picker.value; };
         append(ai, picker, move);
       }
-      if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId); }));
+      if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) append(card, action('Connect computers', async () => { navigation.connect!(team.teamId, team.teamName); }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
       let sending = false;

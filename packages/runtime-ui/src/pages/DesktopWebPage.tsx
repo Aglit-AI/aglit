@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { isHostedEnvironmentAppHostname } from '@aglit-ai/types';
 type Handoff = { version: 1; origin: string; expiresAt: number; deviceId: string; account: string;
   clientInstanceId: string; challengeId: string; code: string; identityFingerprint: string;
   sessionId?: string; csrfToken?: string };
 const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') +
   '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
-const valid = (v: Handoff): boolean => v?.version === 1 && v.origin === location.origin &&
+const valid = (v: Handoff, origin: string): boolean => v?.version === 1 && v.origin === origin &&
   Number.isSafeInteger(v.expiresAt) && v.expiresAt > Date.now() && v.expiresAt <= Date.now() + 120000 &&
   /^[A-Za-z0-9._:-]{1,128}$/.test(v.deviceId) && /^[a-f0-9-]{36}$/.test(v.clientInstanceId) &&
   /^[a-f0-9-]{36}$/.test(v.challengeId) && /^[0-9]{6}$/.test(v.code) &&
@@ -42,11 +43,24 @@ export function DesktopWebPage() {
       const rawKey = bytes(wrappingKey);
       const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
       rawKey.fill(0);
-      const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv),
-        additionalData: new TextEncoder().encode(location.origin) }, key, bytes(envelope.ciphertext));
+      const decrypt = (origin: string) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv),
+        additionalData: new TextEncoder().encode(origin) }, key, bytes(envelope.ciphertext));
+      let origin = location.origin, plaintext: ArrayBuffer;
+      try { plaintext = await decrypt(origin); }
+      catch (error) {
+        // The gateway serves admitted Console aliases on the original account
+        // backend. Keep the native handoff bound to that account origin.
+        const account = new URL(origin);
+        const hostname = account.hostname.replace(/^console\./, '');
+        if (account.protocol !== 'https:' || account.port || hostname === account.hostname ||
+            !isHostedEnvironmentAppHostname(account.hostname) || !isHostedEnvironmentAppHostname(hostname)) throw error;
+        account.hostname = hostname;
+        origin = account.origin;
+        plaintext = await decrypt(origin);
+      }
       const handoff = JSON.parse(new TextDecoder().decode(plaintext)) as Handoff;
       new Uint8Array(plaintext).fill(0);
-      if (!valid(handoff) || handoff.deviceId !== envelope.deviceId || handoff.expiresAt !== envelope.expiresAt ||
+      if (!valid(handoff, origin) || handoff.deviceId !== envelope.deviceId || handoff.expiresAt !== envelope.expiresAt ||
           typeof handoff.sessionId !== 'string' || !handoff.sessionId || handoff.sessionId.length > 16384 ||
           typeof handoff.csrfToken !== 'string' || !handoff.csrfToken || handoff.csrfToken.length > 8192)
         throw Error('Browser authorization does not match this environment.');

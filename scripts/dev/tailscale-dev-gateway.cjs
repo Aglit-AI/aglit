@@ -13,6 +13,39 @@ const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 const {serveEnvironment} = require('./private-web-environment.cjs');
 const {createHandler: createProductionWebsiteMirror} = require('./private-production-web-mirror.cjs');
 
+const deviceConsolePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*)?\/?$/i;
+const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*\/?$/i;
+
+function browserConsoleRoute(request, host) {
+  if (!/^(?:console\.)?(?:dev|staging)\.aglit\.ai$/.test(host)) return null;
+  if (!['GET', 'HEAD'].includes(request.method) || !/^\/(?![/\\])/.test(request.url)) return null;
+  if (request.headers.upgrade || request.headers['x-aglit-mobile-client'] === '1') return null;
+
+  // API calls and native WebViews keep their existing origin and transport.
+  const destination = request.headers['sec-fetch-dest'];
+  const accept = request.headers.accept;
+  if (destination && !['document', 'iframe'].includes(destination) ||
+      accept && !/(?:text\/html|application\/xhtml\+xml|\*\/\*)/i.test(accept)) return null;
+  const url = new URL(request.url, 'https://' + host);
+  if (url.host !== host || url.searchParams.get('client') === 'mobile' ||
+      /Aglit-Mobile/i.test(String(request.headers['user-agent'] || ''))) return null;
+
+  const hostname = url.hostname;
+  const pathname = url.pathname;
+  if (hostname.startsWith('console.') && ['/', '/index.html'].includes(pathname)) {
+    return {upstreamPath: '/remote-access/' + url.search};
+  }
+  if (!['dev.aglit.ai', 'staging.aglit.ai'].includes(hostname)) return null;
+
+  const path = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
+  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) ||
+      deviceConsolePage.test(path) || accountConsolePage.test(path)) {
+    url.hostname = 'console.' + hostname;
+    return {redirect: url.href};
+  }
+  return null;
+}
+
 function start(filename) {
   const serveProductionWebsiteMirror = createProductionWebsiteMirror();
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
@@ -66,13 +99,13 @@ function start(filename) {
   const isDevHost = host => /^(?:[a-z0-9-]+\.)?dev\.aglit\.ai$/.test(host);
   const isConsoleHost = host => ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(host);
   const isMetroHost = host => ['metro.aglit.app', 'metro.dev.aglit.ai'].includes(host);
-  function target(request) {
+  function target(request, requestUrl = request.url) {
     const host = request.headers.host || request.headers[':authority'];
     if (typeof host === 'string' && host.replace(/:443$/, '') === 'console.aglit.app') return null;
     if (typeof host !== 'string' || !/^(?:(?:[a-z0-9-]+\.)?aglit\.app|(?:[a-z0-9-]+\.)?(?:dev|staging)\.aglit\.ai)(?::443)?$/.test(host) || isDevHost(host.replace(/:443$/, '')) && (!devContext || !coversDev(host.replace(/:443$/, '')))) return null;
     if (stagingOnly && !isStagingHost(host.replace(/:443$/, ''))) return null;
     let url;
-    try {url = new URL(request.url, 'https://aglit.app');} catch {return null;}
+    try {url = new URL(requestUrl, 'https://aglit.app');} catch {return null;}
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
@@ -126,11 +159,22 @@ function start(filename) {
     // a browser Origin matching its exact requested alias; never other origins.
     if (browserAlias && forwardedHeaders.origin === 'https://'+forwardedHost)
       forwardedHeaders.origin='https://'+upstreamHost;
-    const destination = target(request);
+    const requestedHost = String(forwardedHost).replace(/:443$/, '');
+    const browserRoute = browserConsoleRoute(request, requestedHost);
+    const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
+    if (browserRoute?.redirect) {
+      response.writeHead(307, {location: browserRoute.redirect, 'cache-control': 'no-store'}).end();
+      return;
+    }
     // Staging serves every route from its activated, source-bound artifact.
     // The shared Dev mirror and environment file are independent of that release.
-    if (!isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
+    // Dev pages and the Console both use the source checkout's public branding.
+    const devBrandingAsset = ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(requestedHost) &&
+      ['GET', 'HEAD'].includes(request.method) &&
+      /^\/(?:favicon\.(?:ico|png)|logo-icon(?:-white)?\.png)(?:\?|$)/.test(request.url);
+    if (devBrandingAsset) destination.port = config.webPort;
+    if (!devBrandingAsset && !browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
         (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response))) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
@@ -212,7 +256,7 @@ function start(filename) {
       '/auth/session/sync', '/api/users/me/session-transfer', '/remote-access/api/auth',
       '/remote-access/api/auth/session'].includes(requestPath);
     const forward = (retry = false) => {
-    const current = http.request({...destination, agent: retry || browserHandoff ? false : undefined, method: request.method, path: destination.path || request.url,
+    const current = http.request({...destination, agent: retry || browserHandoff ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
@@ -377,5 +421,5 @@ function start(filename) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => process.exit(0)));
   return server;
 }
-module.exports = {start};
+module.exports = {start, browserConsoleRoute};
 if (require.main === module) start(path.resolve(process.argv[2]));

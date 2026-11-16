@@ -15,11 +15,29 @@ function checked(file,directory=false){
  if(process.platform!=='win32'&&(s.uid!==process.getuid()||(s.mode&0o077)!==0))fail('DEPLOYER_FILE_PERMISSIONS');
  acl(file);return s;
 }
+function storeDirectory() {
+ return process.env.AGLIT_DEPLOY_SECRETS_DIR || path.join(os.homedir(), '.aglit-ai', 'deploy', 'secrets');
+}
+function assertOutsideSyncedDrive(directory) {
+ for (const root of [path.join(os.homedir(), 'aglit-ai'), path.join(os.homedir(), '.aglit-ai', 'drive')]) {
+  const relative = path.relative(root.toLowerCase(), path.resolve(directory).toLowerCase());
+  if (!relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
+   fail('DEPLOYER_FILE_IN_SYNC');
+  }
+ }
+}
+function assertPrivateDestination(target) {
+ assertOutsideSyncedDrive(target);
+ if(!path.isAbsolute(target)||path.normalize(target)!==target)fail('DEPLOYER_FILE_LOCATION');
+ for(let at=target;;at=path.dirname(at)){
+  if(fs.existsSync(path.join(at,'.git')))fail('DEPLOYER_FILE_IN_SOURCE');
+  if(fs.existsSync(at)&&fs.lstatSync(at).isSymbolicLink())fail('DEPLOYER_FILE_LOCATION');
+  if(path.dirname(at)===at)break;
+ }
+}
 function location(project,name,create){
- const directory=process.env.AGLIT_DEPLOY_SECRETS_DIR||path.join(os.homedir(),'.aglit-ai','deploy','secrets');
- if(!path.isAbsolute(directory))fail('DEPLOYER_FILE_LOCATION');
- let at=path.resolve(directory);
- while(true){if(fs.existsSync(path.join(at,'.git')))fail('DEPLOYER_FILE_IN_SOURCE');if(fs.existsSync(at)&&fs.lstatSync(at).isSymbolicLink())fail('DEPLOYER_FILE_LOCATION');const up=path.dirname(at);if(up===at)break;at=up;}
+ const directory = storeDirectory();
+ assertPrivateDestination(directory);
  if(create){fs.mkdirSync(directory,{recursive:true,mode:0o700});acl(directory,true);}
  checked(directory,true);const scope=path.join(directory,project);
  if(create&&!fs.existsSync(scope)){fs.mkdirSync(scope,{mode:0o700});acl(scope,true);}
@@ -45,4 +63,87 @@ function operation(action,name,{project='peak-tide-473203-f4',value}={}){
  let saved;try{saved=read(file)}catch(e){if(e.code==='ENOENT')fail('DEPLOYER_SECRET_NOT_FOUND');throw e;}
  const {record,bytes}=saved;return {version:1,generation:record.generation,parts:1,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),updatedAt:record.updatedAt,...(action==='read'?{payloadBase64:record.payloadBase64}:{})};
 }
-module.exports={operation};
+function withProjectLock(project, name, run) {
+ assertOutsideSyncedDrive(storeDirectory());
+ const lock = location(project, name, true) + '.lock';
+ const fd = fs.openSync(lock, 'wx', 0o600);
+ try {
+  return run();
+ } finally {
+  fs.closeSync(fd);
+  fs.unlinkSync(lock);
+ }
+}
+
+function writePrivateFile(file, contents) {
+ const fd = fs.openSync(file, 'wx', 0o600);
+ try {
+  acl(file, true);
+  fs.writeFileSync(fd, contents);
+ } catch (error) {
+  fs.closeSync(fd);
+  fs.unlinkSync(file);
+  throw error;
+ }
+ fs.closeSync(fd);
+}
+
+function withPrivateFile(project, name, contents, run) {
+ assertOutsideSyncedDrive(storeDirectory());
+ const directory = fs.mkdtempSync(location(project, 'native-input-', true) + '-');
+ const file = path.join(directory, name);
+ const remove = () => fs.rmSync(directory, { recursive: true, force: true });
+ let result;
+ try {
+  acl(directory, true);
+  writePrivateFile(file, contents);
+  result = run(file);
+  if (result && typeof result.then === 'function') return Promise.resolve(result).finally(remove);
+ } catch (error) {
+  remove();
+  throw error;
+ }
+ remove();
+ return result;
+}
+
+// Raw native consumers can restore an exact bound file under a private
+// operator directory. A retry may confirm the same file, never replace it.
+function materializePrivateFile(file, contents) {
+ assertPrivateDestination(file);
+ const directory = path.dirname(file);
+ checked(directory, true);
+ if (fs.realpathSync(directory) !== directory) fail('DEPLOYER_FILE_LOCATION');
+
+ const temporary = path.join(directory, '.aglit-deploy-' + crypto.randomUUID() + '.tmp');
+ writePrivateFile(temporary, contents);
+ try {
+  try {
+   fs.linkSync(temporary, file);
+  } catch (error) {
+   if (error.code !== 'EEXIST') throw error;
+   const stat = checked(file);
+   if (stat.nlink !== 1 || stat.size !== contents.length) fail('DEPLOYER_FILE_CONFLICT');
+   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+   try {
+    const held = fs.fstatSync(fd);
+    if (held.ino !== stat.ino || held.dev !== stat.dev || held.size !== stat.size) fail('DEPLOYER_FILE_CHANGED');
+    const existing = Buffer.alloc(contents.length);
+    try {
+     if (fs.readSync(fd, existing, 0, existing.length) !== existing.length ||
+         !crypto.timingSafeEqual(existing, contents) || fs.fstatSync(fd).ctimeMs !== held.ctimeMs) {
+      fail('DEPLOYER_FILE_CONFLICT');
+     }
+    } finally {
+     existing.fill(0);
+    }
+   } finally {
+    fs.closeSync(fd);
+   }
+  }
+ } finally {
+  fs.unlinkSync(temporary);
+ }
+}
+
+module.exports={operation, storeDirectory, assertOutsideSyncedDrive, withProjectLock, withPrivateFile, materializePrivateFile};

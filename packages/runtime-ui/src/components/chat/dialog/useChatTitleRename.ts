@@ -163,7 +163,7 @@ export function useChatTitleRename({
             },
             employeeId: employeeId ?? 'root-agent',
             deviceId: deviceId ?? undefined,
-            x_aglit_ai_tool_reason: 'UI: Rename chat session',
+            x_aglit_ai_tool_reason: 'Rename chat session from Console',
           });
           if (!result.success) {
             throw new Error(result.error || 'Failed to rename chat');

@@ -63,7 +63,7 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
       setError(/cancel/i.test(message) ? 'Authentication was cancelled. Anywhere Access was not changed.' :
         /OS authentication timed out/i.test(message) ? 'System authentication timed out. If you couldn’t see the prompt, retry from the computer’s local desktop.' :
         /OS authentication did not complete/i.test(message) ? 'System authentication did not complete. Please retry from this computer.' :
-        /Touch ID|Hello|OS authentication/i.test(message) ? 'Confirm with Touch ID or Windows Hello to change Anywhere Access.' :
+        /Touch ID|Hello|OS authentication/i.test(message) ? 'System authentication is required to change Anywhere Access. Retry from this computer.' :
         'Unable to update Anywhere Access. Please try again.');
     }
     finally { setBusy(false); }

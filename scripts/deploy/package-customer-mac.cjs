@@ -187,7 +187,9 @@ async function packageCustomerMac(options) {
   for (const name of ["output", "identity"])
     if (typeof options[name] !== "string" || !options[name])
       throw new Error("Required option: --" + name);
-  const notaryCredentials = ["--keychain-profile", options["notary-profile"]];
+  const notaryProfile = options["notary-profile"];
+  const { credentialNameForProfile, withAppleNotaryCredentials, notaryToolArguments } =
+    require('./apple-notary-credential.cjs');
   if (!options.identity.startsWith("Developer ID Application:"))
     throw new Error("Developer ID signing identity required");
   const output = path.resolve(options.output);
@@ -237,19 +239,16 @@ async function packageCustomerMac(options) {
     );
     command("codesign", ["--verify", "--strict", dmg]);
     require('./macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
-    command(
-      "xcrun",
-      [
+    withAppleNotaryCredentials(credentialNameForProfile(notaryProfile), () => ({ keychainProfile: notaryProfile }),
+      credentials => command("xcrun", [
         "notarytool",
         "submit",
         dmg,
-        ...notaryCredentials,
+        ...notaryToolArguments(credentials),
         "--wait",
         "--timeout",
         "30m",
-      ],
-      1900000,
-    );
+      ], 1900000));
     command("xcrun", ["stapler", "staple", dmg]);
     command("xcrun", ["stapler", "validate", dmg]);
     command("/usr/sbin/spctl", [

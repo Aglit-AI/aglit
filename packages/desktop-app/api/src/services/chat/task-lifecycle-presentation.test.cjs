@@ -48,7 +48,7 @@ test('verified creator retains employee name, ticket and original navigation', a
   const origin = { employeeId: 'agent', sessionId: 'parent-chat', deviceId: 'device', ticketId: 'AGLE-42' };
   const overrides = {
     './message-origin-runtime': { resolveMessageOrigin: async () => origin },
-    '@aglit-ai/types': { buildRemoteBrowserRoutePath: (_, p) => '/devices/' + p.deviceId + '/chats/' + p.sessionId },
+    '@aglit-ai/types': { buildEmployeeChatPath: (employeeId, p) => '/employees/' + employeeId + '/chats/' + p.sessionId + '?deviceId=' + p.deviceId },
     '@aglit-ai/runtime-api/node/conversations/session-timeline-log': {},
   };
   const cache = new Map();
@@ -98,7 +98,7 @@ test('historical creator requires matching child, controller binding and root sc
   const origin = { employeeId: 'agent', sessionId: 'root-chat', deviceId: 'device', ticketId: 'AGLE-1' };
   const presentation = load(path.join(__dirname, 'task-lifecycle-presentation.ts'), {
     './message-origin-runtime': { resolveMessageOrigin: async () => origin },
-    '@aglit-ai/types': { buildRemoteBrowserRoutePath: (_, p) => '/devices/' + p.deviceId + '/chats/' + p.sessionId },
+    '@aglit-ai/types': { buildEmployeeChatPath: (employeeId, p) => '/employees/' + employeeId + '/chats/' + p.sessionId + '?deviceId=' + p.deviceId },
     '@aglit-ai/runtime-api/node/conversations/session-timeline-log': {},
   });
   const child = { id: 'child', chatSessionId: 'child-chat', sequence: { tool: { config: { employeeId: 'agent' } } } };

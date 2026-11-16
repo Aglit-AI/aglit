@@ -1,4 +1,5 @@
 import {
+  buildEmployeeChatPath,
   buildRemoteBrowserRoutePath,
   getAppOrigin,
   getLocalAppPublicOrigin,
@@ -35,25 +36,23 @@ export const normalizeUserFacingRemoteRedirectTarget = (currentUrl: string): str
     readTrimmedSearchParam(redirectUrl, 'sessionId') ??
     readTrimmedSearchParam(redirectUrl, 'session');
 
-  if (deviceId && sessionId) {
-    redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChatSession', {
-      deviceId: deviceId,
-      sessionId,
-    });
+  const employeeId = readTrimmedSearchParam(redirectUrl, 'employeeId');
+  if (employeeId) {
+    redirectUrl.pathname = buildEmployeeChatPath(employeeId, { sessionId });
+    redirectUrl.searchParams.delete('employeeId');
   } else if (deviceId) {
-    redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceChat', {
-      deviceId: deviceId,
-    });
+    redirectUrl.pathname = buildRemoteBrowserRoutePath('deviceHome', { deviceId });
   } else {
     redirectUrl.pathname = '/';
   }
 
   redirectUrl.searchParams.delete('workspaceId');
-  redirectUrl.searchParams.delete('deviceId');
+  if (!employeeId) redirectUrl.searchParams.delete('deviceId');
   redirectUrl.searchParams.delete('surface');
   redirectUrl.searchParams.delete('page');
   redirectUrl.searchParams.delete('session');
-  redirectUrl.searchParams.delete('sessionId');
+  if (employeeId || !deviceId) redirectUrl.searchParams.delete('sessionId');
+  else if (sessionId) redirectUrl.searchParams.set('sessionId', sessionId);
 
   const mode = readTrimmedSearchParam(redirectUrl, 'mode');
   if (mode !== 'voice') {

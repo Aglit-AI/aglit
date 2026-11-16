@@ -284,29 +284,6 @@ const MiniChat = memo(function MiniChat({
     return Boolean(voice && (voice.isVoiceMode || voice.voiceCommand === 'start' ||
       voice.recordingState !== 'idle'));
   });
-  const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
-  const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
-    taskId: linkedTaskId,
-    sessionId: chat.sessionId,
-    employeeId: chat.employeeId,
-    deviceId: chat.deviceId,
-  });
-  const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
-  useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
-  const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
-  const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
-  const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
-  const participantEmails = persistedTaskMetadata?.participantEmails ??
-    (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined);
-  const belongsToViewer = Boolean(viewerEmail && participantEmails?.some(email => email.trim().toLowerCase() === viewerEmail));
-  const hideAutomaticTask = automaticTask && !belongsToViewer;
-  useEffect(() => {
-    if (automaticTask && participantEmails && !belongsToViewer) {
-      useWebChatDockStore.getState().removeAutomaticChat(chat);
-    }
-  }, [automaticTask, participantEmails, belongsToViewer, chat]);
-  const viewedUpdate = useChatViewedUpdate(chat);
-  const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const articleRef = useRef<HTMLElement | null>(null);
   const isDocumentVisible = useDocumentVisibility();
   const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
@@ -317,6 +294,30 @@ const MiniChat = memo(function MiniChat({
   );
   const isRuntimeInRange = !virtualizeRuntime || isRuntimeSurfaceVisible;
   const isHydrationInRange = !virtualizeRuntime || hasEnteredHydrationRange;
+  const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
+  const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
+  const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
+    enabled: automaticTask || isRuntimeInRange,
+    taskId: linkedTaskId,
+    sessionId: chat.sessionId,
+    employeeId: chat.employeeId,
+    deviceId: chat.deviceId,
+  });
+  const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
+  useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
+  const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId, conversation);
+  const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
+  const participantEmails = persistedTaskMetadata?.participantEmails ??
+    (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined);
+  const belongsToViewer = Boolean(viewerEmail && participantEmails?.some(email => email.trim().toLowerCase() === viewerEmail));
+  const hideAutomaticTask = automaticTask && !belongsToViewer;
+  useEffect(() => {
+    if (automaticTask && participantEmails && !belongsToViewer) {
+      useWebChatDockStore.getState().removeAutomaticChat(chat);
+    }
+  }, [automaticTask, participantEmails, belongsToViewer, chat]);
+  const viewedUpdate = useChatViewedUpdate(chat, isRuntimeInRange && !hideAutomaticTask);
+  const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
     enabled: isDocumentVisible && isRuntimeInRange && !minimized,
     sessionId: chat.sessionId,
@@ -898,6 +899,7 @@ const MiniChat = memo(function MiniChat({
       <CompactChatHeader
         chat={renderedChat}
         density="mini"
+        loadTaskMetadata={isRuntimeInRange}
         attention={attention}
         active={
           isSessionActive ||
@@ -1013,13 +1015,6 @@ export function WebChatDock({
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
   const hasUserScrollIntentRef = useRef(false);
-  const previousChatIdsRef = useRef(new Set(layoutChats.map(miniChatIdentityKey)));
-  const previousLastChatIdRef = useRef(
-    layoutChats.length ? miniChatIdentityKey(layoutChats[layoutChats.length - 1]) : null
-  );
-  const previousMinimizedRef = useRef(
-    new Map(layoutChats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true]))
-  );
   // Even a small dock can hold expensive transcripts and remote subscriptions. Keep
   // offscreen cards lightweight; MiniChat still preserves active runs and approvals.
   const virtualizeRuntime = true;
@@ -1041,32 +1036,12 @@ export function WebChatDock({
   const handleRestore = useCallback(
     (chat: MiniChatDescriptor) => {
       void useWebChatDockStore.getState().viewChatUpdate(chat);
-      updateChat(chat, { minimized: false });
+      useWebChatDockStore.getState().openChat(chat);
     },
-    [updateChat]
+    []
   );
 
   useLayoutEffect(() => {
-    const previousChatIds = previousChatIdsRef.current;
-    const hasNewChat = layoutChats.some(chat => !previousChatIds.has(miniChatIdentityKey(chat)));
-    const lastChatId = layoutChats.length
-      ? miniChatIdentityKey(layoutChats[layoutChats.length - 1])
-      : null;
-    const hasReorderedRightmostChat =
-      layoutChats.length === previousChatIds.size && lastChatId !== previousLastChatIdRef.current;
-    const restoredChat = [...layoutChats]
-      .reverse()
-      .find(
-        chat =>
-          previousMinimizedRef.current.get(miniChatIdentityKey(chat)) === true &&
-          chat.minimized !== true
-      );
-    previousChatIdsRef.current = new Set(layoutChats.map(miniChatIdentityKey));
-    previousLastChatIdRef.current = lastChatId;
-    previousMinimizedRef.current = new Map(
-      layoutChats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true])
-    );
-
     const scrollContainer = scrollContainerRef.current;
     if (
       !floatingChatViewport ||
@@ -1116,39 +1091,8 @@ export function WebChatDock({
       }
       return;
     }
-    if (!hasNewChat && !hasReorderedRightmostChat && !restoredChat) {
-      return;
-    }
-
-    // Passive updates must not move a chat while someone is typing in its composer.
-    // A deliberate reveal is handled above and still scrolls the requested chat into view.
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement.closest('.pasted-content-input[contenteditable="true"]')
-    ) {
-      return;
-    }
-
-    if (hasNewChat || hasReorderedRightmostChat) {
-      scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
-      return;
-    }
-    const targetId = restoredChat ? miniChatIdentityKey(restoredChat) : null;
-    const target = Array.from(
-      scrollContainer?.querySelectorAll<HTMLElement>('[data-chat-identity]') ?? []
-    ).find(element => element.dataset.chatIdentity === targetId);
-    if (scrollContainer && target) {
-      const viewport = scrollContainer.getBoundingClientRect();
-      const card = target.getBoundingClientRect();
-      const delta =
-        card.right > viewport.right
-          ? card.right - viewport.right
-          : card.left < viewport.left
-            ? card.left - viewport.left
-            : 0;
-      if (delta)
-        scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
-    }
+    // Only explicit opens/restores create a reveal request. History hydration,
+    // background attention and saved-layout reordering preserve the user's place.
   }, [
     accountScopeKey,
     chats,

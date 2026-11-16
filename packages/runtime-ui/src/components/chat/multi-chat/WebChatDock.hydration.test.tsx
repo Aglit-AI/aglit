@@ -169,6 +169,27 @@ it('keeps another requester’s automatic task hidden without loading its histor
   view.unmount();
 });
 
+it('preserves the dock position when a saved chat arrives or reorders without an explicit reveal', () => {
+  const first = { ...chat, openReason: 'explicit' as const };
+  const second = { ...first, sessionId: 'second' };
+  const props = { onClose: jest.fn(), onExpand: jest.fn() };
+  const view = render(<WebChatDock {...props} chats={[first]} />);
+  const dock = screen.getByRole('region', { name: 'Open chats' });
+  const scrollTo = jest.fn();
+  Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+  Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 1500 });
+  dock.scrollLeft = 120;
+  view.rerender(<WebChatDock {...props} chats={[first, second]} />);
+  expect(scrollTo).not.toHaveBeenCalled();
+  expect(dock.scrollLeft).toBe(120);
+  view.rerender(<WebChatDock {...props} chats={[second, first]} />);
+  expect(scrollTo).not.toHaveBeenCalled();
+  expect(dock.scrollLeft).toBe(120);
+  view.unmount();
+});
+
+
+
 
 
 

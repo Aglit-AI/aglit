@@ -19,7 +19,11 @@ function createTeamAccessClient(request) {
     },
   };
 }
-module.exports = { createTeamAccessClient };
+function formatTeamDisplayName(name, ownerEmail) {
+  const owner = typeof ownerEmail === 'string' ? ownerEmail.trim() : '';
+  return owner ? `${owner}'s ${name.trim()}` : name.trim();
+}
+module.exports = { createTeamAccessClient, formatTeamDisplayName };
 
 /** One physical code authorizes this client. Existing team trust authorizes
  * peers; the issuer broadcasts, and the client carries its signed grant offline.

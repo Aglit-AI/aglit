@@ -10,22 +10,56 @@ function target(){
  if(value.mode==='local'){
   const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
   if(value.hardwareUuid!==uuid)throw Error('Local staging target is not the verified original physical host');
+ }else if(value.mode==='aglit-ssh'){
+  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.deviceId||''))throw Error('Enrolled Staging device ID required');
  }else if(value.mode!=='ssh'||!/^[-a-zA-Z0-9_.]+@[-a-zA-Z0-9_.]+$/.test(value.sshTarget))throw Error('Existing authorized staging SSH target required');
  return value;
 }
-function command(executable,args){const result=spawnSync(executable,args,{stdio:'inherit',timeout:180000});if(result.status!==0)throw Error('Staging '+executable+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');}
-function onTarget(selected,script){
- command(selected.mode==='local'?'/bin/sh':'ssh',selected.mode==='local'?['-c',script]:['-o','BatchMode=yes',selected.sshTarget,script]);
+function command(executable,args,input='inherit',timeout=180000){
+ const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout});
+ if(result.status!==0){
+  const error=Error('Staging '+path.basename(executable)+' failed ('+(result.error?.code||result.signal||'exit '+result.status)+'); candidate state remains available for inspection');
+  error.exitCode=result.status;
+  throw error;
+ }
+}
+function targetCommand(selected,script){
+ if(selected.mode==='local')return ['/bin/sh',['-c',script]];
+ if(selected.mode==='aglit-ssh')return [path.join(os.homedir(),'.local/bin/aglit-staging'),['ssh',selected.deviceId,'--command',script]];
+ return ['ssh',['-o','BatchMode=yes',selected.sshTarget,script]];
+}
+function onTarget(selected,script,input=selected.mode==='aglit-ssh'?'ignore':'inherit'){
+ const [executable,args]=targetCommand(selected,script);
+ command(executable,args,input);
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
- if(!['identity','inspect','reserve','abortUpload','recover'].includes(operation))throw Error('Unsupported staging custody operation');
+ if(!['identity','inspect','reserve','abortUpload','recover','installed'].includes(operation))throw Error('Unsupported staging custody operation');
  const source=fs.readFileSync(path.join(__dirname,'transfer-custody.cjs'),'utf8');
  return "const custody=(()=>{const module={exports:{}};"+source+";return module.exports.createCustody();})();const state=require('path').join(require('os').homedir(),'.aglit-ai/staging');"+
   'const result=custody.'+operation+'(state,...'+JSON.stringify(args)+');console.log(JSON.stringify(result||null));';
 }
 function readOnTarget(selected,script){
- return execFileSync(selected.mode==='local'?'/bin/sh':'ssh',selected.mode==='local'?['-c',script]:['-o','BatchMode=yes',selected.sshTarget,script],{encoding:'utf8',timeout:15000,maxBuffer:1024*1024}).trim();
+ const [executable,args]=targetCommand(selected,script);
+ return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:1024*1024}).trim();
+}
+async function confirmInstallAfterDisconnect(selected,binding,hash){
+ const script=quote(selected.nodeBinary)+' -e '+quote(receiverScript('installed',[binding.owner,hash]));
+ for(let attempt=0;attempt<5;attempt++){
+  try{
+   // The API restart can close its own SSH tunnel before returning the exit
+   // status. Reconnect to read the original receipt without starting an installer.
+   if(JSON.parse(readOnTarget(selected,script))===true){
+    const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)});
+    if(response.ok){
+     const revision=await response.json();
+     if(revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
+    }
+   }
+  }catch{/* The original endpoint may still be restarting. */}
+  if(attempt<4)await new Promise(resolve=>setTimeout(resolve,2000));
+ }
+ return false;
 }
 async function recoverTransfer(owner,hash){
  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(owner||'')||!/^[a-f0-9]{64}$/.test(hash||''))throw Error('Exact original transfer owner and binding digest required');
@@ -55,13 +89,26 @@ async function deploy(reuseOnly=false){
   uploadAdmitted=true;
   if(selected.mode==='local')fs.cpSync(artifact,path.join(os.homedir(),'.aglit-ai/staging/incoming/artifact'),{recursive:true});
   else{
-   // One archive avoids an SSH round trip for every renderer asset.
+   // One archive avoids a network round trip for every renderer asset.
    command('/usr/bin/tar',['-czf',archive,'-C',path.dirname(artifact),path.basename(artifact)]);
-   command('scp',['-q',archive,selected.sshTarget+':.aglit-ai/staging/incoming/transfer.tar.gz']);
-   onTarget(selected,'/usr/bin/tar -xzf "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz" -C "$HOME/.aglit-ai/staging/incoming" && /bin/rm "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz"');
+   if(selected.mode==='aglit-ssh'){
+    const [executable,args]=targetCommand(selected,'/usr/bin/tar -xzf - -C "$HOME/.aglit-ai/staging/incoming"');
+    const input=fs.openSync(archive,'r');
+    // The private tunnel can take more than three minutes for a full artifact.
+    try{command(executable,args,input,10*60*1000);}
+    finally{fs.closeSync(input);}
+   }else{
+    command('scp',['-q',archive,selected.sshTarget+':.aglit-ai/staging/incoming/transfer.tar.gz']);
+    onTarget(selected,'/usr/bin/tar -xzf "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz" -C "$HOME/.aglit-ai/staging/incoming" && /bin/rm "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz"');
+   }
   }
   installStarted=true;
-  onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
+  try{
+   onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
+  }catch(error){
+   if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash))throw error;
+   console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
+  }
  }catch(error){
   // Fence a failed copy before installer admission. All failed transfers keep
   // custody until explicit recovery validates the original native exit receipt.

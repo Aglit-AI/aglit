@@ -1,5 +1,6 @@
 import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
+  isHostedEnvironmentAppHostname,
   isLocalDevHostname,
   matchRemoteBrowserRoute,
   type RemoteBrowserRouteId,
@@ -31,6 +32,7 @@ export type RemoteRouteMatch = {
   page: RemoteRoutePage;
   sessionId: string | null;
   deviceId: string | null;
+  employeeId: string | null;
 };
 
 const decodeRouteParam = (value: string | undefined): string | null => {
@@ -48,7 +50,7 @@ export const extractRemoteDeviceRouteParams = (
 ): {
   deviceId: string | null;
 } | null => {
-  const route = matchRemoteBrowserRoute(pathname);
+  const route = matchRemoteBrowserRoute(pathname.replace(/\/+$/, '') || '/');
   const params = route ? (route.params as Record<string, string | undefined>) : null;
   const deviceId = decodeRouteParam(params?.deviceId);
   if (!deviceId) {
@@ -86,14 +88,17 @@ export const isRemoteDevHostLocation = (
   }
   const hostname = typeof locationLike.hostname === 'string' ? locationLike.hostname : '';
   const port = typeof locationLike.port === 'string' ? locationLike.port : '';
-  // Browsers omit the default port, so https://app.<local-domain> has port "".
-  // The local forwarder serves that origin from 443. Direct proxy access stays on 8788.
+  // Hosted consoles discover the account's devices through the public API.
+  if (isHostedEnvironmentAppHostname(hostname)) {
+    return false;
+  }
+  // Local forwarding uses the default browser port or the configured proxy port.
   return isLoopbackLikeHostname(hostname) && isHostedLocalDevPort(port);
 };
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return Boolean(route?.params?.deviceId);
+  return Boolean(route?.params && 'deviceId' in route.params && route.params.deviceId);
 };
 
 export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
@@ -115,6 +120,7 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
       page: 'new-chat',
       sessionId: null,
       deviceId: null,
+      employeeId: null,
     };
   }
 
@@ -126,5 +132,6 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
     page: route.page,
     sessionId: decodeRouteParam(params.sessionId),
     deviceId,
+    employeeId: decodeRouteParam(params.employeeId),
   };
 };

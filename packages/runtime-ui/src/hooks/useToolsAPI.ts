@@ -64,7 +64,7 @@ const isRecoverableUiTaskCollision = (
   errorText: string
 ): boolean =>
   toolName === 'p1_task' &&
-  reason === 'UI: Run task now' &&
+  reason === 'Run task now from Console' &&
   RECOVERABLE_TASK_ALREADY_RUNNING_PATTERN.test(errorText);
 
 export const isDeferredToolExecutionResult = (result: {
@@ -197,7 +197,7 @@ interface ToolExecutionResponse<T = unknown> {
  * // Type-safe tool execution - output type is inferred from tool name
  * const result = await executeTool({
  *   toolName: 'p1_system_list_browser_profiles',
- *   x_aglit_ai_tool_reason: 'UI: List browser profiles',
+ *   x_aglit_ai_tool_reason: 'List browser profiles from Console',
  * });
  *
  * if (result.success && result.data) {
@@ -411,7 +411,7 @@ export async function executeTool<
           : '';
       const isDesktopAutostartNoDisplayError =
         toolName === 'p1_desktop' &&
-        reason === 'UI: Auto-start remote workspace desktop stream' &&
+        reason === 'Auto-start remote workspace desktop stream from Console' &&
         /no connected displays were detected/i.test(errorText);
       if (deferred) {
         console.info(`⏳ [executeTool] Deferred result for ${toolName}:`, errorText);
@@ -422,7 +422,7 @@ export async function executeTool<
         );
       } else if (
         toolName === 'p1_task' &&
-        reason === 'UI: Resolve task chat title' &&
+        reason === 'Resolve task chat title from Console' &&
         isMissingTaskPresentation(errorText)
       ) {
         // Optional presentation for an old/deleted task must not report a failed chat.

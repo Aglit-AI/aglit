@@ -10,11 +10,10 @@ function fixture(){
  const adapter={start:async input=>{starts.push(input);return receipt.task;},poll:async()=>receipt,notifyRepair:async value=>{notifications.push(value);return {delivered:true};}};
  return {holder,notifications,starts,adapter,setReceipt:r=>receipt=r,step:extra=>stepRepair({holder,policy:{enabled:true,notify:true},context,adapter,save(){},...extra})};
 }
-test('repair defaults on with notifications; invalid policy is rejected before admission',()=>{
- const input={version:1,name:'Fixture',cache:{directory:'~/.aglit-ai/pipelines/fixture'},stages:[{id:'build',command:'build'}]};
- assert.deepEqual(compilePipelineConfig(input).config.repair,{enabled:true,notify:true});
- assert.deepEqual(compilePipelineConfig({...input,repair:{enabled:false,notify:false}}).config.repair,{enabled:false,notify:false});
- for(const repair of [{enabled:'yes'},{notify:1},{employeeId:'another-device'}])assert.throws(()=>compilePipelineConfig({...input,repair}));
+test('pipeline configuration does not expose a repair policy',()=>{
+ const input={version:1,name:'Fixture',stages:[{id:'build',command:'make build'}]};
+ compilePipelineConfig(input);
+ assert.throws(()=>compilePipelineConfig({...input,repair:{enabled:true}}),/Invalid pipeline configuration/);
 });
 test('one durable original-device task notifies once and authorizes one fresh retry after closure',async()=>{
  const f=fixture();assert.equal((await f.step()).active,true);await f.step();assert.equal(f.starts.length,1);assert.equal(f.starts[0].node.employeeId,'original-worker');assert.equal(f.starts[0].cwd,'/owned/source');assert.match(f.starts[0].instruction,/Never edit its frozen source/);

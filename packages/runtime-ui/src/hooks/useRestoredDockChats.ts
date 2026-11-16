@@ -10,6 +10,7 @@ import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoun
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
+  REMOTE_USER_EMAIL_STORAGE_KEY,
   REMOTE_SESSION_ID_STORAGE_KEY,
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
 } from '../config/api-auth-storage';
@@ -62,12 +63,14 @@ export function useRestoredDockChatState(
       if (
         key === REMOTE_SESSION_TOKEN_STORAGE_KEY ||
         key === REMOTE_SESSION_ID_STORAGE_KEY ||
-        key === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY
+        key === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY ||
+        key === REMOTE_USER_EMAIL_STORAGE_KEY
       ) {
         // These belong to the selected page's transport, which other tabs can rotate.
         // Off-scope reads authenticate with their own account/device/workspace session
         // in scoped-remote-request; they never borrow these mutable credentials.
-        // Cancelling their batch here makes successful restores restart indefinitely.
+        // The device's cached email is also a transport hint. Account changes
+        // arrive through accountScopeKey or the native principal invalidation.
         return;
       }
       nativeOwnerGeneration.current++;

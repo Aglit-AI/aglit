@@ -67,6 +67,7 @@ export function readInterruptedComputerUseInvocations() {
 
 export function createComputerUseUpdateChatRecovery(storage: FileStorageManager) {
   const file = path.join(storage.userDataPath, 'update-chat-recovery.json');
+  const activationHold = path.join(storage.userDataPath, '..', 'update-activation.json');
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
 
@@ -127,6 +128,12 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     try { chats = read(); }
     catch (error) {
       console.warn('[Update chat recovery] Could not read saved chats', error);
+      return;
+    }
+    // The CLI validates the new runtime and its identity before removing
+    // this hold. Leave the saved turns available to recovery on rollback.
+    if (chats.length && fs.existsSync(activationHold)) {
+      if (!stopped) schedule(2000);
       return;
     }
     for (const chat of chats) {

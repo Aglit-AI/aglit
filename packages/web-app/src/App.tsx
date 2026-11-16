@@ -3,7 +3,6 @@ import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
 import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
 import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
 import { useState } from 'react';
-import productCopy from '../../types/src/product-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
@@ -157,6 +156,7 @@ const resolveRemoteDocumentRedirectUrl = (to: string): string => {
   }
   if (
     nextUrl.pathname.startsWith('/devices/') ||
+    nextUrl.pathname.startsWith('/employees/') ||
     nextUrl.pathname.startsWith('/remote-access/') ||
     nextUrl.pathname.startsWith('/agents/')
   ) {
@@ -258,7 +258,7 @@ function SeoListener() {
   if (isAppHost()) {
     return (
       <LocalizedSeoHead
-        title={`Aglit AI App | ${productCopy.headline}`}
+        title={`Aglit AI App | ${productIntro.marketingHeadline}`}
         description={HOME_DESCRIPTION}
         canonicalUrl={resolveAppCanonicalUrl(path)}
         robots={APP_NOINDEX_ROBOTS}
@@ -521,7 +521,7 @@ function App() {
   const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
     new URLSearchParams(window.location.search).get('login')!=='1'&&
-    !window.location.pathname.startsWith('/devices/')&&!window.location.pathname.startsWith('/remote-access/');
+    !window.location.pathname.startsWith('/devices/')&&!window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/');
   if(nativeHost&&window.location.pathname!=='/setup/local-employee')return <HardDocumentRedirect to="/setup/local-employee"/>;
   if(typeof window!=='undefined'&&window.location.pathname==='/setup/local-employee')return <Suspense fallback={APP_ROUTE_FALLBACK}><CustomerHostConsolePage/></Suspense>;
   return (
@@ -551,7 +551,7 @@ function App() {
               }
             />
             <Route
-              path="/devices/*"
+              path="/employees/*"
               element={
                 <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }

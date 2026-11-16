@@ -86,7 +86,7 @@ export async function approvePendingToolRequest(
       ...(reason ? { reason } : {}),
     },
     employeeId: 'root-agent',
-    x_aglit_ai_tool_reason: 'UI: Approve pending tool',
+    x_aglit_ai_tool_reason: 'Approve pending tool from Console',
   });
 }
 
@@ -116,7 +116,7 @@ export async function rejectPendingToolRequest(
       sessionId,
     },
     employeeId: 'root-agent',
-    x_aglit_ai_tool_reason: 'UI: Reject pending tool',
+    x_aglit_ai_tool_reason: 'Reject pending tool from Console',
   });
 }
 
@@ -140,6 +140,6 @@ export async function approveAllPendingToolsRequest(
       ...(skipTouchId ? { skipTouchId: true } : {}),
     },
     employeeId: 'root-agent',
-    x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
+    x_aglit_ai_tool_reason: 'Approve all pending tools from Console',
   });
 }

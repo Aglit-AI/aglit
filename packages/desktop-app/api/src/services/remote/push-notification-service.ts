@@ -1,3 +1,4 @@
+import { buildNativeEmployeeChatLink } from '@aglit-ai/types';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
@@ -19,7 +20,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
-import { APP_SCHEME, MOBILE_APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
+import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import { getAppBaseUrl, getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
@@ -359,32 +360,10 @@ function buildSessionNotificationDeepLink(
   const taskId = readNotificationString(options.taskId);
   const ticketId = readNotificationString(options.ticketId);
 
-  if (deviceId) {
-    const params = new URLSearchParams();
-    if (taskId) {
-      params.set('taskId', taskId);
-    }
-    if (ticketId) {
-      params.set('ticketId', ticketId);
-    }
-    const query = params.toString();
-    return `${MOBILE_APP_SCHEME}://devices/${encodeURIComponent(deviceId)}/chats/${encodeURIComponent(
-      sessionId
-    )}${query ? `?${query}` : ''}`;
-  }
-
-  const params = new URLSearchParams();
-  if (deviceId) {
-    params.set('deviceId', deviceId);
-  }
-  if (taskId) {
-    params.set('taskId', taskId);
-  }
-  if (ticketId) {
-    params.set('ticketId', ticketId);
-  }
-  const query = params.toString();
-  return `${MOBILE_APP_SCHEME}://session/${employeeId}/${sessionId}${query ? `?${query}` : ''}`;
+  const url = new URL(buildNativeEmployeeChatLink(employeeId, { sessionId, deviceId }));
+  if (taskId) url.searchParams.set('taskId', taskId);
+  if (ticketId) url.searchParams.set('ticketId', ticketId);
+  return url.toString();
 }
 
 
@@ -2012,24 +1991,6 @@ export class PushNotificationService {
       { type: 'agent_message', title, body, ...data },
       { recipientEmails: options.allowedNotificationRecipientEmails }
     );
-  }
-
-  async sendPipelineExecutionNotification(
-    deliveryKey: string,
-    recipientEmail: string,
-    payload: PushNotificationPayload,
-    shouldDeliver: () => boolean
-  ): Promise<boolean> {
-    if (!shouldDeliver()) return false;
-    const storageKey = this.notificationDedupeStorageKey('pipeline-execution', deliveryKey);
-    const confirmed = await this.storageManager.get<StoredNotificationDedupe>(NOTIFICATION_DEDUPE_NAMESPACE, storageKey);
-    if (confirmed?.sentAtMs) return true;
-    const results = await this.sendToUser(null, {
-      ...payload, data: { ...payload.data, eventId: storageKey },
-    }, undefined, { recipientEmails: [recipientEmail], shouldDeliver });
-    if (!results.some(result => result.success) && !this.persistedAttentionDeliveries.has(results)) return false;
-    await this.storageManager.put(NOTIFICATION_DEDUPE_NAMESPACE, storageKey, { sentAtMs: Date.now() });
-    return true;
   }
 
   async sendTaskCreatedNotification(

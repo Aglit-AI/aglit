@@ -1,13 +1,17 @@
-import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 
 export function buildAppChatUrl(employeeId: string, sessionId: string): string {
-  const deviceId = matchRemoteRoute(window.location.pathname).deviceId;
-  const url = new URL(deviceId
-    ? buildRemoteBrowserRoutePath('deviceChatSession', { deviceId: deviceId, sessionId })
+  const route = matchRemoteRoute(window.location.pathname);
+  const scope = window.history.state?.aglitRemoteRouteScope;
+  const deviceId = route.deviceId ?? (scope?.employeeId === route.employeeId ? scope?.deviceId : null);
+  const url = new URL(route.matched
+    ? buildEmployeeChatPath(employeeId, { sessionId, deviceId: route.employeeId === employeeId ? null : deviceId })
     : '/chat', window.location.origin);
-  url.searchParams.set('employeeId', employeeId);
-  if (!deviceId) url.searchParams.set('sessionId', sessionId);
+  if (!route.matched) {
+    url.searchParams.set('employeeId', employeeId);
+    url.searchParams.set('sessionId', sessionId);
+  }
   return url.href;
 }
 
@@ -24,7 +28,7 @@ export function navigateWithinApp(href: string): boolean {
   const localRoute = ['/', '/chat', '/tasks'].includes(target.pathname);
   if (!primaryRoute && !localRoute) return false;
   if ([...target.searchParams.keys()].some(key =>
-    !['employeeId', 'sessionId', 'mode', 'taskId', 'view', 'client', 'fullScreen'].includes(key)
+    !['employeeId', 'deviceId', 'sessionId', 'mode', 'taskId', 'view', 'client', 'fullScreen', 'desktopFullscreen'].includes(key)
   )) return false;
   const next = target.pathname + target.search + target.hash;
   if (next === window.location.pathname + window.location.search + window.location.hash) return true;

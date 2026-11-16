@@ -2,14 +2,18 @@ import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
+import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
 
 import React, { useCallback, useRef } from 'react';
 
+import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
+import { useEmployeeConnectionWarnings } from '@/hooks/useEmployeeConnectionWarnings';
+import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
@@ -58,7 +62,11 @@ export function EmployeePageHeader({
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
+  const accountWarning = connectionWarnings.size ? 'Some computers need attention in Teams.' : undefined;
   const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
+  const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
+    && !isElectronDesktopContext() && !detectMobileEmbed();
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
@@ -74,7 +82,8 @@ export function EmployeePageHeader({
         <EmployeeDesktopPreviewPrefetch devices={previewDevices} />
       ) : null}
       <header
-        className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4"
+        className={'aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4'
+          + (isConsoleWeb ? ' is-console-web' : '')}
         style={isElectronDesktopContext() ? { WebkitAppRegion: 'drag' } as React.CSSProperties : undefined}
       >
         <a
@@ -92,15 +101,16 @@ export function EmployeePageHeader({
         >
           <span
             aria-hidden="true"
-            className="aspect-[1583/152] w-[84px] bg-current sm:w-[105px]"
+            className="aglit-remote-workspace-wordmark aspect-[1583/152] w-[84px] bg-current sm:w-[105px]"
             style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
           />
         </a>
-        {selector ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
+        {isConsoleWeb ? <UpgradeToProButton /> : null}
+        {selector && !isConsoleWeb ? <div className="hidden h-9 w-px bg-neutral-200 sm:block" /> : null}
         {selector ? <div className="aglit-remote-workspace-selector hidden min-w-0 flex-1 sm:block lg:w-[220px] lg:flex-none">
           {selector}
         </div> : null}
-        <UpgradeToProButton />
+        {!isConsoleWeb ? <UpgradeToProButton /> : null}
         {reviewSummary ? (
           <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
             {reviewSummary}
@@ -231,13 +241,14 @@ export function EmployeePageHeader({
               if (signIn) void signIn().catch(() => openSettings('account'));
               else openSettings('account');
             }}
-            className="aglit-new-chat-account-button"
-            aria-label="Account"
-            title="Account"
+            className="aglit-new-chat-account-button relative"
+            aria-label={accountWarning ? `Account. ${accountWarning}` : "Account"}
+            title={accountWarning ?? "Account"}
           >
             <span className="aglit-new-chat-account-avatar">
               <User className="h-4 w-4" aria-hidden="true" />
             </span>
+            {accountWarning && <EmployeeConnectionWarning message={accountWarning} className="absolute -right-1 -top-1 rounded-full bg-white p-0.5" />}
           </button>
         </div>
       </header>

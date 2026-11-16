@@ -77,20 +77,55 @@ function createAssetResponder(directory,artifact,mime){
   })();
   pending.set(key,work);try{return await work;}finally{pending.delete(key);}
  }
- return async function sendAsset(req,res,file){
+ return async function sendAsset(req,res,file,verifiedBytes){
   const hash=artifact.files[file];
   if(!hash){res.writeHead(503,{'cache-control':'no-store'});res.end('Staging renderer unavailable');return;}
-  const absolute=path.join(directory,file),stat=fs.statSync(absolute),html=file.endsWith('.html');
+  const absolute=path.join(directory,file),size=verifiedBytes?.length??fs.statSync(absolute).size,html=file.endsWith('.html');
   const immutable=/^assets\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file);
   const quality=qualities(req.headers['accept-encoding']);
-  const body=immutable&&!req.headers.range&&quality.gzip>0&&quality.gzip>=quality.identity?await compressed(file,absolute,stat):null;
+  const body=!verifiedBytes&&immutable&&!req.headers.range&&quality.gzip>0&&quality.gzip>=quality.identity?await compressed(file,absolute,{size}):null;
   if(!body&&quality.identity===0){res.writeHead(406,{'cache-control':'no-store',...(immutable?{'vary':'Accept-Encoding'}:{})});res.end();return;}
   const etag='"'+(body?crypto.createHash('sha256').update(body).digest('hex'):hash)+'"';
-  const headers={'content-type':mime[path.extname(file)]||'application/octet-stream','content-length':body?body.length:stat.size,'x-content-type-options':'nosniff','cache-control':immutable?'public, max-age=31536000, immutable':html?'no-store':'no-cache','etag':etag,...(immutable?{'vary':'Accept-Encoding'}:{}),...(body?{'content-encoding':'gzip'}:{})};
+  const headers={'content-type':mime[path.extname(file)]||'application/octet-stream','content-length':body?body.length:size,'x-content-type-options':'nosniff','cache-control':immutable?'public, max-age=31536000, immutable':html?'no-store':'no-cache','etag':etag,...(immutable?{'vary':'Accept-Encoding'}:{}),...(body?{'content-encoding':'gzip'}:{})};
   const matches=String(req.headers['if-none-match']||'').split(',').map(value=>value.trim().replace(/^W\//,'')).some(value=>value==='*'||value===etag);
   if(immutable&&matches){delete headers['content-length'];res.writeHead(304,headers);res.end();return;}
   res.writeHead(200,headers);
-  if(req.method==='HEAD')res.end();else if(body)res.end(body);else fs.createReadStream(absolute).once('error',()=>res.destroy()).pipe(res);
+  if(req.method==='HEAD')res.end();else if(body||verifiedBytes)res.end(body??verifiedBytes);else fs.createReadStream(absolute).once('error',()=>res.destroy()).pipe(res);
+ };
+}
+
+
+function createRetainedAssetResponder(state,slot,mime){
+ const previousSlot=slot==='a'?'b':'a';
+ const directory=path.join(state,'releases',previousSlot);
+ const installation=path.join(state,'server-install-'+previousSlot);
+ let artifact;
+ try{
+  const receipt=privateJson(path.join(installation,'installation.json'));
+  if(receipt.version!==1||receipt.qualificationOnly!==true||fs.realpathSync(directory)!==directory)return null;
+  const manifestFile=path.join(directory,'manifest.json');
+  if(fs.realpathSync(manifestFile)!==manifestFile)return null;
+  const manifest=fs.readFileSync(manifestFile);
+  if(crypto.createHash('sha256').update(manifest).digest('hex')!==receipt.artifactSha256)return null;
+  artifact=JSON.parse(manifest);
+  if(artifact.sourceSha!==receipt.sourceSha||!artifact.files)return null;
+ }catch{return null;}
+ const sendAsset=createAssetResponder(directory,artifact,mime);
+ return async function sendRetained(req,res,pathname){
+  if(!['GET','HEAD'].includes(req.method)||!/^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(pathname))return false;
+  const file=pathname.replace(/^\/remote-access\//,'assets/');
+  const hash=artifact.files[file];
+  if(!hash)return false;
+  const absolute=path.join(directory,file);
+  let bytes;
+  try{
+   const stat=await fs.promises.lstat(absolute);
+   if(!stat.isFile()||stat.size>8*1024*1024||await fs.promises.realpath(absolute)!==absolute)return false;
+   bytes=await fs.promises.readFile(absolute);
+  }catch{return false;} // The next installation can replace the retired slot.
+  if(bytes.length>8*1024*1024||crypto.createHash('sha256').update(bytes).digest('hex')!==hash)return false;
+  await sendAsset(req,res,file,bytes);
+  return true;
  };
 }
 
@@ -98,8 +133,13 @@ function resolveStaticFile(artifact,pathname,req){
  if(!['GET','HEAD'].includes(req.method))return null;
  const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
  const file='assets/'+relative;
- const nativeClient=new URL(req.url,ORIGIN).searchParams.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
- if((pathname==='/'||pathname==='/index.html')&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
+ const params=new URL(req.url,ORIGIN).searchParams;
+ const nativeClient=params.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
+ if(pathname==='/oauth/callback'){
+  const state=params.get('state');
+  if(state?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='))return null;
+ }
+ if(['/','/index.html','/oauth/callback','/auth/apple/callback'].includes(pathname)&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
  const websiteFile='website/'+pathname.slice(1);
  if(!pathname.startsWith('/remote-access/')&&artifact.files[websiteFile]&&websiteFile!=='website/index.html')return websiteFile;
  if(artifact.files[file]&&file!=='assets/index.html')return file;
@@ -185,17 +225,16 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   delete headers.forwarded;delete headers['x-forwarded-port'];return headers;
  }
  const sendAsset=createAssetResponder(directory,artifact,mime);
+ const sendRetained=createRetainedAssetResponder(state,slot,mime);
  server=http.createServer(async(req,res)=>{
   try{
    const pathname=requestPath(req);
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
    }
-   // Native transaction callbacks belong to the canonical API handler; ordinary
-   // browser OAuth callbacks still load the trusted renderer. No auth is done here.
-   const nativeCallback=pathname==='/oauth/callback'&&(new URL(req.url,ORIGIN).searchParams.get('state')?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='));
-   const file=nativeCallback?null:resolveStaticFile(artifact,pathname,req);
+   const file=resolveStaticFile(artifact,pathname,req);
    if(file){await sendAsset(req,res,file);return;}
+   if(sendRetained&&await sendRetained(req,res,pathname))return;
    proxyStagingRequest(req,res,proxyHeaders(req));
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
  });
@@ -223,5 +262,5 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  console.log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
  return {server,child,stop};
 }
-module.exports={start,manifestAt,privateJson,digest,createAssetResponder,resolveStaticFile,proxyStagingRequest,ORIGIN};
+module.exports={start,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});

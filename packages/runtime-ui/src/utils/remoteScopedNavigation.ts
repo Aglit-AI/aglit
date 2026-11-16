@@ -94,8 +94,9 @@ export function syncRemoteScopedUrlForView(
     typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname ?? '') : null;
   const routeMatchesCurrentScope =
     routeFromLocation?.matched &&
-    routeFromLocation.deviceId &&
-    (!state.deviceId || state.deviceId === routeFromLocation.deviceId);
+    (routeFromLocation.employeeId
+      ? routeFromLocation.employeeId === state.employeeId
+      : Boolean(routeFromLocation.deviceId && state.deviceId === routeFromLocation.deviceId));
   if (
     options.history !== 'push' &&
     surface === 'new-chat' &&
@@ -104,7 +105,7 @@ export function syncRemoteScopedUrlForView(
     routeFromLocation.sessionId
   ) {
     state.replaceRoute({
-      deviceId: routeFromLocation.deviceId,
+      deviceId: state.deviceId,
       view: 'chat',
       sessionId: routeFromLocation.sessionId,
       employeeId: state.employeeId,
@@ -368,8 +369,8 @@ export function navigateToRemoteScopedChatSession(
     return;
   }
   const deviceId = options?.deviceId?.trim();
-  // Employee routes are device-centric. The authenticated bootstrap can resolve a
-  // missing workspace; never drop a recent click or borrow another device's team.
+  // An in-app chat selection includes the original device; the shareable route
+  // can resolve the employee again on a fresh document.
   if (!deviceId) {
     return;
   }
@@ -390,7 +391,7 @@ export function navigateToRemoteScopedChatSession(
     view: 'chat',
     sessionId: trimmedSessionId,
     mode: options?.mode === 'voice' ? 'voice' : 'text',
-    employeeId: trimmedEmployeeId === ROOT_EMPLOYEE_ID ? null : trimmedEmployeeId || null,
+    employeeId: trimmedEmployeeId || null,
     sessionInitEmployeeId: trimmedEmployeeId || null,
   });
   notifyRemoteChatSessionChanged(

@@ -19,6 +19,7 @@ import {
 } from './remote-route-paths';
 import {
   buildRemoteBrowserRoutePath,
+  buildEmployeeChatPath,
   getLocalDesktopRuntimeOrigin,
   getLocalPublicApiOrigin,
   isBrowserHostedAppHostname,
@@ -223,7 +224,7 @@ export const buildRemoteChatPath = (deviceId?: string | null): string => {
   if (!normalizedDeviceId) {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
-  return buildRemoteBrowserRoutePath('deviceChat', {
+  return buildRemoteBrowserRoutePath('deviceHome', {
     deviceId: normalizedDeviceId,
   });
 };
@@ -233,7 +234,7 @@ export const buildCanonicalRemoteDevicePath = (deviceId: string): string => {
   if (!normalizedDeviceId) {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
-  return buildRemoteBrowserRoutePath('deviceChat', {
+  return buildRemoteBrowserRoutePath('deviceHome', {
     deviceId: normalizedDeviceId,
   });
 };
@@ -247,12 +248,12 @@ export const buildCanonicalRemoteDeviceViewPath = (
     return REMOTE_DEVICE_PATH_PREFIX;
   }
   if (page === 'computer') {
-    return buildRemoteBrowserRoutePath('deviceChat', {
+    return buildRemoteBrowserRoutePath('deviceHome', {
       deviceId: normalizedDeviceId,
     });
   }
   if (page === 'terminal') {
-    return buildRemoteBrowserRoutePath('deviceChat', {
+    return buildRemoteBrowserRoutePath('deviceHome', {
       deviceId: normalizedDeviceId,
     });
   }
@@ -261,7 +262,7 @@ export const buildCanonicalRemoteDeviceViewPath = (
       deviceId: normalizedDeviceId,
     });
   }
-  return buildRemoteBrowserRoutePath('deviceChat', {
+  return buildRemoteBrowserRoutePath('deviceHome', {
     deviceId: normalizedDeviceId,
   });
 };
@@ -333,6 +334,7 @@ export const buildRemoteAccessViewPath = (
   options?: {
     page?: RemoteRoutePage | 'home' | 'container' | 'computer' | 'terminal' | 'chat';
     sessionId?: string | null;
+    employeeId?: string | null;
   }
 ): string => {
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
@@ -344,13 +346,16 @@ export const buildRemoteAccessViewPath = (
       deviceId: normalizedDeviceId,
     });
   }
-  if (options?.page === 'chat' && normalizeEmployeeId(options?.sessionId)) {
-    return buildRemoteBrowserRoutePath('deviceChatSession', {
-      deviceId: normalizedDeviceId,
-      sessionId: normalizeEmployeeId(options?.sessionId)!,
+  const employeeId = options?.employeeId?.trim() ||
+    (typeof window !== 'undefined' && getRemoteDeviceId() === normalizedDeviceId
+      ? matchRemoteRoute(window.location.pathname).employeeId : null);
+  if (employeeId) {
+    return buildEmployeeChatPath(employeeId, {
+      sessionId: options?.page === 'chat' ? options.sessionId : null,
+      deviceId: options?.page === 'chat' ? normalizedDeviceId : null,
     });
   }
-  return buildRemoteBrowserRoutePath('deviceChat', {
+  return buildRemoteBrowserRoutePath('deviceHome', {
     deviceId: normalizedDeviceId,
   });
 };
@@ -432,14 +437,6 @@ const normalizeRelativePath = (path: string): string => {
   return path.startsWith('/') ? path : `/${path}`;
 };
 
-const normalizeEmployeeId = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
 const normalizeDeviceId = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -455,17 +452,19 @@ export const getPublicRemoteDeviceId = (deviceId: string | null | undefined): st
 
 export const getRemoteDeviceId = (): string | null => {
   if (typeof window !== 'undefined') {
+    const route = matchRemoteRoute(window.location.pathname);
+    if (route.employeeId) {
+      return getPublicRemoteDeviceId(useRemoteScopeStore.getState().deviceId);
+    }
+    if (route.deviceId) {
+      return getPublicRemoteDeviceId(route.deviceId);
+    }
+    // The selector can lag navigation. Use it only for an unscoped route.
     const headerDeviceId = normalizeDeviceId(
       useRemoteBootstrapStore.getState().remoteHeaderSelectedDeviceId
     );
     if (headerDeviceId) {
       return getPublicRemoteDeviceId(headerDeviceId);
-    }
-    const routeDeviceId = normalizeDeviceId(
-      matchRemoteRoute(window.location?.pathname || '').deviceId
-    );
-    if (routeDeviceId) {
-      return getPublicRemoteDeviceId(routeDeviceId);
     }
     const injectedDeviceId = normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__);
     if (injectedDeviceId) {

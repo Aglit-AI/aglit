@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { getRemoteSurfaceHostUrl } from '../config/mobileRuntimeConfig';
 import { createMobileProjectSync } from './projectSync';
 import { createMobileSsh, mobileSshDescription } from './mobileSsh';
@@ -73,7 +74,7 @@ export type MobileEmployeeOrigin = {
 export type MobileEmployeeExecutionMetadata = Readonly<{ riskScore?: number; toolReason?: string }>;
 
 export type MobileEmployeeDevicePresentation = { name: string; icon?: string };
-export type MobileEmployeeTool = { devicePresentation?(deviceId: string, employeeId: string, registeredId: string): MobileEmployeeDevicePresentation | undefined; promptContext(signal?: AbortSignal): Promise<Record<string, unknown>>; executePipeline(deviceId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>; projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean, forceRefresh?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata, origin?: MobileEmployeeOrigin): Promise<Record<string, unknown>> };
+export type MobileEmployeeTool = { devicePresentation?(deviceId: string | null, employeeId: string, registeredId: string | null): MobileEmployeeDevicePresentation | undefined; promptContext(signal?: AbortSignal): Promise<Record<string, unknown>>; executePipeline(deviceId: string, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>; projectSync: ReturnType<typeof createMobileProjectSync>; inspectEmployee(deviceId:string):Promise<{deviceId:string;employeeId:string}>; removeRegistration(deviceId:string):Promise<void>; reserveTicket?(taskId:string):Promise<string|null>; sharedModels?: MobileSharedCodexModels; ssh: ReturnType<typeof createMobileSsh>; description: string; ensureSession(deviceId: string, signal?: AbortSignal, interactive?: boolean, forceRefresh?: boolean): Promise<void>; execute(input: unknown, signal?: AbortSignal, metadata?: MobileEmployeeExecutionMetadata, origin?: MobileEmployeeOrigin): Promise<Record<string, unknown>> };
 
 /** Uses the signed-in account's existing employee grants and pinned device sessions. */
 export function createMobileEmployeeTool(
@@ -135,10 +136,12 @@ export function createMobileEmployeeTool(
   return {
     devicePresentation(deviceId, employeeId, registeredId) {
       const current = getContext();
-      const inventory = inventories.get(deviceId);
-      if (!inventory || inventory.accountId !== current.accountId || inventory.scopeId !== current.scopeId ||
-          employeeId !== inventory.employeeId || !current.deviceIds.includes(deviceId)) return;
-      const device = inventory.devices.find(item => item?.deviceId === registeredId);
+      const matching = [...inventories].filter(([id, entry]) =>
+        (!deviceId || id === deviceId) && current.deviceIds.includes(id) && entry.employeeId === employeeId &&
+        entry.accountId === current.accountId && entry.scopeId === current.scopeId);
+      if (matching.length !== 1) return;
+      const [runtimeId, inventory] = matching[0];
+      const device = inventory.devices.find(item => item?.deviceId === (registeredId ?? runtimeId));
       if (typeof device?.displayName !== 'string' || !device.displayName.trim()) return;
       return { name: device.displayName.trim().slice(0, 256),
         ...(typeof device.icon === 'string' && device.icon.startsWith('data:image/') && device.icon.length <= 8192
@@ -243,9 +246,9 @@ export function createMobileEmployeeTool(
         const inventory = await readDeviceInventory(employee.id, signal);
         const devices = inventory.devices.map(device => {
           if (typeof device?.deviceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(device.deviceId)) return device;
-          const url = new URL('/devices/' + encodeURIComponent(employee.id) + '/chats', getRemoteSurfaceHostUrl());
-          url.searchParams.set('employeeId', inventory.employeeId);
-          url.searchParams.set('registeredDeviceId', device.deviceId);
+          const url = new URL(buildEmployeeChatPath(inventory.employeeId, {
+            deviceId: device.deviceId === employee.id ? null : device.deviceId,
+          }), getRemoteSurfaceHostUrl());
           url.searchParams.set('desktopFullscreen', '1');
           return { ...device, fullscreen_url: url.href };
         });

@@ -46,3 +46,70 @@ for (const error of [
     assert.deepEqual(await recover(error, false), []);
   });
 }
+
+const middleware = ts.transpileModule(readFileSync(`${__dirname}/../utils/remoteSurfaceAuthApi.ts`, 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+async function restoreTeamApproval({ covered = true, switchAccount = false, signed = true } = {}) {
+  const account = 'owner@example.invalid';
+  let currentAccount = account;
+  const requests = [];
+  const exports = {};
+  const mocks = {
+    '@aglit-ai/types': { RuntimeApiEndpoint: { AUTHENTICATE: 'auth' } },
+    '@aglit-ai/crypto/remote-session-crypto': {},
+    '@aglit-ai/public-api-client/browser-native-bootstrap': { isNativeRemoteSessionContext: () => false },
+    '../api/scoped-remote-request': { getTeamApprovalKeys: async (deviceId, email) => {
+      assert.equal(deviceId, 'new-teammate');
+      assert.equal(email, account);
+      if (switchAccount) currentAccount = 'other@example.invalid';
+      return covered ? { clientInstanceId: 'approved-browser' } : null;
+    } },
+    './remoteAuthenticatedAccount': { fetchRemoteAuthenticatedAccountEmail: async () => account },
+    '../config/api': {
+      getRemoteUserEmail: () => currentAccount,
+      getRemoteSessionClientId: () => 'unapproved-browser',
+      getRemotePublicApiAuthHeaders: () => ({}),
+    },
+    './remoteWorkspaceAuthParams': { buildRemoteDeviceAuthQuery: ({ deviceId }) => ({ deviceId }) },
+    '../api/runtime-api': { runtimeAPI: {
+      requestEndpoint: async (endpoint, request) => {
+        requests.push({ endpoint, request });
+        return { authenticated: true };
+      },
+      authenticateAndCommitSecurityBootstrap: async options => {
+        assert.equal(options.clientInstanceId, 'approved-browser');
+        assert.equal(options.authenticatedEmail, account);
+        const payload = await options.request({ clientInstanceId: options.clientInstanceId, enrollment: signed ? 'signed approval' : undefined },
+          { requestNonce: 'fixture-nonce' });
+        return payload ? { bootstrap: {}, payload } : null;
+      },
+    } },
+  };
+  vm.runInNewContext(middleware, { exports, require: name => mocks[name] });
+  const result = await exports.authenticateRemoteSurfaceSession({
+    deviceId: 'new-teammate', isCurrent: () => true, teamApprovalOnly: true,
+  });
+  return { requests, result };
+}
+
+test('shared browser middleware verifies approval on the target with the approved client', async () => {
+  const { requests, result } = await restoreTeamApproval();
+  assert.equal(result.session.payload.authenticated, true);
+  assert.equal(result.authenticatedEmail, 'owner@example.invalid');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].request.query.deviceId, 'new-teammate');
+  assert.equal(requests[0].request.body.deviceId, 'new-teammate');
+  assert.equal(requests[0].request.body.enrollment, 'signed approval');
+  assert.equal(requests[0].request.headers['X-Aglit-Remote-Session'], '');
+  assert.equal(requests[0].request.headers['X-Aglit-Client-Instance'], 'approved-browser');
+});
+
+for (const options of [{ covered: false }, { switchAccount: true }, { signed: false }]) {
+  test(`shared browser middleware cannot bypass the challenge for ${JSON.stringify(options)}`, async () => {
+    const { requests, result } = await restoreTeamApproval(options);
+    assert.equal(requests.length, 0);
+    assert.equal(result?.session ?? null, null);
+  });
+}

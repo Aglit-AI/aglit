@@ -1,5 +1,31 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
+function documentationHelp(section) {
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+  const markdown = section
+    ? readme.split(/(?=^## )/m).find(part => part.startsWith('## ' + section + '\n'))
+    : readme;
+  if (!markdown) throw Error('CLI help section is missing: ' + section);
+  let inCode = false;
+  const lines = [];
+  for (const line of markdown.split('\n')) {
+    if (line.startsWith('```')) {
+      inCode = !inCode;
+    } else if (inCode) {
+      lines.push('  ' + line);
+    } else {
+      lines.push(line.replace(/^#{1,3} /, '')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)'));
+    }
+  }
+  return lines.join('\n').trimEnd() + '\n';
+}
+
 const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
   return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
@@ -60,6 +86,11 @@ async function createUi(interactive, prompts) {
     account: email => answer(p.select({ message: 'Aglit account', initialValue: email ? 'keep' : 'local',
       options: email ? [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] :
         [{value:'local',label:'Continue locally'},{value:'login',label:'Sign in to Aglit',hint:'Access your teams and other computers'}] })),
+    registrationTeam: (teams, initialValue) => answer(p.select({
+      message: 'Team for this computer',
+      initialValue,
+      options: teams.map(({ id, label }) => ({ value: id, label: clean(label) })),
+    })),
     anywhereAccess: () => answer(p.confirm({message:'Enable Anywhere Access',initialValue:false,active:'Yes',inactive:'Not now'})),
     async unsignedWindows({version}) {
       activeSpinner?.stop('Desktop release selected');
@@ -102,6 +133,7 @@ async function createUi(interactive, prompts) {
         p.note([
           value.name && `Computer  ${clean(value.name)}`,
           value.email && `Account   ${clean(value.email)}`,
+          value.registrationTeam && `Team      ${clean(value.registrationTeam.teamName)}`,
           `Runtime   ${value.running ? 'running' : value.installed ? 'stopped' : 'not installed'}`,
           value.mode && `Window    ${value.windowVisible ? 'open' : 'hidden'}`,
           `Access    ${value.connected ? 'connected' : value.enabled ? 'connecting' : 'disabled'}`,
@@ -117,4 +149,4 @@ async function createUi(interactive, prompts) {
   };
 }
 
-module.exports = { createUi, teamsFromRoles };
+module.exports = { createUi, teamsFromRoles, documentationHelp };

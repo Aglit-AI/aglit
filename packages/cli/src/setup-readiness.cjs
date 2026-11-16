@@ -38,7 +38,11 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
       const current = await control('status');
       if (current.email !== ownerEmail || deviceId && current.deviceId !== deviceId)
         throw Error('The setup account or device changed. Existing access was preserved; rerun aglit init.');
-      if (current.enabled === true && current.connected === true && current.deviceId) return current;
+      if (current.enabled === true && current.connected === true && current.deviceId) {
+        if (interactive && current.requireTwoFactor !== false)
+          ui.info('When a new viewer needs verification, approve it on this computer to get the six-digit security code.');
+        return current;
+      }
       await delay(1500);
     }
     throw Error('Anywhere Access setup is still incomplete. Check local settings and rerun aglit init to resume.');

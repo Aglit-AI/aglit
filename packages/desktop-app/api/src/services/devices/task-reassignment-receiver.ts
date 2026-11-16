@@ -172,10 +172,16 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       const previousRun = (await tasks.listTaskRuns(task.id)).find(run => run.id === body.request_id);
       if (previousRun && previousRun.chatSessionId !== body.request_id)
         throw fail('Activation run identity changed');
-      if (!previousRun) await withTaskReassignmentActivation(storage.userDataPath, task.id, body.request_id, () =>
-        container.resolve(TaskSchedulerService).runTaskNow(task.id, {
+      if (!previousRun) await withTaskReassignmentActivation(storage.userDataPath, task.id, body.request_id, async () => {
+        // Staging deliberately pauses the definition. Restore the original active
+        // state only inside committed activation, before the startup transaction
+        // checks it; the incoming fence still excludes other provider launches.
+        await tasks.updateTask(task.id, { status: 'active' });
+        await principal.assertCurrent();
+        return container.resolve(TaskSchedulerService).runTaskNow(task.id, {
           triggerSource: 'manual', runtime: { runId: body.request_id, sessionId: body.request_id },
-        }));
+        });
+      });
     } else if (saved.originalStatus === 'draft') await tasks.updateTask(task.id, { status: 'draft' });
     await principal.assertCurrent();
     await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'activated' }));

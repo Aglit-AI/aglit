@@ -25,13 +25,12 @@ const {isRunPromoted}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
-const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
 const digest = input => crypto.createHash('sha256').update(input).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
-const scriptKey = node => node.packageSource ? node.packageSource + '/' + node.command : node.command;
+const scriptKey = node => node.shellCommand ? 'shell:' + node.key : node.packageSource ? node.packageSource + '/' + node.command : node.command;
 const safeId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/.test(value);
 const commitId = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 // Windows mode bits do not prove custody. Use the original native ACL reader
@@ -218,12 +217,7 @@ function createDevicePipelineService(options = {}) {
     const files = (await git(record,['ls-tree','-rz','--name-only',commit])).split('\0').filter(Boolean);
     if (files.length > 100000) throw Error('Repository exceeds bounded pipeline discovery limit');
     const configs = files.filter(file => /(^|\/)\.aglit\/pipelines\.yaml$/.test(file));
-    record.aglitSourceProfile=files.includes('scripts/dev/create-task-worktree.py')&&files.includes('scripts/dev/task-worktree-profile.json');
     if (configs.length > 64) throw Error('Repository exceeds pipeline limit');
-    const manifests = new Map();
-    for (const file of files.filter(file => /(^|\/)package\.json$/.test(file)).slice(0,2048)) {
-      try { const value=JSON.parse(await source(record,file,commit)); if (value.name) manifests.set(value.name,{path:path.posix.dirname(file),value}); } catch { /* unreadable manifests fail script validation at admission */ }
-    }
     const errors=[], found=[];
     for (const configPath of configs) {
       const id = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
@@ -232,53 +226,22 @@ function createDevicePipelineService(options = {}) {
         const plan = compilePipelineConfig(yaml(raw));
         const packagePath = path.posix.dirname(path.posix.dirname(configPath));
         const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
-        const manifest = JSON.parse(await source(record,manifestFile,commit));
+        const manifest = files.includes(manifestFile) ? JSON.parse(await source(record,manifestFile,commit)) : {};
         const packageSources = new Map();
-        for (const directory of new Set(Object.values(plan.config.sources || {}))) {
-          if (!files.includes(directory + '/package.json')) throw Error('Missing pipeline package source: ' + directory);
-          packageSources.set(directory, JSON.parse(await source(record,directory + '/package.json',commit)));
+        const workingDirectories = new Set(plan.nodes.map(node=>node.packageSource).filter(Boolean));
+        for (const directory of workingDirectories) {
+          if (directory !== '.' && !files.some(file=>file.startsWith(directory+'/'))) throw Error('Missing Pipeline working directory: ' + directory);
+          const file=directory==='.'?'package.json':directory+'/package.json';
+          packageSources.set(directory,files.includes(file)?JSON.parse(await source(record,file,commit)):{});
         }
         for (const node of plan.nodes) {
           const commandManifest = node.packageSource ? packageSources.get(node.packageSource) : manifest;
-          if (node.command && typeof commandManifest.scripts?.[node.command] !== 'string')
+          if (node.command && !node.shellCommand && typeof commandManifest.scripts?.[node.command] !== 'string')
             throw Error('Missing package script: ' + scriptKey(node));
         }
-        const dependencyPaths = new Set([packagePath,...packageSources.keys()]);
-        function includeDependencies(value,seen=new Set()) {
-          for (const name of Object.keys({...value.dependencies,...value.devDependencies,...value.optionalDependencies})) {
-            if (seen.has(name)) continue; seen.add(name);
-            const dependency = manifests.get(name);
-            if (dependency) { dependencyPaths.add(dependency.path); includeDependencies(dependency.value,seen); }
-          }
-        }
-        includeDependencies(manifest);
-        for (const packageManifest of packageSources.values()) includeDependencies(packageManifest);
-        const sourcePaths=new Set([...dependencyPaths]);
-        for(const input of plan.config.inputs||[]){const prefix=path.posix.normalize(path.posix.join(packagePath,input.split(/[?*{]/)[0]));
-          if(prefix==='..'||prefix.startsWith('../'))throw Error('Pipeline input escapes registered repository');
-          const candidate=prefix.replace(/\/$/,'');if(candidate&&files.some(file=>file===candidate||file.startsWith(candidate+'/')))sourcePaths.add(candidate);
-        }
-        // Native publication and freshness must observe the same committed
-        // producer inputs. A sparse plan may not hide a publisher dependency.
-        const publisherInputs=new Set();
-        if(record.aglitSourceProfile){
-          const byPath=new Map([...manifests.values()].map(item=>[item.path+'/package.json',item.value]));
-          for (const publisher of ['packages/desktop-app','packages/host-app']) {
-            const platforms = new Set(plan.nodes.filter(node => (node.packageSource || packagePath) === publisher)
-              .map(node => node.platform).filter(platform => ['darwin','win32'].includes(platform)));
-            for (const platform of platforms) {
-              for (const input of releaseInputs(publisher.slice(9),platform==='darwin'?'mac':'win',relative=>byPath.get(relative))) {
-                publisherInputs.add(input);
-                if(files.some(file=>file===input||file.startsWith(input+'/')))sourcePaths.add(input);
-              }
-            }
-          }
-        }
-        // Committed helper scripts are source dependencies of package scripts.
-        if(files.some(file=>file.startsWith('scripts/')))sourcePaths.add('scripts');
         found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
           packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
-          dependencyPaths:[...dependencyPaths],sourcePaths:[...sourcePaths],publisherInputs:[...publisherInputs],status:'idle',updatedAt:now()});
+          sourcePaths:['.'],status:'idle',updatedAt:now()});
       } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (!preview && state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
     }
     // A removed or invalid config cannot silently execute a previous definition.
@@ -306,26 +269,13 @@ function createDevicePipelineService(options = {}) {
   }
   async function affected(record, previous, current) {
     if (!previous || !commitId(previous.sourceCommit)) return true;
-    if (!current.config.watch && previous.configRevision !== current.configRevision) return true;
     if (previous.sourceCommit === current.sourceCommit) return false;
+    if (!current.config.watch) return true;
     const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
-    const publisherScope=[...new Set([...(previous.publisherInputs||[]),...(current.publisherInputs||[])])];
-    if(publisherScope.length&&changed.some(file=>affectsRelease(publisherScope,file)))return true;
-    // Asset-only workflows opt out of package/dependency/config churn. The
-    // definition still refreshes, but only an edit in a watched path admits a
-    // subsequent run. Native publishers retain their mandatory source scope.
-    if(current.config.watch)return current.config.watch.some(input=>{
+    return current.config.watch.some(input=>{
       const prefix=path.posix.join(current.packagePath,input);
       return changed.some(file=>file===prefix||file.startsWith(prefix+'/'));
     });
-    const globalFiles = new Set(['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.npmrc']);
-    return changed.some(file => globalFiles.has(file) || file===current.configPath || current.dependencyPaths.some(directory=>directory==='.' || file.startsWith(directory+'/')) ||
-      (current.config.inputs || []).some(input=> {
-        // Resolve package-relative glob roots conservatively; a broader rebuild
-        // is safe, missing a transitive input would reuse the wrong artifact.
-        const prefix=path.posix.normalize(path.posix.join(current.packagePath,input.split(/[?*{]/)[0]));
-        return file===prefix || file.startsWith(prefix.endsWith('/') ? prefix : prefix+'/');
-      }));
   }
   async function refresh(record, force=false, selectedCommit) {
     const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
@@ -340,14 +290,13 @@ function createDevicePipelineService(options = {}) {
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
-        ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
+        ...((changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
         runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates,
           // Installing an approval boundary revokes an older automatic gate,
           // including for the retained frozen candidate. Later approvals survive refresh.
           ...Object.fromEntries(current.nodes.filter(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)).map(node=>[node.key,false]))}};
       if(current.nodes.some(node=>node.manualApproval===true&&!previous?.nodes.some(old=>old.key===node.key&&old.manualApproval===true)))
         state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
-      if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
       delete state.pipelines[current.id].configurationError;
     }
     record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
@@ -428,7 +377,7 @@ function createDevicePipelineService(options = {}) {
     });
   }
   function cacheRoot(value) {
-    const configured=value.config.cache.directory;
+    const configured=path.posix.join('~/.aglit-ai/pipelines',value.packagePath==='.'?'repository':path.posix.basename(value.packagePath));
     const expanded=configured==='~'?os.homedir():configured.startsWith('~/')?path.join(os.homedir(),configured.slice(2)):configured;
     const base=path.isAbsolute(expanded)?path.resolve(expanded):path.resolve(stateRoot,'cache',expanded);
     const home=path.resolve(os.homedir());
@@ -508,17 +457,18 @@ function createDevicePipelineService(options = {}) {
     delete value.lastError;delete value.waitReason;
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
     if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
-    const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
-    const scriptDefinitions=JSON.parse(await source(record,manifestFile,value.sourceCommit)).scripts||{};
-    const sourceScripts = new Map();
-    for (const node of value.nodes.filter(node => node.command && node.packageSource)) {
-      if (!sourceScripts.has(node.packageSource)) {
-        const manifest = JSON.parse(await source(record,node.packageSource + '/package.json',value.sourceCommit));
-        sourceScripts.set(node.packageSource,manifest.scripts || {});
+    const byPackage=new Map();
+    const scriptDefinitions={};
+    for (const node of value.nodes.filter(node=>node.command)) {
+      if (node.shellCommand) { scriptDefinitions[scriptKey(node)]=node.shellCommand; continue; }
+      const directory=node.packageSource||value.packagePath;
+      if (!byPackage.has(directory)) {
+        const file=directory==='.'?'package.json':directory+'/package.json';
+        byPackage.set(directory,JSON.parse(await source(record,file,value.sourceCommit)).scripts||{});
       }
-      const script = sourceScripts.get(node.packageSource)[node.command];
+      const script=byPackage.get(directory)[node.command];
       if (typeof script !== 'string') throw Error('Missing admitted package script: ' + scriptKey(node));
-      scriptDefinitions[scriptKey(node)] = script;
+      scriptDefinitions[scriptKey(node)]=script;
     }
     // An approval belongs to one candidate; never inherit a previous release grant.
     for(const node of value.nodes)if(node.manualApproval===true)value.gates[node.key]=false;
@@ -546,7 +496,7 @@ function createDevicePipelineService(options = {}) {
     if(state.controllerDrain)throw Error('Original controller is draining');
     const value=pipeline(input.pipelineId),run=getRunRecord(value.id,input.runId),node=run.nodes.find(item=>item.key===input.nodeKey),command=run.commands.find(item=>item.key===input.nodeKey),attempt=command?.attempts.at(-1);
     if(command?.status!=='running')throw Error('Original CLI node is not running');
-    const binding=node?.platform?external().getNativeBinding(value.id,node.platform,node.key):null;
+    const binding=node?external().getNativeBinding(value.id,node.platform,node.key):null;
     return require('./pipeline-cli-origin-acceptance.cjs').project({run,pipeline:value,repository:repo(value.repositoryId),node,attempt,request:input,verified,binding,
       readResult:previous=>read(path.join(attemptDirectory(run,previous),'result.json'),null)});
   }
@@ -564,6 +514,28 @@ function createDevicePipelineService(options = {}) {
     if(admitted?.status==='waiting'&&admitted.error?.startsWith('Blocked:'))command.waitReason=admitted.error;
     else if(command.waitReason?.startsWith('Blocked: original Iris'))delete command.waitReason;
     return admitted;
+  }
+  function receiveNativeReceiptReady(event, peer) {
+    const value = pipeline(event.pipelineId);
+    const run = getRunRecord(value.id, event.runId);
+    const command = run.commands.find(item => item.key === event.nodeKey);
+    const attempt = command?.attempts.find(item => item.id === event.sourceAttemptId);
+    if (attempt?.kind !== 'remote' || attempt.admissionSubmitted === false) return false;
+    const execution = attempt.execution;
+    const node = run.nodes.find(item => item.key === event.nodeKey);
+    const binding = execution?.binding ?? (node && external().getNativeBinding(value.id, node.platform, node.key));
+    if (!binding || (execution && execution.receiptId !== event.receiptId) || binding.authorizationId !== event.authorizationId ||
+        binding.targetDeviceId !== peer.sourceDeviceId || binding.sourceDeviceId !== peer.targetDeviceId ||
+        binding.targetKeyFingerprint !== peer.sourceKeyFingerprint || binding.sourceKeyFingerprint !== peer.targetKeyFingerprint ||
+        binding.ownerId !== peer.ownerId || binding.actorEmail !== peer.actorEmail) return false;
+    // Retransmitted hints for an already settled attempt cause no new observation.
+    if (attempt.closureConfirmed === true || value.activeRunId !== run.id || command.attempts.at(-1) !== attempt) return true;
+    if (!attempt.remoteReceiptReady) {
+      attempt.remoteReceiptReady = event.receiptId;
+      delete attempt.observationError;
+      saveRun(run);
+    }
+    return true;
   }
   async function reconcile(run) {
     // Observe retained uncertain attempts for later positive closure evidence.
@@ -587,10 +559,6 @@ function createDevicePipelineService(options = {}) {
         try {
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.agentAdapter.poll(clone(attempt.task)));
           if (!receipt) continue;
-          const scope=attempt.notificationScope;
-          if(scope&&attempt.task.deviceId===scope.deviceId&&attempt.task.ownerEmail===scope.ownerEmail)
-            external().observeLocalExecutionNotification(attempt.id,scope,command.key,attempt.kind,receipt,
-              run.packageName||run.config.name,run.nodes.find(node=>node.key===command.key)?.name);
           retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
           if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
@@ -599,6 +567,21 @@ function createDevicePipelineService(options = {}) {
           if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else if (attempt.kind==='remote') {
+        if (options.executionAdapter) {
+          const observedAt = Date.now();
+          const lastObservation = attempt.lastRemoteObservationAt;
+          const cancellationAt = Math.max(
+            Date.parse(command.cancelRequestedAt) || 0,
+            Date.parse(run.cancelRequestedAt) || 0,
+          );
+          // Existing attempts get one recovery read. After that, read only in
+          // response to a runner event or a newly requested cancellation.
+          if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation) {
+            if (!attempt.remoteReceiptReady) continue;
+            if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
+          }
+          attempt.lastRemoteObservationAt = observedAt;
+        }
         if(!attempt.execution&&options.executionAdapter?.recoverAdmission)try{
           const node=run.nodes.find(value=>value.key===command.key);
           if(!node)throw Error('Original native node unavailable');
@@ -612,7 +595,14 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
-          const receipt=admitWorkflowAcceptance(run,command,attempt,await options.executionAdapter.poll(clone(attempt.execution)));
+          if (attempt.remoteReceiptReady && attempt.execution.receiptId !== attempt.remoteReceiptReady)
+            throw Error('Original native receipt event identity differs');
+          const observation = await options.executionAdapter.poll(clone(attempt.execution));
+          if (attempt.remoteReceiptReady && observation?.closureConfirmed !== true)
+            throw Error('Original native receipt closure is still unconfirmed');
+          const receipt=admitWorkflowAcceptance(run,command,attempt,observation);
+          delete attempt.observationError;
+          delete attempt.remoteReceiptReady;
           retainResult(run,attempt,receipt);
           if(receipt?.task)attempt.task=receipt.task;
           if(receipt?.status==='running'&&command.status==='interrupted'){
@@ -626,9 +616,6 @@ function createDevicePipelineService(options = {}) {
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
-        if(receipt&&attempt.notificationScope)
-          external().observeLocalExecutionNotification(attempt.id,attempt.notificationScope,command.key,attempt.kind,receipt,
-            run.packageName||run.config.name,run.nodes.find(node=>node.key===command.key)?.name);
         if(receipt?.status==='running')retainResult(run,attempt,receipt);
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+pendingCommandDelay(run,command);}
@@ -687,11 +674,12 @@ function createDevicePipelineService(options = {}) {
         if(!remote||(node.packageSource||run.packagePath)!=='packages/cli')throw Error('CLI acceptance requires an explicitly authorized device');
         await options.executionAdapter?.prepare?.({pipelineId:run.pipelineId,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node)});
         const target=require('./pipeline-cli-target.cjs');
-        target.assertBinding(external().getNativeBinding(run.pipelineId,node.platform||'win32',node.key));
+        target.assertBinding(external().getNativeBinding(run.pipelineId,node.platform,node.key));
       }catch{command.waitReason='Set up and authorize a CLI acceptance device for this Pipeline node';command.admissionNotStarted=true;saveRun(run);return;}
     }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const adapter=remote?options.executionAdapter:node.agent?options.agentAdapter:null;
+    if(attempt.kind==='command')attempt.runnerDeviceId=options.getLocalDeviceId?.();
     if(adapter?.tracksSubmission===true)attempt.admissionSubmitted=false;
     const beforeSubmit=()=>{if(attempt.admissionSubmitted===false){attempt.admissionSubmitted=true;saveRun(run);}};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
@@ -704,16 +692,12 @@ function createDevicePipelineService(options = {}) {
       if(attempt.kind!=='remote'){
         const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
         if(actual!==run.sourceCommit)throw Error('Admitted source changed; select the new repository commit in a new run');
-        if(node.packageSource && fs.realpathSync(context.cwd)!==context.cwd)
+        if(fs.realpathSync(context.cwd)!==context.cwd)
           throw Error('Admitted package source must remain inside its original checkout');
-        if(node.command){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
+        if(node.command&&!node.shellCommand){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[scriptKey(node)])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
       if(!remote&&options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered runner changed before execution');
-      if(!remote&&options.agentAdapter?.getExecutionNotificationScope){
-        try{attempt.notificationScope=await options.agentAdapter.getExecutionNotificationScope();}catch{/* Notifications never gate local execution. */}
-        if(attempt.notificationScope)saveRun(run);
-      }
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
       if (attempt.kind==='agent') {
         admissionStarted=true;
@@ -735,7 +719,7 @@ function createDevicePipelineService(options = {}) {
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
         const supervisorEntry=fs.realpathSync(supervisorPath()),supervisorEntrySha256=digest(fs.readFileSync(supervisorEntry));
-        atomic(launchPath,{supervisorEntry,supervisorEntrySha256,token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
+        atomic(launchPath,{supervisorEntry,supervisorEntrySha256,token:attempt.token,script:node.command,...(node.shellCommand?{shellCommand:node.shellCommand}:{}),cwd:context.cwd,cacheDirectory:context.cacheDirectory,
           buildDirectory:context.buildDirectory,nativeEnvironment,commandContext:executionContext.context,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
         saveRun(run);
         admissionStarted=true;
@@ -746,7 +730,7 @@ function createDevicePipelineService(options = {}) {
       }
     } catch(error) {
       const beforeAdmission=attempt.kind==='remote'&&error.pipelineAdmissionNotStarted===true||
-        attempt.kind==='agent'&&error.pipelineAgentAdmissionNotStarted===true;
+        attempt.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true);
       if(beforeAdmission){
         command.attempts.pop();command.status='pending';command.admissionNotStarted=true;
         command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;
@@ -1064,6 +1048,7 @@ function createDevicePipelineService(options = {}) {
     admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
     cancelExternalNode:(input,verified)=>readOnly(()=>external().cancelExternalNode(input,verified)),
     getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),
+    receiveNativeReceiptReady:(event,peer)=>exclusive(()=>receiveNativeReceiptReady(event,peer)),
     readCliAcceptanceProjection:(input,verified)=>readOnly(()=>readCliAcceptanceProjection(input,verified)),
     readNativeCliAcceptanceProjection:input=>readOnly(()=>external().readNativeCliAcceptanceProjection(input)),
     getExternalNodeLog:(id,verified)=>readOnly(()=>external().getExternalNodeLog(id,verified)),
@@ -1156,13 +1141,16 @@ function projectRun(run,repositoryUrl){
         reference?.nodeKey===command.key&&reference?.receiptId;
       const localCommand=attempt.kind==='command'&&(Number.isSafeInteger(attempt.supervisorPid)||Number.isInteger(attempt.exitCode));
       const deviceId=remote?reference.binding?.targetDeviceId:
-        attempt.kind==='agent'?attempt.task?.deviceId:localCommand?attempt.notificationScope?.deviceId:undefined;
+        attempt.kind==='agent'?attempt.task?.deviceId:localCommand?(attempt.runnerDeviceId??attempt.notificationScope?.deviceId):undefined;
       if(typeof deviceId==='string'&&/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(deviceId))attempt.runner={deviceId};
       else delete attempt.runner;
       delete attempt.token;
       delete attempt.supervisorPid;
       delete attempt.execution;
+      delete attempt.runnerDeviceId;
       delete attempt.notificationScope;
+      delete attempt.lastRemoteObservationAt;
+      delete attempt.remoteReceiptReady;
     }
   }
   return output;

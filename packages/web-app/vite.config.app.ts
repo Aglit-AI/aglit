@@ -1,5 +1,6 @@
 import { mobileFolderSyncPlugin } from '../../scripts/mobile/folder-sync-vite-plugin.cjs';
 import productCopy from '../types/src/product-copy.json';
+import productIntro from '../host-setup-shared/src/ui/product-intro-copy.json';
 import react from '@vitejs/plugin-react-swc';
 import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
@@ -120,7 +121,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/api') ||
           url.startsWith('/__aglit-prod') ||
           url.startsWith('/auth') ||
-          url.startsWith('/devices') ||
+          url.startsWith('/employees') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
           url.startsWith('/remote-access/api') ||
@@ -169,7 +170,7 @@ function appHtmlPlugin(): Plugin {
             include: ['/*'],
             exclude: [
               '/agents/*',
-              '/devices/*',
+              '/employees/*',
               '/devices/*',
               '/remote-access',
               '/remote-access/*',
@@ -212,7 +213,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('app'),
-  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline) } }, mobileFolderSyncPlugin(), ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,
@@ -289,7 +290,7 @@ export default defineConfig(({ mode, command }) => {
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      '/devices': withDevRemoteHtmlProxyFix({
+      '/employees': withDevRemoteHtmlProxyFix({
         target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,

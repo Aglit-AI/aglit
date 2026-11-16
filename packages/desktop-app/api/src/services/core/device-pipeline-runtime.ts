@@ -162,6 +162,7 @@ export function getDevicePipelineRuntime(): Service {
       }};
     },
     nodeEnvironment: localNodeEnvironment,
+    getLocalDeviceId: getLocalSessionDeviceId,
     agentAdapter: {
       tracksSubmission: true,
       getRepairScope: () => agentRuntime().getRepairScope(),
@@ -169,8 +170,6 @@ export function getDevicePipelineRuntime(): Service {
       recoverAdmission: input => agentRuntime().recoverAdmission(input),
       poll: reference => agentRuntime().poll(reference),
       notifyRepair: input => agentRuntime().notifyRepair(input),
-      getExecutionNotificationScope: () => agentRuntime().getExecutionNotificationScope(),
-      notifyExecution: input => agentRuntime().notifyExecution(input),
     },
     onError,
     },

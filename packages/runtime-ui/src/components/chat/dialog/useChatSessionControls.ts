@@ -204,7 +204,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
           toolName: 'p1_system',
           args: { action: 'stop_session', sessionId: targetSessionId },
           employeeId: employeeIdentifier ?? 'root-agent',
-          x_aglit_ai_tool_reason: 'UI: Stop session fallback',
+          x_aglit_ai_tool_reason: 'Stop session fallback from Console',
         });
       }
       if (ENABLE_SESSION_DEBUG_LOGS) {

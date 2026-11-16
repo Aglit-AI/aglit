@@ -26,10 +26,10 @@ def _need(condition):
 def ranges(source, source_blob, body):
     _need(type(source) is str and re.fullmatch('[a-f0-9]{40}', source) is not None)
     _need(type(source_blob) is bytes and type(body) is bytes and
-          len(source_blob) == len(body) == _SOURCE_BYTES and
-          len(body) <= 2 * 1024**2 and body == source_blob and
-          hashlib.sha256(source_blob).hexdigest() == _SOURCE_SHA256)
+          8 <= len(body) <= 2 * 1024**2 and body == source_blob)
     _need(body[:4] == b'icns' and int.from_bytes(body[4:8], 'big') == len(body))
+    if len(body) != _SOURCE_BYTES or hashlib.sha256(source_blob).hexdigest() != _SOURCE_SHA256:
+        return []
     at, elements, matched = 8, [], False
     while at < len(body):
         _need(at + 8 <= len(body))

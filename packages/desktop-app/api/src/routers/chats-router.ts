@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { getTaskDefinitionEmployeeId } from '../services/task/task-definition-contract';
 import { listNativeEmployeeConversations, hydrateNativeConversation, isNativeHistoryDeliveryTarget, NativeHistoryAccessError } from '../services/provider/codex-session-history';
 import { assertNativeHistoryRequestAccess, isNativeHistoryIpcRequest, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
@@ -1544,7 +1545,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return {
         context: {
           employeeId: scope.employeeId, sessionId: scope.sessionId, deviceId: scope.deviceId,
-          chatPath: `/devices/${encodeURIComponent(scope.deviceId)}/chats/${encodeURIComponent(scope.sessionId)}`,
+          chatPath: buildEmployeeChatPath(scope.employeeId, scope),
           ...(task ? { taskId: task.id, ...(task.ticketId ? { ticketId: task.ticketId } : {}), taskName: task.name } : {}),
         },
         actions: entries.map(entry => ({

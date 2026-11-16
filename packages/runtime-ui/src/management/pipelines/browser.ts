@@ -52,6 +52,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const page = () => pageRoutes.find(route => pageKey(route) === selectedPage);
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
   const date = (value: string) => new Date(value).toLocaleString();
+  function runnerDuration(row: PipelineRunnerActivityView) {
+    const start = Date.parse(row.startedAt ?? '');
+    const end = row.status === 'running' && row.executionStarted ? Date.now() : Date.parse(row.completedAt ?? '');
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start ||
+        (row.status !== 'running' && !row.closureConfirmed)) return undefined;
+    const seconds = Math.floor((end - start) / 1000);
+    if (seconds < 60) return seconds ? `${seconds}s` : '<1s';
+    return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+  }
   const reportCurrent = (queue?: Queue) => {
     const age = queue?.reportedAt ? Date.now() - Date.parse(queue.reportedAt) : Infinity;
     return readAvailable && age >= 0 && age <= Math.max(120000, (queue?.intervalSeconds ?? 60) * 3000);
@@ -126,10 +135,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);
       append(panel, element('small', 'Agent task · ' + nativeStatus + (observing ? ' · Waiting for workflow completion evidence' : ''), 'muted'));
       const taskDeviceId = attempt.task.deviceId ?? deviceId;
-      if (validDeviceId(taskDeviceId) &&
+      if (validDeviceId(taskDeviceId) && validDeviceId(attempt.task.employeeId) &&
           typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const link = element('a', 'Open agent task');
-        link.href = 'https://console.aglit.ai/devices/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(attempt.task.employeeId) + '/chats/' + encodeURIComponent(attempt.task.sessionId) + '?' + new URLSearchParams({deviceId: taskDeviceId});
         link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
       }
     }
@@ -169,9 +178,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         element('small', 'Source: ' + report.sourceCommit + ' · Task device: ' + (attempt.task?.deviceId || deviceId || 'Not reported') + ' · Runner: ' + (deviceId || 'Not reported'), 'muted'));
       append(proofBox, element('small', 'Recorded observations from this workflow; case status does not establish release approval.', 'muted'));
       const taskDeviceId = attempt.task?.deviceId ?? deviceId;
-      if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+      if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && validDeviceId(attempt.task.employeeId) && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const taskLink = element('a', 'Open original proof task');
-        taskLink.href = 'https://console.aglit.ai/devices/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        taskLink.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(attempt.task.employeeId) + '/chats/' + encodeURIComponent(attempt.task.sessionId) + '?' + new URLSearchParams({deviceId: taskDeviceId});
         taskLink.target = '_blank'; taskLink.rel = 'noopener noreferrer'; append(proofBox, taskLink);
       }
       let previewQueued = false;
@@ -614,8 +623,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
             failed: row.closureConfirmed ? 'Failed' : 'Closure unconfirmed',
             interrupted: row.closureConfirmed ? 'Interrupted' : 'Closure unconfirmed',
           }[row.status];
-          append(activity, stageCard(row.nodeKey, status,
-            [row.runnerName, row.kind === 'agent' ? 'Workflow' : 'Command', short(row.sourceCommit), date(row.createdAt)].join(' · '),
+          const name = row.packagePath && row.packagePath !== '.' ? `${row.packagePath}/${row.nodeKey}` : row.nodeKey;
+          append(activity, stageCard(name, status,
+            [row.runnerName, row.kind === 'agent' ? 'Workflow' : 'Command', short(row.sourceCommit), date(row.createdAt),
+              runnerDuration(row)].filter(Boolean).join(' · '),
             readAvailable && status === 'Running'));
         }
         append(list, activity);

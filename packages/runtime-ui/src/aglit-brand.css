@@ -1,0 +1,14 @@
+:root {
+  --aglit-workspace-background:
+    radial-gradient(circle at 18% 8%, rgba(255, 255, 255, 0.98), transparent 36%),
+    radial-gradient(circle at 82% 88%, rgba(218, 236, 250, 0.48), transparent 42%),
+    linear-gradient(180deg, #fbfbfc 0%, #f3f4f7 100%);
+  --aglit-header-max-width: 1760px;
+  --aglit-header-gutter: clamp(24px, 5.1vw, 88px);
+  --aglit-header-top: clamp(16px, 2.3vw, 28px);
+  --aglit-wordmark-width: clamp(114px, 10vw, 174px);
+}
+
+@media (max-width: 680px) {
+  :root { --aglit-header-top: 14px; }
+}

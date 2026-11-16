@@ -132,7 +132,7 @@ export const useChatTodo = ({
         let inflight = queuedTodoRefreshInflight.get(refreshKey);
         if (!inflight) {
           inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
-            const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
+            const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
               employeeId: effectiveEmployeeId,
               sessionId: activeSessionId,
               source: 'user',

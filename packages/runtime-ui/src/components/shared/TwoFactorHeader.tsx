@@ -6,7 +6,7 @@ export function TwoFactorHeader({ title, description }: { title: string; descrip
     <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-700">
       <ShieldCheck className="h-5 w-5" />
     </span>
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1 break-words">
       <h1 className="text-xl font-semibold text-neutral-950">{title}</h1>
       {description && <p className="text-xs text-neutral-600">{description}</p>}
     </div>

@@ -84,6 +84,15 @@ async function cachedNativeEnrollments(account: string, storage: Pick<typeof Sec
   } catch { return []; }
 }
 
+/** A presentation hint from the phone's own saved, verified grants. */
+export async function readMobilePairedDevices(account: string, clientInstanceId: string,
+  signingPublicKey: string | undefined, encryptionPublicKey: string | undefined): Promise<Set<string>> {
+  const grants = await cachedNativeEnrollments(account);
+  return new Set(grants.filter(grant => grant.expiresAt > Date.now() && grant.clientInstanceId === clientInstanceId &&
+    grant.signingPublicKey === signingPublicKey && grant.encryptionPublicKey === encryptionPublicKey)
+    .flatMap(grant => grant.computers.map(device => device.deviceId)));
+}
+
 export async function verifyNativeClientEnrollment(certificate: RemoteClientEnrollment, input: {
   account: string; targetDeviceId: string; signingPublicKey: string; encryptionPublicKey: string;
 }) {

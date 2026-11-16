@@ -7,7 +7,7 @@ import { enrolledComputerIdentity } from '../computer-identity';
 import { currentSharedDeviceTeam } from './team-device-access';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
-const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:authorizations|admissions|cancellations|receipts|logs|cli-acceptance)$/;
+const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:authorizations|admissions|cancellations|receipts|logs|cli-acceptance|receipt-ready)$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/e2ee\/([0-9a-f-]{36})$/;
 const TEAM_ENROLLMENT_ROUTE = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/enrollment-broadcast$/;
 export type AuthenticatedEmployeeRequest = {
@@ -17,7 +17,7 @@ export type AuthenticatedEmployeeRequest = {
   byteCount?: number;
 };
 
-async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledTeamEnv & { AGLIT_ARTIFACTS?: R2Bucket },
+async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledTeamEnv,
   envelope: ReturnType<typeof parseManagedDeviceEnvelope>, rawBody: string): Promise<AuthenticatedEmployeeRequest | Response> {
   const deny = (status: number, error: string) => Response.json({ error }, { status });
   const [source, target] = await Promise.all([
@@ -34,12 +34,9 @@ async function authenticateOwnerPipelineRequest(request: Request, env: EnrolledT
   if (signed.deviceId !== source.deviceId) return deny(403, 'Pipeline signing source mismatch');
   if (!await currentSharedDeviceTeam(env, source, target))
     return deny(403, 'Pipeline endpoints are not in the same team');
-  if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
-  const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
-  const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
-  if (!claimed) return deny(409, 'Employee request nonce consumed');
-  // This is opaque transport only. The target must still decrypt and authorize
-  // the exact native grant, source, node, configuration and command custody.
+  // The relay cannot open the envelope. The destination authorizes the native
+  // grant and deduplicates admission and cancellation against the original
+  // attempt. Receipt hints coalesce there, and responses are sealed to the caller.
   return { kind: 'pipeline', targetDeviceId: target.deviceId, rawBody };
 }
 
@@ -102,6 +99,7 @@ export async function authenticateEmployeeRequest(
         !pipeline && envelope.employeeId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
     if (pipeline && envelope.employeeId === `pipeline-device:${envelope.targetDeviceId}`)
       return await authenticateOwnerPipelineRequest(request, env, envelope, rawBody);
+    if (url.pathname === '/remote-access/api/pipelines/native/receipt-ready') return deny(403, 'Pipeline owner endpoints required');
     const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId);
     if (!enrolled) return deny(403, 'Employee team assignment unavailable');
     if (enrollment && enrolled.team.teamId !== enrollment[1]) return deny(403, 'Enrollment team scope mismatch');

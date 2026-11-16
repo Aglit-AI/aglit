@@ -264,12 +264,15 @@ try {
     Module._initPaths();
     writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
   }
-  const applicationSelector = path.join(computerUseRoot, 'profile', 'deploy', 'computer-use-application.json');
+  // The scoped bootstrap sets this path only after validating the signed
+  // environment, installed executable and original private profile.
+  const applicationProfile = scopedComputerUseRoot ? process.env.AGLIT_USER_DATA_PATH : path.join(computerUseRoot, 'profile');
+  const applicationSelector = path.join(applicationProfile, 'deploy', 'computer-use-application.json');
   let computerUseApplication = null;
-  if (computerUseRequested && !scopedComputerUseRoot && fs.existsSync(applicationSelector)) {
+  if (computerUseRequested && (!scopedComputerUseRoot || process.platform === 'darwin') && fs.existsSync(applicationSelector)) {
     const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
       'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
-    computerUseApplication = require(nativeEntry).loadComputerUseApplication(path.join(computerUseRoot, 'profile'));
+    computerUseApplication = require(nativeEntry).loadComputerUseApplication(applicationProfile);
     if (computerUseApplication) Object.assign(process.env, {
       AGLIT_RUNTIME_ROOT: computerUseApplication.root,
       AGLIT_PRODUCTION_RUNTIME_RELEASE: '1',

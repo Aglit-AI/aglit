@@ -13,6 +13,7 @@ import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSe
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
 import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
+import { RemoteEmployeeUnavailable } from '@/components/aglit/RemoteEmployeeUnavailable';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
 import { normalizePrimaryAssistantEmployeeId } from '../utils/employee-identity';
 import { type AttachmentPayload, ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
@@ -79,10 +80,9 @@ import {
   DEFAULT_AGENT_EXAMPLE_PHRASES,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
-  buildRemoteBrowserRoutePath,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
@@ -854,6 +854,7 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.connectionPending === next.connectionPending &&
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.deviceId === next.deviceId &&
+    previous.employeeId === next.employeeId &&
     previous.employeeName === next.employeeName &&
     previous.streamControlSessionId === next.streamControlSessionId &&
     previous.failureSessionId === next.failureSessionId &&
@@ -867,32 +868,6 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.onAskMillyAboutHiring === next.onAskMillyAboutHiring
   );
 }
-
-type DesktopBrowserShortcutKey = {
-  passthroughKey: 'fn' | 'Win';
-};
-
-const resolveDesktopBrowserShortcutKey = (): DesktopBrowserShortcutKey | null => {
-  if (typeof navigator === 'undefined') {
-    return null;
-  }
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const platformSource = [nav.userAgentData?.platform, nav.platform, nav.userAgent]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .join(' ')
-    .toLowerCase();
-  if (platformSource.includes('mac')) {
-    return {
-      passthroughKey: 'fn',
-    };
-  }
-  if (platformSource.includes('win')) {
-    return {
-      passthroughKey: 'Win',
-    };
-  }
-  return null;
-};
 
 const NEW_CHAT_PANEL_DEFAULT_WIDTH_PX = 380;
 const NEW_CHAT_PANEL_MIN_WIDTH_PX = 320;
@@ -1122,8 +1097,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ['new-chat', 'home', 'chat'].includes(state.currentView)
   );
   const canStartDesktopStream = isDocumentVisible && isChatPageActive;
-  const [desktopBrowserShortcutKey, setDesktopBrowserShortcutKey] =
-    React.useState<DesktopBrowserShortcutKey | null>(null);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
@@ -1178,12 +1151,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, []);
 
   const { error: showError } = useToast();
-
-  React.useEffect(() => {
-    setDesktopBrowserShortcutKey(
-      isElectronDesktopContext() ? null : resolveDesktopBrowserShortcutKey()
-    );
-  }, []);
 
   const queuePendingRemoteNewChatLaunch = React.useCallback(
     async (input: {
@@ -2603,7 +2570,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
     ? (desktopStreamStartState === 'error' ? 'error' : 'starting')
     : null;
-  const isPrimaryStreamStageLoading = streamStagePrimaryLaunchState === 'starting';
   const streamStageStreams = React.useMemo(
     () =>
       expandedLiveStream
@@ -2810,8 +2776,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         page: 'new-chat',
         sessionId: null,
       });
-    } else if (deviceId) {
-      url.pathname = buildRemoteBrowserRoutePath('deviceChat', { deviceId: deviceId });
     }
     for (const key of [
       'sessionId',
@@ -3549,7 +3513,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionId,
               displayId: 1,
               streamTransport: 'webrtc',
-              reason: 'UI: Autostart new chat desktop stream',
+              reason: 'Autostart new chat desktop stream from Console',
               employeeId: targetEmployeeId,
               ...(autostartDeviceId ? { deviceId: autostartDeviceId } : {}),
             },
@@ -3636,7 +3600,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           windowId: 'display:1',
           windowName: desktopStreamLabel,
           streamType: 'desktop',
-          reason: 'UI: Persist desktop live stream metadata',
+          reason: 'Persist desktop live stream metadata from Console',
         });
         setPreservedStreamSessionId(sessionId);
         desktopAutostartFailureCountsRef.current.delete(autostartKey);
@@ -3814,7 +3778,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionId,
               displayId: 1,
               streamTransport: 'webrtc',
-              reason: 'UI: Open desktop stream from focused stream action rail',
+              reason: 'Open desktop stream from focused stream action rail from Console',
               employeeId: targetEmployeeId,
               ...(deviceId ? { deviceId } : {}),
             },
@@ -3893,7 +3857,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           windowId: 'display:1',
           windowName: desktopStreamLabel,
           streamType: 'desktop',
-          reason: 'UI: Persist desktop live stream metadata',
+          reason: 'Persist desktop live stream metadata from Console',
         });
         setPreservedStreamSessionId(sessionId);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
@@ -4083,7 +4047,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
 
       try {
-        const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
+        const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
           employeeId,
           sessionId: activeSessionId,
           source: 'user',
@@ -5005,72 +4969,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   if (isRouteDeviceUnavailable) {
     return (
-      <div
-        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
-        style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
-          <EmployeePageHeader
-            selector={remoteWorkspaceHeaderSelector}
-            recentChatDeviceId={runtimeDeviceId}
-            chatsOpen={chatsDrawerOpen}
-            chatsPanel={
-              <RecentConversationsPanel
-                hideHeader={true}
-                employeeStreams={headerSelectorDevices}
-                selectedEmployeeDeviceId={runtimeDeviceId}
-                onEmployeeSelect={handleRecentEmployeeSelect}
-                onConversationClick={summary => handleRecentConversationClick(summary)}
-              />
-            }
-            tasksOpen={false}
-            showChatToggle={true}
-            todoCount={queuedPendingCount}
-            chatMode={rightChatPanelOpen ? 'existing' : 'new'}
-            onToggleChats={() => setChatsDrawerOpen(open => !open)}
-            onToggleTasks={handleOpenTasksPage}
-            tasksHref={tasksHref}
-            brandHref={newChatHref}
-            onBrandClick={() => handleOpenNewChatPage(false)}
-            onNewChat={handleOpenNewChatPage}
-            newChatHref={newChatHref}
-          />
-          <div className="mx-auto flex w-full max-w-[560px] flex-1 items-center justify-center px-4">
-            <div
-              className="w-full rounded-3xl border border-neutral-200 bg-white/95 p-7 text-center shadow-xl"
-              role="alert"
-            >
-              <div className="text-xs font-semibold uppercase tracking-[0.18em] text-neutral-500">
-                Device unavailable
-              </div>
-              <h1 className="mt-3 text-2xl font-semibold text-neutral-950">
-                {hasConcreteChatRoute ? 'This conversation' : 'This workspace'} is still tied to{' '}
-                {routeDeviceId || 'the selected device'}
-              </h1>
-              <p className="mt-3 text-sm leading-6 text-neutral-600">
-                {remoteBootstrapError ||
-                  'The connection could not finish. Retry when the computer is available.'}
-              </p>
-              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
-                  onClick={() => {
-                    if (onRetryRemoteBootstrap) {
-                      onRetryRemoteBootstrap();
-                      return;
-                    }
-                    void onRefreshRemoteHeaderDevices?.();
-                  }}
-                >
-                  Retry device
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <RemoteEmployeeUnavailable
+        devices={headerSelectorDevices}
+        selectedDeviceId={routeDeviceId || headerSelectorSelectedDeviceId}
+        onSelect={handleRecentEmployeeSelect}
+        onRefresh={() => onRefreshRemoteHeaderDevices?.()}
+        onRetry={() => {
+          if (onRetryRemoteBootstrap) onRetryRemoteBootstrap();
+          else void onRefreshRemoteHeaderDevices?.();
+        }}
+        error={remoteBootstrapError}
+      />
     );
   }
 
@@ -5268,7 +5177,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
                       connectionPending={employeeConnectionPending}
                       primaryStream={participantPrimaryStream}
-                      employeeId={focusedEmployeeDesktop?.employeeId ?? employeeId}
+                      employeeId={
+                        focusedEmployeeDesktop?.employeeId ??
+                        (isRemoteScopedRoute ? deviceDesktopEmployeeId : employeeId)
+                      }
                       streamControlSessionId={
                         focusedEmployeeDesktop?.sessionId ??
                         (isRemoteScopedRoute
@@ -5371,18 +5283,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
               {showNewChatComposer ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
-                  {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
-                    <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
-                      For OS-level keyboard shortcuts, hold{' '}
-                      <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
-                        {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
-                          <Globe2 className="h-3 w-3" aria-hidden="true" />
-                        ) : null}
-                        {desktopBrowserShortcutKey.passthroughKey}
-                      </kbd>{' '}
-                      while using the shortcut.
-                    </p>
-                  ) : null}
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
                       employeeSelector={remoteWorkspaceHeaderSelector}
