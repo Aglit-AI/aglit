@@ -41,7 +41,13 @@ export function reconcileOpenedChatLayout(
       const cached = before.get(key);
       return [
         key,
-        { ...cached, ...chat, openReason: 'restored', participants: cached?.participants ?? [] } as MiniChatDescriptor,
+        {
+          ...cached,
+          ...chat,
+          // A delayed account snapshot must not downgrade an explicitly opened chat.
+          openReason: cached?.openReason ?? 'restored',
+          participants: cached?.participants ?? [],
+        } as MiniChatDescriptor,
       ];
     })
   );
