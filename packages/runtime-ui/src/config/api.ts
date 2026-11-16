@@ -452,20 +452,19 @@ export const getPublicRemoteDeviceId = (deviceId: string | null | undefined): st
 
 export const getRemoteDeviceId = (): string | null => {
   if (typeof window !== 'undefined') {
-    if (matchRemoteRoute(window.location.pathname).employeeId) {
+    const route = matchRemoteRoute(window.location.pathname);
+    if (route.employeeId) {
       return getPublicRemoteDeviceId(useRemoteScopeStore.getState().deviceId);
     }
+    if (route.deviceId) {
+      return getPublicRemoteDeviceId(route.deviceId);
+    }
+    // The selector can lag navigation. Use it only for an unscoped route.
     const headerDeviceId = normalizeDeviceId(
       useRemoteBootstrapStore.getState().remoteHeaderSelectedDeviceId
     );
     if (headerDeviceId) {
       return getPublicRemoteDeviceId(headerDeviceId);
-    }
-    const routeDeviceId = normalizeDeviceId(
-      matchRemoteRoute(window.location?.pathname || '').deviceId
-    );
-    if (routeDeviceId) {
-      return getPublicRemoteDeviceId(routeDeviceId);
     }
     const injectedDeviceId = normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__);
     if (injectedDeviceId) {

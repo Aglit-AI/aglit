@@ -32,6 +32,16 @@ stages:
             - label: TestFlight
               url: https://appstoreconnect.apple.com/apps/6754395814/testflight
           workflows:
+            - id: store-screenshots
+              name: Prepare iOS and iPadOS store screenshots
+              task:
+                employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+                message: |
+                  Read the exact Production TestFlight candidate from this run's native command result.
+                  Use the approved App Store 6754395814 IOS (iPhone and iPad) gallery from the same frozen source.
+                  Follow packages/store-screenshots/README.md to validate the pack,
+                  reconcile the exact App Store version draft, and read back its saved placements.
+                  Leave review and publication to the existing release stage.
             - id: qa-version
               name: Candidate installation
               acceptance:
@@ -329,6 +339,16 @@ stages:
             - label: Play Console
               url: https://play.google.com/console
           workflows:
+            - id: store-screenshots
+              name: Prepare Android store screenshots
+              task:
+                employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
+                message: |
+                  Read the exact Production Internal Testing candidate from this run's native command result.
+                  Use the approved Google Play ai.aglit.mobile (phone and tablets) gallery from the same frozen source.
+                  Follow packages/store-screenshots/README.md to validate the pack,
+                  reconcile the exact en-US Google Play listing draft, and read back its saved placements.
+                  Leave review and publication to the existing release stage.
             - id: qa-version
               name: Candidate installation
               acceptance:

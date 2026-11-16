@@ -29,7 +29,7 @@ export function useRemoteEmployeeSelection() {
   const verifiedContext = context?.deviceId === deviceId ? context : null;
   const metadata = useQuery({
     queryKey: ['selected-device-employee', authEpoch, deviceId],
-    enabled: Boolean(isRemoteScopedPage && deviceId && authReady),
+    enabled: Boolean(isRemoteScopedPage && deviceId && scopeDeviceId === deviceId && authReady),
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {

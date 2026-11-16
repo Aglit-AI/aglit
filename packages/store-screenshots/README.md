@@ -1,66 +1,54 @@
 # Store screenshots
 
-The canonical upload assets are in **`images/`**. Replace an image or update
-`images/catalog.json` (order/captions) and merge the change to master. Keep only
-approved final PNGs here. Raw captures, prompts, credentials and upload receipts
-stay outside Git. The catalog identifies each exact app, locale and device group.
+The approved upload assets live in [images/](images/). Update the PNGs or
+[catalog](images/catalog.json) to change the store gallery. The catalog defines
+each app, locale, device group, image order, and caption. The website and Chrome
+extension also use this pack. Keep raw captures, prompts, credentials and upload
+receipts in the owning task's private artifacts.
 
-The **Store screenshots** package Pipeline routes its preparation command and
-agent workflow to **Agle** (`employee-6274c588cc041450`). Initial discovery admits
-the current pack once. Subsequent automatic runs watch only `images/`: unrelated
-app code, dependencies, scripts, documentation and pipeline-definition edits do
-not start screenshot delivery. Definitions still update for the next image change.
-This pipeline does not build or replace an app binary.
+Mobile prepares the iPhone and iPad galleries after the production TestFlight
+upload and the Android galleries after the internal testing upload. Host prepares
+the Mac gallery after the Mac App Store upload and the Windows gallery in the
+existing certification workflow. The existing release stages submit the prepared
+listing with the app candidate. Artwork changes ship with the next corresponding
+store release.
 
-`node scripts/prepare.cjs` checks the actual PNGs, dimensions, alpha and bounded
-catalog, then prints file hashes and per-group digests. The agent compares those
-digests with its durable store receipts and reconciles actual store state before
-writing. Thus an unchanged group is skipped, and an interrupted upload is read
-back instead of blindly repeated. The same tablet images intentionally serve both
-Google tablet groups. The retained Windows gallery reused edited Mac/shared UI
-artwork. Microsoft's October 29, 2026 report for package 5.0.100 rejected the
-English (US) screenshots under 10.1.1.3, Inaccurate Representation: non-Windows
-UI/devices were shown without explaining cross-platform functionality. That
-catalog now selects only the platform-neutral task-board image for Windows;
-the eight other original files remain preserved but unselected. This reduced
-gallery removes the unexplained Mac/device/terminal scenes and the notification
-image's extra marketing headline. It retains the original edited shared-UI
-provenance and makes no native Windows capture claim. Microsoft requires only
-one screenshot, and the selected 2560 × 1600 PNG exceeds its desktop minimum.
-Portal placement and certification acceptance remain separate. Future desktop
-control scenes need actual Windows captures or accurately explained supported
-cross-platform functionality. See the
-[report and asset audit](../../skills/aglit-microsoft-store-submission/references/screenshot-representation.md).
-These marketing assets do not establish native feature acceptance. Confirm the
-existing release owner has finished any manual gallery correction before an
-automatic workflow writes the same submission; reconcile its saved order and
-source hashes first.
+## Prepare a release listing
 
-Distinct hashes do not prove distinct feature coverage. The agent visually audits
-each complete gallery and reads back its actual placements. The multiple-chat
-image shows three separate mini chat windows with previews, conversations, files
-and composers. Repeated budget crops and dashboard mosaics are rejected; exact
-duplicate image bytes inside one group also fail preparation. Store-sized exports
-use proportional sizing and white framing rather than stretching the interface.
+1. From the frozen source for this run, run
+   `node packages/store-screenshots/scripts/prepare.cjs`. Use the returned
+   target, ordered file paths, captions and digests for the assigned platform.
+   Resolve the exact candidate and listing from the run's native result and actual
+   store readback. Use Agle's existing authenticated store session.
+2. Inspect the full gallery and each export before an upload. Check that the
+   scenes are distinct, platform descriptions are accurate and private data is
+   absent. Avoid repeated crops of the same dashboard. A multiple-chat scene
+   should show separate chat windows with their own conversation and composer. Use the procedures in [Store delivery](../../skills/aglit-store-screenshots/references/store-delivery.md).
+   Compare the target digest and actual saved image order to the retained receipt.
+   Matching placements, including verified inherited placements, need no upload.
+3. Save changed groups on the exact editable draft. On Apple, use the correct IOS
+   or MAC_OS version of app 6754395814. Reuse the matching draft, or create the
+   exact eligible version draft if the release slot is open. Keep its build
+   attachment and release settings under the existing release command. Verify
+   placements on the draft, including the media inherited by other display groups.
+   On Google Play, save the ai.aglit.mobile en-US phone and tablet changes for
+   review after the internal upload has finished. Use truthful asset-specific
+   AI labeling and confirm the changes are waiting to be sent in Publishing
+   overview. The existing production edit sends those changes for review. On
+   Microsoft, use the Desktop gallery on the same draft for product 9NXF276M579P
+   and preserve its manual publication setting.
+4. Reopen the draft and verify the saved placements, processing, image order and
+   captions against the approved pack. If a draft is locked, a different
+   submission owns the slot, or a store response is uncertain, retain the current
+   task and inspect the original store state before retrying. Existing reviews
+   and unrelated listing changes stay protected. The workflow succeeds when
+   the current draft already matches or its changes are durably saved and verified.
 
-The workflow uploads, waits for processing, orders/captions, saves, reopens the
-listing and submits screenshot-only metadata changes. Existing store sessions,
-packages, release holds and reviews are preserved. A locked Apple placement or
-Microsoft certification is deferred in the same durable task until editable;
-independent Apple library staging is recorded separately from actual placement.
-Human sign-in and any action beyond that scope remain explicit blockers.
-
-Delivery receipts live on Agle at
-`~/.aglit-ai/pipelines/store-screenshots/delivery/`, outside this source directory.
-They include source and target digests, store/version/submission identities,
-uploaded/processed/placed/submitted/live states and inspected proof references.
-The agentic step is complete only after all requested groups are placed and
-submitted or verified already delivered; store approval and publication follow
-the existing release settings.
-
-The committed definition must be discovered by the registered repository's
-installed Pipeline controller before automation is live. A merge or a validated
-catalog alone does not prove Agle has run the workflow.
+Retain non-secret per-target receipts on Agle under
+`~/.aglit-ai/pipelines/store-screenshots/delivery/`. Keep the source commit, target
+digest, file hashes/order, locale/group, version or submission ID, observed
+placement state and original proof. Keep prior delivery receipts as evidence.
+Record review and publication after the corresponding store release reports them.
 
 ## Website previews
 
@@ -95,4 +83,4 @@ compatibility. Duo concepts are excluded from the store catalog.
 
 The source/export provenance map is artwork/polished-scenes.json. Alternate-size
 exports and the downloadable review pack remain outside Git. Store publication
-follows the registered screenshot Pipeline; a merge is not delivery evidence.
+follows the corresponding Mobile or Host store release.
