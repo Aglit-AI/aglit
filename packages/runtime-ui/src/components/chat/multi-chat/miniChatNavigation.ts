@@ -87,19 +87,27 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
   });
 }
 
-/** Reveal the selected chat's desktop while retaining its target scope. */
+/** Select the outer desktop stage without opening the dock's conversation. */
 export function selectMiniChatDesktop(
-  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId' | 'sessionId'>
+  chat: Pick<MiniChatDescriptor, 'employeeId' | 'deviceId'>
 ): void {
-  if (!chat.employeeId?.trim() || !chat.deviceId?.trim() || !chat.sessionId?.trim()) return;
-  setPreferredRemoteChatSurface(chat.sessionId, 'desktop');
-  requestDesktopStreamHandoff(chat);
+  if (!chat.employeeId?.trim() || !chat.deviceId?.trim()) return;
+  const sessionId = buildRemoteDesktopStreamSessionId({ deviceId: chat.deviceId, remoteScoped: true });
+  const desktops = Object.values(useLiveStreamStore.getState().streams[sessionId] ?? {})
+    .filter(isDesktopStream);
+  const desktop = desktops.find(stream => stream.status === 'running') ?? desktops[0];
+  const streamId = desktop?.streamId || 'display-1';
+  requestDesktopStreamHandoff(chat, streamId);
   useRemoteRouteStore.getState().pushRoute({
     view: 'new-chat',
-    sessionId: chat.sessionId,
+    sessionId: null,
     employeeId: chat.employeeId,
     sessionInitEmployeeId: chat.employeeId,
     deviceId: chat.deviceId,
+  });
+  useFocusedLiveStreamStore.getState().focusStream({
+    sessionId, streamId, source: 'mini-chat-thumbnail', fullscreen: true,
+    employeeId: chat.employeeId, deviceId: chat.deviceId,
   });
   usePageStore.getState().setCurrentView('new-chat');
 }

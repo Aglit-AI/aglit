@@ -6,12 +6,15 @@ export type FocusedLiveStreamRequest = {
   source: string;
   requestedAt: number;
   nonce: number;
+  fullscreen?: boolean;
+  employeeId?: string;
+  deviceId?: string;
 };
 
 type FocusedLiveStreamState = {
   request: FocusedLiveStreamRequest | null;
   selectedStreamIds: Record<string, string>;
-  focusStream: (input: { sessionId: string; streamId: string; source: string }) => void;
+  focusStream: (input: { sessionId: string; streamId: string; source: string; fullscreen?: boolean; employeeId?: string; deviceId?: string }) => void;
   setSelectedStream: (input: { sessionId: string; streamId: string }) => void;
   clearSelectedStream: (sessionId: string) => void;
   clearRequest: (nonce: number) => void;
@@ -33,6 +36,9 @@ export const useFocusedLiveStreamStore = create<FocusedLiveStreamState>((set, ge
         sessionId,
         streamId,
         source,
+        fullscreen: input.fullscreen,
+        employeeId: input.employeeId?.trim() || undefined,
+        deviceId: input.deviceId?.trim() || undefined,
         requestedAt: Date.now(),
         nonce: (get().request?.nonce ?? 0) + 1,
       },
