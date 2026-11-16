@@ -6897,7 +6897,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }
               awaitingClarification={awaitingUserMessage}
               deviceId={effectiveRemoteDeviceId}
-              showReassignmentPill={!isMiniChatDialog}
             />
           ) : null
         }

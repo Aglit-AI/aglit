@@ -20,7 +20,6 @@ type TaskTitleLookupScope = {
   employeeId?: string | null;
   deviceId?: string | null;
   enabled?: boolean;
-  watchReassignment?: boolean;
 };
 
 const usePersistedTaskPresentationQuery = ({
@@ -29,7 +28,6 @@ const usePersistedTaskPresentationQuery = ({
   employeeId,
   deviceId,
   enabled = true,
-  watchReassignment = false,
 }: TaskTitleLookupScope) => {
   const normalizedTaskId = taskId?.trim() || '';
   const normalizedSessionId = sessionId?.trim() || '';
@@ -57,8 +55,7 @@ const usePersistedTaskPresentationQuery = ({
     queryKey,
     enabled: canRead && isVisible,
     staleTime: 30_000,
-    // A task cutover can settle without a chat event on the original device.
-    refetchInterval: watchReassignment ? 5_000 : false,
+    refetchInterval: false,
     refetchIntervalInBackground: false,
     retry: identity.remote ? false : 1,
     queryFn: ({ signal }) => {
@@ -71,7 +68,7 @@ const usePersistedTaskPresentationQuery = ({
             action: 'get',
             taskId: lookupId,
           },
-          x_aglit_ai_tool_reason: 'UI: Resolve task chat title',
+          x_aglit_ai_tool_reason: 'Resolve task chat title from Console',
           x_aglit_ai_risk_score: 10,
           ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
           ...(normalizedDeviceId ? { deviceId: normalizedDeviceId } : {}),

@@ -118,34 +118,23 @@ test('native attestation reads canonical original launch/run/receipt and rejects
  assert.throws(()=>currentProducer('9'.repeat(40),env));assert.throws(()=>currentProducer(p.sourceSha,{}));
 });
 
-for(const shellCommand of [undefined,'node ../cli/bin/aglit.cjs server deploy staging --apply']){
-test('remote staging '+(shellCommand?'CLI':'package script')+' attests the supervisor and recovers only its confirmed exit',t=>{
+test('remote staging worker attests the installed supervisor and recovers only its confirmed exit',t=>{
  const f=fixture(t),state=path.join(f.root,'runner');fs.mkdirSync(state,{mode:0o700});
  const p=f.binding.producer,at=path.join(state,'external','commands',p.attemptId,uuid()),receiptPath=path.join(at,'receipt.json');
  const token=uuid(),sourceDeviceId=uuid();
  const request={authorizationId:uuid(),pipelineId:p.pipelineId,runId:p.runId,sourceAttemptId:uuid(),
   nodeKey:'staging',sourceCommit:p.sourceSha,configRevision:p.configRevision,kind:'command',
-  command:shellCommand?'exec':'deploy:staging:artifact',scriptSha256:shellCommand?sha(shellCommand):'9'.repeat(64)};
+  command:'deploy:staging:artifact',scriptSha256:'9'.repeat(64)};
  const row={...request,id:p.attemptId,request,requestSha256:sha(JSON.stringify(request)),token,
   attemptDirectory:at,sourceDeviceId,targetDeviceId:p.deviceId,verified:{sourceDeviceId,targetDeviceId:p.deviceId},
   executionStarted:true,status:'running'};
- const plan={script:request.command,...(shellCommand?{shellCommand}:{}),runId:p.runId,sourceCommit:p.sourceSha,configRevision:p.configRevision,token,stateDirectory:state,receiptPath};
+ const plan={script:request.command,runId:p.runId,sourceCommit:p.sourceSha,configRevision:p.configRevision,token,stateDirectory:state,receiptPath};
  const receipt={token,supervisorPid:p.supervisorIdentity.pid,supervisorIdentity:p.supervisorIdentity,status:'running',executionStarted:true};
  const rowPath=path.join(state,'external','receipts',p.attemptId+'.json');
  json(path.join(at,'launch.json'),plan);json(receiptPath,receipt);json(rowPath,row);
  const env={AGLIT_PACKAGE_CD_STATE_DIRECTORY:state,AGLIT_PIPELINE_RESULT_FILE:path.join(at,'command-result.json'),
   AGLIT_PIPELINE_RUN_ID:p.runId,AGLIT_PIPELINE_SOURCE_COMMIT:p.sourceSha,AGLIT_PIPELINE_CONFIG_REVISION:p.configRevision};
  const producer=currentProducer(p.sourceSha,env);
- assert.equal(producer.script,shellCommand??request.command);
- if(shellCommand){
-  const other='node ../cli/bin/aglit.cjs server deploy production --apply';
-  json(path.join(at,'launch.json'),{...plan,shellCommand:other});
-  assert.throws(()=>currentProducer(p.sourceSha,env),/binding differs/);
-  const wrongRequest={...request,scriptSha256:sha(other)};
-  json(rowPath,{...row,...wrongRequest,request:wrongRequest,requestSha256:sha(JSON.stringify(wrongRequest))});
-  assert.throws(()=>currentProducer(p.sourceSha,env),/Exact staging CLI command required/);
-  json(path.join(at,'launch.json'),plan);json(rowPath,row);
- }
  assert.equal(producer.deviceId,p.deviceId);assert.equal(producer.attemptId,p.attemptId);
  assert.equal(producer.launchSha256,sha(JSON.stringify(plan)));
  assert.throws(()=>currentProducer(p.sourceSha,{...env,AGLIT_PIPELINE_RESULT_FILE:path.join(path.dirname(at),uuid(),'command-result.json')}));
@@ -157,4 +146,3 @@ test('remote staging '+(shellCommand?'CLI':'package script')+' attests the super
  json(rowPath,{...row,...closure});const proof=nativeProducer(state,p.pipelineId,p.runId,p.attemptId,true);
  assert.deepEqual(proof.producer,producer);assert.equal(proof.exitCode,1);assert.ok(!JSON.stringify(proof).includes(token));
 });
-}

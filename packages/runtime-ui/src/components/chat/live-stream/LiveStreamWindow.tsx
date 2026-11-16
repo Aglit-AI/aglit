@@ -94,7 +94,6 @@ const debugLiveStreamWindow = (source: string, payload: Record<string, unknown>)
 export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
   /** Callback for terminal input (passed to TerminalLiveStreamWindow) */
   onTerminalInput?: (data: string) => void;
-  savedAuditOnly?: boolean;
 }
 
 /**
@@ -160,7 +159,6 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
   showAppPickerControl,
   isDemoComputer,
   onAskMillyAboutHiring,
-  savedAuditOnly = false,
 }: LiveStreamWindowProps) {
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
@@ -202,7 +200,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
       [event.appId, event.sessionId, event.streamId, event.windowId, event.tabId]
     )
   );
-  const effectiveLiveEvent = savedAuditOnly ? event : liveTargetEvent ?? event;
+  const effectiveLiveEvent = liveTargetEvent ?? event;
   const { appId } = effectiveLiveEvent;
   const effectiveVisualStreamType = getVisualStreamType(
     effectiveLiveEvent.appId,
@@ -225,7 +223,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
     return latestTimestamp;
   }, [effectiveLiveEvent.frames]);
   const eligibleForDedicatedWebRtcViewer =
-    !savedAuditOnly && !deferWebRtc &&
+    !deferWebRtc &&
     shouldUseDedicatedWebRtcVisualStream({
       captureTransport: effectiveLiveEvent.captureTransport,
       appId: effectiveLiveEvent.appId,

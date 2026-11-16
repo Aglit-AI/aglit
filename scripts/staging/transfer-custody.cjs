@@ -2,7 +2,6 @@
 // Private device-owned transfer protocol. Recovery consumes native producer exit
 // evidence over the existing authorized SSH path; it never accepts a candidate.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const stagingCli='node ../cli/bin/aglit.cjs server deploy staging --apply';
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,hex=/^[a-f0-9]{64}$/;
 const need=(value,message='Staging transfer custody differs')=>{if(!value)throw Error(message);};
@@ -36,7 +35,7 @@ function producerShape(p){
  need(p&&Object.keys(p).sort().join(',')==='attemptId,configRevision,deviceId,launchSha256,pipelineId,runId,script,sourceSha,supervisorIdentity,tokenSha256');
  need(uuid.test(p.attemptId)&&uuid.test(p.runId)&&uuid.test(p.deviceId)&&hex.test(p.tokenSha256)&&
   /^pipeline-[a-f0-9]{32}$/.test(p.pipelineId)&&/^[a-f0-9]{40}$/.test(p.sourceSha)&&hex.test(p.configRevision)&&hex.test(p.launchSha256)&&
-  ['deploy','deploy:staging','deploy:staging:artifact',stagingCli].includes(p.script)&&Number.isSafeInteger(p.supervisorIdentity?.pid)&&p.supervisorIdentity.pid>1&&
+  ['deploy','deploy:staging','deploy:staging:artifact'].includes(p.script)&&Number.isSafeInteger(p.supervisorIdentity?.pid)&&p.supervisorIdentity.pid>1&&
   typeof p.supervisorIdentity.birth==='string'&&p.supervisorIdentity.birth.length>0&&p.supervisorIdentity.birth.length<100);
  return p;
 }
@@ -48,9 +47,8 @@ function nativeProducer(stateRoot,pipelineId,runId,attemptId,closed=false){
  const launch=read(path.join(at,'launch.json')),receipt=read(path.join(at,'receipt.json'));
  const run=read(path.join(stateRoot,'runs',pipelineId,runId+'.json')).value,plan=launch.value,exit=receipt.value;
  const command=run.commands?.find(c=>c.attempts?.some(a=>a.id===attemptId)),attempt=command?.attempts.find(a=>a.id===attemptId);
- const node=run.nodes.find(n=>n.key===command?.key);
  need(run.id===runId&&run.pipelineId===pipelineId&&attempt&&attempt.kind==='command'&&plan.runId===runId&&
-  plan.sourceCommit===run.sourceCommit&&plan.configRevision===run.configRevision&&plan.script===node?.command&&plan.shellCommand===node?.shellCommand&&
+  plan.sourceCommit===run.sourceCommit&&plan.configRevision===run.configRevision&&plan.script===run.nodes.find(n=>n.key===command.key)?.command&&
   plan.receiptPath===path.join(at,'receipt.json')&&plan.stateDirectory===stateRoot&&
   uuid.test(exit.token)&&plan.token===exit.token&&attempt.token===exit.token&&attempt.supervisorPid===exit.supervisorPid&&exit.supervisorIdentity?.pid===exit.supervisorPid);
  return attestProducer({pipelineId,runId,attemptId,deviceId:attempt.notificationScope?.deviceId},attempt,launch,receipt,closed);
@@ -74,7 +72,6 @@ function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirecto
   ['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256'].every(key=>row[key]===request[key])&&
   plan.stateDirectory===stateRoot&&plan.receiptPath===path.join(at,'receipt.json')&&plan.runId===runId&&
   plan.sourceCommit===row.sourceCommit&&plan.configRevision===row.configRevision&&plan.script===row.command&&
-  (plan.script!=='exec'||typeof plan.shellCommand==='string'&&sha(plan.shellCommand)===row.scriptSha256)&&
   uuid.test(row.token)&&plan.token===row.token&&exit.token===row.token&&row.executionStarted===true&&
   exit.supervisorIdentity?.pid===exit.supervisorPid,'Original remote Pipeline producer binding differs');
  return attestProducer({pipelineId:row.pipelineId,runId,attemptId,deviceId:row.targetDeviceId},row,launch,receipt,closed);
@@ -82,9 +79,8 @@ function externalProducer(stateRoot,attemptId,runId,closed=false,expectedDirecto
 
 function attestProducer(identity,attempt,launch,receipt,closed){
  const plan=launch.value,exit=receipt.value;
- if(plan.script==='exec')need(plan.shellCommand===stagingCli,'Exact staging CLI command required');
  const producer=producerShape({...identity,sourceSha:plan.sourceCommit,configRevision:plan.configRevision,
-  script:plan.script==='exec'?plan.shellCommand:plan.script,launchSha256:launch.sha256,tokenSha256:sha(exit.token),supervisorIdentity:exit.supervisorIdentity});
+  script:plan.script,launchSha256:launch.sha256,tokenSha256:sha(exit.token),supervisorIdentity:exit.supervisorIdentity});
  if(closed){
   need(attempt.closureConfirmed===true&&exit.closureConfirmed===true&&attempt.status==='failed'&&exit.status==='failed'&&
    Number.isInteger(exit.exitCode)&&exit.exitCode!==0&&attempt.exitCode===exit.exitCode&&

@@ -15,7 +15,6 @@ const mockDockState = {
 jest.mock('../../../stores/webChatDockStore', () => ({
   useWebChatDockStore: Object.assign((select: any) => select(mockDockState), { getState: () => mockDockState }),
   miniChatIdentityKey: (chat: any) => chat.sessionId,
-  miniChatWindowKey: (chat: any) => chat.sessionId,
   resolveMiniChatTitle: () => ({ title: 'Task chat', hasExplicitTitle: true }),
 }));
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
@@ -203,3 +202,31 @@ it('preserves the dock position when a saved chat arrives or reorders without an
   expect(dock.scrollLeft).toBe(120);
   view.unmount();
 });
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -833,6 +833,12 @@ const framePathExistsForSession = async (
   if (!framePath.trim()) {
     return false;
   }
+  if (path.isAbsolute(framePath)) {
+    return fs.promises.access(framePath).then(
+      () => true,
+      () => false
+    );
+  }
 
   const sessionAssetPrefixes = [
     `/session-assets/sessions/${sessionId}/`,
@@ -858,22 +864,13 @@ const framePathExistsForSession = async (
           return segment;
         }
       });
-    const assetPath = path.resolve(sessionPath, ...decodedSegments);
-    if (!isPathWithinRoot(assetPath, sessionPath)) return false;
+    const assetPath = path.join(sessionPath, ...decodedSegments);
     return fs.promises.access(assetPath).then(
       () => true,
       () => false
     );
   }
 
-  // Session asset URLs also start with a slash. Only check an absolute
-  // filesystem path after resolving the known session URL forms above.
-  if (path.isAbsolute(framePath)) {
-    return fs.promises.access(framePath).then(
-      () => true,
-      () => false
-    );
-  }
   return true;
 };
 
