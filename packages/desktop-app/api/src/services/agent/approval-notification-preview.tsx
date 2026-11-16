@@ -205,25 +205,11 @@ export async function captureToolPreviewImage(
     await fs.promises.writeFile(outputPath, preview);
     if (notificationImagePath) {
       try {
-        // Keep the same rendered preview and colors in the notification. iOS
-        // presents a square thumbnail, so pad the component screenshot without
-        // inverting its colors or inventing another tool preview design.
-        const componentPreview = await sharp(outputPath)
+        // Preserve the captured component's aspect ratio. A square canvas adds
+        // empty borders and shrinks the readable content in expanded notifications.
+        await sharp(outputPath)
           .flatten({ background: '#fbfbfc' })
-          .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
-          .png()
-          .toBuffer();
-        const { width = 740, height = 740 } = await sharp(componentPreview).metadata();
-        await sharp({
-          create: { width: 780, height: 780, channels: 3, background: '#fbfbfc' },
-        })
-          .composite([
-            {
-              input: componentPreview,
-              left: Math.floor((780 - width) / 2),
-              top: Math.floor((780 - height) / 2),
-            },
-          ])
+          .resize(780, 780, { fit: 'inside', withoutEnlargement: true })
           .png()
           .toFile(notificationImagePath);
       } catch (error) {
