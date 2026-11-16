@@ -62,6 +62,7 @@ stages:
           command: build
           runner:
             platform: win32
+            employeeId: c539133b-97b3-4443-be69-dbdb77093857
         # A new key prevents the retired manual gate from carrying forward.
         - id: staging-windows
           source: desktop
@@ -69,6 +70,7 @@ stages:
           command: deploy:staging
           runner:
             platform: win32
+            employeeId: c539133b-97b3-4443-be69-dbdb77093857
           workflows:
             - id: verify-staging
               source: desktop
@@ -137,6 +139,7 @@ stages:
           manualApproval: true
           runner:
             platform: win32
+            employeeId: c539133b-97b3-4443-be69-dbdb77093857
   - id: production-cli
     name: Promote the tested paired CLI to production
     command: deploy
