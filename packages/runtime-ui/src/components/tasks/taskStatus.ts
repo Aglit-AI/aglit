@@ -44,6 +44,15 @@ const normalizeText = (value: unknown): string =>
 const toCount = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
 
+const hasCompletedTodos = (
+  summary: P1ChatConversationSummary,
+  supplementalContext?: Record<string, unknown> | null
+): boolean => {
+  const todos = getTodoSummary(summary, supplementalContext);
+  const total = toCount(todos?.total);
+  return total > 0 && toCount(todos?.completed) === total;
+};
+
 const hasUnresolvedTodos = (
   summary: P1ChatConversationSummary,
   supplementalContext?: Record<string, unknown> | null
@@ -166,7 +175,7 @@ const isAwaitingUserInput = (summary: P1ChatConversationSummary): boolean =>
 
 export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
   const task = getTaskRecord(summary);
-  if (task?.status === 'completed') return 'Completed';
+  if (task?.status === 'completed' || hasCompletedTodos(summary)) return 'Completed';
   if (isAwaitingUserInput(summary)) return 'Needs input';
   if (summary.hasPendingApproval) return 'Approval needed';
   if (task?.status === 'paused') return 'Paused';
@@ -381,13 +390,14 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
 };
 
 export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  if (hasCompletedTodos(summary)) return true;
   const context = getSummaryContext(summary);
   const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
-  // Canonical lifecycle records carry acceptance/reopening decisions. Run and
-  // conversation history cannot accept an active task or undo accepted completion.
+  // Apart from completed checklists above, use the saved task lifecycle rather
+  // than stale run or conversation history.
   if (['completed', 'active', 'paused', 'draft'].includes(taskStatus)) {
     return taskStatus === 'completed';
   }
@@ -522,7 +532,7 @@ export const getTaskStatusBucket = (
 ): TaskStatusBucket => {
   const isTaskDefinition = isTaskDefinitionSummary(summary);
   const taskStatus = normalizeText(getTaskRecord(summary)?.status);
-  if (taskStatus === 'completed') {
+  if (taskStatus === 'completed' || hasCompletedTodos(summary, options?.conversationContext)) {
     return 'completed';
   }
   if (isBlockedByIncompleteDependency(summary, options)) {

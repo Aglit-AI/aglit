@@ -1960,7 +1960,7 @@ export class TaskService {
 
   private async reconcileTaskTodos(task: Task, sessionId: string, employeeId: string): Promise<Task | null> {
     try {
-      // Re-read the definition so cached list metadata cannot complete a paused or edited task.
+      // Re-read the definition to preserve the current task and chat ownership.
       const current = await this.getTaskForLifecycle(task.id);
       if (!current || getTaskDefinitionEmployeeId(current) !== employeeId ||
           getTaskChatSessionId(current) !== sessionId) return null;
@@ -1968,9 +1968,8 @@ export class TaskService {
       const items = taskTodoItems(JSON.parse(
         await fs.promises.readFile(path.join(sessionPath, 'todo-list.json'), 'utf8')
       ));
-      if (!items || !completedTodoTaskUpdate(current, items)) return null;
-      const [withProgress] = await this.attachCanonicalProgress([current]);
-      const updates = completedTodoTaskUpdate(withProgress, items);
+      if (!items) return null;
+      const updates = completedTodoTaskUpdate(current, items);
       return updates ? await this.updateTask(current.id, updates) : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -2845,7 +2844,7 @@ export class TaskService {
       const summary = asRecord((task as Record<string, unknown>).todoSummary);
       const sessionId = getTaskChatSessionId(task);
       const employeeId = getTaskDefinitionEmployeeId(task);
-      if (task.status !== 'active' || !sessionId || !employeeId || !summary ||
+      if (task.status === 'completed' || !sessionId || !employeeId || !summary ||
           !summary.total || summary.completed !== summary.total) continue;
       const completed = await this.reconcileTaskTodos(task, sessionId, employeeId);
       if (completed) {

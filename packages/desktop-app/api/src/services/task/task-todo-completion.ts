@@ -9,38 +9,15 @@ export function taskTodoItems(value: unknown): SessionTodoItem[] | null {
   ) ? items : null;
 }
 
-/** A resolved queue is not necessarily successful work: cancelled todos do not count. */
+/** A nonempty completed checklist completes its task; cancelled todos do not count. */
 export function completedTodoTaskUpdate(
   task: Task,
   items: SessionTodoItem[],
 ): UpdateTaskRequest | null {
-  if (task.status !== "active" || task.kind === "project" || task.resolution || task.attentionReason?.trim())
+  if (task.status === "completed" || task.kind === "project" || task.kind === "chat")
     return null;
-  if (
-    task.trigger.some(
-      (trigger) =>
-        trigger.type === "email" ||
-        trigger.type === "webhook" ||
-        (trigger.type === "time" && trigger.frequency !== "once"),
-    )
-  )
-    return null;
-  // Manager records require review of the original employee evidence. The owning
-  // employee task can finish independently; standup accepts the manager record.
-  if (task.delegatedExecution?.role === "manager") return null;
-  // A smaller current checklist must not erase unfinished original acceptance work.
-  if (task.progress?.scopeRevision && task.progress.percentageComplete !== 100) return null;
   const todos = items.filter((item) => !item.type || item.type === "todo");
   if (!todos.length || todos.some((item) => item.status !== "completed"))
-    return null;
-  if (
-    items.some(
-      (item) =>
-        item.type === "message" &&
-        item.status !== "completed" &&
-        item.status !== "cancelled",
-    )
-  )
     return null;
   return {
     status: "completed",
