@@ -39,8 +39,6 @@ interface UseToolApprovalUIOptions {
   liveStreams: LiveStream[];
   sessionIdForStreams: string | null;
   approvalOwnerSessionId: string | null;
-  currentSessionToolExecutions?: ToolExecutionRecord[];
-  initialSessionToolExecutions?: ToolExecutionRecord[];
   getStreamFromStore: (sessionId: string, streamId: string) => LiveStream | null;
   onApprovalDialogShown?: (approval: SessionPausedAction) => void;
   handleApproveTool?: (
@@ -60,7 +58,6 @@ interface ApprovalLoadingState {
 
 interface UseToolApprovalUIResult {
   effectivePendingApproval: SessionPausedAction | null;
-  visiblePendingApproval: SessionPausedAction | null;
   effectivePendingApprovalId: string | null;
   showAvatarApprovalDialog: boolean;
   setShowAvatarApprovalDialog: (show: boolean) => void;
@@ -81,7 +78,6 @@ interface UseToolApprovalUIResult {
     streamSessionId: string | null;
     terminalSessionId: string | null;
   } | null;
-  suppressPendingApproval: (approvalId: string) => void;
   handleAvatarApproveTool: () => void;
   handleAvatarViewApprovalDetails: () => void;
 }
@@ -177,16 +173,11 @@ export function useToolApprovalUI({
   liveStreams,
   sessionIdForStreams,
   approvalOwnerSessionId,
-  currentSessionToolExecutions = [],
-  initialSessionToolExecutions = [],
   getStreamFromStore,
   onApprovalDialogShown,
   handleApproveTool,
 }: UseToolApprovalUIOptions): UseToolApprovalUIResult {
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
-  const [suppressedPendingApprovalId, setSuppressedPendingApprovalId] = useState<string | null>(
-    null
-  );
   const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
 
   // Manual interactions are raw chat-input waiters, not tool approvals. This also rejects stale
@@ -196,6 +187,7 @@ export function useToolApprovalUI({
   const normalizedPendingApprovalSessionId = pendingToolApproval?.sessionId?.trim() || null;
   const effectivePendingApproval =
     isNativeApprovalPausedAction(pendingToolApproval) &&
+    pendingToolApproval.status === 'pending' &&
     normalizedApprovalOwnerSessionId !== null &&
     normalizedPendingApprovalSessionId === normalizedApprovalOwnerSessionId
       ? pendingToolApproval
@@ -265,11 +257,6 @@ export function useToolApprovalUI({
 
   const clearStickyApproval = useCallback(() => {
     setShowAvatarApprovalDialog(false);
-    setSuppressedPendingApprovalId(null);
-  }, []);
-
-  const suppressPendingApproval = useCallback((approvalId: string) => {
-    setSuppressedPendingApprovalId(prev => (prev === approvalId ? prev : approvalId));
   }, []);
 
   const approvalLoadingState = useMemo((): ApprovalLoadingState => {
@@ -280,90 +267,10 @@ export function useToolApprovalUI({
     };
   }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
 
-  useEffect(() => {
-    if (!pendingToolApproval || pendingToolApproval.status === 'pending') {
-      return;
-    }
-    setSuppressedPendingApprovalId(prev =>
-      prev === pendingToolApproval.id ? prev : pendingToolApproval.id
-    );
-  }, [pendingToolApproval]);
-
-  useEffect(() => {
-    setSuppressedPendingApprovalId(prev => {
-      if (!prev) {
-        return prev;
-      }
-      if (!effectivePendingApproval) {
-        return prev;
-      }
-      if (effectivePendingApproval.id !== prev) {
-        return null;
-      }
-      return prev;
-    });
-  }, [effectivePendingApproval]);
-
-  useEffect(() => {
-    setSuppressedPendingApprovalId(null);
-  }, [sessionIdForStreams]);
-
-  useEffect(() => {
-    if (
-      pendingToolApproval ||
-      !effectivePendingApproval ||
-      effectivePendingApproval.status !== 'pending'
-    ) {
-      return;
-    }
-    const approvalId = effectivePendingApproval.id;
-    const executionCandidates = [...currentSessionToolExecutions, ...initialSessionToolExecutions];
-    const matchingExecution = executionCandidates.find(execution => execution.id === approvalId);
-    if (!matchingExecution) {
-      return;
-    }
-    const metadata =
-      matchingExecution.metadata && typeof matchingExecution.metadata === 'object'
-        ? (matchingExecution.metadata as Record<string, unknown>)
-        : {};
-    const topLevelApprovalStatus =
-      typeof matchingExecution.approvalStatus === 'string'
-        ? matchingExecution.approvalStatus.toLowerCase()
-        : null;
-    const metadataApprovalStatus =
-      typeof metadata.approvalStatus === 'string' ? metadata.approvalStatus.toLowerCase() : null;
-    const metadataLifecycleStatus =
-      typeof metadata.status === 'string' ? metadata.status.toLowerCase() : null;
-    const hasCompletedAt = typeof metadata.completedAt === 'string';
-    const hasResolvedApprovalStatus =
-      (topLevelApprovalStatus && topLevelApprovalStatus !== 'pending') ||
-      (metadataApprovalStatus && metadataApprovalStatus !== 'pending');
-    const hasResolvedLifecycleStatus =
-      metadataLifecycleStatus !== null &&
-      metadataLifecycleStatus !== 'pending' &&
-      metadataLifecycleStatus !== 'pending_approval';
-    if (!hasCompletedAt && !hasResolvedApprovalStatus && !hasResolvedLifecycleStatus) {
-      return;
-    }
-    setSuppressedPendingApprovalId(prev => (prev === approvalId ? prev : approvalId));
-    clearStickyApproval();
-  }, [
-    clearStickyApproval,
-    currentSessionToolExecutions,
-    effectivePendingApproval,
-    initialSessionToolExecutions,
-    pendingToolApproval,
-  ]);
-
-  const isPendingApprovalSuppressed =
-    Boolean(effectivePendingApproval) &&
-    effectivePendingApproval?.status === 'pending' &&
-    suppressedPendingApprovalId === effectivePendingApprovalId;
   // Keep the authoritative approval visible while the decision request is in flight. The dialog
   // owns its loading/disabled state through approvalLoadingState and should disappear only after
   // the backend confirms the decision. This makes request failures retryable instead of looking
   // successful while the approval remains pending server-side.
-  const visiblePendingApproval = isPendingApprovalSuppressed ? null : effectivePendingApproval;
 
   const shouldShowApprovalDialog = useMemo(
     () =>
@@ -674,7 +581,6 @@ export function useToolApprovalUI({
 
   return {
     effectivePendingApproval,
-    visiblePendingApproval,
     effectivePendingApprovalId,
     showAvatarApprovalDialog,
     setShowAvatarApprovalDialog,
@@ -687,7 +593,6 @@ export function useToolApprovalUI({
     approvalRequestText,
     approvalMockExecution,
     approvalPreview,
-    suppressPendingApproval,
     handleAvatarApproveTool,
     handleAvatarViewApprovalDetails,
   };

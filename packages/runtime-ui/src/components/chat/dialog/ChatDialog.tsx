@@ -3525,7 +3525,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const {
     effectivePendingApproval,
-    visiblePendingApproval,
     setShowAvatarApprovalDialog,
     dismissApproval,
     clearDismissedApproval,
@@ -3535,7 +3534,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     approvalRequestText,
     approvalMockExecution,
     approvalPreview,
-    suppressPendingApproval,
     handleAvatarApproveTool,
     handleAvatarViewApprovalDetails,
   } = useToolApprovalUI({
@@ -3552,8 +3550,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       normalizeChatSessionId(currentSession?.id) ??
       normalizeChatSessionId(sessionId) ??
       normalizeChatSessionId(initialSession?.id),
-    currentSessionToolExecutions: currentSession?.toolExecutions ?? [],
-    initialSessionToolExecutions: initialSession?.toolExecutions ?? [],
     getStreamFromStore,
     handleApproveTool,
     onApprovalDialogShown: approval => {
@@ -4494,7 +4490,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setStreamingOutput: setVoiceStoreStreamingOutput,
     setTextTimelineStreaming,
     setTextTimelineExamplePhrases,
-    setTextTimelinePendingApprovalOverride,
     setTextTimelineHistoryState,
     setPendingApproval,
     clearSession: clearVoiceSession,
@@ -4575,24 +4570,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!approvalSessionId) return;
     const storeApproval =
       useVoiceSessionStore.getState().sessions[approvalSessionId]?.pendingApproval ?? null;
-    if (!visiblePendingApproval && !storeApproval) {
+    if (!effectivePendingApproval && !storeApproval) {
       return;
     }
     if (
-      visiblePendingApproval &&
+      effectivePendingApproval &&
       storeApproval &&
-      visiblePendingApproval.id === storeApproval.id &&
-      visiblePendingApproval.status === storeApproval.status &&
-      visiblePendingApproval.type === storeApproval.type
+      effectivePendingApproval.id === storeApproval.id &&
+      effectivePendingApproval.status === storeApproval.status &&
+      effectivePendingApproval.type === storeApproval.type
     ) {
       return;
     }
-    setPendingApproval(approvalSessionId, visiblePendingApproval ?? null);
+    setPendingApproval(approvalSessionId, effectivePendingApproval ?? null);
   }, [
     effectivePendingApproval?.sessionId,
     sessionIdForStreams,
     setPendingApproval,
-    visiblePendingApproval,
+    effectivePendingApproval,
     voiceStoreSessionId,
   ]);
 
@@ -5079,10 +5074,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [voiceStoreSessionId, setTextTimelineExamplePhrases]);
   useEffect(() => {
     if (!voiceStoreSessionId) return;
-    setTextTimelinePendingApprovalOverride(voiceStoreSessionId, visiblePendingApproval ?? null);
-  }, [voiceStoreSessionId, visiblePendingApproval, setTextTimelinePendingApprovalOverride]);
-  useEffect(() => {
-    if (!voiceStoreSessionId) return;
     setTextTimelineHistoryState(voiceStoreSessionId, {
       hasOlderHistory,
       loadingOlderHistory,
@@ -5123,9 +5114,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const textTimelineAssistantDialogOpenRequestNonce = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.textTimelineAssistantDialogOpenRequestNonce ?? 0
   );
-  const textTimelineApprovalDialogOpenRequestNonce = useVoiceSessionStore(
-    state => state.sessions[voiceSessionKey]?.textTimelineApprovalDialogOpenRequestNonce ?? 0
-  );
   const textTimelineExamplePhraseSelectRequestNonce = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.textTimelineExamplePhraseSelectRequestNonce ?? 0
   );
@@ -5159,7 +5147,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     lastHandledAssistantDialogOpenRequestRef.current = textTimelineAssistantDialogOpenRequestNonce;
     void reconnectSession();
   }, [voiceSessionId, textTimelineAssistantDialogOpenRequestNonce, reconnectSession]);
-  const lastHandledApprovalDialogOpenRequestRef = useRef(0);
   const lastHandledExamplePhraseSelectRequestRef = useRef(0);
   const pendingVoiceDialogRef = useRef<{
     text: string;
@@ -5189,29 +5176,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [updateLocalSessionContext]
   );
-  useEffect(() => {
-    if (!approvalDialogSessionId) {
-      lastHandledApprovalDialogOpenRequestRef.current = 0;
-      return;
-    }
-    if (
-      textTimelineApprovalDialogOpenRequestNonce <= lastHandledApprovalDialogOpenRequestRef.current
-    ) {
-      return;
-    }
-    if (!effectivePendingApproval) {
-      return;
-    }
-    lastHandledApprovalDialogOpenRequestRef.current = textTimelineApprovalDialogOpenRequestNonce;
-    clearDismissedApproval();
-    setShowAvatarApprovalDialog(true);
-  }, [
-    approvalDialogSessionId,
-    textTimelineApprovalDialogOpenRequestNonce,
-    effectivePendingApproval,
-    clearDismissedApproval,
-    setShowAvatarApprovalDialog,
-  ]);
   useEffect(() => {
     if (!voiceSessionId) {
       lastHandledExamplePhraseSelectRequestRef.current = 0;
@@ -6429,7 +6393,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         return;
       }
-      const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
+      const pendingApproval = effectivePendingApproval ?? effectivePendingApproval ?? null;
       const canSubmitPendingApprovalMessage = Boolean(
         pendingApproval && trimmedMessage && !isPublicLayout
       );
@@ -6483,7 +6447,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
         if (rejected) {
           clearStickyApproval();
-          suppressPendingApproval(pendingApproval.id);
           acknowledgeApprovalResolution(pendingApproval.id, {
             sessionId:
               pendingApproval.sessionId ?? sessionIdForStreams ?? currentSession?.id ?? sessionId,
@@ -6690,7 +6653,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       addLocalOptimisticTextMessage,
       appendQueuedMessageLocally,
       effectivePendingApproval,
-      visiblePendingApproval,
+      effectivePendingApproval,
       handleRejectTool,
       acknowledgeApprovalResolution,
       handleQueuePendingMessage,
@@ -6698,7 +6661,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isConnectionDegraded,
       isPublicLayout,
       clearStickyApproval,
-      suppressPendingApproval,
       showTransientLastUserMessage,
       trackChatInteraction,
     ]
@@ -6772,10 +6734,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ),
     isVoiceMode,
     message,
-    isVisiblePendingApprovalPending: visiblePendingApproval?.status === 'pending',
+    isVisiblePendingApprovalPending: effectivePendingApproval?.status === 'pending',
     canSend,
     hasPendingApprovalForMessage: Boolean(
-      (visiblePendingApproval ?? effectivePendingApproval) && message.trim().length > 0
+      (effectivePendingApproval ?? effectivePendingApproval) && message.trim().length > 0
     ),
   });
 
@@ -6865,6 +6827,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
         sessionProp={sessionForTimeline}
+        pendingToolApproval={effectivePendingApproval}
+        approvingToolId={approvingToolId}
+        onReviewPendingApproval={() => {
+          clearDismissedApproval();
+          setShowAvatarApprovalDialog(true);
+        }}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
         conversationOnly={props.conversationOnly}
@@ -7981,7 +7949,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           sessionId={sessionIdForStreams}
           compact={useUniversalWindowedSizing}
           scrollRef={assistantReasoningScrollRef}
-          pendingToolApproval={visiblePendingApproval}
+          pendingToolApproval={effectivePendingApproval}
           approvingToolId={approvingToolId}
           quotaNotice={providerQuotaNotice ?? undefined}
           reasoningSelectedTool={reasoningSelectedTool}

@@ -83,13 +83,11 @@ export interface VoiceSessionState {
   textTimelineStreamingOutput: string | null;
   textTimelineStreamingIsSyntheticFiller: boolean;
   textTimelineExamplePhrases: string[];
-  textTimelinePendingApprovalOverride: SessionPausedAction | null;
   textTimelineHasOlderHistory: boolean;
   textTimelineLoadingOlderHistory: boolean;
   textTimelineLoadOlderHistoryRequestNonce: number;
   textTimelineAssistantDialogOpenRequestNonce: number;
   textTimelineTodoDialogOpenRequestNonce: number;
-  textTimelineApprovalDialogOpenRequestNonce: number;
   textTimelineExamplePhraseSelectRequestNonce: number;
   textTimelineExamplePhraseSelectValue: string | null;
   voiceServerLoopEnabled: boolean;
@@ -141,10 +139,6 @@ export interface VoiceSessionActions {
     isSyntheticFiller: boolean
   ) => void;
   setTextTimelineExamplePhrases: (sessionId: string, phrases: string[]) => void;
-  setTextTimelinePendingApprovalOverride: (
-    sessionId: string,
-    pendingApproval: SessionPausedAction | null
-  ) => void;
   setTextTimelineHistoryState: (
     sessionId: string,
     state: { hasOlderHistory: boolean; loadingOlderHistory: boolean }
@@ -152,7 +146,6 @@ export interface VoiceSessionActions {
   requestTextTimelineLoadOlderHistory: (sessionId: string) => void;
   requestTextTimelineAssistantDialogOpen: (sessionId: string) => void;
   requestTextTimelineTodoDialogOpen: (sessionId: string) => void;
-  requestTextTimelineApprovalDialogOpen: (sessionId: string) => void;
   requestTextTimelineExamplePhraseSelect: (sessionId: string, phrase: string) => void;
   setUIConfig: (
     sessionId: string,
@@ -203,13 +196,11 @@ export const DEFAULT_SESSION_STATE: VoiceSessionState = {
   textTimelineStreamingOutput: null,
   textTimelineStreamingIsSyntheticFiller: false,
   textTimelineExamplePhrases: [],
-  textTimelinePendingApprovalOverride: null,
   textTimelineHasOlderHistory: false,
   textTimelineLoadingOlderHistory: false,
   textTimelineLoadOlderHistoryRequestNonce: 0,
   textTimelineAssistantDialogOpenRequestNonce: 0,
   textTimelineTodoDialogOpenRequestNonce: 0,
-  textTimelineApprovalDialogOpenRequestNonce: 0,
   textTimelineExamplePhraseSelectRequestNonce: 0,
   textTimelineExamplePhraseSelectValue: null,
   voiceServerLoopEnabled: false,
