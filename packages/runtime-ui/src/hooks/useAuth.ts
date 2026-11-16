@@ -204,7 +204,11 @@ const buildBrowserHostedLoginUrl = (
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (isHostedEnvironmentAppHostname(hostname)) {
-    const callbackOrigin = privateDevAccountValue('appOrigin', import.meta.env.VITE_OAUTH_CALLBACK_ORIGIN || '');
+    const callbackOrigin = privateDevAccountValue(
+      'appOrigin',
+      import.meta.env.VITE_OAUTH_CALLBACK_ORIGIN || '',
+      { allowConsoleAlias: true },
+    );
     if (!callbackOrigin || !hostname.startsWith('console.')) return null;
 
     // Start OAuth at the registered callback host so its host-scoped state

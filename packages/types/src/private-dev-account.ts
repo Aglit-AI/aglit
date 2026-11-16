@@ -3,9 +3,15 @@ type PrivateDevPublicConfig = {
 };
 declare const __AGLIT_PRIVATE_DEV_PUBLIC_CONFIG__: PrivateDevPublicConfig | undefined;
 /** The additive browser alias selects public configuration without changing old native clients. */
-export function privateDevAccountValue(key: keyof PrivateDevPublicConfig, fallback: string): string {
+export function privateDevAccountValue(
+  key: keyof PrivateDevPublicConfig,
+  fallback: string,
+  options?: { allowConsoleAlias?: boolean },
+): string {
   const location = (globalThis as typeof globalThis & { location?: { hostname?: string } }).location;
-  if (location?.hostname !== 'dev.aglit.ai' ||
+  const authorizedHost = location?.hostname === 'dev.aglit.ai' ||
+    (options?.allowConsoleAlias === true && location?.hostname === 'console.dev.aglit.ai');
+  if (!authorizedHost ||
       typeof __AGLIT_PRIVATE_DEV_PUBLIC_CONFIG__ === 'undefined' ||
       __AGLIT_PRIVATE_DEV_PUBLIC_CONFIG__.appOrigin !== 'https://dev.aglit.ai') return fallback;
   const value = __AGLIT_PRIVATE_DEV_PUBLIC_CONFIG__[key];
