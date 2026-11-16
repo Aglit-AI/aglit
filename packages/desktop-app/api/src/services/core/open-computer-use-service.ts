@@ -164,6 +164,14 @@ export class OpenComputerUseService {
     assertAdmitted:()=>Promise<void>=async()=>{}):Promise<{result:Value;invocationId:string;preview?:Value}>{
     const key=this.key(employeeId,sessionId);if(signal?.aborted)throw Error('Computer execution cancelled.');await assertAdmitted();
     let session=this.sessions.get(key);
+    // An idle expiry or Desktop restart discards JavaScript bindings. Never run
+    // a deferred script against a newly created, empty REPL as if its app handles
+    // survived. This is a recovery hint, not an authorization/code sandbox.
+    if(!session&&!this.opening.has(key)&&!/\bcua\s*\.\s*get(?:App|State)\s*\(/.test(code)){
+      return {invocationId:randomUUID(),result:{isError:true,
+        content:[{type:'text',text:'Computer runtime state is unavailable after startup, idle expiry, or restart. The supplied script was not executed. Initialize with await cua.getState() or bind the original app with await cua.getApp(...), inspect its current state, and then issue a new action. Do not replay a stale approval or use old element indexes.'}],
+        structuredContent:{success:false,errorCode:'computer_runtime_state_unavailable',scriptExecuted:false}}};
+    }
     if(!session){let pending=this.opening.get(key);if(!pending){pending=this.create(key);this.opening.set(key,pending);}
       try{session=await pending;}finally{this.opening.delete(key);}}
     const current=session;if(current.queued>=8)throw Error('Computer execution queue is full.');current.queued++;
