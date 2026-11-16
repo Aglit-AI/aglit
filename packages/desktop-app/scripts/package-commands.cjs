@@ -90,8 +90,18 @@ async function main() {
     if (args.length) throw Error('Native staging takes no arguments');
     return runStaging(action === 'staging-verify');
   }
+  if (action === 'build' && args[0] === '--application') {
+    if (platform !== 'mac' || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined)
+      throw Error('Use the Mac publisher’s explicit application build command with an enrolled baseline');
+    const env = {...process.env};
+    if (environment?.environment === 'staging') env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY = '1';
+    execFileSync(process.execPath, [path.join(__dirname, 'build-runtime-release.cjs'), ...args.slice(1)], {
+      cwd: path.dirname(__dirname), env, stdio: 'inherit',
+    });
+    return;
+  }
   if (args.includes('--help') || action === '--help') {
-    console.log('build: create native packages for staging and production in the Desktop Pipeline; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
+    console.log('build: create native packages for staging and production in the Desktop Pipeline; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. build --application: compile a signed Mac application update against an enrolled native baseline. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
     return;
   }
   if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production', 'verify-staging'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable|staging.');

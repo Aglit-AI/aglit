@@ -62,6 +62,7 @@ const help = `Aglit Computer Use
   aglit web                     Open this environment with account and device verification
   aglit codex [CODEX_ARGUMENTS...] Run Codex with shared native memories
   aglit update [--check] [--channel latest|embedded|staging] [--json]
+  aglit update --application /absolute/path/application.runtime.gz [--json]
   aglit update --build /absolute/path/to/built-package-receipt.json [--json]
   aglit updates status [--json]
   aglit enable | disable
@@ -171,7 +172,12 @@ async function main() {
   const ui = await createUi(interactive && !management && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'update') {
-    if (values.application !== undefined) throw Error('Standalone application archives are retired. Run aglit update to install the paired Desktop release.');
+    if (values.application !== undefined) {
+      if (values.check || values.channel !== undefined || values.build !== undefined) throw Error('--application requires an explicit archive and cannot be combined with --check, --channel or --build');
+      if (!installed()) throw Error('Install the enrolled Mac Desktop release before applying an application update');
+      ui.result(await ui.step('Apply signed application update', () => require('../src/application-updates.cjs').applyApplication(values.application)));
+      ui.finish('Application update complete'); return;
+    }
     if (values.build && (values.check || values.channel)) throw Error('--build cannot be combined with --check or --channel');
     ui.result(await ui.step(values.build ? 'Activate signed local build' : values.check ? 'Check npm updates' : 'Update Aglit from npm', () => values.build ? updates.updateFromBuild(values.build) : updates.update({check: Boolean(values.check), channel: values.channel})));
     ui.finish('Update check complete'); return;

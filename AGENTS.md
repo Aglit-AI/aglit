@@ -110,6 +110,12 @@ Both services have launchd KeepAlive supervision. Dev additionally checks Worker
 
 After changing API reload/startup behavior, verify a real request logs a temporary marker, edit the marker and verify the new log from the original public origin. Record actual watcher/worker PIDs and whether they changed. Remove the probe, verify health again, and report any untested recovery path honestly.
 
+## Mac Desktop releases
+
+- Miki signs and notarizes each new Mac Desktop native release. Enroll the reviewed runtime verification key in the native build and verify it in the packaged build metadata before using the runtime update path.
+- For compatible UI and application logic changes, build a signed application archive against the exact installed native baseline and deliver it through the authenticated application updater. Keep the notarized app bundle intact. Require both source compatibility and the compiled controller and publisher byte checks. Native dependencies, Electron, helpers, entitlements, trust keys and immutable controller changes require a new native release.
+- Keep the runtime signing private key in Miki's protected operator store. Document the source, installed baseline and original device when verifying activation. See [Computer Use application updates](docs/development/computer-use-application-updates.md).
+
 ## Agentic Dev Swarm development
 
 Builds and deploys should finish in under 10 minutes. At 10 minutes, identify the slow phase, check worker progress and cache reuse, and diagnose or safely retry the operation. Preserve existing release checks and receipts.
