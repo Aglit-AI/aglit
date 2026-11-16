@@ -38,6 +38,7 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
  }
  const website=Boolean(files?.['website/index.html']);
  const home=await read('/',website?'website/index.html':'assets/index.html','text/html');
+ if(website)await read('/oauth/callback','website/index.html','text/html');
  const consoleIndex=await read('/','assets/index.html','text/html',consoleOrigin);
  await read('/login','assets/index.html','text/html',consoleOrigin);
  await read('/remote-access/','assets/index.html','text/html',consoleOrigin);

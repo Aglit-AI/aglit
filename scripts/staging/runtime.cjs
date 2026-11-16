@@ -98,8 +98,13 @@ function resolveStaticFile(artifact,pathname,req){
  if(!['GET','HEAD'].includes(req.method))return null;
  const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
  const file='assets/'+relative;
- const nativeClient=new URL(req.url,ORIGIN).searchParams.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
- if((pathname==='/'||pathname==='/index.html')&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
+ const params=new URL(req.url,ORIGIN).searchParams;
+ const nativeClient=params.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
+ if(pathname==='/oauth/callback'){
+  const state=params.get('state');
+  if(state?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='))return null;
+ }
+ if(['/','/index.html','/oauth/callback','/auth/apple/callback'].includes(pathname)&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
  const websiteFile='website/'+pathname.slice(1);
  if(!pathname.startsWith('/remote-access/')&&artifact.files[websiteFile]&&websiteFile!=='website/index.html')return websiteFile;
  if(artifact.files[file]&&file!=='assets/index.html')return file;
@@ -191,10 +196,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
    }
-   // Native transaction callbacks belong to the canonical API handler; ordinary
-   // browser OAuth callbacks still load the trusted renderer. No auth is done here.
-   const nativeCallback=pathname==='/oauth/callback'&&(new URL(req.url,ORIGIN).searchParams.get('state')?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='));
-   const file=nativeCallback?null:resolveStaticFile(artifact,pathname,req);
+   const file=resolveStaticFile(artifact,pathname,req);
    if(file){await sendAsset(req,res,file);return;}
    proxyStagingRequest(req,res,proxyHeaders(req));
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
