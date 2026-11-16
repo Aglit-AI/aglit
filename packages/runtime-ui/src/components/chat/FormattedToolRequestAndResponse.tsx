@@ -761,7 +761,7 @@ function FormattedToolRequestAndResponseComponent({
     : extractScreenshotUrl(result, previewMeta);
   const fallbackResponse = fallbackImage ? (
     <ExpandableSecureImage src={fallbackImage} alt={fallbackTitle} dialogTitle={fallbackTitle}
-      containerClassName="w-full"
+      containerClassName={`w-full ${timelinePreview ? TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS : 'max-h-36'}`}
       className={`h-auto w-full bg-neutral-100 object-contain ${timelinePreview ? TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS : 'max-h-36'}`} />
   ) : renderFallbackSummary(
     fallbackTitle,
