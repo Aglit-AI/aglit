@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { authenticateRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { getNativeRemoteBootstrapKeys, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
@@ -11,11 +11,12 @@ import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticat
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { requestAccountDeviceApprovals, findAcceptedDevice, routeToAcceptedDevice,
   waitForAcceptedNativeScope, takePendingDeviceApproval, clearPendingDeviceApproval,
-  type DeviceApprovalChallenge, type AcceptedDeviceApproval } from '../utils/accountDeviceApproval';
+  listAccountApprovalTeams, commitAccountTeamApproval,
+  type AccountApprovalTeam, type DeviceApprovalChallenge, type AcceptedDeviceApproval } from '../utils/accountDeviceApproval';
 
 interface RemoteTwoFactorPageProps {
-  targetDeviceName?: string; externalPublicKey?: string;
-  onComplete?(result: { sessionToken: string; sessionId: string; publicKeyBase64?: string }): void;
+  targetDeviceName?: string; externalPublicKey?: string; allowPreviouslyVerified?: boolean;
+  onComplete?(result?: { sessionToken: string; sessionId: string; publicKeyBase64?: string }): void;
   onCancel?(): void;
 }
 const postToMobile = (message: Record<string, unknown>) => {
@@ -24,7 +25,7 @@ const postToMobile = (message: Record<string, unknown>) => {
 };
 
 /** The entered code identifies the accepting device; the old route cannot choose its issuer. */
-export function RemoteTwoFactorPage({ onComplete, onCancel, externalPublicKey }: RemoteTwoFactorPageProps) {
+function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey }: RemoteTwoFactorPageProps) {
   const [stage, setStage] = useState<'loading' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
   const [challenges, setChallenges] = useState<DeviceApprovalChallenge[]>([]);
   const [code, setCode] = useState('');
@@ -188,4 +189,205 @@ export function RemoteTwoFactorPage({ onComplete, onCancel, externalPublicKey }:
       </div>
     </form>
   </div>;
+}
+
+type TeamCardState = AccountApprovalTeam & {
+  approvedDevices?: Set<string>;
+  challenges: DeviceApprovalChallenge[];
+  requesting: boolean;
+  error?: string;
+};
+
+function TeamApprovalCard({ team, verifying, busy, onVerify, onResend }: {
+  team: TeamCardState;
+  verifying: boolean;
+  busy: boolean;
+  onVerify(code: string): Promise<boolean>;
+  onResend(): void;
+}) {
+  const id = useId();
+  const [code, setCode] = useState('');
+  return <form aria-labelledby={id + '-team'} className="space-y-3 rounded-2xl border border-neutral-200 p-4"
+    onSubmit={event => {
+      event.preventDefault();
+      if (code.length === 6 && !busy && !team.requesting && team.challenges.length)
+        void onVerify(code).then(approved => { if (approved) setCode(''); });
+    }}>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+      <h2 id={id + '-team'} className="min-w-0 break-words font-medium">{team.label}</h2>
+      {team.verified && <span role="status" className="text-sm text-emerald-700">Verified</span>}
+    </div>
+    {!team.verified && <>
+      {team.requesting ? <p role="status" className="text-sm text-neutral-600">Requesting a code…</p>
+        : <OneTimeCodeField inputId={id} label="Security code" value={code}
+          onChange={value => setCode(value.replace(/\D/g, '').slice(0, 6))}
+          disabled={verifying || !team.challenges.length} resendDisabled={busy}
+          resendLabel={team.challenges.length ? 'Send new code' : 'Request code'}
+          onResend={() => { setCode(''); onResend(); }}
+          labelClassName="text-neutral-500" resendClassName="text-neutral-600"
+          inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950" />}
+      {team.error && <p role="alert" className="text-sm text-red-700">{team.error}</p>}
+      <button type="submit" disabled={busy || team.requesting || !team.challenges.length || code.length !== 6}
+        className="rounded-full bg-neutral-950 px-4 py-2 text-sm text-white disabled:opacity-50">
+        {verifying ? 'Verifying…' : 'Verify team'}
+      </button>
+    </>}
+  </form>;
+}
+
+function AccountTeamVerification({ onComplete, onCancel, allowPreviouslyVerified }: RemoteTwoFactorPageProps) {
+  const [teams, setTeams] = useState<TeamCardState[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const destination = getRemoteDeviceId();
+  const account = useRef<string | null>(null);
+  const generation = useRef(0);
+  const activeVerification = useRef(false);
+  const approved = useRef(new Map<string, Awaited<ReturnType<typeof commitAccountTeamApproval>>>());
+  const scope = JSON.stringify([destination, getRemoteUserEmail(), (window as any).__AGLIT_NATIVE_SESSION_SCOPE__]);
+  const updateTeam = (id: string, changes: Partial<TeamCardState>) =>
+    setTeams(previous => previous.map(team => team.id === id ? { ...team, ...changes } : team));
+
+  useEffect(() => {
+    const epoch = ++generation.current;
+    const current = () => generation.current === epoch;
+    account.current = null;
+    approved.current.clear();
+    activeVerification.current = false;
+    setTeams([]); setLoading(true); setBusy(null); setError('');
+    void (async () => {
+      const email = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: current });
+      if (!email) throw Error('Sign in to Aglit before verifying your teams.');
+      if (!current()) return;
+      account.current = email;
+      const rows = await listAccountApprovalTeams(email, destination, current, !allowPreviouslyVerified);
+      if (!current()) return;
+      const pending = rows.filter(team => !team.verified);
+      setTeams(rows.map(team => ({ ...team, challenges: [], requesting: !team.verified })));
+      setLoading(false);
+      if (!pending.length) return;
+      const ids = pending.flatMap(team => team.deviceIds);
+      const challenges = await requestAccountDeviceApprovals(email, destination, current, false, ids).catch(() => []);
+      if (!current()) return;
+      setTeams(previous => previous.map(team => {
+        if (team.verified) return team;
+        const matches = challenges.filter(challenge => team.deviceIds.includes(challenge.deviceId));
+        return { ...team, challenges: matches, requesting: false,
+          error: matches.length ? undefined : 'No team computer could receive a code. Bring one online and try again.' };
+      }));
+    })().catch(failure => {
+      if (current()) { setError(failure instanceof Error ? failure.message : 'Could not load your teams.'); setLoading(false); }
+    });
+    return () => { generation.current++; };
+  }, [scope, destination, retry, allowPreviouslyVerified]);
+
+  const resend = async (team: TeamCardState) => {
+    const email = account.current;
+    if (!email || team.requesting || activeVerification.current) return;
+    const epoch = generation.current;
+    const current = () => generation.current === epoch;
+    updateTeam(team.id, { requesting: true, challenges: [], error: undefined });
+    try {
+      const pendingIds = team.deviceIds.filter(id => !team.approvedDevices?.has(id));
+      const challenges = await requestAccountDeviceApprovals(email, destination, current, true, pendingIds);
+      if (current()) updateTeam(team.id, { challenges, requesting: false });
+    } catch (failure) {
+      if (current()) updateTeam(team.id, { requesting: false, error: failure instanceof Error ? failure.message : 'Could not request a new code.' });
+    }
+  };
+
+  const verify = async (team: TeamCardState, code: string) => {
+    const email = account.current;
+    if (!email || activeVerification.current || team.verified) return false;
+    const epoch = generation.current;
+    const current = () => generation.current === epoch;
+    activeVerification.current = true;
+    setBusy(team.id);
+    updateTeam(team.id, { error: undefined });
+    try {
+      const accepted = await findAcceptedDevice(email, team.challenges, code, current);
+      const saved = await commitAccountTeamApproval(accepted, team.teamId, current);
+      if (!current()) return false;
+      const selectedApproval = approved.current.get(team.id);
+      if (!selectedApproval || saved.deviceId === destination) approved.current.set(team.id, saved);
+      const approvedDevices = new Set([...(team.approvedDevices ?? []), ...saved.enrolledDeviceIds]);
+      const verified = team.deviceIds.every(id => approvedDevices.has(id));
+      updateTeam(team.id, { approvedDevices, verified,
+        challenges: team.challenges.filter(challenge => !approvedDevices.has(challenge.deviceId)),
+        error: verified ? undefined : 'This computer is verified. Approve on a remaining computer to finish connecting the team.' });
+      return true;
+    } catch (failure) {
+      if (current()) updateTeam(team.id, { error: failure instanceof Error ? failure.message : 'Could not verify this team.' });
+      return false;
+    } finally {
+      if (current()) { activeVerification.current = false; setBusy(null); }
+    }
+  };
+
+  const cancel = () => {
+    generation.current++;
+    clearPendingDeviceApproval();
+    if (onCancel) { onCancel(); return; }
+    useRemoteRouteStore.getState().replaceRoute({
+      deviceId: null, view: 'home', sessionId: null, employeeId: null, sessionInitEmployeeId: null, mode: 'text',
+    });
+    if (typeof (window as any).ReactNativeWebView?.postMessage === 'function') postToMobile({ type: 'mobileBackTapped' });
+    else window.location.replace('/');
+  };
+  const selected = teams.find(team => destination && team.deviceIds.includes(destination));
+  const verifiedCount = teams.filter(team => team.verified).length;
+  const preferred = selected ? approved.current.get(selected.id) : approved.current.values().next().value;
+  const canContinue = !loading && !busy && !error && (allowPreviouslyVerified
+    ? verifiedCount > 0
+    : selected ? selected.verified || Boolean(destination && selected.approvedDevices?.has(destination)) : verifiedCount > 0);
+  const continueToApp = async () => {
+    if (!canContinue || activeVerification.current) return;
+    const epoch = generation.current;
+    activeVerification.current = true;
+    setBusy('continue');
+    try {
+      if (preferred?.activate) await preferred.activate();
+      if (generation.current !== epoch) return;
+      clearPendingDeviceApproval();
+      const result = preferred && { sessionId: preferred.sessionId, sessionToken: preferred.sessionToken,
+        publicKeyBase64: preferred.publicKeyBase64 };
+      if (onComplete) onComplete(result);
+      else window.location.replace('/');
+      if (preferred) postToMobile({ type: 'TWO_FACTOR_COMPLETE', deviceId: preferred.deviceId, payload: result });
+    } catch (failure) {
+      if (generation.current === epoch) setError(failure instanceof Error ? failure.message : 'Could not open the verified computer.');
+    } finally {
+      if (generation.current === epoch) { activeVerification.current = false; setBusy(null); }
+    }
+  };
+  return <div className="safe-area-container flex min-h-screen items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+    <div data-aglit-auth-challenge={!loading && !error ? 'true' : undefined}
+      className="w-full max-w-lg space-y-5 rounded-3xl border border-neutral-200 bg-white p-6 sm:p-8">
+      <TwoFactorHeader title="Verify your teams"
+        description="Approve on a computer from each team, then enter that team's code. You can enter them in any order." />
+      {loading && <p role="status" className="text-sm text-neutral-600">Loading your teams…</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {teams.map(team => <TeamApprovalCard key={team.id} team={team} verifying={busy === team.id} busy={busy !== null}
+        onVerify={code => verify(team, code)} onResend={() => void resend(team)} />)}
+      <div className="flex flex-wrap justify-end gap-3">
+        <button type="button" disabled={busy !== null} onClick={cancel}
+          className="rounded-full border border-neutral-200 px-4 py-2 text-sm">Cancel</button>
+        {error ? <button type="button" onClick={() => setRetry(value => value + 1)}
+          className="rounded-full bg-neutral-950 px-4 py-2 text-sm text-white">Try again</button>
+          : <button type="button" disabled={!canContinue} onClick={() => void continueToApp()}
+            className="rounded-full bg-neutral-950 px-4 py-2 text-sm text-white disabled:opacity-50">
+            {verifiedCount < teams.length ? 'Continue with verified teams' : 'Continue'}
+          </button>}
+      </div>
+    </div>
+  </div>;
+}
+
+export function RemoteTwoFactorPage(props: RemoteTwoFactorPageProps) {
+  // Older installed WebViews can finish their original selected-device pairing.
+  return !isNativeRemoteSessionContext() || (window as any).__AGLIT_NATIVE_TEAM_APPROVAL_VERSION__ === 1
+    ? <AccountTeamVerification {...props} />
+    : <SingleDeviceVerification {...props} />;
 }
