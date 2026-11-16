@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useMemo } from 'react';
+import { Component, lazy, Suspense, useCallback, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
 
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
 
 import { useOpenedChatLayout } from '../../../hooks/useOpenedChatLayout';
 import { useRestoredDockChatState } from '../../../hooks/useRestoredDockChats';
@@ -14,7 +15,40 @@ import {
 import type { AuthorizedRemoteScope } from '../../../utils/remoteBootstrapFailurePolicy';
 import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
 
-const WebChatDock = lazy(() => import('./WebChatDock').then(module => ({ default: module.WebChatDock })));
+const loadWebChatDock = () =>
+  retryTransientModuleLoad(() => import('./WebChatDock')).then(module => ({
+    default: module.WebChatDock,
+  }));
+
+class ChatDockErrorBoundary extends Component<
+  { children: ReactNode; onRetry(): void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[WebChatDock] Could not render open chats', error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div
+        role="alert"
+        className="fixed right-4 top-16 z-50 flex items-center gap-3 rounded-lg border border-neutral-200 bg-white p-3 text-sm text-neutral-900 shadow-md"
+      >
+        <span>Couldn’t load open chats.</span>
+        <button type="button" className="font-semibold underline" onClick={this.props.onRetry}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+}
 
 export function UniversalChatDock({
   authorizedScopes,
@@ -23,6 +57,8 @@ export function UniversalChatDock({
   authorizedScopes?: AuthorizedRemoteScope[];
   accountScopeKey: string | null;
 }) {
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const WebChatDock = useMemo(() => lazy(loadWebChatDock), [loadAttempt]);
   const layoutRestoring = useOpenedChatLayout(accountScopeKey);
   const dockChats = useWebChatDockStore(state => state.chats);
   const activeAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
@@ -66,18 +102,25 @@ export function UniversalChatDock({
   if (activeAccountScopeKey !== accountScopeKey || dockChats.length === 0) return null;
 
   return (
-    <Suspense fallback={null}><WebChatDock
-      key={accountScopeKey ?? 'unscoped'}
-      chats={visibleDockChats}
-      reservePendingPositions={restoring || layoutRestoring || dockChats.some(chat =>
-        miniChatIdentityKey(chat) !== (excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null) &&
-        !visibleDockChats.some(visible => miniChatIdentityKey(visible) === miniChatIdentityKey(chat)))}
-      restoringSavedChats={restoring || layoutRestoring}
-      onRetryRestore={retry}
-      layoutChats={dockChats}
-      excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
-      onClose={handleCloseDockChat}
-      onExpand={handleExpandDockChat}
-    /></Suspense>
+    <ChatDockErrorBoundary
+      key={JSON.stringify([accountScopeKey, loadAttempt])}
+      onRetry={() => setLoadAttempt(attempt => attempt + 1)}
+    >
+      <Suspense fallback={null}>
+        <WebChatDock
+          key={accountScopeKey ?? 'unscoped'}
+          chats={visibleDockChats}
+          reservePendingPositions={restoring || layoutRestoring || dockChats.some(chat =>
+            miniChatIdentityKey(chat) !== (excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null) &&
+            !visibleDockChats.some(visible => miniChatIdentityKey(visible) === miniChatIdentityKey(chat)))}
+          restoringSavedChats={restoring || layoutRestoring}
+          onRetryRestore={retry}
+          layoutChats={dockChats}
+          excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
+          onClose={handleCloseDockChat}
+          onExpand={handleExpandDockChat}
+        />
+      </Suspense>
+    </ChatDockErrorBoundary>
   );
 }

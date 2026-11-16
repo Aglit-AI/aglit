@@ -21,6 +21,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { StartupErrorBoundary } from './components/StartupErrorBoundary';
 import { StartupPhaseStatus } from './components/StartupPhaseStatus';
+import { retryTransientModuleLoad } from './config/stale-chunk-recovery';
 import { readMetaContent } from './config/api-auth-storage';
 import { isElectronDesktopContext } from './config/app-execution-context';
 import {
@@ -41,7 +42,7 @@ import { useThemeStore } from './stores/themeStore';
 const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
 const AccountServerPage=lazy(()=>import('./pages/AccountServerPage'));
-const App = lazy(() => import('./App'));
+const App = lazy(() => retryTransientModuleLoad(() => import('./App')));
 const RemoteSecurityWindow = lazy(() => import('./components/settings/RemoteSecurityWindow'));
 const CustomerHostConsolePage = lazy(() => import('./components/setup/CustomerHostConsolePage').then(module => ({
   default: module.NativeRuntimeConsolePage,
