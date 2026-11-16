@@ -20,9 +20,12 @@ test('native updater requests one restart during active work and validates candi
       deviceId:current.deviceId,email:current.email,enabled:true,provider:'codex'};
     const file=path.join(root,'update-activation.json');
     const save=()=>fs.writeFileSync(file,JSON.stringify(hold),{mode:0o600}); save();
-    let busy=1,quit=0,checkpoints=0;
+    let busy=1,quit=0,checkpoints=0,finishProviderExit;
+    const providerExited = new Promise(resolve => { finishProviderExit=resolve; });
     const control=module.exports.createComputerUseUpdateControl({root,profile:hold.profile,installation,pid:42,status:async()=>current,
-      drain:async()=>({activeProviderInvocations:busy,activeWebRtcSessions:0}),checkpointChats:()=>checkpoints++,quit:()=>quit++});
+      drain:async()=>({activeProviderInvocations:busy,activeWebRtcSessions:0}),checkpointChats:()=>checkpoints++,
+      stopProviders:async checkpoint=>{checkpoint();await providerExited;},quit:()=>quit++});
+    assert.equal((await control('update-status')).restartOnUpdate,true);
     assert.equal((await control('update-status')).busy,false);
     assert.equal((await control('update-status')).activeProviderInvocations,1);
     const prepared=await control('update-prepare');
@@ -43,9 +46,19 @@ test('native updater requests one restart during active work and validates candi
       assert.equal(timers.length,1); assert.equal(quit,0);
     }
     assert.equal(checkpoints,1);
-    timers[0]();
+    const retiring = timers[0]();
     assert.equal(checkpoints,2);
+    assert.equal(quit,0);
+    assert.equal((await control('update-prepare')).quitting,true);
+    assert.equal(timers.length,1);
+    finishProviderExit();
+    await retiring;
     assert.equal(quit,1);
+    const incomplete = module.exports.createComputerUseUpdateControl({root,profile:hold.profile,installation,pid:42,
+      status:async()=>current,drain:async()=>({activeProviderInvocations:busy,activeWebRtcSessions:0}),
+      checkpointChats:()=>assert.fail('Restart hooks are incomplete'),quit:()=>assert.fail('Should defer')});
+    assert.equal((await incomplete('update-status')).restartOnUpdate,false);
+    assert.equal((await incomplete('update-prepare')).activation,'next-launch');
     const dispatcher=esbuild.transformSync(fs.readFileSync(path.join(__dirname,'../api/src/services/sdk/computer-use-control.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;
     const dispatchModule={exports:{}};const nativeProcess={argv:['node','fixture','--computer-use'],env:{}};
     vm.runInNewContext(dispatcher,{module:dispatchModule,exports:dispatchModule.exports,require,process:nativeProcess});
@@ -101,4 +114,116 @@ test('stalled model discovery does not block setup or interleave desktop mutatio
   assert.equal(await opening, 'window');
   finishDiscovery('catalog');
   assert.equal(await listing, 'catalog');
+});
+
+
+test('provider retirement checkpoints and waits for the owned child to close', async () => {
+  const { spawn } = require('node:child_process');
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const exit = new Promise(resolve => child.once('close', resolve));
+  try {
+    const managerModule = { exports: {} };
+    const calls = [];
+    const code = esbuild.transformSync(fs.readFileSync(path.join(__dirname,
+      '../api/src/services/provider/provider-process-manager-service.ts'), 'utf8'), {
+        loader:'ts', format:'cjs', supported:{'dynamic-import':false},
+        tsconfigRaw:{compilerOptions:{experimentalDecorators:true}},
+      }).code;
+    const imports = {
+      tsyringe: { singleton: () => value => value },
+      '@aglit-ai/runtime-api/provider/codex-history-custody': { reserveCodexHistoryHomeForLaunch: async () => () => {} },
+      './codex-native-hooks': { createCodexNativeGuard: () => ({}) },
+      '../../utils/path-manager': { PathManager: { getNodeExecutablePath: () => process.execPath } },
+      '../../utils/subprocess': { buildPathEnv: () => '' },
+      './codex-runtime-tools': { createCodexRuntimeTools: async () => ({}) },
+      './codex-native-invocation': { spawnCodexNativeInvocation: options => {
+        child.once('close', options.onNativeClosed);
+        return { kill: signal => { calls.push(signal); child.kill(signal); } };
+      } },
+    };
+    vm.runInNewContext(code, {
+      module:managerModule, exports:managerModule.exports, process, Promise, setTimeout, clearTimeout,
+      require: name => imports[name] ?? require(name),
+    });
+    const manager = new managerModule.exports.ProviderProcessManagerService();
+    const request = { provider:'codex', env:{CODEX_HOME:os.tmpdir()}, codexNative:{ employeeId:'employee', sessionId:'chat' } };
+    await manager.spawnInvocation(request);
+    await assert.rejects(manager.stopForDesktopUpdate(() => { throw Error('checkpoint failed'); }), /checkpoint failed/);
+    assert.deepEqual(calls, []);
+    const retired = manager.stopForDesktopUpdate(() => calls.push('checkpoint'));
+    await assert.rejects(manager.spawnInvocation(request), /closing provider/);
+    await retired;
+    assert.equal(await exit, null);
+    assert.equal(child.signalCode, 'SIGKILL');
+    assert.deepEqual(calls, ['checkpoint', 'SIGKILL']);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await exit;
+  }
+});
+
+
+test('eligible Codex recovery waits for native activation acceptance', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-restart-recovery-'));
+  try {
+    const profile = path.join(root, 'profile');
+    fs.mkdirSync(profile);
+    const hold = path.join(root, 'update-activation.json');
+    fs.writeFileSync(hold, '{}');
+    const module = { exports: {} };
+    const timers = [];
+    const starts = [];
+    const base = { employeeId:'employee', startTime:1200, provider:'codex', status:'active' };
+    const imports = {
+      tsyringe: { container: { resolve: () => ({
+        ensureStorageLoaded: async () => {}, listPendingApprovalSessionIds: () => ['approval'],
+      }) } },
+      '@aglit-ai/types': { isHiddenEmployeeId: () => false, isHiddenSessionId: () => false },
+      '@aglit-ai/runtime-api/node/conversations/session-config-utils': { patchSessionConfigFile: async () => {} },
+      '@aglit-ai/runtime-api/node/conversations/codex-failure-state': { hasRecentCodexFailure: () => false },
+      '@aglit-ai/runtime-api/node/conversations/session-path-resolver': { resolveSessionPath: (_, chat) => chat.sessionId },
+      '../api/src/runtime/desktop-approvals': { PausedToolService: {} },
+      '../api/src/runtime/desktop-conversation-lifecycle': { readSessionTerminalReason: () => null },
+      '../api/src/services/chat/chat-history-service': { readSessionConfig: () => ({}) },
+      '../api/src/utils/path-manager': { PathManager: {} },
+      '../api/src/services/chat/chat-orchestrator-service': {
+        getActiveProviderInvocations: () => [
+          { ...base, sessionId:'eligible' },
+          { ...base, sessionId:'approval' },
+          { ...base, sessionId:'paused', pausedByUser:true },
+        ],
+        hasProviderInvocationOwnerForSession: () => false,
+        invokeSession: async input => { starts.push(input); },
+        isSessionProviderExplicitlyReleased: () => false,
+        readCodexNativeSessionId: session => 'native-' + session,
+        wasSessionClarificationRequested: () => false,
+        wasSessionUserCancelled: () => false,
+      },
+    };
+    const code = esbuild.transformSync(fs.readFileSync(path.join(__dirname,
+      'computer-use-update-chats.ts'), 'utf8'), { loader:'ts', format:'cjs' }).code;
+    vm.runInNewContext(code, {
+      module, exports:module.exports, process, console, clearTimeout,
+      require: name => imports[name] ?? require(name),
+      setTimeout: callback => { timers.push(callback); return { unref() {} }; },
+    });
+    const recovery = module.exports.createComputerUseUpdateChatRecovery({ userDataPath:profile, entries:async () => [] });
+    recovery.checkpoint();
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile, 'update-chat-recovery.json'), 'utf8')).chats,
+      [{ employeeId:'employee', sessionId:'eligible', startedAt:1200, threadId:'native-eligible' }]);
+    recovery.start([]);
+    timers.shift()();
+    await new Promise(setImmediate);
+    assert.equal(starts.length, 0);
+    fs.unlinkSync(hold);
+    timers.shift()();
+    await new Promise(setImmediate);
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].sessionId, 'eligible');
+    assert.equal(starts[0].codexResumeSessionId, 'native-eligible');
+    assert.equal(starts[0].recordUserMessage, false);
+    recovery.stop();
+  } finally {
+    fs.rmSync(root, { recursive:true, force:true });
+  }
 });
