@@ -131,3 +131,28 @@ sync replica from silently changing what a runner uses. Publish to a new list
 of recipient keys when removing a device. Rotate the underlying provider
 credentials if removing a device that could previously decrypt a retained
 bundle.
+
+
+## Apple notarization
+
+Use the existing authorized App Store Connect team API key. Import its private
+JSON record into the deploy store and include the name in the runner's bundle.
+
+- Use `aglit-desktop-notarization` for the native Desktop Pipeline. The
+  preflight, app notarization, and DMG notarization all resolve the same entry.
+- Use `aglit-apple-notary-<profile>` for customer or managed DMG packaging and
+  for Desktop builds that already select that Keychain profile. The configured
+  profile name identifies the bundle entry. Its existing Keychain profile is
+  used when the named credential has not been provisioned.
+
+Import directly from the original owner-only `AuthKey_<id>.p8`. The command
+validates the key and keeps its contents out of shell arguments.
+
+```sh
+node scripts/deploy/apple-notary-credential.cjs import aglit-desktop-notarization \
+  "$APPLE_KEY_ID" "$APPLE_ISSUER_ID" "/private/keys/AuthKey_${APPLE_KEY_ID}.p8"
+```
+
+The runner writes an owner-only temporary `AuthKey_<id>.p8` for its notarization
+call and removes it after the call completes or fails. The Developer ID code
+signing identity follows the existing temporary signing Keychain path.

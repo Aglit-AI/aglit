@@ -26,7 +26,7 @@ A device-local transfer lock serializes uploads; a candidate lease remains held 
 
 The source-bound Public API Pipeline reads `~/.config/aglit/server/staging/.env`
 and `~/.config/aglit/server/production/.env` on the runner. These profiles
-identify existing deployments. Set `AGLIT_MANAGED_RELEASE=public-api` in both profiles. Provider credentials stay in their current stores.
+identify existing deployments. Set `AGLIT_MANAGED_RELEASE=public-api` in both profiles. Provider credentials stay in their current stores. The Production stage builds the selected revision on the original Cloudflare deployer, Agle, so the Worker bundles and publication receipts stay with the authorized credentials.
 
 | Setting | Staging | Production |
 | --- | --- | --- |

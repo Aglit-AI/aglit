@@ -26,15 +26,25 @@ const releaseRecipes = {
     script: 'pnpm run security-scan && node infra/scripts/deploy-hybrid.js',
   },
 };
+function isGitHubSshHost(hostname) {
+  if (hostname === 'github.com') return true;
+  if (!/^[a-z0-9][a-z0-9.-]*$/i.test(hostname)) return false;
+  // Authorized release runners use local SSH aliases to select the GitHub key.
+  const settings = execFileSync('ssh', ['-G', '--', hostname], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+  }).split(/\r?\n/);
+  return settings.includes('hostname github.com') && settings.includes('user git') &&
+    settings.includes('port 22');
+}
+
 function isRepositoryOrigin(value) {
   // Git supports both scp-style and URL-style SSH remotes.
   const scp = /^git@([^:/]+):(.+)$/.exec(value);
-  const origin = new URL(scp ? 'ssh://' + scp[1] + '/' + scp[2] : value);
+  const origin = new URL(scp ? 'ssh://git@' + scp[1] + '/' + scp[2] : value);
   const expectedPath = /^\/aglit-ai\/monorepo(?:\.git)?$/i.test(origin.pathname);
-  return origin.hostname === 'github.com' && expectedPath && !origin.password &&
-    !origin.port && !origin.search && !origin.hash &&
-    (origin.protocol === 'https:' && !origin.username ||
-     origin.protocol === 'ssh:' && (scp || origin.username === 'git'));
+  if (!expectedPath || origin.password || origin.port || origin.search || origin.hash) return false;
+  if (origin.protocol === 'https:') return origin.hostname === 'github.com' && !origin.username;
+  return origin.protocol === 'ssh:' && origin.username === 'git' && isGitHubSshHost(origin.hostname);
 }
 
 function repoPackage(recipe) {
