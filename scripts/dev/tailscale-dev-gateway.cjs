@@ -159,7 +159,8 @@ function start(filename) {
     // a browser Origin matching its exact requested alias; never other origins.
     if (browserAlias && forwardedHeaders.origin === 'https://'+forwardedHost)
       forwardedHeaders.origin='https://'+upstreamHost;
-    const browserRoute = browserConsoleRoute(request, String(forwardedHost).replace(/:443$/, ''));
+    const requestedHost = String(forwardedHost).replace(/:443$/, '');
+    const browserRoute = browserConsoleRoute(request, requestedHost);
     const destination = target(request, browserRoute?.upstreamPath);
     if (!destination) {response.writeHead(421).end(); return;}
     if (browserRoute?.redirect) {
@@ -168,7 +169,12 @@ function start(filename) {
     }
     // Staging serves every route from its activated, source-bound artifact.
     // The shared Dev mirror and environment file are independent of that release.
-    if (!browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
+    // Dev pages and the Console both use the source checkout's public branding.
+    const devBrandingAsset = ['dev.aglit.ai', 'console.dev.aglit.ai'].includes(requestedHost) &&
+      ['GET', 'HEAD'].includes(request.method) &&
+      /^\/(?:favicon\.(?:ico|png)|logo-icon(?:-white)?\.png)(?:\?|$)/.test(request.url);
+    if (devBrandingAsset) destination.port = config.webPort;
+    if (!devBrandingAsset && !browserRoute?.upstreamPath && !isStagingHost(String(upstreamHost).replace(/:443$/, '')) &&
         (serveEnvironment(request, response) || serveProductionWebsiteMirror(request, response))) return;
     if (!isStagingHost(String(forwardedHost).replace(/:443$/, '')) && new URL(request.url, 'https://aglit.app').pathname === '/__aglit_dev_startup_error') {
       if (request.method !== 'POST' || request.headers.origin !== `https://${forwardedHost}`) {response.writeHead(403).end(); return;}
