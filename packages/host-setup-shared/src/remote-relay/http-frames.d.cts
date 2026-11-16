@@ -1,0 +1,14 @@
+export type RelayBytes = Uint8Array<ArrayBuffer>;
+export type RelayHeader = [string, string];
+export declare const ROUTE_BYTES: number;
+export declare const MAX_FRAME_BYTES: number;
+export declare const PROTOCOL: string;
+export declare const Kind: Readonly<{ headers: 1; data: 2; ack: 3; end: 4; cancel: 5 }>;
+export declare function frame(kind: number, payload?: Uint8Array): RelayBytes;
+export declare function headerFrame(value: unknown): RelayBytes;
+export declare function readHeaders(bytes: RelayBytes): { status?: number; headers?: RelayHeader[] };
+export declare function routeFrame(id: string, bytes: RelayBytes): RelayBytes;
+export declare function readRoute(bytes: RelayBytes): [string, RelayBytes];
+export declare function validFrame(bytes: RelayBytes): boolean;
+export declare function headerEntries(headers: Headers): RelayHeader[];
+export declare function endToEndHeaders(entries: RelayHeader[]): RelayHeader[];

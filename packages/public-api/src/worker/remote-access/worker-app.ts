@@ -5,6 +5,7 @@ import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
 import { fetchDeviceRequest } from './private-device-transport';
+import { hostedRelaySelected } from './hosted-relay-routing';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
@@ -3359,16 +3360,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 : 30_000);
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
+        const signal = hostedRelaySelected(env, requestedDeviceId ?? '')
+          ? AbortSignal.any([c.req.raw.signal, abortController.signal])
+          : abortController.signal;
         const fetchOptions = isEventStream
-          ? {
-              cf: {
-                cacheEverything: false,
-              },
-              signal: abortController.signal,
-            }
-          : {
-              signal: abortController.signal,
-            };
+          ? { cf: { cacheEverything: false }, signal }
+          : { signal };
         const fetchStartedAt = Date.now();
         try {
           const response = await fetchDeviceRequest(env, requestedDeviceId ?? '', request, fetchOptions);

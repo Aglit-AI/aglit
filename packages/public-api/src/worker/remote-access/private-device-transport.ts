@@ -1,8 +1,9 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity } from '../computer-identity';
+import { fetchHostedRelay, hostedRelaySelected, type HostedRelayEnv } from './hosted-relay-routing';
 
 /** Private routing is transport only; callers must authorize the device first. */
-export type PrivateDeviceTransportEnv = {
+export type PrivateDeviceTransportEnv = HostedRelayEnv & {
   ENVIRONMENT?: string;
   AGLIT_DEPLOYMENT_MODE?: string;
   AGLIT_REVERSE_RELAY?: { fetch(request: Request): Promise<Response> };
@@ -118,6 +119,9 @@ export const fetchDeviceRequest = async (
   request: Request,
   options?: RequestInit
 ): Promise<Response> => {
+  if (hostedRelaySelected(env, deviceId) && !request.headers.has('Upgrade')) {
+    return fetchHostedRelay(env, deviceId, new Request(request, options));
+  }
   if(env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&env.AGLIT_REVERSE_RELAY){
     if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId))throw Error('Invalid relay device');
     const upstream=new Request(request,options);

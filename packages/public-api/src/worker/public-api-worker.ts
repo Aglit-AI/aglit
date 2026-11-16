@@ -93,8 +93,11 @@ import { authenticateRemotePrincipal } from './remote-access/principal-adapter';
 import { resolveRemoteRouteInputs } from './remote-access/request-scope';
 import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { enrolledComputerIdentity } from './computer-identity';
+import {
+  connectHostedRelay, hostedRelaySelected, HOSTED_RELAY_PROTOCOL, type HostedRelayEnv,
+} from './remote-access/hosted-relay-routing';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv, DeploymentEnv, HostedRelayEnv {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -306,7 +309,10 @@ const authenticateManagedDeviceApiRequest = async (
       (pathname === '/me/push/devices' || pathname === '/api/users/me/push/devices'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
-  const isDeviceRelay = method === 'GET' && pathname === '/api/devices/relay' && c.env.AGLIT_DEPLOYMENT_MODE === 'self-hosted';
+  const isRelayRoute = method === 'GET' && pathname === '/api/devices/relay';
+  const isHostedRelay = isRelayRoute && c.req.header('sec-websocket-protocol') === HOSTED_RELAY_PROTOCOL &&
+    hostedRelaySelected(c.env, c.req.header('x-aglit-device-id') ?? '');
+  const isDeviceRelay = isRelayRoute && (isHostedRelay || c.env.AGLIT_DEPLOYMENT_MODE === 'self-hosted');
   const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
   const isDeviceTransportHealth = (method === 'GET' || method === 'POST') && pathname === '/api/subdomains/device-health';
   const isManagedEmployeeEmailAccess =
@@ -378,10 +384,12 @@ const authenticateManagedDeviceApiRequest = async (
     const identity = await enrolledComputerIdentity(c.env,deviceAuth.deviceId,{requireEnabled:true});
     if (!identity || identity.publicKeyFingerprint !== deviceAuth.publicKeyFingerprint) return c.json({error:'device_not_enabled'},403);
     if (new URL(c.req.url).search || c.req.header('Origin')) return c.json({error:'invalid_relay_request'},400);
-    if (!c.env.AGLIT_ARTIFACTS) return c.json({error:'relay_replay_protection_unavailable'},503);
-    const nonceKey=createHash('sha256').update(JSON.stringify([deviceAuth.deviceId,signedNonce])).digest('hex');
-    const claimed=await c.env.AGLIT_ARTIFACTS.put(`device-relay/nonces/${nonceKey}`,'1',{onlyIf:{etagDoesNotMatch:'*'}});
-    if(!claimed)return c.json({error:'device_signature_replayed'},409);
+    if (!isHostedRelay) {
+      if (!c.env.AGLIT_ARTIFACTS) return c.json({error:'relay_replay_protection_unavailable'},503);
+      const nonceKey=createHash('sha256').update(JSON.stringify([deviceAuth.deviceId,signedNonce])).digest('hex');
+      const claimed=await c.env.AGLIT_ARTIFACTS.put(`device-relay/nonces/${nonceKey}`,'1',{onlyIf:{etagDoesNotMatch:'*'}});
+      if(!claimed)return c.json({error:'device_signature_replayed'},409);
+    }
   }
 
   if (isManagedModelRequest) {
@@ -900,6 +908,12 @@ app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature r
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.get('/api/devices/relay', async c => {
+  if (c.req.header('sec-websocket-protocol') === HOSTED_RELAY_PROTOCOL) {
+    const proof = c.get('managedDeviceAuth');
+    if (!proof?.ok || !proof.publicKeyFingerprint) return c.json({ error: 'device_signature_required' }, 401);
+    if (c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return c.json({ error: 'relay_upgrade_required' }, 426);
+    return connectHostedRelay(c.env, proof.deviceId, proof.publicKeyFingerprint, c.req.header('x-aglit-request-nonce') ?? '');
+  }
   if(c.env.AGLIT_DEPLOYMENT_MODE!=='self-hosted'||!c.env.AGLIT_REVERSE_RELAY)return c.json({error:'relay_unavailable'},503);
   const proof=c.get('managedDeviceAuth');
   if(!proof?.ok)return c.json({error:'device_signature_required'},401);
@@ -1329,3 +1343,4 @@ export { MusicJobState } from './music-job-state';
 export { MobileSubscriptionExpiryState } from './mobile-subscription-expiry-state';
 
 export { PasskeyState } from './passkey-state';
+export { HostedRelayState } from './remote-access/hosted-relay-state';
