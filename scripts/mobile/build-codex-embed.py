@@ -29,6 +29,10 @@ parser.add_argument("--check", action="store_true")
 parser.add_argument("--release", action="store_true")
 args = parser.parse_args()
 android = "android" in args.target
+if not android:
+    # Use system Git for pinned submodules. Cargo's bundled Git transport can
+    # fail against the V8 mirrors on the macOS build runner.
+    os.environ.setdefault("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
 if args.jobs is None:
     default_jobs = 2 if android else 3
     args.jobs = int(os.environ.get("CARGO_BUILD_JOBS", str(default_jobs)))
