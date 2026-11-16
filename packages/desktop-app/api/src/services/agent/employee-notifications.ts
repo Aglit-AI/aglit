@@ -272,7 +272,8 @@ export class EmployeeNotifications {
     finalMessage: string,
     initialUserMessage: string,
     imageUrl?: string,
-    attentionKind: 'reply' | 'speak' = 'reply'
+    attentionKind: 'reply' | 'speak' = 'reply',
+    replyEvent?: { id: string; createdAt: string }
   ): Promise<void> {
     console.log(
       `🔔 [EmployeeManagementService] sendSessionCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
@@ -334,6 +335,7 @@ export class EmployeeNotifications {
           finalMessage,
           imageUrl,
           attentionKind,
+          replyEvent,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           taskName: taskContext.taskName,
           taskTicketId: taskContext.taskTicketId,
