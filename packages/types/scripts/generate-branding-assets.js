@@ -537,11 +537,7 @@ function generateIco() {
 function copyOutputs() {
   const assetsDir = path.join(repoRoot, 'assets', 'icons');
   const logoSource = path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`);
-  const faviconSource = path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png');
-  const faviconGlyphSize = Math.round(faviconSize * 0.9375);
-  run(
-    `magick "${transparentSquare}" -resize ${faviconGlyphSize}x${faviconGlyphSize} -background none -gravity center -extent ${faviconSize}x${faviconSize} "${faviconSource}"`
-  );
+  const faviconSource = path.join(generatedDir, `icon-${faviconSize}x${faviconSize}.png`);
   const androidResDir = path.join(
     repoRoot,
     'packages',
@@ -670,6 +666,7 @@ function copyOutputs() {
   }
 
   copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'));
+  copyFile(faviconSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'));
   copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo.png'));
   copyFile(
     faviconSource,

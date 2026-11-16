@@ -12,7 +12,6 @@ const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const glyphSource = path.join(root, 'packages/types/assets/branding/icon-transparent.png');
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
-const surfaceDirectories = ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store'];
 async function png(file, size, input = source) {
   await sharp(input).resize(size, size).png().toFile(path.join(root, file));
 }
@@ -49,21 +48,13 @@ async function icns(input = source, target = 'icon.icns') {
     await fs.rm(temporary, { recursive: true, force: true });
   }
 }
-async function generateFavicons() {
-  const mark = await sharp(glyphSource).trim({ background: 'transparent' })
-    .resize(960, 960, { fit: 'contain', background: 'transparent' })
-    .extend({ top: 32, bottom: 32, left: 32, right: 32, background: 'transparent' })
-    .png().toBuffer();
-  for (const directory of surfaceDirectories) await png(`${directory}/favicon.png`, 64, mark);
-  await ico('packages/web-app/public/favicon.ico', mark);
-}
-
+// Use the same rounded white tile for web and in-app artwork.
 async function generateSurfaceIcons() {
-  await generateFavicons();
-  for (const directory of surfaceDirectories) {
-    for (const name of ['logo.png', 'logo-icon.png']) await png(`${directory}/${name}`, 512);
+  for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
+    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512);
     if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512);
   }
+  await ico('packages/web-app/public/favicon.ico');
   await png('packages/mobile-app/assets/icon-trimmed.png', 1024);
   for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
     const splash = `packages/mobile-app/android/app/src/main/res/drawable-${density}/splashscreen_logo.png`;
@@ -136,4 +127,4 @@ async function main() {
   console.log('Generated desktop, Host, mobile, web and browser-extension app icons.');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { main, generateSurfaceIcons, generateFavicons };
+module.exports = { main, generateSurfaceIcons };
