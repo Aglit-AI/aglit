@@ -28,6 +28,9 @@ export const APP_ORIGIN = publicWebUrl('VITE_APP_HOST') || privateDevAccountValu
   (typeof window !== 'undefined' && isLocalWebDevHost(window.location.hostname)
     ? window.location.origin : `https://console.${DOMAIN_NAME}`)).replace(/\/+$/, '');
 export const HOME_ORIGIN = `https://${DOMAIN_NAME}`;
+export const WEBSITE_ORIGIN = typeof window !== 'undefined' && isLocalWebDevHost(window.location.hostname)
+  ? window.location.origin
+  : HOME_ORIGIN;
 
 /**
  * Detect if running on localhost and return appropriate default URLs.

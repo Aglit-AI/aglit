@@ -1,4 +1,4 @@
-import { HOME_ORIGIN } from '../config';
+import { WEBSITE_ORIGIN } from '../config';
 import { SOCIAL_LINKS } from '@aglit-ai/types';
 
 import { useTypedTranslation } from '../i18n';
@@ -90,31 +90,31 @@ export function Footer({ fixed = false }: FooterProps) {
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs sm:text-sm md:justify-end md:justify-self-end">
             <a
-              href={`${HOME_ORIGIN}/security`}
+              href={`${WEBSITE_ORIGIN}/security`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               Security
             </a>
             <a
-              href={`${HOME_ORIGIN}/blog`}
+              href={`${WEBSITE_ORIGIN}/blog`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               Blog
             </a>
             <a
-              href={`${HOME_ORIGIN}/privacy`}
+              href={`${WEBSITE_ORIGIN}/privacy`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               {t('webApp.footer.privacy')}
             </a>
             <a
-              href={`${HOME_ORIGIN}/terms`}
+              href={`${WEBSITE_ORIGIN}/terms`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               {t('webApp.footer.terms')}
             </a>
             <a
-              href={`${HOME_ORIGIN}/docs`}
+              href={`${WEBSITE_ORIGIN}/docs`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               Docs

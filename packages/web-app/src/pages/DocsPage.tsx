@@ -3,6 +3,7 @@ import guide from '../../../cli/README.md?raw';
 
 import { Footer } from '../components/Footer';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
+import { WEBSITE_ORIGIN } from '../config';
 
 function sectionId(heading: string) {
   return heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -60,7 +61,12 @@ export default function DocsPage() {
                   <code className={className ?? 'rounded bg-neutral-100 px-1 py-0.5 text-[0.88em] text-neutral-950'}>{children}</code>
                 ),
                 a: ({ href, children }) => (
-                  <a href={href} className="font-medium text-neutral-950 underline underline-offset-4">{children}</a>
+                  <a
+                    href={href?.replace(/^https:\/\/aglit\.ai(?=\/)/, WEBSITE_ORIGIN)}
+                    className="font-medium text-neutral-950 underline underline-offset-4"
+                  >
+                    {children}
+                  </a>
                 ),
               }}
             />
