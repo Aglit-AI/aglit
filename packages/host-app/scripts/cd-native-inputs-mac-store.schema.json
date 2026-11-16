@@ -6,8 +6,7 @@
   "required": [
     "kind",
     "inputs",
-    "setupSource",
-    "macAppStore"
+    "setupSource"
   ],
   "properties": {
     "kind": {
@@ -38,7 +37,7 @@
     },
     "macAppStore": {
       "$ref": "#/$defs/input",
-      "description": "Optional pinned private Mac App Store distribution/upload descriptor. Separate from downloaded Host publication."
+      "description": "Read compatibility for archived Package CD native input records. Current Store commands read the private operator release file."
     }
   },
   "$defs": {

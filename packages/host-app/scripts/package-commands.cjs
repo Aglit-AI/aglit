@@ -35,7 +35,6 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
   if(failure)throw failure;
  }
  try{
- if(requireMacAppStore&&!admission.macAppStore)throw Error('Pinned Mac App Store native inputs required');
  preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
@@ -48,7 +47,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  // only the configured descriptor path, never individual input overrides.
  for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
  Object.assign(process.env,preparedTools.environment);
- return{identity:admission.identity,environment:admission.environment,macAppStore:admission.macAppStore,async verify(){await admission.verify();preparedTools.verify();},close};
+ return{identity:admission.identity,environment:admission.environment,async verify(){await admission.verify();preparedTools.verify();},close};
  }catch(error){try{await close();}catch{console.warn('Host native input cleanup remains incomplete; preserve its original receipts.');}throw error;}
 }
 async function main(){
@@ -66,7 +65,7 @@ async function main(){
  if(macStore){
   const nativeAdmission=await prepareNativeBuild(source,true);
   try{
-   if(!nativeAdmission?.macAppStore)throw Error('Pinned Mac App Store native inputs required');
+   if(!nativeAdmission)throw Error('Original Mac App Store native inputs required');
    const store=require('./package-mac-store.cjs');
    await store[args[0]==='mac-app-store'?'publishMacAppStore':'buildMacAppStore']({source,nativeAdmission});
   }finally{await nativeAdmission?.close();}

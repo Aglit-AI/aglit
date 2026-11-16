@@ -5,7 +5,7 @@ const {randomUUID}=require('node:crypto');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const uploader=require('../../../scripts/deploy/mac-app-store-upload.cjs');
 const artifact=require('../../../scripts/deploy/mac-app-store-artifact.cjs');
-const {parseRelease,readProfile,unchangedProfile}=require('./mac-store-release-inputs.cjs');
+const {parseRelease,readMacStoreRelease,readProfile,unchangedProfile}=require('./mac-store-release-inputs.cjs');
 const root=path.resolve(__dirname,'../../..');
 const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or original distribution build unavailable');};
 
@@ -65,8 +65,8 @@ function cleanupUploadedWork(work,candidate,observed){
  return result;
 }
 async function macAppStore({source,nativeAdmission},buildOnly){
- need(process.platform==='darwin'&&process.arch==='arm64'&&nativeAdmission?.macAppStore&&/^[a-f0-9]{64}$/.test(nativeAdmission.identity));
- const pin=nativeAdmission.macAppStore,{original,value}=descriptor(pin);
+ need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{64}$/.test(nativeAdmission?.identity||''));
+ const {pin,original,value}=readMacStoreRelease(root);
  const profileSnapshot=readProfile(value.profile),profile=profileSnapshot.bytes;
  const key=files.read(value.appStoreConnect.keyPath);need(key);
  const parent=path.join(root,'.deploy-state/mac-app-store');await files.privateDirectory(parent,true);
