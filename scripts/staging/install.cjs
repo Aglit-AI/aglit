@@ -32,7 +32,7 @@ async function install(){
  // Exclusive creation keeps the deployed candidate reserved until acceptance
  // closes its lease. Never archive or replace another candidate implicitly.
  custody.candidate(state,args[0],args[1]);
- fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),createdAt:new Date().toISOString()}),{mode:0o600});
+ fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),transferOwner:args[0],createdAt:new Date().toISOString()}),{mode:0o600});
  const previous=fs.existsSync(current)?fs.realpathSync(current):null;
  const next=path.join(slots,previous===path.join(slots,'a')?'b':'a');
  if(fs.existsSync(next)){

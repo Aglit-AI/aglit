@@ -146,3 +146,36 @@ test('remote staging worker attests the installed supervisor and recovers only i
  json(rowPath,{...row,...closure});const proof=nativeProducer(state,p.pipelineId,p.runId,p.attemptId,true);
  assert.deepEqual(proof.producer,producer);assert.equal(proof.exitCode,1);assert.ok(!JSON.stringify(proof).includes(token));
 });
+
+test('the next deployment archives the failed candidate and preserves the live release',t=>{
+ const f=fixture(t),lease=path.join(f.state,'candidate.lock'),current=path.join(f.state,'current');
+ const manifest=path.join(fs.realpathSync(current),'manifest.json');
+ fs.writeFileSync(manifest,JSON.stringify({sourceSha:f.binding.sourceSha}),{mode:0o644});
+ const installed={...f.binding,artifactSha256:sha(fs.readFileSync(manifest))};
+ const hash=sha(JSON.stringify(installed));
+ json(path.join(lease,'owner.json'),{...f.candidate,sourceSha:installed.sourceSha,artifactSha256:installed.artifactSha256});
+ f.custody.reserve(f.state,installed);
+ f.custody.claim(f.state,installed.owner,hash,installed.sourceSha,installed.artifactSha256);
+ f.custody.complete(f.state,installed.owner,hash,installed.sourceSha,installed.artifactSha256);
+ const next={...installed.producer,runId:uuid(),attemptId:uuid()};
+ const pending={...installed,owner:uuid(),producer:next},pendingHash=sha(JSON.stringify(pending));
+ f.custody.reserve(f.state,pending);
+ f.custody.claim(f.state,pending.owner,pendingHash,pending.sourceSha,pending.artifactSha256);
+ assert.throws(()=>f.custody.candidate(f.state,pending.owner,pendingHash),{code:'EEXIST'});
+ const proof={kind:'staging-candidate-failure-v1',producer:installed.producer,receiptId:uuid(),
+  nodeKey:'staging-acceptance',receiptSha256:f.proof.receiptSha256,completedAt:f.proof.completedAt};
+ const bytes=fs.readFileSync(path.join(lease,'owner.json')),leaseHash=sha(bytes),link=fs.readlinkSync(current);
+ assert.throws(()=>f.custody.recoverCandidate(f.state,leaseHash,next,proof),/Transfer custody must close/);
+ f.custody.recover(f.state,pending.owner,pendingHash,{...f.proof,producer:next});
+ assert.deepEqual(f.custody.pending(f.state).candidate,{binding:installed,leaseSha256:leaseHash,slot:'b'});
+ assert.throws(()=>f.custody.recoverCandidate(f.state,leaseHash,next,{...proof,producer:next}));
+ assert.throws(()=>f.custody.recoverCandidate(f.state,leaseHash,{...next,runId:installed.producer.runId},proof));
+ f.custody.recoverCandidate(f.state,leaseHash,next,proof);
+ const archive=path.join(f.state,'closed-candidates',leaseHash);
+ assert.deepEqual(fs.readFileSync(path.join(archive,'owner.json')),bytes);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(archive,'disposition.json'))).proof.receiptId,proof.receiptId);
+ assert.equal(fs.readlinkSync(current),link);
+ assert.equal(f.custody.pending(f.state),null);
+ const later={...pending,owner:uuid()};f.custody.reserve(f.state,later);
+ assert.equal(f.custody.pending(f.state).transfer.binding.owner,later.owner);
+});
