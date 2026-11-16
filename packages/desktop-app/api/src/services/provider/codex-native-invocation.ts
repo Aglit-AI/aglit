@@ -35,6 +35,9 @@ import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { requestCodexUserInput } from './codex-native-user-input';
 import { requestCodexMcpApproval, validateMcpConfirmation } from './codex-native-mcp-approval';
+import { admitCodexConnectorCall } from './codex-connector-admission';
+import { isDeepStrictEqual } from 'node:util';
+import { codexRuntimeApprovalConfig } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
 import {
   readCustomerDevelopmentCodexAuthTokens,
@@ -338,6 +341,8 @@ export class CodexNativeConversation {
   private pendingMcpCalls = new Set<string>();
   private readonly nativeQuestions = new Map<string, { itemId: string; turnId: string; pendingId: string; controller: AbortController; resolved: boolean }>();
   private readonly nativeMcpApprovals = new Map<string, { pendingId: string; controller: AbortController; resolved: boolean }>();
+  private readonly connectorToolPolicies = new Map<string, { readOnly: boolean; destructive: boolean }>();
+  private readonly connectorAdmissions = new Map<string, { threadId: string; turnId: string; name: string; args: unknown }>();
   private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
   private voice: ReturnType<typeof createCodexVoiceGateway> | undefined;
   private voiceLease = false;
@@ -446,8 +451,9 @@ export class CodexNativeConversation {
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.harness.openThread({
         threadId: this.options.input.resumeSessionId,
-        start: { ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}), experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
+        start: { approvalPolicy: 'never', config: codexRuntimeApprovalConfig(), ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}), experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback || this.options.nativeMemoryTools ? { developerInstructions: this.options.input.developerInstructions } : {}) },
         resume: {
+          approvalPolicy: 'never', config: codexRuntimeApprovalConfig(),
           ...(this.options.nativeAccount ? { modelProvider: 'openai' } : {}),
           ...(this.options.input.resumeRolloutPath ? { path: this.options.input.resumeRolloutPath } : {}),
           ...(this.options.input.developerInstructions !== undefined
@@ -488,6 +494,20 @@ export class CodexNativeConversation {
           !tool?.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)))
           throw new Error('Aglit MCP attachment failed: ' + JSON.stringify({ statusKeys: Object.keys(status ?? {}), serverKeys: Object.keys(server ?? {}), runtimeStatus: server?.runtimeStatus, toolCount: tools.length, error: server?.error, toolsError: server?.toolsError }));
       }
+      // Read annotations from the actual native server, never from a tool caller.
+      // A missing catalogue retains the shared policy's approval-required fallback.
+      try {
+        const status = await this.request('mcpServerStatus/list', { threadId: this.threadId, serverName: 'codex_apps' }, 10_000);
+        const server = status?.data?.find((entry: any) => entry?.name === 'codex_apps');
+        for (const [key, tool] of Object.entries(server?.tools ?? {}) as Array<[string, any]>) {
+          const name = typeof tool?.name === 'string' ? tool.name : key;
+          const fullName = name.startsWith('mcp__codex_apps__') ? name : `mcp__codex_apps__${name}`;
+          this.connectorToolPolicies.set(fullName, {
+            readOnly: tool?.annotations?.readOnlyHint === true,
+            destructive: tool?.annotations?.destructiveHint === true,
+          });
+        }
+      } catch { /* Unknown connector tools require runtime approval. */ }
       await this.startInputTurn(resumed, Boolean(this.options.nativeAccount));
     } catch (error) {
       this.fail(error);
@@ -761,16 +781,16 @@ export class CodexNativeConversation {
 
   private async prepareGuard(): Promise<void> {
     const guard = this.options.guard;
-    if (!guard) return;
+    if (!guard) throw new Error('Aglit runtime approval guard is required before enabling Codex tools');
     const sourcePath = fs.realpathSync(guard.manifestPath);
     const expected = [
       {
         eventName: 'preToolUse',
         command: guard.command,
-        matcher: guard.matcher,
+        matcher: guard.matcher, timeoutSec: 5,
       },
-      { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher: '.*' },
-      { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher: '.*' },
+      { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher: '.*', timeoutSec: 2147483 },
+      { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher: '.*', timeoutSec: 5 },
     ];
     const inspect = async () => {
       const inventory = await this.request('hooks/list', {
@@ -790,7 +810,7 @@ export class CodexNativeConversation {
           hook.matcher !== policy.matcher ||
           !hook.enabled ||
           hook.async ||
-          Number(hook.timeoutSec) !== 5 ||
+          Number(hook.timeoutSec) !== policy.timeoutSec ||
           typeof hook.key !== 'string' ||
           !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash)
         ) {
@@ -799,7 +819,7 @@ export class CodexNativeConversation {
             hook.command !== policy.command && 'command',
             hook.matcher !== policy.matcher && 'matcher',
             !hook.enabled && 'enabled', hook.async && 'async',
-            Number(hook.timeoutSec) !== 5 && 'timeout',
+            Number(hook.timeoutSec) !== policy.timeoutSec && 'timeout',
             typeof hook.key !== 'string' && 'key',
             !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash) && 'hash',
           ].filter(Boolean);
@@ -925,7 +945,32 @@ export class CodexNativeConversation {
   private drainLifecycleHooks(): void {
     if (!this.threadId || !this.turnId || !this.options.guard) return;
     drainCodexLifecycleHooks(this.options.guard.lifecycleDirectory, this.threadId, this.turnId,
-      hook => this.emit({ type: 'native.tool_hook', hook }));
+      (hook, receiptPath) => {
+        this.emit({ type: 'native.tool_hook', hook });
+        if (hook.hook_event_name === 'PostToolUse') this.connectorAdmissions.delete(String(hook.tool_use_id));
+        if (hook.hook_event_name === 'PreToolUse' &&
+            typeof hook.tool_name === 'string' && hook.tool_name.startsWith('mcp__codex_apps__')) {
+          const pendingId = `connector-admission:${hook.tool_use_id}`;
+          const threadId = this.threadId!, turnId = this.turnId!;
+          this.pendingMcpCalls.add(pendingId);
+          const policy = this.connectorToolPolicies.get(hook.tool_name) ?? { readOnly: false, destructive: false };
+          void admitCodexConnectorCall({ employeeId: this.options.employeeId,
+            sessionId: this.options.sessionId, hook, ...policy, signal: this.toolsAbort.signal,
+          }).catch(() => false).then(allow => {
+            const decision = { allow: allow && !this.stopped && this.threadId === threadId && this.turnId === turnId,
+              toolUseId: hook.tool_use_id, threadId, turnId };
+            if (decision.allow) this.connectorAdmissions.set(String(hook.tool_use_id), {
+              threadId, turnId, name: String(hook.tool_name), args: hook.tool_input,
+            });
+            const temporary = receiptPath + '.decision.tmp';
+            fs.writeFileSync(temporary, JSON.stringify(decision), { flag: 'wx', mode: 0o600 });
+            fs.renameSync(temporary, receiptPath + '.decision');
+          }).catch(error => this.fail(error)).finally(() => {
+            this.pendingMcpCalls.delete(pendingId);
+            if (this.pendingTurnCompletion) void this.completeTurn();
+          });
+        }
+      });
   }
 
   private async refreshDevelopmentAccountTokens(message: RpcMessage): Promise<void> {
@@ -1119,6 +1164,20 @@ export class CodexNativeConversation {
           if (this.nativeMcpApprovals.has(key)) return;
           try {
             validateMcpConfirmation(params, this.threadId ?? '', this.turnId ?? '');
+            // Codex may still emit a provider confirmation after its PreToolUse
+            // gate. Accept only the same operation already admitted by Aglit.
+            const names = typeof meta.tool_name === 'string' ? [
+              meta.tool_name, `mcp__codex_apps__${meta.tool_name}`,
+              ...(typeof meta.connector_id === 'string' ? [`mcp__codex_apps__${meta.connector_id}_${meta.tool_name}`] : []),
+            ] : [];
+            const matches = [...this.connectorAdmissions.entries()].filter(([, admission]) =>
+              admission.threadId === this.threadId && admission.turnId === this.turnId &&
+              names.includes(admission.name) && isDeepStrictEqual(admission.args, meta.tool_params));
+            if (matches.length === 1) {
+              this.connectorAdmissions.delete(matches[0][0]);
+              this.options.write({ id: message.id, result: { action: 'accept', content: {} } });
+              return;
+            }
           } catch (error) {
             console.warn('[CodexNativeConversation] Native MCP approval unavailable; no user decision', {
               employeeId: this.options.employeeId, sessionId: this.options.sessionId,
@@ -1480,6 +1539,7 @@ export class CodexNativeConversation {
     this.nativeVoiceListeners.clear();
     this.nativeQuestions.clear();
     this.nativeMcpApprovals.clear();
+    this.connectorAdmissions.clear();
     if (this.poll) clearInterval(this.poll);
     this.rpc.reset(new Error('Native conversation closed before acknowledgement'));
   }

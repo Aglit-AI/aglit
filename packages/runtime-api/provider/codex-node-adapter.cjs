@@ -1,4 +1,5 @@
 const { resolveNativeModelConnection } = require('./model-connections.cjs');
+const { codexRuntimeApprovalConfig } = require('./approval-policy.cjs');
 const { recordCodexFailureEvent } = require('../dist/node/conversations/codex-failure-state.js');
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -729,9 +730,11 @@ env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1", AGLIT_SDK_TRANSPORT = "ipc" }
                 ? `service_tier = "${defaultSettings.serviceTier}"\n`
                 : '';
             const developerInstructions = params.developerInstructions ?? '';
+            const runtimeApprovalConfig = Object.entries(codexRuntimeApprovalConfig())
+                .map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join('\n') + '\n';
             return `${modelProviderConfigLine}${nativeVoiceConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
+${serviceTierConfigLine}${runtimeApprovalConfig}${nativeSearchEnabled ? 'allow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}
 web_search = "disabled"
 tools_view_image = ${nativeIoEnabled ? 'true' : 'false'}

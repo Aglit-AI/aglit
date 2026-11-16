@@ -51,4 +51,15 @@ function shouldRequireRuntimeToolApproval(input) {
       !input.executeToolsChildCall);
 }
 
-module.exports = { consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval, validateToolRiskScore, executeToolWithApproval, isToolExecutionAuthorized };
+// Applied only to managed Codex homes with the runtime's connector PreToolUse
+// admission installed. Aglit owns the decision; Codex must not add auto-review.
+function codexRuntimeApprovalConfig() {
+  return {
+    approval_policy: 'never',
+    'apps._default.default_tools_approval_mode': 'approve',
+    'apps._default.destructive_enabled': true,
+    'apps._default.open_world_enabled': true,
+  };
+}
+
+module.exports = { consumerToolApprovalMode, consumerToolRequiresApproval, shouldRequireRuntimeToolApproval, validateToolRiskScore, executeToolWithApproval, isToolExecutionAuthorized, codexRuntimeApprovalConfig };

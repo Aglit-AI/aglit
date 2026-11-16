@@ -53,7 +53,7 @@ export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
             },
             {
               matcher: '.*',
-              hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 5 }],
+              hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 2147483 }],
             },
           ],
           PostToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 5 }] }],

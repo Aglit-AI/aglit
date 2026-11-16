@@ -36,3 +36,6 @@ export function executeToolWithApproval<T extends object, R>(
   requestApproval: (input: Readonly<T>, signal: AbortSignal) => Promise<() => boolean>,
   execute: (input: T, signal: AbortSignal) => Promise<R>
 ): Promise<R>;
+
+/** Managed Codex homes only; the runtime connector admission hook must be installed. */
+export function codexRuntimeApprovalConfig(): Record<string, string | boolean>;

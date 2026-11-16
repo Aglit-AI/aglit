@@ -1,0 +1,67 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { container } from 'tsyringe';
+import { consumerToolApprovalMode, consumerToolRequiresApproval, validateToolRiskScore } from '@aglit-ai/runtime-api/provider/approval-policy';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { readSessionConfig } from '../chat/chat-history-service';
+import { SystemSettingsService } from '../system-settings-service';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { PausedToolService, type PendingApprovalEntry } from '../../runtime/desktop-approvals';
+
+/** Called before the vendor MCP operation, from its original native hook owner.
+ * Connector configuration removes Codex's second reviewer; this remains the
+ * same runtime policy used by Aglit tools, including its missing-score fallback. */
+export async function admitCodexConnectorCall(options: {
+  employeeId: string; sessionId: string; hook: Record<string, any>;
+  readOnly: boolean; destructive: boolean; signal: AbortSignal;
+}): Promise<boolean> {
+  if (options.signal.aborted) throw Error('Connector admission cancelled');
+  const { hook } = options;
+  if (!/^mcp__codex_apps__[A-Za-z0-9_]+$/.test(hook.tool_name) ||
+      typeof hook.tool_use_id !== 'string' || !hook.tool_use_id || hook.tool_use_id.length > 256)
+    throw Error('Original connector invocation required');
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const sessionPath = resolveSessionPath(storage, options);
+  const config = readSessionConfig(sessionPath);
+  const mode = config?.toolApprovalMode === 'none' ? 'none' :
+    consumerToolApprovalMode(config?.toolApprovalMode) ??
+      await container.resolve(SystemSettingsService).getToolApprovalMode();
+  const args = hook.tool_input && typeof hook.tool_input === 'object' && !Array.isArray(hook.tool_input)
+    ? hook.tool_input : {};
+  const riskScore = validateToolRiskScore(args.x_aglit_ai_risk_score);
+  const requiresApproval = mode !== 'none' && consumerToolRequiresApproval({
+    mode: consumerToolApprovalMode(mode) ?? 'all', readOnly: options.readOnly, riskScore: riskScore ?? null,
+    sensitive: options.destructive, policyRequiresApproval: undefined,
+  });
+  if (!requiresApproval) return !options.signal.aborted;
+  const approvals = container.resolve(PausedToolService);
+  await approvals.ensureStorageLoaded();
+  const message = typeof args.x_aglit_ai_approval_request === 'string' && args.x_aglit_ai_approval_request.trim()
+    ? args.x_aglit_ai_approval_request : `Approve ${hook.tool_name.replace(/^mcp__codex_apps__/, '')}?`;
+  const entry: PendingApprovalEntry = {
+    id: randomUUID(), employeeId: options.employeeId, sessionId: options.sessionId, sessionPath,
+    toolName: hook.tool_name, arguments: args, requestedAt: new Date().toISOString(),
+    status: 'pending', pausedType: 'tool', message, approvalRequest: message,
+    ...(riskScore === undefined ? {} : { riskScore }), executionOwnerPid: process.pid,
+    presentation: { resolvedToolId: hook.tool_name, displayName: 'Connector',
+      actionLabel: hook.tool_name.replace(/^mcp__codex_apps__/, ''), appIcon: null, appId: null },
+  };
+  const directory = path.join(sessionPath, 'tool-use');
+  await fs.promises.mkdir(directory, { recursive: true });
+  await writeSessionConfigFile(path.join(directory, `${entry.requestedAt.replace(/[:.]/g, '-')}_${entry.id}.json`), {
+    request: { toolName: entry.toolName, arguments: args },
+    response: { status: 'pending_approval', approvalRequired: true }, isError: false, metadata: entry,
+  });
+  if (options.signal.aborted) throw Error('Connector admission cancelled');
+  approvals.registerPendingApproval(entry);
+  try {
+    if (!approvals.getPendingApproval(entry.id)) throw Error('Connector approval was not presented');
+    const decision = await approvals.waitForApprovalResolution(entry.id, { abortSignal: options.signal });
+    return decision.status === 'approved' && !options.signal.aborted;
+  } finally {
+    if (approvals.getPendingApproval(entry.id)?.status === 'pending')
+      approvals.consumePendingApproval(entry.id, { status: 'rejected', message: 'Original connector invocation closed without a user decision' });
+  }
+}
