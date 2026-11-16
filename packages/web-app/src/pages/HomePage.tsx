@@ -1606,9 +1606,7 @@ function MarketingHomePage() {
       authenticated,
     });
     if (!authenticated) {
-      if (pathBasedConsole) {
-        setPendingPostLoginRedirect(normalizeConfiguredPostLoginRedirect(appEntryUrl.href));
-      }
+      setPendingPostLoginRedirect(normalizeConfiguredPostLoginRedirect(appEntryUrl.href));
       openMarketingLoginDialog();
       return;
     }
