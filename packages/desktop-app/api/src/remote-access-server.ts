@@ -1292,6 +1292,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           }
           if (action === 'reply' || action === 'send_clarification') {
             if (!content) throw new Error('Clarification content is required');
+            if (scope.toolExecutionId) {
+              const reply = await container.resolve(EmployeeManagementService).resolvePendingApprovalFromUserMessage({
+                sessionId: scope.sessionId, message: content,
+                expectedUserInput: { employeeId: scope.employeeId, toolExecutionId: scope.toolExecutionId },
+              });
+              if (!reply.success || reply.action !== 'reply') {
+                throw new Error(reply.error || 'Answer the original questions in the conversation.');
+              }
+              return { success: true, action, resumed: true, toolExecutionId: scope.toolExecutionId };
+            }
             const resumed = await queueFollowUp(content);
             return { success: true, action, sessionId: scope.sessionId, resumed };
           }
