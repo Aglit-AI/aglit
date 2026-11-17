@@ -2091,18 +2091,29 @@ function appendQuery(url, params) {
 }
 
 async function ascRequest(token, pathOrUrl, options = {}) {
-  if (!['GET', 'HEAD'].includes(String(options.method || 'GET').toUpperCase())) {
+  const readOnly = ['GET', 'HEAD'].includes(String(options.method || 'GET').toUpperCase());
+  if (!readOnly) {
     await authorizePipelineRelease();
   }
   const url = pathOrUrl.startsWith('https://') ? pathOrUrl : `${ASC_BASE_URL}${pathOrUrl}`;
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {}),
-    },
-  });
+  let response;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await fetch(url, {
+        ...options,
+        ...(readOnly && !options.signal ? { signal: AbortSignal.timeout(20000) } : {}),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.headers || {}),
+        },
+      });
+      break;
+    } catch (error) {
+      if (!readOnly || options.signal?.aborted || attempt >= 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
+  }
 
   const contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
   const text = await response.text();
