@@ -3,7 +3,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
-import { type ReactNode, memo, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, memo, useContext, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import {
@@ -20,6 +20,7 @@ import {
   useToolPresentationStore,
 } from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
+import { OverlayLayerContext } from '../overlayLayer';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
@@ -144,6 +145,8 @@ function ToolDetailDialogComponent({
   renderInline = false,
   allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
+  const parentZIndex = useContext(OverlayLayerContext);
+  const overlayZIndex = Math.max(100015, parentZIndex + 1);
   const execution = useMemo(() => resolveToolDetailExecution(rawExecution), [rawExecution]);
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -574,7 +577,7 @@ function ToolDetailDialogComponent({
     })?.streamId;
   }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
 
-  useEscapeToClose(true, onClose, 100015);
+  useEscapeToClose(true, onClose, overlayZIndex);
 
   const handleApproveClick = () => {
     if (isApproving || isRejecting) {
@@ -755,9 +758,11 @@ function ToolDetailDialogComponent({
     : null;
 
   const dialogContent = (
+    <OverlayLayerContext.Provider value={overlayZIndex}>
     <ToolPreviewBodyProvider value={true}>
     <div
-      className={`fixed inset-0 z-[100015] ${
+      style={{ zIndex: overlayZIndex }}
+      className={`fixed inset-0 ${
         allowBackgroundInteraction ? 'pointer-events-none' : ''
       }`.trim()}
     >
@@ -960,6 +965,7 @@ function ToolDetailDialogComponent({
       </div>
     </div>
     </ToolPreviewBodyProvider>
+    </OverlayLayerContext.Provider>
   );
 
   if (renderInline) {
