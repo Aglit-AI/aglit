@@ -3,16 +3,22 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 // Helper to extract the language from a file path
 export const getLanguageFromPath = (filePath: string | null | undefined): string | null => {
   if (!filePath) return null;
-  const ext = filePath.split('.').pop()?.toLowerCase();
+  const name = filePath.split(/[?#]/, 1)[0].split(/[\\/]/).pop()?.toLowerCase();
+  const ext = name?.split('.').pop();
   if (!ext) return null;
 
   const extMap: Record<string, string> = {
     ts: 'typescript',
+    mts: 'typescript',
+    cts: 'typescript',
     tsx: 'tsx',
     js: 'javascript',
+    mjs: 'javascript',
+    cjs: 'javascript',
     jsx: 'jsx',
     json: 'json',
     md: 'markdown',
+    mdx: 'markdown',
     yaml: 'yaml',
     yml: 'yaml',
     py: 'python',
@@ -22,10 +28,17 @@ export const getLanguageFromPath = (filePath: string | null | undefined): string
     java: 'java',
     swift: 'swift',
     cs: 'csharp',
+    c: 'c',
+    h: 'c',
+    cc: 'cpp',
+    cpp: 'cpp',
+    hpp: 'cpp',
+    php: 'php',
     sh: 'bash',
     bash: 'bash',
     zsh: 'bash',
     html: 'html',
+    htm: 'html',
     css: 'css',
     scss: 'scss',
     sql: 'sql',

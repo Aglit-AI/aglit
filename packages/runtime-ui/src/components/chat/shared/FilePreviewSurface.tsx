@@ -282,7 +282,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
       );
     return (
       <div className={className}>
-        <FileTextContent content={textContent} heightClassName={maxHeightClassName} />
+        <FileTextContent content={textContent} filePath={filePath} heightClassName={maxHeightClassName} />
       </div>
     );
   }
