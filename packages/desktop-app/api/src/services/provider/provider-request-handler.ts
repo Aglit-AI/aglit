@@ -4598,6 +4598,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
+              taskRunId: sessionConfigTaskRunId,
               additionalEnv: {
                 ...additionalEnvForAttempt,
                 // Persisted session scope is attribution, not model-proxy authorization.
