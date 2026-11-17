@@ -42,7 +42,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
     'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], 'open-console': ['environment', 'employee_id', 'device_id'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
-    'models-list': [], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
+    'models-list': ['local_only'], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
@@ -93,6 +93,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     throw new Error('Invalid model connection control input');
   if(input.action==='models-setup' && (typeof input.connection_id!=='string'||! /^(?:local|remote):[A-Za-z0-9._:-]{1,180}$/.test(input.connection_id)))throw Error('Choose a model connection');
   if(input.action==='models-import' && (!['codex','grok'].includes(input.provider_id)||typeof input.home!=='string'||!input.home||typeof input.name!=='string'||!input.name.trim()||input.name.length>100))throw Error('Choose a provider home and account name');
+  if (input.action === 'models-list' && input.local_only !== undefined && input.local_only !== 'true')
+    throw Error('Invalid local model catalog request');
   if(input.action==='models-proxying'&&!['true','false'].includes(input.enabled))throw Error('Choose whether model proxying is enabled');
   if(['models-login','models-login-status'].includes(input.action)&&(input.provider_id!=='copilot'||input.action==='models-login-status'&&!/^[a-f0-9-]{36}$/.test(input.attempt_id??'')))throw Error('Invalid model login request');
   if(input.action==='models-login'&&input.reauth!==undefined&&input.reauth!=='true')throw Error('Invalid model reauthentication request');

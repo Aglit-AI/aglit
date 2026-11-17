@@ -180,7 +180,7 @@ export class ModelConnectionService {
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
       models:connection.models.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:connection.readCredential?'provider-credential' as const:'private-endpoint' as const}))};
   }
-  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }): Promise<ModelConnectionSnapshot> {
+  async snapshot(model?: string, routing?: { connectionId?: string; provider?: string; configuredCodexModel?: boolean }, options?: { localOnly?: boolean }): Promise<ModelConnectionSnapshot> {
     const state = await this.state();
     const chosen = routing?.connectionId || state.preferred_connection_id;
     const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
@@ -195,7 +195,7 @@ export class ModelConnectionService {
     const localOnly = routing && (chosen ? chosen.startsWith('local:') || localAccount : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
-    const endpoints = localOnly ? [] : (await this.endpoints(state)).filter(endpoint =>
+    const endpoints = options?.localOnly || localOnly ? [] : (await this.endpoints(state)).filter(endpoint =>
       !requestedRemote || requestedRemote === endpoint.id || requestedRemote.startsWith(endpoint.id + ':'),
     );
     const remote = await Promise.all(endpoints.map(async endpoint => {

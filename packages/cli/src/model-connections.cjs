@@ -1,9 +1,9 @@
 'use strict';
 /** UI-free selection policy lives in runtime-api; the CLI prompts only on its
  * explicit choice-required result, then persists the choice through native control. */
-async function listModelConnections(control) {
+async function listModelConnections(control, localOnly = false) {
   try {
-    const view = await control('models-list');
+    const view = await (localOnly ? control('models-list', { local_only: 'true' }) : control('models-list'));
     if (!view || !Array.isArray(view.connections) || !view.selection || typeof view.selection.status !== 'string') throw Error('Invalid discovery response');
     return view;
   } catch {
@@ -12,16 +12,34 @@ async function listModelConnections(control) {
   }
 }
 async function chooseModelConnection(control, { provider, question, selectChoice, allowDeferred = false } = {}) {
-  let view = await listModelConnections(control);
+  let complete;
+  const discovery = listModelConnections(control).then(snapshot => { complete = snapshot; return snapshot; });
+  const local = selectChoice ? listModelConnections(control, true).then(snapshot => {
+    const eligible = snapshot.connections.filter(account => account.available && account.models.some(model =>
+      !provider || ['auto', 'aglit'].includes(provider) || provider === model.provider));
+    const preferred = snapshot.preferred_connection_id;
+    return eligible.length && (!preferred || eligible.some(account =>
+      account.id === preferred || account.connection_ids?.includes(preferred))) ? snapshot : discovery;
+  }) : discovery;
+  let view = await Promise.race([discovery, local]);
   const deferred = () => ({ view, connectionId: null, unavailable: true });
   if (view.selection.status === 'discovery-unavailable') return deferred();
   if (selectChoice) {
-    let choices = view.connections.filter(value => value.models.length && value.available &&
+    const getChoices = snapshot => {
+      const choices = snapshot.connections.filter(value => value.models.length && value.available &&
       (!provider || ['auto','aglit'].includes(provider) || value.models.some(model=>model.provider===provider)));
-    // A saved host-default alias is not an additional credential.
-    choices = choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
-      !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
-    const choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred);
+      // A saved host-default alias is not an additional credential.
+      return choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
+        !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
+    };
+    let choices = getChoices(view);
+    let choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred, view !== complete);
+    if (choice?.showAll) {
+      const full = await discovery;
+      if (full.selection.status !== 'discovery-unavailable') view = full;
+      choices = getChoices(view);
+      choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred);
+    }
     if (allowDeferred && choice?.deferred) return deferred();
     if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred });
     if (choice?.addLocal) {

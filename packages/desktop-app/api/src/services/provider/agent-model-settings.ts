@@ -8,7 +8,7 @@ import { isNativeCodexConnection } from './native-codex-connection';
 import { readCustomerModelCatalog } from './customer-model-catalog';
 import { validateModelOperation } from '../../routers/model-connections-router';
 
-export async function readAgentModelCatalog(storageManager: FileStorageManager,employeeId:string,options:{useModelProxy?:boolean;connectionId?:string|null},assertCurrent:()=>Promise<unknown>) {
+export async function readAgentModelCatalog(storageManager: FileStorageManager,employeeId:string,options:{useModelProxy?:boolean;connectionId?:string|null;localOnly?:boolean},assertCurrent:()=>Promise<unknown>) {
   await assertCurrent();
   const query = {useModelProxy:options.useModelProxy === undefined ? undefined : String(options.useModelProxy),connectionId:options.connectionId};
   const employeeManagementService = container.resolve<EmployeeManagementService>('EmployeeManagementService');
@@ -24,7 +24,7 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
   let catalog = hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog();
   proxyingEnabled = Boolean(catalog);
   if (hasUserModelConnectionBroker()) {
-    const snapshot = await (await userModelConnections(storageManager)).snapshot();
+    const snapshot = await (await userModelConnections(storageManager)).snapshot(undefined, undefined, { localOnly: options.localOnly });
     proxyingEnabled = snapshot.proxying_enabled;
     accounts = snapshot.connections;
     const eligible = accounts.filter(account => account.available && account.models.length);
@@ -72,5 +72,6 @@ export async function saveAgentModelSelection(storageManager:FileStorageManager,
   await assertCurrent();
   if (Object.entries(selection).some(([key,value]) => (confirmed?.providerSettings as Record<string,unknown> | undefined)?.[key] !== value))
     throw Error('Model selection persistence could not be verified');
-  return { success: true };
+  return { success: true, saved_selection: { provider: selection.chatProvider, model: selection.chatModel,
+    useModelProxy: selection.useModelProxy, connectionId: selection.chatEndpointId || null } };
 }
