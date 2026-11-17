@@ -141,7 +141,7 @@ export function CompactChatHeader({
             'aria-label': title ? `Restore ${title}` : 'Restore chat',
             onClick: () => onRestore?.(chat),
             onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-              if (event.key === 'Enter' || event.key === ' ') {
+              if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                 event.preventDefault();
                 onRestore?.(chat);
               }

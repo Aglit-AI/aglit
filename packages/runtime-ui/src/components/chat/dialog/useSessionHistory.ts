@@ -303,7 +303,7 @@ export const useSessionHistory = ({
           {
             includeMessages: shouldLoadMessages,
             includeToolExecutions: shouldLoadTools,
-            includeFullToolData: false,
+            compactHistory: true,
             ...(shouldLoadMessages
               ? {
                   messageLimit: olderSessionHistoryPageSize,

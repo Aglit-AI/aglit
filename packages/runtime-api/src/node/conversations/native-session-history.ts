@@ -787,7 +787,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
 }
 
 async function hydrateNativeConversation(storage: FileStorageManager, conversation: any, selected: { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding } | undefined,
-  options: { includeMessages: boolean; messageLimit: number; messageOffset?: number; messageCursor?: string }): Promise<any> {
+  options: { includeMessages: boolean; messageLimit: number; messageOffset?: number; messageCursor?: string; compactHistory?: boolean }): Promise<any> {
   const prepared = selected ?? await prepareNativeSessionHistory(storage, conversation.employeeId, conversation.id);
   if (!prepared.binding) return conversation;
   const { scope, binding } = prepared;
@@ -843,8 +843,9 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         },
       } : message;
     });
-    const creation = await readNativeTaskCreationMessage(scope.sessionPath, scope.employeeId,
-      conversation.id, !ownsDelivery, bindings.resolveTaskCreationActor);
+    const creation = options.compactHistory ? null : await readNativeTaskCreationMessage(
+      scope.sessionPath, scope.employeeId, conversation.id, !ownsDelivery, bindings.resolveTaskCreationActor
+    );
     return { ...conversation, ...read.conversation, id: conversation.id,
       agentName: conversation.agentName || read.conversation.agentName,
       messages: creation ? [creation, ...messages] : messages,
