@@ -5,6 +5,8 @@ import type { ToolExecutionContext } from '../tool/tool-provider-types';
 export type TaskLifecycleActor = {
   kind: 'user' | 'agent';
   label: string;
+  /** Authenticated human caller, never the task requester or device owner. */
+  userEmail?: string;
   origin?: MessageOrigin;
 };
 
@@ -25,6 +27,7 @@ export async function resolveTaskLifecycleActor(
   getAgentLabel: (employeeId: string) => Promise<string | undefined>
 ): Promise<TaskLifecycleActor | undefined> {
   if (!context) return undefined;
+  const browserUserEmail = context.metadata?.taskLifecycleUserEmail;
   const remoteAuth = context.metadata?.remoteAuth;
   const userEmail =
     remoteAuth && typeof remoteAuth === 'object' && 'userEmail' in remoteAuth
@@ -32,11 +35,12 @@ export async function resolveTaskLifecycleActor(
       : undefined;
   if (
     !context.employeeTaskDelegation &&
-    context.metadata?.userInitiated === true &&
+    (context.metadata?.userInitiated === true ||
+      (typeof browserUserEmail === 'string' && browserUserEmail.trim() === userEmail)) &&
     typeof userEmail === 'string' &&
     userEmail.trim()
   ) {
-    return { kind: 'user', label: 'User' };
+    return { kind: 'user', label: 'User', userEmail: userEmail.trim() };
   }
   if (
     !context.employeeTaskDelegation &&

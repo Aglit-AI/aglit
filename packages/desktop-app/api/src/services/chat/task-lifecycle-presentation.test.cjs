@@ -67,6 +67,35 @@ test('verified creator retains employee name, ticket and original navigation', a
   assert.equal(forged.navigation, undefined);
 });
 
+test('human pause records the authenticated caller email without inferring requester identity', async () => {
+  const saved = [];
+  const overrides = {
+    '@aglit-ai/types': {},
+    '@aglit-ai/runtime-api/node/conversations/session-timeline-log': {
+      appendSessionTimelineEntry: async (_path, entry) => saved.push(entry),
+    },
+  };
+  const cache = new Map();
+  const context = load(path.join(__dirname, 'task-lifecycle-context.ts'), overrides, cache);
+  const presentation = load(path.join(__dirname, 'task-lifecycle-presentation.ts'), overrides, cache);
+  const task = { id: 'task', status: 'paused', updatedAt: 'now', chatSessionId: 'chat',
+    requesterEmail: 'requester@example.test', sequence: { tool: { config: { employeeId: 'agent' } } } };
+  const actor = await context.resolveTaskLifecycleActor({ id: 'pause', employeeId: 'agent',
+    metadata: { userInitiated: true, remoteAuth: { userEmail: ' pauser@example.test ' } } },
+    async () => { throw Error('Human attribution must not use the employee'); });
+  await context.withTaskLifecycleActor(actor, () =>
+    presentation.persistTaskLifecycleEvent(task, 'active', () => '/original/chat'));
+  assert.equal(saved[0].content, 'pauser@example.test paused this task');
+  assert.equal(saved[0].metadata.taskLifecycle.actorLabel, 'pauser@example.test');
+  assert.equal(saved[0].metadata.taskLifecycle.navigation, undefined);
+  const browserActor = await context.resolveTaskLifecycleActor({ id: 'browser-pause', employeeId: 'agent',
+    metadata: { userInitiated: false, taskLifecycleUserEmail: 'pauser@example.test',
+      remoteAuth: { userEmail: 'pauser@example.test' } } }, async () => 'Agle');
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active', browserActor).actorLabel, 'pauser@example.test');
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active', { kind: 'user', label: 'User' }).actorLabel, 'User');
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active').actorLabel, 'System');
+});
+
 test('controller creates normal worker and review titles while preserving occurrence identity', () => {
   const { AideControllerService } = load(path.join(__dirname, '../task/aide-controller-service.ts'));
   const controller = new AideControllerService({});

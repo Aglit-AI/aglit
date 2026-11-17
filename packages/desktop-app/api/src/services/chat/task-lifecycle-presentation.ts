@@ -56,7 +56,7 @@ export function buildTaskLifecycleEvent(
   return {
     eventId: `${task.id}:${action}:${task.updatedAt}`,
     action,
-    actorLabel: actor?.kind === 'user' ? 'User' : actor?.label
+    actorLabel: actor?.kind === 'user' ? actor.userEmail?.trim() || 'User' : actor?.label
       ? `${actor.label}${source?.ticketId ? ` (${source.ticketId})` : ''}`
       : action === 'completed' && completingEmployeeName?.trim() ? completingEmployeeName.trim() : 'System',
     taskId: task.id,
