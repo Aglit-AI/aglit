@@ -158,6 +158,7 @@ import {
 } from '../../utils/workspace-root';
 
 import type { EmployeeManagementService } from '../agent/employee-management-service';
+import { publishPersistedReplyAttention } from './persisted-reply-attention';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
@@ -4790,9 +4791,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   // Skip file I/O in hidden mode (ephemeral invocations)
                   if (!hidden) {
                     try {
-                      appendSessionTimelineEntry(sessionPath, referenceCodexTranscriptEntry(
+                      const persisted = appendSessionTimelineEntry(sessionPath, referenceCodexTranscriptEntry(
                         sessionPath, assistantLogEntry, adapterContext.runtimeState.codexNativeHistory
                       ));
+                      void publishPersistedReplyAttention(
+                        { employeeId, sessionId: actualSessionId,
+                          enabled: adapterContext.runtimeState.nativeReplyEffectsEnabled === true },
+                        { ...assistantLogEntry, sequence: persisted.sequence },
+                        reply => employeeManagementService.publishSessionReplyAttention(reply)
+                      ).catch(error => {
+                        console.warn('[ProviderInvocationRouter] Failed to publish persisted reply attention:', error);
+                      });
                     } catch (error) {
                       console.warn(
                         'âš ï¸ [ProviderInvocationRouter] Failed to log assistant message:',
