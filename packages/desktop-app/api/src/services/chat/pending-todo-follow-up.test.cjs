@@ -1,20 +1,34 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),esbuild=require('esbuild');
 const mod={exports:{}};let entries=[],queued=[],sequence=0;
 const code=esbuild.transformSync(fs.readFileSync(path.join(__dirname,'pending-todo-follow-up.ts'),'utf8'),{loader:'ts',format:'cjs'}).code;
-vm.runInNewContext(code,{module:mod,exports:mod.exports,require:n=>n.includes('session-timeline-log')?{readRecentSessionTimelineEntries:()=>entries,appendSessionTimelineEntry:(_,e)=>entries.push({...e,sequence:++sequence})}:n==='./message-sender-context'?{withMessageSenderContext:x=>x}:require(n)});
+vm.runInNewContext(code,{module:mod,exports:mod.exports,require:n=>n.includes('session-timeline-log')?{readLatestSessionUserSequence:()=>sequence,appendSessionTimelineEntry:(_,e)=>entries.push({...e,sequence:++sequence})}:require(n)});
 const {queuePendingTodoFollowUp,canQueuePendingTodoFollowUp}=mod.exports;
-test('unchanged pending todos trigger only one reminder per external input',()=>{
+test('todo hint is ordinary native input with display-only automation metadata',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-todo-test-'));
  try{entries=[{role:'user',sequence:1,metadata:{}}];sequence=1;queued=[];
   fs.writeFileSync(path.join(dir,'todo-list.json'),JSON.stringify({items:[{id:'original',type:'todo',status:'in_progress'}]}));
-  const options={employeeId:'owner',sessionId:'chat',sessionPath:dir,mailbox:{hasPending:()=>false,queue:(_,m,o)=>queued.push(o.idempotencyKey)},emit:()=>{}};
-  assert.equal(queuePendingTodoFollowUp(options),true);
-  assert.equal(queuePendingTodoFollowUp(options),false);
-  entries.push({role:'user',sequence:++sequence,metadata:{}});
-  assert.equal(queuePendingTodoFollowUp(options),true);
-  assert.equal(new Set(queued).size,2);
+  const calls=[];
+  const options={employeeId:'owner',sessionId:'chat',sessionPath:dir,
+   mailbox:{hasPending:()=>false,queue:(_,message,metadata)=>queued.push({message,...metadata})},
+   dispatcher:{prepare:async intent=>(calls.push('prepare'),{intent}),ready:async()=>calls.push('ready'),dispatch:async()=>calls.push('dispatch'),forget:async()=>calls.push('forget')},
+   canContinue:async()=>true,emit:()=>{}};
+  assert.equal(await queuePendingTodoFollowUp(options),true);
+  assert.equal(queued[0].message,mod.exports.PENDING_TODO_FOLLOW_UP);
+  assert.doesNotMatch(queued[0].message,/Message context|kind.*agent/);
+  assert.equal(queued[0].source,'pending_todo_automation');
+  assert.equal(entries.at(-1).role,'user');
+  assert.equal(entries.at(-1).metadata.author,undefined);
+  assert.equal(entries.at(-1).metadata.clientMessageId,queued[0].idempotencyKey);
+  assert.deepEqual(calls,['prepare','ready','dispatch']);
+  // New native turns remain available while work is outstanding, just like user input.
+  assert.equal(await queuePendingTodoFollowUp(options),true);
+  assert.notEqual(queued[0].idempotencyKey,queued[1].idempotencyKey);
+  const before=queued.length;
+  assert.equal(await queuePendingTodoFollowUp({...options,canContinue:async()=>false}),false);
+  assert.equal(await queuePendingTodoFollowUp({...options,mailbox:{...options.mailbox,hasPending:()=>true}}),false);
+  assert.equal(queued.length,before);
   fs.writeFileSync(path.join(dir,'todo-list.json'),JSON.stringify({items:[{id:'original',type:'todo',status:'completed'}]}));
-  assert.equal(queuePendingTodoFollowUp(options),false);
+  assert.equal(await queuePendingTodoFollowUp(options),false);
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
 });
 test('input, approvals, stops and owner boundaries prevent continuation',()=>{

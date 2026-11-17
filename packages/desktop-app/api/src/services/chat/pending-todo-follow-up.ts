@@ -5,19 +5,12 @@ import {
   appendSessionTimelineEntry,
   readLatestSessionUserSequence,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { withMessageSenderContext } from './message-sender-context';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher } from './follow-up-dispatcher';
 
 export const PENDING_TODO_FOLLOW_UP =
   'Hint: Finish your todos. Do the next actionable step and verify the result before marking it done. Cancel todos that were abandoned or are impossible. Use Require user input when you need a specific answer or action from the user. Leave temporarily blocked todos open and explain what is blocking them.';
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
-export const TODO_AUTOMATION_AUTHOR = {
-  kind: 'agent' as const,
-  id: 'task-automation',
-  displayName: 'Hint',
-  role: 'automation',
-};
 
 export function canQueuePendingTodoFollowUp(state: {
   userStopped: boolean;
@@ -96,14 +89,13 @@ export async function queuePendingTodoFollowUp(options: {
   }
   const metadata = {
     source: TODO_AUTOMATION_SOURCE,
-    author: TODO_AUTOMATION_AUTHOR,
     clientMessageId: messageId,
     unresolvedTodoIds: unresolvedIds,
   };
   // Publish only after rechecking current ownership and user-input/stop state.
   mailbox.queue(
     sessionId,
-    withMessageSenderContext(PENDING_TODO_FOLLOW_UP, TODO_AUTOMATION_AUTHOR, null),
+    PENDING_TODO_FOLLOW_UP,
     {
       source: TODO_AUTOMATION_SOURCE,
       displayMessage: PENDING_TODO_FOLLOW_UP,
