@@ -8,6 +8,7 @@ import { openExternalUrl } from '../../../utils/externalLinks';
 import { CodePreview } from '../live-stream/CodePreview';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
+import { JavaScriptConsolePreview } from './JavaScriptConsolePreview';
 
 interface BrowserJavaScriptPreviewProps {
   code: string;
@@ -51,17 +52,13 @@ const JavaScriptPreviewInner = ({
       reason={reason}
       screenshotUrl={screenshotUrl}
     >
-      <CodePreview
-        value={code}
-        language="javascript"
-        textSize="xs"
-        className="max-h-[120px] rounded border border-border bg-background text-foreground"
-      />
+      <JavaScriptConsolePreview code={code} />
     </ScreenshotPreview>
   );
 };
 
 interface BrowserJavaScriptResponsePreviewProps {
+  code?: string;
   stdout: string | null;
   stderr: string | null;
   appIcon?: string;
@@ -75,6 +72,7 @@ interface BrowserJavaScriptResponsePreviewProps {
 /** Response preview - shows stdout/stderr from JS execution */
 export const BrowserJavaScriptResponsePreview = memo(
   ({
+    code,
     stdout,
     stderr,
     appIcon,
@@ -106,6 +104,10 @@ export const BrowserJavaScriptResponsePreview = memo(
         }
         screenshotUrl={screenshotUrl}
       >
+        {code ? (
+          <JavaScriptConsolePreview code={code} stdout={stdout} stderr={stderr} completed
+            outputLanguage={outputLanguage} emptyLabel={t('toolPreviews.browser.noOutput')} />
+        ) : <>
         {stderr && (
           <CodePreview
             value={stderr}
@@ -129,6 +131,7 @@ export const BrowserJavaScriptResponsePreview = memo(
             {t('toolPreviews.browser.noOutput')}
           </div>
         )}
+        </>}
       </ScreenshotPreview>
     );
   }

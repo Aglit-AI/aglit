@@ -815,6 +815,9 @@ function FormattedToolRequestAndResponseComponent({
     const appIcon = toTrimmedString(previewMeta?.appIcon) ?? undefined;
     const displayName = toTrimmedString(previewMeta?.displayName) ?? title;
     const actionLabel = toTrimmedString(previewMeta?.actionLabel) ?? undefined;
+    const code =
+      (typeof args.script === 'string' ? args.script : '') ||
+      (typeof args.code === 'string' ? args.code : '');
     if (showResponse) {
       // Live responses carry structuredContent; persisted timelines can serialize
       // the same action envelope. Decode once before selecting business output.
@@ -851,10 +854,11 @@ function FormattedToolRequestAndResponseComponent({
 
       return (
         <BrowserJavaScriptResponsePreview
+          code={code || undefined}
           stdout={execution.isError ? null : stdout}
           stderr={stderr}
           appIcon={appIcon}
-          screenshotUrl={frameSrc}
+          screenshotUrl={code ? undefined : frameSrc}
           title={displayName}
           actionLabel={actionLabel}
           outputLanguage={title === 'Query DOM' ? 'text' : 'json'}
@@ -864,13 +868,10 @@ function FormattedToolRequestAndResponseComponent({
     }
     return (
       <BrowserJavaScriptPreview
-        code={
-          (typeof args.script === 'string' ? args.script : '') ||
-          (typeof args.code === 'string' ? args.code : '')
-        }
+        code={code}
         reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         appIcon={appIcon}
-        screenshotUrl={frameSrc}
+        screenshotUrl={code ? undefined : frameSrc}
         title={displayName}
         actionLabel={actionLabel}
       />
@@ -983,6 +984,10 @@ function FormattedToolRequestAndResponseComponent({
     return <SystemPromptPreview args={argsRecord} result={result} metadata={componentPreviewMeta}
       showResponse={showResponse} />;
   }
+  // Executed JavaScript retains its audited input after completion.
+  if (typedToolId === 'p1_browser_use' && standardVisualAction === 'execute') {
+    return renderBrowserExecuteJavascript();
+  }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
     const structuredBrowserAction = typedToolId === 'p1_browser_use' &&
       ['click', 'move', 'drag', 'scroll', 'type'].includes(standardVisualAction);
@@ -1000,17 +1005,10 @@ function FormattedToolRequestAndResponseComponent({
       standardVisualAction === 'click' && previewFrame
         ? computeClickOverlay(argsRecord, previewFrame)
         : null;
-    const browserCode = typedToolId === 'p1_browser_use' && standardVisualAction === 'execute' &&
-      typeof argsRecord.code === 'string' && argsRecord.code.trim()
-        ? argsRecord.code
-        : null;
     return (
       <div className="min-w-0 space-y-2">
         <StandardVisualActionPreview
-        fallback={browserCode && !showResponse ? (
-          <FileTextContent content={browserCode} language="javascript"
-            heightClassName="max-h-36 [&_[data-code-preview]]:max-h-36" />
-        ) : showApprovalFallback && !showResponse ? (
+        fallback={showApprovalFallback && !showResponse ? (
           <ApprovalRequestFallback args={argsRecord} reason={fallbackReason} previewUnavailable />
         ) : typedToolId === 'p1_browser_use' && standardVisualAction === 'execute'
           ? renderBrowserExecuteJavascript('Browser')
