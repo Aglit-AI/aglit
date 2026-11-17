@@ -64,6 +64,13 @@ export async function findSyncedProjectForDirectory(storage: FileStorageManager,
   active.sort((a, b) => b.root.length - a.root.length);
   const match = active[0];
   if (!match || active[1]?.root === match.root) throw Error('Select one enabled synced project for this directory');
+  if (match.record.folder.role === 'follow') {
+    const folders = await sync.engine.list(match.record.scope);
+    const folder = folders.find(folder => folder.id === match.record.folder.id &&
+      folder.account_group_id === match.record.folder.account_group_id && folder.team_id === match.record.folder.team_id);
+    if (!folder?.enabled || !folder.last_synced_at || !folder.revision)
+      throw Error('The selected synced repo is still receiving its first snapshot. Wait for Sync to finish and try again.');
+  }
   return parseReassignmentProject({
     groupId: match.record.folder.account_group_id,
     teamId: match.record.folder.team_id,

@@ -17,7 +17,7 @@ function fixture(t, status = 'active') {
   projectModule.require = name => {
     if (name === './folder-sync-service') return { folderSync: () => ({
       scope: async () => ({}), account: { snapshot: async () => ({ groups }) },
-      engine: { records: async () => records }, list: async () => ({ folders }),
+      engine: { records: async () => records, list: async () => folders }, list: async () => ({ folders }),
     }) };
     if (name === './folder-sync-management.cjs') return { identityRecords: values => values };
     if (name.endsWith('/session-config-utils')) return { getLocalSessionDeviceId: () => 'destination-device',
@@ -117,6 +117,27 @@ function fixture(t, status = 'active') {
     config: () => JSON.parse(fs.readFileSync(path.join(root, 'agents', 'destination', 'sessions', requestId, 'session-config.json'))),
     loseActivation: () => { failActivation = true; }, revoke: () => { authorized = false; } };
 }
+test('chat setup waits for the first snapshot of the selected synced project', async t => {
+  const f = fixture(t);
+  const groupId = randomUUID();
+  const folder = { id: randomUUID(), account_group_id: groupId, role: 'follow', enabled: true, path: f.root };
+  f.groups.push({ id: groupId, enabled: true });
+  f.records.push({ folder, scope: { employeeId: 'destination' } });
+  const receipt = { ...folder, status: 'syncing', last_synced_at: '', revision: '' };
+  f.folders.push(receipt);
+
+  const select = () => f.projectHelper.findSyncedProjectForDirectory({}, 'destination', f.root);
+  await assert.rejects(select(), /still receiving its first snapshot/);
+
+  receipt.last_synced_at = '2026-11-17T22:24:10.000Z';
+  receipt.revision = 'verified-snapshot';
+  assert.deepEqual(await select(), { groupId, directory: '' });
+
+  folder.role = 'share';
+  f.folders.length = 0;
+  assert.deepEqual(await select(), { groupId, directory: '' });
+});
+
 test('stage persists the original identity and open todos without starting a provider', async t => {
   const f = fixture(t);
   assert.equal((await f.invoke({ ...f.input, operation: 'preflight' })).status, 'ready');
