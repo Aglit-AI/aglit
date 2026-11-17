@@ -70,3 +70,14 @@ test('normal producer prepares only after build-only exit and before upload',()=
  assert(s.includes('need(process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)'));
  assert(s.includes("require('./mac-store-review.cjs').appleRequest"));
 });
+
+test('an uncertain upload cannot trigger missing-version creation',async t=>{
+ const f=fixture(t);
+ fs.writeFileSync(path.join(f.args.directory,'upload-intent.json'),JSON.stringify(candidate)+'\n',{mode:0o600});
+ await assert.rejects(prepareStoreVersion(f.args));assert.equal(f.posts,0);
+ assert(!fs.existsSync(path.join(f.args.directory,'version-create-intent.json')));
+});
+test('concurrent preparers cross the durable POST fence only once',async t=>{
+ const f=fixture(t);const outcomes=await Promise.allSettled([prepareStoreVersion(f.args),prepareStoreVersion(f.args)]);
+ assert.equal(f.posts,1);assert(outcomes.some(x=>x.status==='fulfilled'));
+});

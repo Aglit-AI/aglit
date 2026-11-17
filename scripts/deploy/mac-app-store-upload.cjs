@@ -57,6 +57,7 @@ async function prepareStoreVersion({candidate,directory,account,request,verify,a
  let row=await observe();
  if(row){if(intent)return finish(row);need(!receipt);return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};}
  need(!intent&&!receipt); // Unknown previous POST is status-only, never replayed.
+ need(!files.read(path.join(directory,'upload-intent.json'))); // An uncertain upload is never repaired by creating another version.
  const permission=await authorize();need(permission?.authorized===true&&permission.compileOnly!==true);
  row=await observe(); // Fresh zero rows after authorization, before intent.
  if(row)return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};
