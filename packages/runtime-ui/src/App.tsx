@@ -290,7 +290,7 @@ function RemoteScopedApp() {
     </React.Suspense>
   ) : (
     <>
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc] text-neutral-900">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
           <RemoteMobileAppDownloadHint
             bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
