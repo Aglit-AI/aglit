@@ -74,7 +74,7 @@ import {
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
 import { TimelineRows } from './TimelineRows';
-import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
+import { getChatCardKind, groupChatCards, isAgentOutputCard, isBackgroundChatFailure } from './chatCardModel';
 import {
   resolveCompletedTodoProofItem,
   resolveCompletedTodoProofItemFromTodo,
@@ -883,7 +883,8 @@ export function buildTimelineItems(
       if (
         message.role === 'system' &&
         message.metadata?.source !== 'task_lifecycle' &&
-        message.metadata?.source !== 'task_message'
+        message.metadata?.source !== 'task_message' &&
+        !isBackgroundChatFailure(message)
       ) return;
       if (hidePrewarmAssistant && message.role !== 'user') return;
 

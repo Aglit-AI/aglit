@@ -16,6 +16,7 @@ import type {
 import {
   Box,
   CalendarClock,
+  CircleAlert,
   CheckCircle2,
   FileText,
   ImageIcon,
@@ -56,7 +57,7 @@ import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
-import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
+import { getChatCardKind, isAgentOutputCard, isBackgroundChatFailure } from './chatCardModel';
 import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,
@@ -733,6 +734,15 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   const message = props.item.data;
   const metadata = message.metadata;
   const author = getMessageAuthor(message);
+  if (isBackgroundChatFailure(message)) {
+    return (
+      <div role="status" className="px-1 sm:px-3">
+        <TaskActivityCard icon={CircleAlert} navigation={null}>
+          <span>The run failed before completing.</span>
+        </TaskActivityCard>
+      </div>
+    );
+  }
   const isTaskRunPrompt = message.role === 'user' &&
     metadata?.source === 'p1_chat' && metadata?.sourceDetail === 'background_task_execution';
   if (isTaskRunPrompt) {
