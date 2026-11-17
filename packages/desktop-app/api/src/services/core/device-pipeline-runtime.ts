@@ -179,7 +179,7 @@ export function getDevicePipelineRuntime(): Service {
   // creates another controller source checkout, dependency tree or build cache.
   controllerAdoption = createAutomaticControllerAdoption({
     supervisor: controller,
-    initialCandidate: getInstalledControllerCandidate,
+    initialCandidate: () => getInstalledControllerCandidate(controller?.hasActiveCustodyFor),
     installedRuntime: installedRuntimeUpdater,
     onError,
   });
