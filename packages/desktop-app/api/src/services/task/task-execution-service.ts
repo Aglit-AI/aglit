@@ -49,7 +49,7 @@ import {
   readProviderProcessRows,
 } from '../chat/provider-process-tree-service';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { ensureSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
@@ -2218,6 +2218,7 @@ export class TaskExecutionService {
     // provider-less released session makes every maintenance tick request a doomed restart.
     // Only a real continuation (resumeTaskRun) clears release/terminal ownership.
     if (
+      wasSessionUserCancelled(run.sessionId) ||
       isSessionProviderExplicitlyReleased(run.sessionId) ||
       isSessionPersistentlyTerminal(run.sessionId, employeeId)
     ) {
@@ -2337,59 +2338,34 @@ export class TaskExecutionService {
       node?.type === 'call-tool' ? getTaskExecutionMetadata(node) : DEFAULT_TASK_EXECUTION_METADATA;
     const sessionPath = employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId);
 
-    clearUserCancelledFlag(sessionId);
-    await clearSessionTerminalState(sessionId, employeeId).catch(() => false);
     let autoApproveTools = taskExecution.autoApproveTools;
-    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-    try {
-      const parsed = JSON.parse(await fs.promises.readFile(sessionConfigPath, 'utf8')) as unknown;
-      if (isRecord(parsed)) {
-        // Recovery retains the session setting established by its run or user.
-        if (typeof parsed.autoApproveTools === 'boolean') {
-          autoApproveTools = parsed.autoApproveTools;
+    const now = new Date().toISOString();
+
+    // Merge against the latest session config so a concurrent Stop or preference
+    // change survives workspace repair. A valid config needs no write.
+    await ensureSessionConfigFile(
+      path.join(sessionPath, 'session-config.json'),
+      { autoApproveTools, createdAt: now, updatedAt: now },
+      current => {
+        if (typeof current.autoApproveTools === 'boolean') {
+          autoApproveTools = current.autoApproveTools;
         }
-        const configuredWorkingDirectory =
-          coerceOptionalString(parsed.workingDirectory) ?? coerceOptionalString(parsed.project);
-        const configuredPathIsUsable = Boolean(
-          configuredWorkingDirectory &&
-          !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
-          fs.existsSync(configuredWorkingDirectory)
-        );
-        if (!configuredPathIsUsable && !parsed.syncedProject && !parsed.reassignedProject) {
-          const workspaceRoot = resolveAglitWorkspaceRoot();
-          if (workspaceRoot) {
-            await writeSessionConfigFile(sessionConfigPath, {
-              ...parsed,
-              project: workspaceRoot,
-              workingDirectory: workspaceRoot,
-              updatedAt: new Date().toISOString(),
-            });
-            appendTaskSchedulerDebugLog('durable_runtime.recovered_session_workspace_repaired', {
-              taskId: task.id,
-              sessionId,
-              employeeId,
-              priorWorkingDirectory: configuredWorkingDirectory ?? null,
-              workingDirectory: workspaceRoot,
-            });
-          }
-        }
+        const configuredDirectory =
+          coerceOptionalString(current.workingDirectory) ?? coerceOptionalString(current.project);
+        const workspace = !configuredDirectory ||
+          isAppBundleExecutableDirectory(configuredDirectory) ||
+          !fs.existsSync(configuredDirectory)
+          ? resolveAglitWorkspaceRoot()
+          : null;
+        if (!workspace && current.autoApproveTools === autoApproveTools) return {};
+        return {
+          autoApproveTools,
+          ...(workspace ? { project: workspace, workingDirectory: workspace } : {}),
+          updatedAt: now,
+        };
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(
-          `[TaskExecutionService] Failed to repair recovered task workspace ${sessionConfigPath}:`,
-          error
-        );
-      }
-    }
+    );
     setSessionAutoApproveTools(sessionId, autoApproveTools);
-    await updateSessionAgentMode(sessionPath, { autoApproveTools });
-    appendTaskSchedulerDebugLog('durable_runtime.recovered_session_mode_restored', {
-      taskId: task.id,
-      sessionId,
-      employeeId,
-      autoApproveTools,
-    });
   }
 
   private getRecoveredTaskProviderRestartEventKey(_task: Task, run: DurableTaskRun): string {
@@ -4963,7 +4939,7 @@ export class TaskExecutionService {
     }
     await this.assertTaskAgentAvailable(task);
     const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-    const assertNoActiveOwner = async (phase: 'before_prepare' | 'after_prepare'): Promise<void> => {
+    const assertNoActiveOwner = async (phase: 'before_prepare' | 'before_admission'): Promise<void> => {
       const hasActiveProvider = await this.hasActiveProviderForTask(task);
       const hasActiveRun = this.hasActiveRun(task.id);
       const hasActiveKey = this.hasActiveRunForKey(singleFlightKey);
@@ -4979,13 +4955,13 @@ export class TaskExecutionService {
         throw new Error(`Task ${taskId} is already running`);
       }
     };
-    await assertNoActiveOwner('before_prepare');
     if ((options?.triggerSource ?? 'manual') === 'manual') {
       // Reject an existing owner before reopening an occurrence or clearing its stop gates.
+      await assertNoActiveOwner('before_prepare');
       await this.prepareTaskForContinuation(task);
     }
-    // Preparation yields; recheck ownership before reserving capacity and admission.
-    await assertNoActiveOwner('after_prepare');
+    // Manual preparation yields, so all launches check ownership at admission.
+    await assertNoActiveOwner('before_admission');
 
     const triggerEvent = options?.triggerEvent
       ? {

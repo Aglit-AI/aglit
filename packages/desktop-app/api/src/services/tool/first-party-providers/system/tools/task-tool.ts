@@ -2711,7 +2711,7 @@ this.notifyTaskCreated(
 
     const runtime = {
       ...(runtimeParameters ? { parameters: runtimeParameters } : {}),
-      ...(toolArguments ? { toolArguments } : {}),
+      ...(Object.keys(toolArguments).length ? { toolArguments } : {}),
       taskExecution: {
         autoApproveTools,
       },
@@ -2739,10 +2739,6 @@ this.notifyTaskCreated(
       },
     };
 
-    const hasToolArguments = Object.keys(toolArguments).length > 0;
-    const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
-    const hasTaskExecutionOverride = true;
-
     let runResult: Awaited<ReturnType<TaskExecutionService['runTaskNow']>>;
     try {
       runResult = await scheduler.runTaskNow(task.id, {
@@ -2755,20 +2751,7 @@ this.notifyTaskCreated(
               },
             }
           : {}),
-        ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
-          ? {
-              runtime: {
-                // The signed delegation request is the exact launch identity;
-                // model-supplied task inputs cannot select a run ID.
-                ...({}),
-                ...(hasToolArguments ? { toolArguments } : {}),
-                ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
-                ...(hasRuntimeContext
-                  ? { toolExecutionContext: runtime.toolExecutionContext }
-                  : {}),
-              },
-            }
-          : {}),
+        runtime,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -2784,7 +2767,7 @@ this.notifyTaskCreated(
           resource_key: message.slice('resource_unavailable:'.length),
         });
       }
-      if (!resourceUnavailable && !message.endsWith('cannot start: max_concurrency')) {
+      if (!message.endsWith('cannot start: max_concurrency')) {
         throw error;
       }
       const queuedAt = new Date().toISOString();
@@ -2806,14 +2789,11 @@ this.notifyTaskCreated(
       return this.createSuccessResult({
         success: true,
         action: 'run',
-        status: resourceUnavailable ? 'waiting' : 'queued',
+        status: 'queued',
         completionPending: true,
         taskId: task.id,
         queuedAt,
-        reason: resourceUnavailable ? 'exclusive_resource_busy' : 'max_concurrency',
-        ...(resourceUnavailable
-          ? { resource_key: message.slice('resource_unavailable:'.length) }
-          : {}),
+        reason: 'max_concurrency',
       });
     }
 
