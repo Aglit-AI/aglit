@@ -1274,7 +1274,8 @@ export class PushNotificationService {
         const body = JSON.stringify(input);
         const response = await fetch(url, {
           method: 'POST', body, signal: AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS),
-          headers: this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId),
+          headers: { 'Content-Type': 'application/json',
+            ...this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId) },
         });
         if (!response.ok) throw new Error(`Account attention publish failed (${response.status})`);
       } catch (error) {
