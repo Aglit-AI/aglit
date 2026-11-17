@@ -6921,9 +6921,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       const targetSessionId = stream.sessionId || previewSessionId;
+      const streamOwner = sharedParticipants.find(participant =>
+        participant.sessionId === targetSessionId &&
+        (!stream.employeeId || participant.employeeId === stream.employeeId)
+      ) ?? (effectiveRemoteDeviceId && (!stream.employeeId || stream.employeeId === employeeId)
+        ? { employeeId, deviceId: effectiveRemoteDeviceId }
+        : null);
       const openAudit = () => {
         if (thumbnailOpenRequest.current === request) setActivityDialogStream(stream);
       };
+      if (!streamOwner && effectiveRemoteDeviceId) {
+        openAudit();
+        return;
+      }
+      const selectedDeviceId =
+        useRemoteRouteStore.getState().deviceId ??
+        useRemoteBootstrapStore.getState().remoteHeaderSelectedDeviceId ??
+        effectiveRemoteDeviceId;
+      const switchStreamOwner =
+        onRequestStreamSelect && streamOwner &&
+        (streamOwner.deviceId !== selectedDeviceId || streamOwner.deviceId !== effectiveRemoteDeviceId)
+          ? streamOwner
+          : null;
       const openDesktop = (target: LiveStream) => {
         setActivityDialogStream(null);
         openLiveStreamWithTracking(
@@ -6944,18 +6963,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }).catch(openAudit);
       };
       if (clickAction === 'open-desktop-fullscreen') {
+        if (switchStreamOwner) {
+          onRequestStreamSelect?.(switchStreamOwner);
+          return;
+        }
         if (isStreamRunning(stream)) openDesktop(stream);
         else reconnectDesktop();
         return;
       }
       if (clickAction === 'focus-target') {
+        if (stream.type && stream.type !== 'app' && stream.type !== 'browser') {
+          openAudit();
+          return;
+        }
         void openStreamAuditTarget({
           stream,
           employeeId: stream.employeeId || employeeId,
           sessionId: targetSessionId,
-          deviceId: effectiveRemoteDeviceId,
+          deviceId: streamOwner?.deviceId,
           onFocused: () => {
-            if (thumbnailOpenRequest.current !== request) return;
+            if (switchStreamOwner || thumbnailOpenRequest.current !== request) return;
             const desktop = resolveCollapsedPreviewExpansionTarget({
               stream: { ...stream, sessionId: targetSessionId },
               desktopStream,
@@ -6967,8 +6994,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               reconnectDesktop();
             }
           },
-          onOpenAudit: openAudit,
+          onOpenAudit: () => {
+            if (!switchStreamOwner) openAudit();
+          },
         });
+        // Window focus can wait for the remote runtime. Select its employee now.
+        if (switchStreamOwner) onRequestStreamSelect?.(switchStreamOwner);
       }
     },
     [
@@ -6980,6 +7011,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isDesktopSplitLayout,
       onRequestStreamSelect,
       openLiveStreamWithTracking,
+      sharedParticipants,
     ]
   );
 

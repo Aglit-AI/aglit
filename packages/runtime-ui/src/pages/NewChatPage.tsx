@@ -87,6 +87,8 @@ import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api'
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
+import { selectMiniChatDesktop } from '../components/chat/multi-chat/miniChatNavigation';
+import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
@@ -2297,15 +2299,33 @@ export const NewChatPage = React.memo(function NewChatPage() {
       null
     );
   }, [isElectronDefaultStreamOnlySession, isRemoteScopedRoute, liveStreams]);
+  // Clear the old surface before accepting a thumbnail's focus request on the new device.
+  const streamSurfaceEmployeeId = isRemoteScopedRoute ? stableSessionLaunchEmployeeId : selectedAssistantId;
+  React.useEffect(() => {
+    const employeeKey = `${effectiveRemoteDeviceId || 'local'}:${streamSurfaceEmployeeId || ''}`;
+    if (lastStreamEmployeeKeyRef.current === employeeKey) return;
+    const previousEmployeeKey = lastStreamEmployeeKeyRef.current;
+    lastStreamEmployeeKeyRef.current = employeeKey;
+    if (previousEmployeeKey === null) return;
+    setPreservedStreamSessionId(null);
+    setFocusedLiveStreamId(null);
+    setFullscreenLiveStreamId(null);
+    liveStreamHydrationStateRef.current = {};
+  }, [effectiveRemoteDeviceId, streamSurfaceEmployeeId]);
   React.useEffect(() => {
     if (!focusedLiveStreamRequest) {
       return;
     }
+    const requestSessionId = focusedLiveStreamRequest.sessionId.trim();
+    const matchesDeviceDesktopOwner = isRemoteScopedRoute &&
+      requestSessionId === streamOnlySessionId &&
+      focusedLiveStreamRequest.employeeId === deviceDesktopEmployeeId;
     if ((focusedLiveStreamRequest.deviceId && focusedLiveStreamRequest.deviceId !== selectedLiveStreamDeviceId) ||
-        (focusedLiveStreamRequest.employeeId && focusedLiveStreamRequest.employeeId !== stableSessionLaunchEmployeeId)) {
+        (focusedLiveStreamRequest.employeeId &&
+          focusedLiveStreamRequest.employeeId !== stableSessionLaunchEmployeeId &&
+          !matchesDeviceDesktopOwner)) {
       return;
     }
-    const requestSessionId = focusedLiveStreamRequest.sessionId.trim();
     const requestMatchesSurface =
       requestSessionId === streamSessionId ||
       requestSessionId === preferredStreamSessionId ||
@@ -2325,7 +2345,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId,
     clearFocusedLiveStreamRequest,
     concreteRouteSessionId,
+    deviceDesktopEmployeeId,
     focusedLiveStreamRequest,
+    isRemoteScopedRoute,
     liveStreams,
     selectedLiveStreamDeviceId,
     stableSessionLaunchEmployeeId,
@@ -2404,23 +2426,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     })
       ? retainedRemoteDesktopStream
       : null);
-  React.useEffect(() => {
-    const employeeKey = `${
-      effectiveRemoteDeviceId || 'local'
-    }:${selectedAssistantId || ''}`;
-    if (lastStreamEmployeeKeyRef.current === null) {
-      lastStreamEmployeeKeyRef.current = employeeKey;
-      return;
-    }
-    if (lastStreamEmployeeKeyRef.current === employeeKey) {
-      return;
-    }
-    lastStreamEmployeeKeyRef.current = employeeKey;
-    setPreservedStreamSessionId(null);
-    setFocusedLiveStreamId(null);
-    setFullscreenLiveStreamId(null);
-    liveStreamHydrationStateRef.current = {};
-  }, [effectiveRemoteDeviceId, selectedAssistantId]);
   const expandedLiveStream = React.useMemo(() => {
     const displayed = liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId);
     if (displayed) return displayed;
@@ -4576,7 +4581,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     liveStreamId: expandedLiveStream?.streamId,
     placeholderStreamId: compactDesktopStream?.streamId,
   });
-  const openChatDesktopFullscreen = React.useCallback(() => {
+  const openChatDesktopFullscreen = React.useCallback<NonNullable<ChatDialogProps['onRequestStreamSelect']>>(owner => {
+    if (owner) {
+      selectMiniChatDesktop(owner);
+      return;
+    }
     if (openNativeMobileDesktop(compactDesktopStream)) return;
     setParticipantDesktopOpenScope(participantDesktopScope);
     if (compactDesktopStream) {
@@ -4626,6 +4635,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
             allowLiveWebRtcPreview={false}
             onExpand={() => {
               const deviceId = participant.deviceId;
+              if (isRemoteScopedRoute && deviceId !== headerSelectorSelectedDeviceId) {
+                openChatDesktopFullscreen(participant);
+                return;
+              }
               chatDesktopParticipants.selectParticipant(deviceId);
               // A text-only chat may have no registered desktop event yet. Open the
               // existing desktop placeholder directly; the viewer starts the selected
