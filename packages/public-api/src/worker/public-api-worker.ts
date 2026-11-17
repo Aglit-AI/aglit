@@ -299,7 +299,8 @@ const authenticateManagedDeviceApiRequest = async (
   const method = c.req.method.toUpperCase();
   const pathname = new URL(c.req.url).pathname;
   const isManagedNotificationSend =
-    method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send');
+    method === 'POST' && ['/me/push/send', '/api/users/me/push/send',
+      '/me/push/attention', '/api/users/me/push/attention'].includes(pathname);
   const isManagedNotificationDelivery =
     isManagedNotificationSend ||
     (method === 'GET' &&

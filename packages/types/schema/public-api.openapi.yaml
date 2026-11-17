@@ -3429,6 +3429,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiPushNotificationPreferencesResponse'
+  /api/users/me/push/attention:
+    post:
+      operationId: post_api_users_me_push_attention
+      summary: Publish participant chat activity
+      description: Publish routing-only in-app attention from the signed original device without sending an OS notification. Chat content remains behind authenticated device reads.
+      security: [{ managedDeviceSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [recipientEmails, attention]
+              properties:
+                recipientEmails:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { type: string, format: email }
+                attention:
+                  type: object
+                  additionalProperties: false
+                  required: [employeeId, sessionId, deviceId, eventId, createdAt, attentionKind]
+                  properties:
+                    employeeId: { type: string, maxLength: 200 }
+                    sessionId: { type: string, maxLength: 200 }
+                    deviceId: { type: string, maxLength: 200 }
+                    eventId: { type: string, maxLength: 512 }
+                    createdAt: { type: string, format: date-time }
+                    attentionKind: { type: string, enum: [open_window, reply, speak, clarification, approval] }
+      responses:
+        '200':
+          description: Participant event retained
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/push/send:
     post:
       operationId: post_api_users_me_push_send

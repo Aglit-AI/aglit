@@ -372,10 +372,11 @@ const persistPushNotificationAuditRecord = async (
   recipientUserId: string,
   payload: PushNotificationPayload,
   attempts: PushNotificationAuditAttempt[],
-  env: NotificationEventEnv
+  env: NotificationEventEnv,
+  originalEvent?: { id: string; createdAt: string }
 ) => {
-  const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
+  const id = originalEvent?.id ?? crypto.randomUUID();
+  const createdAt = originalEvent?.createdAt ?? new Date().toISOString();
   const attention = projectNotificationAttention(payload);
   const record: PushNotificationAuditRecord = {
     id,
@@ -1116,6 +1117,50 @@ export const createPushNotificationManagementWorker = (
       JSON.stringify(preferences)
     );
     return c.json({ success: true, preferences });
+  });
+
+  app.post('/me/push/attention', deps.requireAuth, async c => {
+    const user = getAuthenticatedUser(c);
+    const source = await verifiedManagedPushSource(c as Context);
+    if (!user?.id || !source) return c.json({ error: 'Signed original device required' }, 403);
+    const body = await c.req.json().catch(() => null);
+    const attention = body?.attention;
+    if (!body || Object.keys(body).some(key => !['recipientEmails', 'attention'].includes(key)) ||
+        !Array.isArray(body.recipientEmails) || body.recipientEmails.length === 0 ||
+        body.recipientEmails.length > 50 ||
+        body.recipientEmails.some((email: unknown) => typeof email !== 'string' ||
+          !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(email.trim())) ||
+        !attention || typeof attention !== 'object' || Array.isArray(attention) ||
+        Object.keys(attention).some(key => !['employeeId', 'sessionId', 'deviceId', 'eventId', 'createdAt', 'attentionKind'].includes(key)) ||
+        !['employeeId', 'sessionId', 'deviceId'].every(key =>
+          typeof attention[key] === 'string' && PRIVATE_PUSH_ID.test(attention[key])) ||
+        attention.deviceId !== source.deviceId ||
+        typeof attention.eventId !== 'string' || !attention.eventId.trim() ||
+        attention.eventId.length > 512 || /[\u0000-\u001f]/.test(attention.eventId) ||
+        !['open_window', 'reply', 'speak', 'clarification', 'approval'].includes(attention.attentionKind) ||
+        typeof attention.createdAt !== 'string' || !Number.isFinite(Date.parse(attention.createdAt)) ||
+        Math.abs(Date.now() - Date.parse(attention.createdAt)) > 10 * 60_000) {
+      return c.json({ error: 'Invalid chat attention' }, 400);
+    }
+    const emails = normalizeNotificationRecipientEmails(body.recipientEmails);
+    const crossRecipient = emails.some(email => email !== user.email?.trim().toLowerCase());
+    if (crossRecipient) {
+      const assigned = await resolveVerifiedNotificationSource(c.env, source.deviceId);
+      if (!assigned || assigned.employeeId !== attention.employeeId)
+        return c.json({ error: 'Assigned source employee required' }, 403);
+    }
+    const recipients = await deps.resolveAuthorizedNotificationRecipients(
+      c.env, user, emails, { deviceId: source.deviceId, employeeId: attention.employeeId }
+    );
+    if (!recipients.length) return c.json({ error: 'No authorized participants' }, 403);
+    // Only routing metadata enters account-wide SSE. The receiving card must still
+    // authorize its original chat before revealing any conversation content.
+    await Promise.all(recipients.map(recipient => persistPushNotificationAuditRecord(
+      c.env.PUSH_DEVICES, recipient.userId,
+      { type: 'task_updated', title: 'Aglit AI', body: 'Chat activity', data: attention },
+      [], c.env, { id: `attention:${source.deviceId}:${attention.eventId}`, createdAt: attention.createdAt }
+    )));
+    return c.json({ success: true });
   });
 
   app.post('/me/push/send', deps.requireAuth, async c => {

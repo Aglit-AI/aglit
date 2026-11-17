@@ -45,8 +45,39 @@ function fixture({signed=true,enabled=true,owner='owner',recipient='owner@exampl
  const app=load('push-notification-management-worker.ts',mocks).createPushNotificationManagementWorker(deps);
  const now=Date.now();
  const payload={type:'todo_completed',title:'Aglit AI',body:'Open Aglit to view this notification.',actionable:false,data:{employeeId:'local-agent',deviceId:payloadDevice,sessionId:'chat',deepLink:'aglit-ai://employees/local-agent/chats/chat?deviceId='+encodeURIComponent(payloadDevice),encryptedPayload:{senderPublicKey:'A'.repeat(124),envelope:{_aglitEncrypted:true,algorithm:'AES-256-GCM',nonce:'A'.repeat(16),ciphertext:'A'.repeat(32)},authentication:{version:1,sourceDeviceId:deviceId,recipientAccountHash:'a'.repeat(64),recipientKeyFingerprint:'b'.repeat(64),createdAt:now,expiresAt:now+60000,messageId:crypto.randomUUID(),signature:'A'.repeat(344)}}}};
- return {send:async(type='todo_completed')=>{payload.type=type;const response=await app.request('https://staging.example.test/me/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipientEmails:[recipient],perDevicePayloads:[{deviceId:'phone',payload}]})},{SCOPED_REMOTE_DEVICES:kv,PUSH_DEVICES:kv});return{status:response.status,body:await response.json()};},sends:()=>sends};
+ return {send:async(type='todo_completed')=>{payload.type=type;const response=await app.request('https://staging.example.test/me/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recipientEmails:[recipient],perDevicePayloads:[{deviceId:'phone',payload}]})},{SCOPED_REMOTE_DEVICES:kv,PUSH_DEVICES:kv});return{status:response.status,body:await response.json()};},attention:async(overrides={},extra={})=>{
+ const attention={employeeId:'local-agent',sessionId:'chat',deviceId:'computer',
+  eventId:'start:chat:turn',createdAt:new Date().toISOString(),attentionKind:'open_window',...overrides};
+ const response=await app.request('https://staging.example.test/me/push/attention',{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({recipientEmails:[recipient],attention,...extra}),
+ },{SCOPED_REMOTE_DEVICES:kv,PUSH_DEVICES:kv});
+ return {status:response.status,body:await response.json()};
+},records:()=>[...values.entries()].filter(([k])=>k.startsWith('push-notification-audit:')).map(([,v])=>JSON.parse(v)),sends:()=>sends};
 }
+
+test('signed owner publishes account-wide activity without OS delivery',async()=>{
+ const f=fixture(),createdAt=new Date(Date.now()-1000).toISOString();
+ const r=await f.attention({createdAt});assert.equal(r.status,200,JSON.stringify(r.body));
+ assert.equal(f.sends(),0);
+ const records=f.records();assert.equal(records.length,1);
+ assert.equal(records[0].createdAt,createdAt);
+ assert.equal(records[0].attention.eventId,'start:chat:turn');
+ assert.equal(records[0].attention.deviceId,'computer');
+ assert.equal(records[0].body,'Chat activity');
+ await f.attention({createdAt});assert.equal(f.records().length,1);
+});
+for(const [label,opts] of [['unsigned',{signed:false}],['disabled',{enabled:false}],
+ ['wrong owner',{owner:'foreign'}],['unknown device',{deviceId:'foreign'}],
+ ['foreign recipient',{recipient:'foreign@example.test'}]]) test(label+' cannot publish account attention',async()=>{
+ const f=fixture(opts),r=await f.attention();assert.equal(r.status,403,JSON.stringify(r));assert.equal(f.sends(),0);
+});
+for(const overrides of [{deviceId:'foreign'},{sessionId:''},{eventId:''},
+ {createdAt:'invalid'},{createdAt:'2020-01-01T00:00:00Z'},{attentionKind:'arbitrary'},
+ {body:'private conversation text'}]) test('rejects malformed or private activity '+JSON.stringify(overrides),async()=>{
+ const f=fixture(),r=await f.attention(overrides);assert.equal(r.status,400,JSON.stringify(r));assert.equal(f.sends(),0);
+});
+
 for(const type of ['todo_completed','session_completed']) test('owner receives '+type+' from a signed personal computer without a team',async()=>{
  const f=fixture(),r=await f.send(type);assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(f.sends(),1);assert.equal(r.body.results[0].success,true);
 });
