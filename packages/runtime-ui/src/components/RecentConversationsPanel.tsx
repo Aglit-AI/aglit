@@ -91,7 +91,6 @@ import {
   recentChatTaskMetadata,
 } from './recentChatFilters';
 import { SecureImage } from './shared/SecureMedia';
-import { ApprovalOversightLauncher } from './ApprovalOversightLauncher';
 import { TaskSprintFilter } from './tasks/TaskSprintFilter';
 import { planningCycleDate } from './tasks/taskTimelineDate';
 
@@ -145,10 +144,11 @@ const conversationAttentionLabel = (
 ): string | null => {
   const pausedAction = activeEntry?.pausedAction !== undefined ? activeEntry.pausedAction : summary.pausedAction;
   if (hasPendingNativeUserInput(pausedAction) ||
+      (pausedAction?.type === 'manual' && pausedAction.status === 'pending') ||
       (activeEntry?.awaitingUserMessage ?? summary.awaitingUserMessage ?? summary.sessionContext?.awaitingUserMessage === true)) {
     return 'Needs input';
   }
-  return (activeEntry?.hasPendingApproval ?? summary.hasPendingApproval) ? 'Approval needed' : null;
+  return ((activeEntry?.hasPendingApproval ?? summary.hasPendingApproval) || pausedAction?.status === 'pending') ? 'Approval needed' : null;
 };
 
 export type CustomConversationTag =
@@ -2933,12 +2933,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           )}
         </div>
         {filterButton}
-        {isRemoteWorkspaceContext ? (
-          <ApprovalOversightLauncher
-            deviceId={selectedEmployeeScope.deviceId}
-            employeeId={selectedEmployeeScope.employeeId}
-          />
-        ) : (
           <PendingApprovalsButton
             identity={JSON.stringify([
               recentConversationsIdentityKey,
@@ -2948,24 +2942,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             targets={displaySummaries
               .filter(
                 entry =>
-                  (entry.summary.hasPendingApproval || entry.activeEntry?.hasPendingApproval) &&
+                  conversationAttentionLabel(entry.summary, entry.activeEntry) &&
                   matchesRecentChatScope(entry.summary, employeeScope) &&
                   matchesParticipants(entry.summary)
               )
               .map(({ summary }) => ({
                 sessionId: summary.id,
                 employeeId: summary.employeeId,
-                deviceId: summary.sessionContext?.deviceId as string | undefined,
+                deviceId: (summary.sessionContext?.deviceId || selectedEmployeeScope.deviceId) as string | undefined,
                 title: summary.title,
                 taskId: resolveSessionTaskId(summary) || undefined,
                 ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
               }))}
-            matchesUser={conversation =>
-              !isRemoteWorkspaceContext ||
-              matchesRecentChatParticipants(conversation, filters.participants, remoteAccountLabel)
-            }
           />
-        )}
       </div>
 
       {filterControls}
@@ -3061,7 +3050,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           {attentionLabel ? (
                             <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status" aria-label={attentionLabel} title={attentionLabel}>
                               <AlertTriangle size={13} aria-hidden="true" />
-                              {attentionLabel !== 'Needs input' ? attentionLabel : null}
                             </span>
                           ) : null}
                         </div>
@@ -3284,7 +3272,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               {attentionLabel ? (
                                 <span className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-600" role="status" aria-label={attentionLabel} title={attentionLabel}>
                                   <AlertTriangle size={14} aria-hidden="true" />
-                                  {attentionLabel !== 'Needs input' ? attentionLabel : null}
                                 </span>
                               ) : null}
                               {metadata?.badge ? (

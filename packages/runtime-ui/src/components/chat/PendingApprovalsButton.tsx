@@ -22,8 +22,8 @@ export function PendingApprovalsButton({
     <>
       <button
         type="button"
-        aria-label="Review pending tool approvals"
-        title="Review pending tool approvals"
+        aria-label="Review pending requests"
+        title="Review pending requests"
         aria-haspopup="dialog"
         aria-expanded={approvals.isOpen}
         onClick={() => void approvals.open()}

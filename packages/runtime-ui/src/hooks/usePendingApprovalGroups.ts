@@ -85,6 +85,7 @@ export function usePendingApprovalGroups(
           toolExecutions: existing?.toolExecutions ?? conversation.toolExecutions,
         });
         items.push(...rows);
+        if (active()) setState({ identity: snapshot.identity, items: [...items], loading: true, error: '' });
       } catch {
         failures++;
       }
