@@ -397,7 +397,16 @@ export class ModelConnectionService {
     const endpoint = (await this.endpoints(state)).find(value => value.device_id === selected?.device_id &&
       value.identity_fingerprint === selected?.identity_fingerprint);
     if (!endpoint) throw unavailable();
-    const response = await this.deps.remote(endpoint, 'credentials', { model, request_id: requestId,
+    // Task chats have composite IDs. Preserve their pool affinity within the
+    // credential endpoint's UUID-shaped transport contract without changing chat identity.
+    let credentialRequestId = requestId;
+    if (!/^[a-f0-9-]{36}$/.test(credentialRequestId)) {
+      const bytes = createHash('sha256').update('aglit-model-credential-affinity\0').update(requestId).digest().subarray(0, 16);
+      bytes[6] = (bytes[6] & 0x0f) | 0x80;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      credentialRequestId = bytes.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+    }
+    const response = await this.deps.remote(endpoint, 'credentials', { model, request_id: credentialRequestId,
       ...(selected?.source_connection_id ? { connection_id: selected.source_connection_id } : {}) }, AbortSignal.timeout(15000));
     const reader = response.body?.getReader();
     if (!response.ok || !reader) { await response.body?.cancel(); throw unavailable(); }
