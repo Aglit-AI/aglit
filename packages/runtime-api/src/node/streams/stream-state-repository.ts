@@ -361,24 +361,18 @@ export class StreamStateRepository {
     if (!Array.isArray(frames) || frames.length === 0) {
       return [];
     }
-    const sanitized = frames.map(frame => this.sanitizeLiveStreamValue(frame));
-    if (sanitized.length <= StreamStateRepository.MAX_FRAMES_PER_STREAM) {
-      return sanitized;
-    }
-    return sanitized.slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
+    return frames
+      .slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM)
+      .map(frame => this.sanitizeLiveStreamValue(frame));
   }
 
   private sanitizeAnnotationsForState(annotations: ToolAnnotation[]): ToolAnnotation[] {
     if (!Array.isArray(annotations) || annotations.length === 0) {
       return [];
     }
-    const sanitized = annotations.map(
-      annotation => this.sanitizeLiveStreamValue(annotation) as ToolAnnotation
-    );
-    if (sanitized.length <= StreamStateRepository.MAX_ANNOTATIONS_PER_STREAM) {
-      return sanitized;
-    }
-    return sanitized.slice(-StreamStateRepository.MAX_ANNOTATIONS_PER_STREAM);
+    return annotations
+      .slice(-StreamStateRepository.MAX_ANNOTATIONS_PER_STREAM)
+      .map(annotation => this.sanitizeLiveStreamValue(annotation) as ToolAnnotation);
   }
 
   private sanitizeStateForLoad(state: Record<string, any>): Record<string, any> {
@@ -391,12 +385,18 @@ export class StreamStateRepository {
         sanitized[streamId] = entry;
         continue;
       }
-      const next = this.sanitizeLiveStreamValue(entry) as Record<string, unknown>;
-      if (Array.isArray(next.frames)) {
-        next.frames = this.sanitizeFramesForState(next.frames);
-      }
-      if (Array.isArray(next.annotations)) {
-        next.annotations = this.sanitizeAnnotationsForState(next.annotations as ToolAnnotation[]);
+      // Bound history before cloning it. Persisted frames and annotations only
+      // need one sanitization pass, including when loading older snapshots.
+      const next: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(entry)) {
+        if (key === 'snapshot') continue;
+        if (key === 'frames' && Array.isArray(value)) {
+          next[key] = this.sanitizeFramesForState(value);
+        } else if (key === 'annotations' && Array.isArray(value)) {
+          next[key] = this.sanitizeAnnotationsForState(value as ToolAnnotation[]);
+        } else {
+          next[key] = this.sanitizeLiveStreamValue(value, key);
+        }
       }
       const reconciled = this.reconcileStaleRunningStream(
         next as Record<string, any>,
@@ -2551,6 +2551,11 @@ export class StreamStateRepository {
           onError(error);
         } else {
           console.warn('⚠️ [StreamStateRepository] File write failed:', error);
+        }
+      })
+      .finally(() => {
+        if (StreamStateRepository.fileWriteQueues.get(key) === next) {
+          StreamStateRepository.fileWriteQueues.delete(key);
         }
       });
     StreamStateRepository.fileWriteQueues.set(key, next);
