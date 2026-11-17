@@ -35,6 +35,13 @@ function reportSyncEnginePhase(phase,started,counts={}) {
 if(syncEngineTimingEnabled)console.info('[FolderSyncEngineTiming]',{phase:'engine-loaded',elapsedMs:0});
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const FETCH_HEAD_PATH = '.git/FETCH_HEAD';
+class SourceChangedError extends Error {
+  constructor(message,file){super(message);this.path=file;}
+}
+function fetchHeadChanged(name,file,error) {
+  return name===FETCH_HEAD_PATH && error.path===file && (error instanceof SourceChangedError || error.code==='ENOENT');
+}
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
 function relative(value) {
@@ -106,7 +113,7 @@ async function streamRegular(file, onBlock) {
       let filled = 0;
       while (filled < length) {
         const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled);
-        if (!bytesRead) throw Error('Source changed during read; retrying later');
+        if (!bytesRead) throw new SourceChangedError('Source changed during read; retrying later',file);
         filled += bytesRead;
       }
       const block = buffer.subarray(0, length);
@@ -116,7 +123,7 @@ async function streamRegular(file, onBlock) {
     }
     const after = await handle.stat();
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
-      throw Error('Source changed during read; retrying later');
+      throw new SourceChangedError('Source changed during read; retrying later',file);
     return { hash: digest.digest('hex'), size: before.size };
   } finally { await handle.close(); }
 }
@@ -333,7 +340,7 @@ class FolderSyncCore {
     // A linked source can change when its target's name is reported instead.
     // Reconcile linked inventories on events until dependency tracking is available.
     let changedNames=watchedRoot&&!watch.inventoryRequired&&!watch.scanHasLinks&&watch.changedPaths.size?[...watch.changedPaths]:null;
-    let hasLinks=false;
+    let hasLinks=false,deferredFetchHead=false;
     if(changedNames)for(const name of changedNames){
       relative(name);
       const prefix=name+'/';let low=0,high=watch.scanResult.files.length;
@@ -392,7 +399,9 @@ class FolderSyncCore {
           const signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
           const readStarted=syncEngineTimingEnabled?performance.now():0;
           const blocks = [];
-          const content = await streamRegular(file, block => { blocks.push(hash(block)); });
+          let content;
+          try{content=await streamRegular(file, block => { blocks.push(hash(block)); });}
+          catch(error){if(!fetchHeadChanged(name,file,error))throw error;deferredFetchHead=true;continue;}
           if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
           item={signature,file:{path:name,...content,blocks,executable:(stat.mode&0o111)!==0}};
           this.cache.set(key,item);
@@ -407,8 +416,8 @@ class FolderSyncCore {
       reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
     }
     files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-    const result={files,revision:hash(JSON.stringify(files)),excludes};
-    if(watch&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.root===root&&watch.policy===policy&&watch.generation===generation) {
+    const result={files,revision:hash(JSON.stringify(files)),excludes,deferredFetchHead};
+    if(!deferredFetchHead&&watch&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.root===root&&watch.policy===policy&&watch.generation===generation) {
       watch.scanResult=result;watch.scanGeneration=generation;watch.scanKnown=knownSignature;watch.scanHasLinks=hasLinks;
       watch.changedPaths.clear();watch.inventoryRequired=false;
     }
@@ -468,6 +477,12 @@ class FolderSyncCore {
     reportSyncEnginePhase('capture-scan',phaseStarted);
     phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.has(name)||(!known.get(name).versions.length&&!receipt.conflict_paths?.includes(name)))throw Error('Path has no unresolved conflict: '+name);}
+    const canDeferFetchHead=!receipt.initializing&&!resolution.has(FETCH_HEAD_PATH);
+    let deferredFetchHead=scan.deferredFetchHead;
+    if(deferredFetchHead){
+      if(!canDeferFetchHead)throw new SourceChangedError('Local file changed while capturing: '+FETCH_HEAD_PATH);
+      present.add(FETCH_HEAD_PATH);
+    }
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
       // Windows cannot observe Unix executable bits; retain the replicated value.
       if(process.platform==='win32'&&prior)item.executable=prior.entry.executable;
@@ -485,12 +500,18 @@ class FolderSyncCore {
         }
         if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       }
-      const file = await sourceFile(root,item.path,context.excludes??record.folder.excludes);
-      const content = await streamRegular(file, async (block, index) => {
-        if (hash(block) !== item.blocks[index]) throw Error('Local file changed while capturing: '+item.path);
-        await this.storeBlock(context,block);
-      });
-      if (content.hash !== item.hash || content.size !== item.size) throw Error('Local file changed while capturing: '+item.path);
+      let file=path.join(root,...item.path.split('/'));
+      try {
+        file=await sourceFile(root,item.path,context.excludes??record.folder.excludes);
+        const content=await streamRegular(file,async(block,index)=>{
+          if(hash(block)!==item.blocks[index])throw new SourceChangedError('Local file changed while capturing: '+item.path,file);
+          await this.storeBlock(context,block);
+        });
+        if(content.hash!==item.hash||content.size!==item.size)throw new SourceChangedError('Local file changed while capturing: '+item.path,file);
+      } catch(error) {
+        if(!canDeferFetchHead||!fetchHeadChanged(item.path,file,error))throw error;
+        deferredFetchHead=true;continue;
+      }
       // A copied existing folder joins as a writer; its first local files are
       // genuine CRDT changes, rather than disposable initial replica contents.
       if(!receipt.initializing||receipt.import_local_files)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
@@ -498,8 +519,23 @@ class FolderSyncCore {
     if(!receipt.initializing)for(const name of new Set([...Object.keys(receipt.files),...resolution])){
       if(present.has(name)||ignored(name,context.excludes??record.folder.excludes))continue;const prior=known.get(name);
       if(prior?.versions.length&&!resolution.has(name))continue;
+      if(name===FETCH_HEAD_PATH){
+        // A Git fetch can recreate this file while the rest of the scan runs.
+        try {
+          await sourceFile(root,name,context.excludes);
+          if(!canDeferFetchHead)throw Error('Local file changed while capturing: '+name);
+          deferredFetchHead=true;continue;
+        } catch(error){if(error.code!=='ENOENT')throw error;}
+      }
       changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];delete receipt.executables[name];
     }
+    if(deferredFetchHead) {
+      // Keep the previously published entry and retry the same path from fresh bytes.
+      receipt.fetch_head_capture_pending=true;
+      this.cache.delete(root+'\0'+FETCH_HEAD_PATH);
+      const watch=this.watches.get(record.employeeId+'/'+record.folder.id);
+      if(watch)watch.scanResult=null;
+    } else delete receipt.fetch_head_capture_pending;
     if(receipt.initializing)receipt.seeded=true;
     reportSyncEnginePhase('capture-changed-files',phaseStarted);
     phaseStarted=syncEngineTimingEnabled?performance.now():0;document.update(changes,member);
@@ -715,6 +751,7 @@ class FolderSyncCore {
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
     }
     for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,context.excludes??record.folder.excludes))continue;
+      if(name===FETCH_HEAD_PATH&&receipt.fetch_head_capture_pending)continue;
       if(versions.length){for(const version of versions)await this.recover(context,name,version);conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];delete receipt.executables[name];continue;}
@@ -780,8 +817,8 @@ class FolderSyncCore {
     }
     if(initial){delete receipt.initializing;delete receipt.seeded;delete receipt.import_local_files;}
     const awaitingSource=sourceIsPending(record,receipt);
-    receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource?'pending':'current';
-    receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':'';
+    receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource||receipt.fetch_head_capture_pending?'pending':'current';
+    receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':receipt.fetch_head_capture_pending?'Retrying a Git file that changed during synchronization.':'';
     receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));
     receipt.last_synced_at=record.folder.source?([receipt.source_confirmed_at,record.folder.account_group_id&&receipt.peer_confirmed_at].filter(Boolean).sort().at(-1)||''):new Date(this.now()).toISOString();
     await this.persist(context);
@@ -957,7 +994,8 @@ class FolderSyncCore {
       if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});if(!connected)throw sourceFailure;}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
-        if(initialRevision===context.document.heads()&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
+        if(context.receipt.fetch_head_capture_pending){context.receipt.idle_passes=0;context.receipt.retry_at=this.now()+30000;}
+        else if(initialRevision===context.document.heads()&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
         if((failures.length||pending)&&context.receipt.status!=='conflict'){context.receipt.status='pending';context.receipt.message=pending?'Transfer resumes automatically on the next pass.':failures.length+' peer connection(s) unavailable; connected peers synchronized.';}
         delete context.receipt.auth_challenge_id;delete context.receipt.console_url;await this.persist(context);});
       if(pending&&this.timer)this.wake();
