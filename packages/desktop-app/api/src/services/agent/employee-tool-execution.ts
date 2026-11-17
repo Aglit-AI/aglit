@@ -2104,6 +2104,12 @@ export class EmployeeToolExecution {
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
               : undefined,
+            // Presentation only: a verified browser caller may name a lifecycle event.
+            // Keep the stronger native userInitiated approval/admission policy unchanged.
+            taskLifecycleUserEmail:
+              args.__userInitiated === true && _meta.source === 'user' &&
+              Boolean((req as any).remoteSession) && !isAuthenticatedLocalSdkRequest(req)
+                ? authenticatedSenderEmail || undefined : undefined,
             userInitiated,
           },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,

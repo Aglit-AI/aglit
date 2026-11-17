@@ -954,7 +954,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
       // Persist the task pause independently of in-memory provider ownership. Recovered
       // providers may be stopped below without killProcessBySessionId finding an entry.
-      await withTaskLifecycleActor({ kind: 'user', label: 'User' }, () => taskService.applyChatSessionTaskLifecycleEvent(
+      const stoppingUserEmail = (req as RemoteAccessRequest).remoteUser?.email?.trim();
+      await withTaskLifecycleActor({ kind: 'user', label: 'User', userEmail: stoppingUserEmail }, () => taskService.applyChatSessionTaskLifecycleEvent(
         sessionId,
         'session_stopped',
         'Session stopped by user before completion.'
