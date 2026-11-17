@@ -1698,7 +1698,7 @@ export class EmployeeToolExecution {
             toolExecutionId: pendingEntry.id,
           });
           const rejectionReason = approvalResult.entry?.message?.trim();
-          const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
+          const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason, approvalResult.entry?.rejectionSource);
           const rejectionResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,

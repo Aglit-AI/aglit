@@ -4336,10 +4336,16 @@ export class SystemToolsProvider {
           _meta: { result: { success: true, action: 'approved', toolExecutionId, result } },
         };
       } else {
+        // MCP decisions belong to the executing agent. The authenticated UI/user
+        // transport keeps its existing human rejection path; reason text grants no identity.
+        const author = (context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio') && context.employeeId
+          ? await this.agentService.getAgent(context.employeeId)
+          : null;
         await this.agentService.rejectPendingTool(
           employeeId,
           toolExecutionId,
-          typeof reason === 'string' ? reason : undefined
+          typeof reason === 'string' ? reason : undefined,
+          author ? { rejectionSource: { kind: 'agent', id: author.id, displayName: author.name } } : undefined
         );
 
         // Do not emit a hard-coded rejection utterance here.
