@@ -3545,16 +3545,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const connectionSettings: ProviderModelSettings | undefined = useSystemConnectionSettings
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
-      const useModelProxy=hasUserModelConnectionBroker() || resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
+      const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
-      const configuredCodexModel = selectedAccountProvider === 'codex' && sourceModel &&
+      const configuredAccountModel = sourceModel &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
         ? sourceModel : undefined;
+      const configuredCodexModel = selectedAccountProvider === 'codex' ? configuredAccountModel : undefined;
       let selectedConnection: Awaited<ReturnType<typeof resolveUserModelConnection>> | undefined;
       try {
         if (hasUserModelConnectionBroker()) {
           selectedConnection = await resolveUserModelConnection(storageManager, selectedAccountProvider,
-            useModelProxy, connectionSettings?.chatEndpointId, configuredCodexModel);
+            useModelProxy, useModelProxy ? connectionSettings?.chatEndpointId : undefined, configuredAccountModel);
         }
       } catch (error) {
         // Account rotation can temporarily remove the selected connection. Accept the

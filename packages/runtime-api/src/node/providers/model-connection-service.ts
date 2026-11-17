@@ -46,6 +46,15 @@ export class ModelConnectionService {
     if (!deps.ownerId || !deps.scopeId) throw unavailable();
   }
   async assertCurrentOwner() { await this.deps.assertOwner(); }
+  /** Direct provider choices never inherit a proxy endpoint or account pool. */
+  async directConnection(provider: string, model?: string): Promise<ModelConnection> {
+    const accounts = await this.readLocalAccounts(undefined, provider === 'codex' ? model : undefined);
+    const account = accounts.find(value => !value.id.startsWith('local:pool:') &&
+      value.available && (value.expiresAt ?? Infinity) > Date.now() && value.readCredential &&
+      value.models.some(entry => entry.provider === provider && (!model || entry.id === model)));
+    if (!account) throw unavailable();
+    return this.accountView(account);
+  }
   async acquireNativeVoiceAccount(connectionId?: string): Promise<NativeVoiceAccount> {
     await this.deps.assertOwner();
     const voicePreference = await this.deps.nativeVoiceConnection?.() ?? null;
@@ -146,9 +155,7 @@ export class ModelConnectionService {
     // A routed read must not refresh unrelated accounts. Pools still read every
     // configured member and retain their normal owner and membership checks.
     const connectionIds = connectionId ? pools[0]?.connection_ids ?? [connectionId] : undefined;
-    await this.deps.assertOwner(); const values = await this.deps.local(connectionIds, codexModel); await this.deps.assertOwner();
-    if (new Set(values.map(value => value.id)).size !== values.length ||
-        values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
+    const values = await this.readLocalAccounts(connectionIds, codexModel);
     return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools, accounts: values,
       assertOwner: this.deps.assertOwner, readAccounts: () => this.deps.local(connectionIds, codexModel),
       readPool: async id => (await this.state()).pools?.find(value => value.id === id),
@@ -157,6 +164,14 @@ export class ModelConnectionService {
         return result.pool_account_id;
       },
     })];
+  }
+  private async readLocalAccounts(connectionIds?: readonly string[], codexModel?: string) {
+    await this.deps.assertOwner();
+    const values = await this.deps.local(connectionIds, codexModel);
+    await this.deps.assertOwner();
+    if (new Set(values.map(value => value.id)).size !== values.length ||
+        values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
+    return values;
   }
   private async endpoints(state: ModelConnectionState) {
     await this.deps.assertOwner();

@@ -27,13 +27,14 @@ export async function resolveUserModelConnectionId(storage: FileStorageManager, 
   return (await resolveUserModelConnection(storage, provider, useModelProxy, endpointId)).id;
 }
 
-export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string, configuredCodexModel?: string) {
+export async function resolveUserModelConnection(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string, configuredModel?: string) {
+  const service = await userModelConnections(storage);
+  if (!useModelProxy) return service.directConnection(provider, configuredModel);
   const connectionId = endpointId && !/^(?:local|remote|account):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
-  const snapshot = await (await userModelConnections(storage)).snapshot(configuredCodexModel, { connectionId, provider, configuredCodexModel: Boolean(configuredCodexModel) });
-  // The legacy toggle remains in persisted contracts; all admitted accounts now
-  // use this broker. An explicit account selection never falls back to another.
-  void useModelProxy;
-  const candidates = snapshot.connections.filter(value => value.available && value.models.some(model => model.provider === provider));
+  const snapshot = await service.snapshot(configuredModel, { connectionId, provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) });
+  // Explicit proxy endpoints and pools remain fail-closed; no direct-account fallback.
+  const candidates = snapshot.connections.filter(value => value.available && value.models.some(model =>
+    model.provider === provider && (!configuredModel || model.id === configuredModel)));
   if (endpointId) {
     const selected = candidates.find(value => value.id === endpointId || value.id === 'local:custom:'+endpointId || value.connection_ids?.includes(endpointId));
     if (!selected) throw Error('Selected model account is unavailable');
