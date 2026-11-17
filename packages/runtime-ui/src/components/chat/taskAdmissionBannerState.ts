@@ -1,3 +1,5 @@
+import { hasFutureTaskRun } from '../tasks/taskTriggerActivity';
+
 export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
@@ -78,6 +80,7 @@ export const resolveTaskAdmissionBannerState = ({
   providerOwnerPresent,
   pauseReason,
   pausedBy,
+  now = Date.now(),
 }: {
   executionStatus?: string | null;
   userStopped?: boolean;
@@ -99,6 +102,7 @@ export const resolveTaskAdmissionBannerState = ({
   providerOwnerPresent?: boolean;
   pauseReason?: string | null;
   pausedBy?: string | null;
+  now?: number;
 }): TaskAdmissionBannerState => {
   const normalizedStatus = executionStatus?.trim().toLowerCase();
   const normalizedTaskStatus = taskStatus?.trim().toLowerCase();
@@ -151,7 +155,7 @@ export const resolveTaskAdmissionBannerState = ({
   const betweenScheduledRuns =
     normalizedTaskStatus === 'active' &&
     !queued &&
-    Boolean(nextRunAt && Number.isFinite(Date.parse(nextRunAt))) &&
+    hasFutureTaskRun(nextRunAt, now) &&
     Boolean(
       normalizedStatus && ['completed', 'complete', 'succeeded', 'ended'].includes(normalizedStatus)
     );
@@ -160,7 +164,7 @@ export const resolveTaskAdmissionBannerState = ({
   }
   if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
-    if (normalizedTaskStatus === 'active' && nextRunAt && Number.isFinite(Date.parse(nextRunAt))) {
+    if (normalizedTaskStatus === 'active' && nextRunAt && hasFutureTaskRun(nextRunAt, now)) {
       const formattedStart = formatNextRunLocalTime(nextRunAt);
       return {
         visible: true,

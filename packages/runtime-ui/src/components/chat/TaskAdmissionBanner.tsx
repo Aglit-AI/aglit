@@ -6,6 +6,7 @@ import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import { useTaskScheduleClock } from '../../hooks/useTaskScheduleClock';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { followOpenTaskReassignment } from '../../utils/taskReassignmentNavigation';
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
@@ -170,6 +171,8 @@ export function TaskAdmissionBanner({
   });
 
   const task = query.data?.task ?? {};
+  const nextRunAt = typeof task.nextRunAt === 'string' ? task.nextRunAt : null;
+  const now = useTaskScheduleClock(nextRunAt);
   const reassignment = record(task.reassignment);
   const { status: reassignmentStatus } = reassignment;
   const reassignedAway = reassignmentStatus === 'committed' || reassignmentStatus === 'completed';
@@ -291,6 +294,7 @@ export function TaskAdmissionBanner({
   });
 
   const bannerState = resolveTaskAdmissionBannerState({
+    now,
     executionStatus,
     userStopped,
     admissionState: state,
@@ -319,7 +323,8 @@ export function TaskAdmissionBanner({
   const hasScheduledTriggerCard = getActiveTaskTriggers(
     Array.isArray(task.trigger) ? task.trigger : [],
     taskStatus,
-    typeof task.nextRunAt === 'string' ? task.nextRunAt : null
+    nextRunAt,
+    now
   ).some(trigger => trigger.type === 'time');
   if (
     reassignedAway ||
