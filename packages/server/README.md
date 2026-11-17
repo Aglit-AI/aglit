@@ -1,6 +1,6 @@
 # @aglit-ai/server
 
-Self-hosted, single-instance Aglit API/auth gateway and outbound device relay. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
+Self-hosted, single-instance Aglit Console UI, API/auth gateway and outbound device relay. Runs on Unix with Node 24+, listening only on loopback. Put your HTTPS reverse proxy in front. Configure company-owned OIDC servers or a company-owned Google OAuth web client; no Aglit Google, Stripe or Cloudflare credentials are needed. Storage stays in the supplied private state directory. No Cloudflare deployment or resource provisioning occurs.
 
 Staging prereleases are distributed through the explicit npm `staging` tag. Pin the resolved prerelease version in your deployment lockfile. Updated clients include company endpoint selection and OIDC login. Existing released apps require a release containing these changes. Native Desktop starts the outbound company relay after the user enables Anywhere Access through its existing local OS-authenticated settings.
 
@@ -11,7 +11,7 @@ Staging prereleases are distributed through the explicit npm `staging` tag. Pin 
 3. Set your company OIDC issuer, client ID, provider name and HTTPS icon URL. For Google, use `node_modules/@aglit-ai/server/examples/google.json` with your own Google Web OAuth application.
 4. Register `https://aglit.company.com/auth/providers/work/callback` with your identity provider. Each additional provider, including Google, uses its own configured ID and callback.
 5. Put referenced secrets in a private operator-owned file outside the installation and checkout; create a private state directory. Run the check/start commands below.
-6. Point DNS at your server and use your HTTPS reverse proxy to forward HTTP and WebSocket upgrades to the loopback API port. Keep SSE unbuffered. No cloud resources are provisioned by this package.
+6. Point DNS at your server and use your HTTPS reverse proxy to forward HTTP and WebSocket upgrades to the loopback server port. Keep SSE unbuffered. No cloud resources are provisioned by this package.
 
 For example, Caddy can terminate your company HTTPS endpoint and proxy WebSockets:
 
@@ -106,6 +106,12 @@ For a private CA, set `trustedCaFile` to the local CA PEM file, with the same pr
 
 Automatic Desktop connector supervision, endpoint selection, origin-bound worker-key pinning and PKCE login handoff are implemented in source. The isolated development qualification completed company OIDC login, native OS approval, outbound relay connection, owner-approved viewer pairing, advancing 1024×576 desktop video, full-screen expansion and reversible keyboard input from a separate Windows browser through the company API. This used an explicit loopback development origin forwarded between machines; it does not qualify public production TLS or Mobile. Mobile qualification remains a release gate.
 
+## Local full runtime
+
+An ordinary `aglit server start local` (or `aglit-server start` with explicit config and state paths) serves the Console at `publicOrigin` on the configured loopback port, together with API, streamed HTTP and WebSocket routes. The API worker runs on a separate ephemeral loopback listener behind that frontend. A reverse proxy needs only the configured server port. Browser asset URLs and API origins follow this installation, so the same archive can run at different local or company origins without rebuilding it.
+
+Use fresh private state and your own OIDC registration. No hosted storage, device enrollment, accounts or credentials are imported. `check` validates configuration without starting either listener. SIGINT/SIGTERM closes frontend connections and the worker and releases the state lock. Existing separately managed frontends can explicitly select `--api-only`; the normal local command selects the full runtime.
+
 ## Optional license and login reporting
 
 A license is optional. Without one, successful enabled native-provider and OIDC logins record the normalized email, public origin and latest login time in the installation's private local KV store for 90 days. Optionally configure `loginReporting: {"endpoint":"https://YOUR-COLLECTOR/self-hosted-logins","tokenEnv":"AUTH_LOGIN_REPORT_TOKEN"}` and put that bearer token in the private secrets file to also send these fields to your collector. Reporting is best effort, runs after authentication, follows no redirects and sends no OAuth tokens, sessions or provider credentials. No collector or Cloudflare resources are created automatically. Operators must disclose email reporting to their users and apply their retention policy at the collector.
@@ -114,7 +120,7 @@ A valid signed enterprise license disables **all** of this login reporting, incl
 
 ## Publisher build and inspection
 
-This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and native build/device qualification for server selection and auth handoff. The documented development Desktop qualification does not establish production Desktop releases or Mobile onboarding. The current runtime uses embedded workerd through Miniflare; it is a single-instance implementation, not a qualified HA server. No web UI assets are included. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
+This package is not published yet (`private: true`). Production release is gated on selecting Aglit's licensing public key, production/backup/security qualification, and native build/device qualification for server selection and auth handoff. The documented development Desktop qualification does not establish production Desktop releases or Mobile onboarding. The current runtime uses embedded workerd through Miniflare; it is a single-instance implementation, not a qualified HA server. The package includes the compiled Console UI and its content-hashed asset inventory. The UI uses the current browser origin for API/auth traffic; no hosted OAuth client or Staging configuration is embedded. The internal fleet/release UI is deliberately excluded; normal authenticated device-owned Pipeline transport is retained. Private tailnet hostnames are rejected by the artifact scan.
 
 From the canonical checkout, run `node packages/server/scripts/build.cjs --license-public-key /absolute/reviewed-publisher-public-key.pem`. The build requires an Ed25519 PUBLIC key; private keys are rejected. It compiles/minifies the real Public API in a clean temporary configuration, excluding hosted vars, resource IDs, environment files and source maps. Only local `--dry-run` compilation occurs.
 
