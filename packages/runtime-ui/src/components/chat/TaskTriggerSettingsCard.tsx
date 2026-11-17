@@ -5,9 +5,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, X } from 'lucide-react';
 
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import { useTaskScheduleClock } from '../../hooks/useTaskScheduleClock';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { executeTool } from '../../hooks/useToolsAPI';
-import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
+import { getActiveTaskTriggers, hasFutureTaskRun } from '../tasks/taskTriggerActivity';
 import { formatNextRunLocalTime } from './taskAdmissionBannerState';
 
 type Props = {
@@ -152,6 +153,7 @@ export function TaskTriggerSettingsView({
   const [disabling, setDisabling] = useState(false);
   const [disabled, setDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const now = useTaskScheduleClock(task.nextRunAt);
   const disableTriggers = async () => {
     if (!onDisable || disabling) return;
     setDisabling(true);
@@ -166,11 +168,11 @@ export function TaskTriggerSettingsView({
       setDisabling(false);
     }
   };
-  const activeTriggers = getActiveTaskTriggers(task.triggers, task.status, task.nextRunAt);
+  const activeTriggers = getActiveTaskTriggers(task.triggers, task.status, task.nextRunAt, now);
   if (disabled || activeTriggers.length === 0) return null;
 
   const nextRun =
-    task.nextRunAt && Number.isFinite(Date.parse(task.nextRunAt))
+    task.nextRunAt && hasFutureTaskRun(task.nextRunAt, now)
       ? `${formatNextRunLocalTime(task.nextRunAt)} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
   const summary =
