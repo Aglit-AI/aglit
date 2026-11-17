@@ -21,8 +21,8 @@ function load(name, mocks, cache = new Map()) {
  mod._compile(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,file);
  return mod.exports;
 }
-function fixture({signed=true,enabled=true,owner='owner',recipient='owner@example.test',deviceId='computer',payloadDevice='computer'}={}) {
- const values=new Map();
+function fixture({signed=true,enabled=true,owner='owner',recipient='owner@example.test',deviceId='computer',payloadDevice='computer', attentionStoreAvailable=true}={}) {
+ const values=new Map(), attentionEvents=new Map();
  const kv={get:async(k,opts)=>{const v=values.get(k);return v===undefined?null:((opts==='json'||opts?.type==='json')?JSON.parse(v):v);},put:async(k,v)=>values.set(k,v),delete:async k=>values.delete(k),list:async()=>({keys:[],list_complete:true})};
  values.set('workspace-device:global:device:computer',JSON.stringify({deviceId:'computer',enabled,ownerUserId:'owner',ownerEmail:'owner@example.test',publicKey:pem,publicKeyFingerprint:fingerprint}));
  values.set('users:owner',JSON.stringify(['phone']));
@@ -31,7 +31,17 @@ function fixture({signed=true,enabled=true,owner='owner',recipient='owner@exampl
  './enrolled-team':{enrolledTeamForDevice:async()=>undefined},
  './team-access-catalog':{teamsForDevice:async()=>[]},
  './team-access-state':{requestTeamPolicy:async()=>({authorized:false})},
- './notification-event-state':{NOTIFICATION_AUDIT_FALLBACK_PREFIX:'audit:',notificationEventStub:()=>null},
+ './notification-event-state':{
+  NOTIFICATION_AUDIT_FALLBACK_PREFIX:'audit:',
+  notificationEventStub:env=>env.ATTENTION_TEST && attentionStoreAvailable ? {
+   fetch:async(url, options)=>{
+    assert.equal(new URL(url).pathname,'/attention');
+    const record=JSON.parse(options.body);
+    if(!attentionEvents.has(record.id)) attentionEvents.set(record.id,record);
+    return new Response(null,{status:204});
+   },
+  } : null,
+ },
  };
  const policy=load('team-notification-recipient-policy.ts',mocks);
  let sends=0;
@@ -51,9 +61,9 @@ function fixture({signed=true,enabled=true,owner='owner',recipient='owner@exampl
  const response=await app.request('https://staging.example.test/me/push/attention',{
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({recipientEmails:[recipient],attention,...extra}),
- },{SCOPED_REMOTE_DEVICES:kv,PUSH_DEVICES:kv});
+ },{SCOPED_REMOTE_DEVICES:kv,PUSH_DEVICES:kv,ATTENTION_TEST:true});
  return {status:response.status,body:await response.json()};
-},records:()=>[...values.entries()].filter(([k])=>k.startsWith('push-notification-audit:')).map(([,v])=>JSON.parse(v)),sends:()=>sends};
+},records:()=>[...attentionEvents.values()],fallbackWrites:()=>[...values.keys()].filter(key=>key.startsWith('push-notification-audit:')).length,sends:()=>sends};
 }
 
 test('signed owner publishes account-wide activity without OS delivery',async()=>{
@@ -66,6 +76,13 @@ test('signed owner publishes account-wide activity without OS delivery',async()=
  assert.equal(records[0].attention.deviceId,'computer');
  assert.equal(records[0].body,'Chat activity');
  await f.attention({createdAt});assert.equal(f.records().length,1);
+ assert.equal(f.fallbackWrites(),0);
+});
+test('unavailable event stream makes attention retryable without a KV write or OS push',async()=>{
+ const f=fixture({attentionStoreAvailable:false}),r=await f.attention();
+ assert.equal(r.status,503);
+ assert.equal(f.fallbackWrites(),0);
+ assert.equal(f.sends(),0);
 });
 for(const [label,opts] of [['unsigned',{signed:false}],['disabled',{enabled:false}],
  ['wrong owner',{owner:'foreign'}],['unknown device',{deviceId:'foreign'}],

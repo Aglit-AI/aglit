@@ -81,7 +81,7 @@ export class ParticipantViewedUpdates {
   async recordUpdate(
     scope: ViewedUpdateScope,
     update: { id: string; occurredAt: string }
-  ): Promise<string> {
+  ): Promise<void> {
     const occurredAt = Date.parse(update.occurredAt);
     if (!update.id.trim() || !Number.isFinite(occurredAt) || occurredAt < 0) {
       throw new Error('Persisted meaningful update identity required');
@@ -89,7 +89,6 @@ export class ParticipantViewedUpdates {
     const revision = `${String(occurredAt).padStart(16, '0')}:${digest(update.id)}`;
     const database = await this.prepare(scope);
     await this.storage.put(database, `update:${revision}`, true);
-    return this.latestRevision(database);
   }
 
   private async latestRevision(database: string): Promise<string> {

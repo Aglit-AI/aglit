@@ -371,11 +371,10 @@ const persistPushNotificationAuditRecord = async (
   recipientUserId: string,
   payload: PushNotificationPayload,
   attempts: PushNotificationAuditAttempt[],
-  env: NotificationEventEnv,
-  originalEvent?: { id: string; createdAt: string }
+  env: NotificationEventEnv
 ) => {
-  const id = originalEvent?.id ?? crypto.randomUUID();
-  const createdAt = originalEvent?.createdAt ?? new Date().toISOString();
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
   const attention = projectNotificationAttention(payload);
   const record: PushNotificationAuditRecord = {
     id,
@@ -1154,12 +1153,35 @@ export const createPushNotificationManagementWorker = (
     if (!recipients.length) return c.json({ error: 'No authorized participants' }, 403);
     // Only routing metadata enters account-wide SSE. The receiving card must still
     // authorize its original chat before revealing any conversation content.
-    await Promise.all(recipients.map(recipient => persistPushNotificationAuditRecord(
-      c.env.PUSH_DEVICES, recipient.userId,
-      { type: 'task_updated', title: 'Aglit AI', body: 'Chat activity', data: attention },
-      [], c.env, { id: `attention:${source.deviceId}:${attention.eventId}`, createdAt: attention.createdAt }
-    )));
-    return c.json({ success: true });
+    const record: PushNotificationAuditRecord = {
+      id: 'attention:' + source.deviceId + ':' + attention.eventId,
+      type: 'task_updated',
+      title: 'Aglit AI',
+      body: 'Chat activity',
+      imageUrl: null,
+      createdAt: attention.createdAt,
+      outcome: 'suppressed',
+      deliveredCount: 0,
+      attempts: [],
+      attention,
+    };
+    const eventBody = JSON.stringify(record);
+    try {
+      await Promise.all(recipients.map(async recipient => {
+        const stream = notificationEventStub(c.env, recipient.userId);
+        const response = await stream?.fetch('https://notification-events.internal/attention', {
+          method: 'POST',
+          body: eventBody,
+          signal: AbortSignal.timeout(
+            5_000
+          ) as unknown as import('@cloudflare/workers-types').AbortSignal,
+        });
+        if (!response?.ok) throw new Error('Notification stream unavailable');
+      }));
+      return c.json({ success: true });
+    } catch {
+      return c.json({ error: 'Notification stream unavailable' }, 503);
+    }
   });
 
   app.post('/me/push/send', deps.requireAuth, async c => {

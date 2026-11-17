@@ -23,10 +23,25 @@ description: Measure Aglit Staging usage and production-equivalent costs by serv
    | --- | --- |
    | Workers | Requests and CPU milliseconds by worker. Whole host process CPU and HTTP wall time do not establish Worker CPU. |
    | Durable Objects | Requests, billed duration, and SQLite rows read or written when available. Show WebSocket request and hibernation assumptions where they affect billing. |
-   | KV | Reads, writes, deletes, lists, and stored bytes. |
+   | KV | Reads, writes, deletes, lists, and stored bytes. Count bulk operations per key and count reads below the request cache. |
    | R2 | Class A and B operations, storage by class, and retrieval where billed. Break out notification, employee delegation, relay, and login-state writes when observed. |
+   | Cloudflare Realtime | SFU egress plus separately billed TURN egress. Use provider byte totals. The services share one allowance. Direct P2P contributes zero Realtime egress. |
    | Other active services | Verify configured queues, databases, realtime, messaging, or payment providers and use their own available meters. Flag sandbox activity and inactive bindings explicitly. |
 
 4. Keep actual charges, production-equivalent variable estimates, and any monthly projection separate. Local emulated bindings incur $0 in direct Cloudflare usage charges. List separately billed providers when they apply. Include any fixed plan minimum once. State allowances shared with other workloads, billing-period rounding, and which meters are unavailable. An hour at a given rate only supports a clearly labeled conditional monthly projection. For a question about current Staging usage, lead with the observed cost by service for the requested interval and its coverage. When current meters are unavailable, say that before showing a separately labeled historical comparison. Use actual usage over the interval as the basis for a production-equivalent amount. Show a measured subtotal when the full amount cannot be supported, and leave unmeasured charges unpriced. Check the current official [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/), [KV](https://developers.cloudflare.com/kv/platform/pricing/), and [R2](https://developers.cloudflare.com/r2/pricing/) terms before pricing.
+
+
+## KV and Realtime collection
+
+- For Dev and Staging builds that include the local KV counter, read `[LocalKvUsage]` batches from the original server log. Each entry covers `startMs` through `endMs` for one Worker isolate and contains only binding, operation, and count. Add complete batches inside the evaluation window. The Public API and notification-capability Worker count binding calls, including failed attempts. Durable Object internals, host processes, unflushed tails, and isolate restarts are outside coverage. The counter writes no KV, R2 or Durable Object records.
+- For hosted usage, run [the read-only Cloudflare collector](scripts/cloudflare-usage.cjs) with a Cloudflare account analytics token supplied through the existing private credential mechanism. It returns Worker invocation counts, R2 operation types, KV operation types, and separate SFU and TURN egress bytes. Pass inclusive, completed UTC days. By default the rows cover the account. An optional `AGLIT_COST_KV_NAMESPACE_ID` gives namespace operations and daily storage. Optional `AGLIT_COST_SFU_APP_ID` and `AGLIT_COST_TURN_KEY_ID` scope the Realtime rows.
+
+  ```sh
+  node /absolute/path/to/cloudflare-usage.cjs ACCOUNT_ID START_UTC_DAY END_UTC_DAY
+  ```
+
+  Reconcile these analytics to the bill for actual charges and label partial dataset access as unavailable. Avoid applying the shared SFU and TURN allowance separately or counting an SFU session's TURN leg twice. Check Cloudflare's current [Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/). Nonempty staging traffic with an unconfigured SFU supplies no per-seat SFU bitrate or hours.
+
+- For a seat projection, multiply measured work per seat by the proposed number of seats and apply allowance and rounding once per account. Report a conditional range when the observation gives only a whole-environment rate. Separate viewer-hours, delivery bitrate, and the share served by SFU or TURN in the Realtime model.
 
 Keep measurement work off the serving path. Reuse bounded existing logs and counters. Use one start and one end read for a live window. Avoid full traffic capture, per-request logging or writes, new indexes on live databases, continuous sampling, and new cloud bindings or services. Store aggregate counts, actual time bounds, revision, source and pricing assumptions in the requested report. Keep credentials, request bodies, raw object keys and user identifiers out of it.

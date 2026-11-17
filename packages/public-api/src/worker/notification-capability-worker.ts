@@ -1,3 +1,4 @@
+import { localKvUsageMiddleware } from './local-kv-usage';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { fetchDeviceRequest, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
@@ -207,6 +208,7 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
 };
 
 const app = new Hono<{ Bindings: NotificationWorkerEnv }>();
+app.use('*', localKvUsageMiddleware('notification-capabilities'));
 const standaloneHandlers = createNotificationCapabilityHandlers({
   remoteApiPrefix: REMOTE_API_PREFIX,
   getEnv: c => c.env,
