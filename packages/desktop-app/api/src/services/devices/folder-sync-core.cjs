@@ -317,19 +317,45 @@ class FolderSyncCore {
   }
   async scan(record,knownPaths=[]) {
     const folder=record.folder, root=path.resolve(folder.path); let names=[];
+    const watch=this.watches.get(record.employeeId+'/'+folder.id);
+    const policy=hash(JSON.stringify(folder.excludes??[]));
+    const knownSignature=hash(JSON.stringify(knownPaths));
+    // Reuse only a snapshot covered by this live watch and unchanged policy.
+    // Content reads still pass sourceFile/streamRegular's fresh authority checks.
+    const generation=watch?.generation;
+    let watchedRoot=false;
+    if(watch?.root===root&&watch.policy===policy&&watch.scanKnown===knownSignature&&watch.scanResult) {
+      const stat=await fs.lstat(root);
+      watchedRoot=stat.isDirectory()&&!stat.isSymbolicLink()&&stat.dev===watch.device&&stat.ino===watch.inode;
+      if(watchedRoot&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.generation===generation&&watch.scanGeneration===generation)return watch.scanResult;
+    }
     const excludes=await syncExcludes(root,folder.excludes);
+    // A linked source can change when its target's name is reported instead.
+    // Reconcile linked inventories on events until dependency tracking is available.
+    let changedNames=watchedRoot&&!watch.inventoryRequired&&!watch.scanHasLinks&&watch.changedPaths.size?[...watch.changedPaths]:null;
+    let hasLinks=false;
+    if(changedNames)for(const name of changedNames){
+      relative(name);
+      const prefix=name+'/';let low=0,high=watch.scanResult.files.length;
+      while(low<high){const middle=(low+high)>>>1;if(watch.scanResult.files[middle].path<prefix)low=middle+1;else high=middle;}
+      if(watch.scanResult.files[low]?.path.startsWith(prefix)){changedNames=null;break;}
+      try{const stat=await fs.lstat(path.join(root,...name.split('/')));if(stat.isDirectory()||stat.isSymbolicLink()){changedNames=null;break;}}
+      catch(error){if(error.code!=='ENOENT')throw error;}
+    }
     if(syncEngineTimingEnabled){try{process[Symbol.for('aglit.native-source-loader-performance.v1')]?.profileScan?.();}catch{}}
     const inventoryStarted=syncEngineTimingEnabled?performance.now():0;
     let pathAdmissionMs=0,contentReadMs=0;
     // Git ignores describe version control, not the contents of a synced folder.
     const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
         const name=prefix+entry.name; if(ignored(name+(entry.isDirectory()?'/':''),excludes))continue;
-        relative(name); if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/'); else if(entry.isFile()||entry.isSymbolicLink())names.push(name);else throw Error('Unsupported source filesystem entry');
+        relative(name); if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/'); else if(entry.isFile()||entry.isSymbolicLink()){hasLinks||=entry.isSymbolicLink();names.push(name);}else throw Error('Unsupported source filesystem entry');
     }};
-    await walk(root);
+    if(changedNames)names=changedNames;else await walk(root);
     reportSyncEnginePhase('scan-inventory',inventoryStarted);
-    names=[...new Set([...names,...knownPaths])];
-    const files=[], seen=new Set();
+    names=[...new Set(changedNames?names:[...names,...knownPaths])];
+    const changed=new Set(changedNames||[]);
+    const files=changedNames?watch.scanResult.files.filter(item=>!changed.has(item.path)):[];
+    const seen=new Set(files.map(item=>item.path.normalize('NFC').toLowerCase()));
     const sorted=names.sort();
     // Admit at most four paths at a time; content buffers remain strictly serial.
     for(let offset=0;offset<sorted.length;offset+=4) {
@@ -380,7 +406,13 @@ class FolderSyncCore {
       reportSyncEnginePhase('scan-path-admission',performance.now()-pathAdmissionMs,counts);
       reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
     }
-    return {files,revision:hash(JSON.stringify(files)),excludes};
+    files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+    const result={files,revision:hash(JSON.stringify(files)),excludes};
+    if(watch&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.root===root&&watch.policy===policy&&watch.generation===generation) {
+      watch.scanResult=result;watch.scanGeneration=generation;watch.scanKnown=knownSignature;watch.scanHasLinks=hasLinks;
+      watch.changedPaths.clear();watch.inventoryRequired=false;
+    }
+    return result;
   }
   async locked(record,action) {
     const key=record.employeeId+'/'+record.folder.id,previous=this.locks.get(key)||Promise.resolve();
@@ -664,7 +696,13 @@ class FolderSyncCore {
       context.receipt.status='pending';context.receipt.message='Downloading file blocks.';context.receipt.configuration_hash=hash(JSON.stringify(record.folder));
       await this.persist(context);return;
     }
-    const {document,receipt,root}=context,entries=document.entries(),folded=new Map(),conflicts=[];
+    const {document,receipt,root}=context;
+    const watch=this.watches.get(record.employeeId+'/'+record.folder.id),generation=watch?.generation,heads=document.heads();
+    let unchanged=!initial&&!receipt.initializing&&watch?.signature===hash(JSON.stringify(record))&&watch.appliedGeneration===generation&&watch.appliedHeads===heads;
+    if(unchanged){const stat=await fs.lstat(root);unchanged=stat.isDirectory()&&!stat.isSymbolicLink()&&stat.dev===watch.device&&stat.ino===watch.inode&&watch.generation===generation&&this.watches.get(record.employeeId+'/'+record.folder.id)===watch;}
+    // An unchanged manifest under the same live filesystem generation needs no
+    // path walk. Receipt and peer-confirmation updates still run below.
+    const entries=unchanged?[]:document.entries(),folded=new Map(),conflicts=unchanged?[...(receipt.conflict_paths||[])]:[];
     if(initial&&!receipt.import_local_files){
       const known=new Set(entries.map(item=>item.entry.path));
       for(const name of Object.keys(receipt.files))if(!known.has(name))entries.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},versions:[]});
@@ -699,6 +737,10 @@ class FolderSyncCore {
           }catch(error){if(error.code!=='ENOENT')throw error;}
         }
       }
+      // A remote write can precede its native watch callback. Invalidate before
+      // entering any path that may create parents or replace local content.
+      const watch=this.watches.get(record.employeeId+'/'+record.folder.id);
+      if(watch){watch.generation++;watch.scanResult=null;}
       const file=await safeFile(root,name,true);let old=null;
       try{old=await streamRegular(file);}catch(error){if(error.code!=='ENOENT')throw error;}
       const actual=old?.hash??null;let expected=receipt.files[name]??null,renameFrom;
@@ -740,6 +782,7 @@ class FolderSyncCore {
     receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));
     receipt.last_synced_at=record.folder.source?([receipt.source_confirmed_at,record.folder.account_group_id&&receipt.peer_confirmed_at].filter(Boolean).sort().at(-1)||''):new Date(this.now()).toISOString();
     await this.persist(context);
+    if(watch&&this.watches.get(record.employeeId+'/'+record.folder.id)===watch){watch.appliedGeneration=generation;watch.appliedHeads=heads;}
   }
   async reserve(bytes,request=false) {
     if(!Number.isInteger(bytes)||bytes<0||bytes>2*1024*1024)throw Error('Invalid transfer allowance');
@@ -927,12 +970,27 @@ class FolderSyncCore {
     for(const record of records.filter(item=>item.folder.enabled&&!this.layoutErrors.has(item.employeeId+'/'+item.folder.id))){
       try{await this.authorize(record.scope);}catch{continue;}
       const key=record.employeeId+'/'+record.folder.id,signature=hash(JSON.stringify(record));active.add(key);
-      if(this.watches.get(key)?.signature===signature)continue;this.watches.get(key)?.watcher.close();
+      if(this.watches.get(key)?.signature===signature)continue;this.watches.get(key)?.watcher.close();this.watches.delete(key);
       const root=record.folder.path||this.locations(record.employeeId,record.folder.id).source;
-      try{const watcher=require('node:fs').watch(root,{recursive:true,persistent:false},(_event,name)=>{
-        if(name){const relativeName=String(name).split(path.sep).join('/');if(ignored(relativeName,record.folder.excludes))return;}
-        this.dirty.add(key);this.wake();
-      });watcher.on('error',()=>{watcher.close();this.watches.delete(key);});this.watches.set(key,{watcher,signature});}catch{} // Polling remains available when native watching is unsupported.
+      try{
+        const stat=await fs.lstat(root);
+        const state={signature,root,policy:hash(JSON.stringify(record.folder.excludes??[])),device:stat.dev,inode:stat.ino,generation:0,changedPaths:new Set(),inventoryRequired:true};
+        const watcher=require('node:fs').watch(root,{recursive:true,persistent:false},(_event,name)=>{
+          if(name){
+            const relativeName=String(name).split(path.sep).join('/');
+            if(['.aglitignore','.aglit-config'].includes(relativeName))state.inventoryRequired=true;
+            else if(ignored(relativeName,record.folder.excludes))return;
+            else if(state.changedPaths.size<100000)state.changedPaths.add(relativeName);
+            else state.inventoryRequired=true;
+          }else state.inventoryRequired=true;
+          state.generation++;
+          this.dirty.add(key);this.wake();
+        });
+        state.watcher=watcher;
+        watcher.on('close',()=>{if(this.watches.get(key)===state)this.watches.delete(key);});
+        watcher.on('error',()=>{watcher.close();if(this.watches.get(key)===state)this.watches.delete(key);});
+        this.watches.set(key,state);
+      }catch{} // An unavailable watch never reuses a filesystem snapshot.
     }
     for(const [key,item]of this.watches)if(!active.has(key)){item.watcher.close();this.watches.delete(key);this.dirty.delete(key);}
   }
