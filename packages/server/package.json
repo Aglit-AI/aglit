@@ -1,7 +1,7 @@
 {
   "name": "@aglit-ai/server",
   "version": "0.1.0-internal.0",
-  "description": "Self-hosted Aglit API and OIDC gateway",
+  "description": "Self-hosted Aglit Console, API, OIDC gateway and device relay",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
@@ -22,7 +22,9 @@
     "examples/google.json",
     "examples/secrets.env.example",
     "dist/notification-worker.js",
-    "dist/build-classification.json"
+    "dist/build-classification.json",
+    "dist/assets",
+    "dist/ui-manifest.json"
   ],
   "scripts": {
     "build": "node scripts/build.cjs",

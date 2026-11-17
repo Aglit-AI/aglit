@@ -3,11 +3,13 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync}=require('node:child_process');
 const {parseArgs}=require('node:util');
-const {allowedFiles,auditTar}=require('./audit-package.cjs');
+const {filesForDist,auditTar}=require('./audit-package.cjs');
 function main(){
- const {values}=parseArgs({options:{outdir:{type:'string'}}});
+ const {values}=parseArgs({options:{outdir:{type:'string'},dist:{type:'string'}}});
  if(!values.outdir)throw Error('Use --outdir ABSOLUTE_ARTIFACT_DIRECTORY');
  const pkg=path.resolve(__dirname,'..'),out=path.resolve(values.outdir);
+ const distribution=values.dist?path.resolve(values.dist):path.join(pkg,'dist');
+ const allowedFiles=filesForDist(distribution);
  const checkout=path.resolve(pkg,'../..');
  if(out===checkout||out.startsWith(checkout+path.sep))throw Error('Keep artifacts outside the package');
  fs.mkdirSync(out,{recursive:true,mode:0o700});
@@ -20,7 +22,7 @@ function main(){
  try{
   const stage=path.join(temporary,'package');fs.mkdirSync(stage,{mode:0o700});
   for(const relative of allowedFiles){
-   const input=path.join(pkg,relative),stat=fs.lstatSync(input);
+   const input=relative.startsWith('dist/')?path.join(distribution,relative.slice(5)):path.join(pkg,relative),stat=fs.lstatSync(input);
    if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(input)!==input)throw Error('Canonical regular package inputs required');
    const target=path.join(stage,relative);fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});fs.copyFileSync(input,target);fs.chmodSync(target,relative==='dist/cli.cjs'?0o755:0o644);
   }
