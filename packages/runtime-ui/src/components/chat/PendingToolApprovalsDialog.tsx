@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
+import { runtimeAPI } from '../../api/runtime-api';
+import { NativeUserInputCard } from './NativeUserInputCard';
+import { clearAnsweredNativeInput } from './nativeUserInputReply';
 
 import { usePersistedTaskMetadata } from '../../hooks/usePersistedTaskTitle';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
@@ -136,17 +140,17 @@ export function PendingToolApprovalsDialog({
       ) : null}
     </>
   );
-  if (loading || !selected)
+  if (!selected)
     return (
-      <Dialog isOpen onClose={close} title="Pending tool approvals" maxWidth="md">
-        <p role="status">{loading ? 'Loading approvals…' : 'No pending tool approvals.'}</p>
+      <Dialog isOpen onClose={close} title="Pending requests" maxWidth="md">
+        <p role="status">{loading ? 'Loading requests…' : error ? 'Requests could not be fully checked.' : 'No pending requests.'}</p>
         {feedback}
       </Dialog>
     );
   const execution = buildExecutionFromPendingApprovalModel(selected.approval);
   const navigation = (
     <div className="-mx-1 overflow-x-auto px-1 pb-1">
-      <div role="tablist" aria-label="Pending tools" className="flex w-max min-w-full gap-2">
+      <div role="tablist" aria-label="Pending requests" className="flex w-max min-w-full gap-2">
         {visible.map(item => (
           <button
             key={approvalItemKey(item)}
@@ -156,16 +160,36 @@ export function PendingToolApprovalsDialog({
             onClick={() => setSelectedKey(approvalItemKey(item))}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${approvalItemKey(item) === approvalItemKey(selected) ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'}`}
           >
-            <ToolPillDisplay
+            {item.approval.type === 'manual' ? <span>{item.ticketId || item.title || 'Chat'} · Needs input</span> : <ToolPillDisplay
               tool={buildExecutionFromPendingApprovalModel(item.approval)!}
               maxLabelLength={56}
-            />
+            />}
           </button>
         ))}
       </div>
       {feedback}
     </div>
   );
+  if (selected.approval.type === 'manual') {
+    const action = selected.approval;
+    return (
+      <Dialog isOpen onClose={close} title="Pending requests" maxWidth="md">
+        {navigation}
+        <p className="mt-3 text-sm font-medium">{task?.ticketLabel || selected.ticketId} {task?.title || selected.title}</p>
+        {action.userInputRequest ? <NativeUserInputCard key={approvalItemKey(selected)} request={action.userInputRequest}
+          onAnswer={async answers => {
+            const result = await runtimeAPI.instance.approvePendingTool(action.id, {
+              employeeId: selected.employeeId, sessionId: selected.sessionId,
+              ownerScope: approvalOwnerScope(selected), userInputAnswers: answers,
+            });
+            if (!result.success) throw new Error('The question is no longer waiting for an answer.');
+            clearAnsweredNativeInput(action, selected.deviceId ?? null);
+            setResolved(previous => [...previous, approvalItemKey(selected)]);
+            onResolved?.(selected);
+          }} /> : <p className="mt-3 whitespace-pre-wrap text-sm">{action.message || 'Open the original chat to continue this request.'}</p>}
+      </Dialog>
+    );
+  }
   return (
     <ToolDetailDialog
       key={approvalItemKey(selected)}
@@ -182,7 +206,8 @@ export function PendingToolApprovalsDialog({
       onReject={() => void decide([selected], 'reject')}
       onApproveAll={
         onApproveAll ??
-        (visible.length > 1 ? () => void decide([...visible], 'approve') : undefined)
+        (visible.filter(item => isNativeApprovalPausedAction(item.approval)).length > 1
+          ? () => void decide(visible.filter(item => isNativeApprovalPausedAction(item.approval)), 'approve') : undefined)
       }
       isApproving={busy === 'approve'}
       isRejecting={busy === 'reject'}

@@ -30,11 +30,11 @@ export function pendingApprovalItems(
     throw new Error('Approval chat owner changed. Refresh the list.');
   }
   const approvals =
-    conversation.pendingApprovals ?? (conversation.pausedAction ? [conversation.pausedAction] : []);
+    [...(conversation.pendingApprovals ?? []), ...(conversation.pausedAction ? [conversation.pausedAction] : [])];
   const unique = new Map<string, PendingApprovalItem>();
   for (const approval of approvals) {
     if (
-      !isNativeApprovalPausedAction(approval) ||
+      (!isNativeApprovalPausedAction(approval) && approval.type !== 'manual') ||
       approval.status !== 'pending' ||
       (approval.sessionId && approval.sessionId !== target.sessionId) ||
       (approval.employeeId && approval.employeeId !== target.employeeId)
