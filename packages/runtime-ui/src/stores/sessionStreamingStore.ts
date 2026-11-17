@@ -866,7 +866,7 @@ const subscribeRemoteScopeChanges = () => {
     if (email) authenticatedEmail = email;
     if (invalidate) useSessionStreamingStore.getState().clearAll();
     sseSubscriptionManager.forceReconnectForScopeChange(!invalidate);
-    sessionEventsManager.forceReconnectAllForScopeChange();
+    sessionEventsManager.reconnectForScopeChange(invalidate, state.authReady ? state.deviceId : null);
   });
 };
 
