@@ -548,6 +548,20 @@ export interface GeneratedPublicApiRoutes {
 } | components['schemas']['PublicApiProjectChoice'];
     output: components['schemas']['PublicApiProjectPreferences'];
   };
+  '/users/me/push/attention': {
+    input: {
+  "recipientEmails": string[];
+  "attention": {
+  "employeeId": string;
+  "sessionId": string;
+  "deviceId": string;
+  "eventId": string;
+  "createdAt": string;
+  "attentionKind": "open_window" | "reply" | "speak" | "clarification" | "approval";
+};
+};
+    output: components['schemas']['GenericObject'];
+  };
   '/users/me/push/devices': {
     input: {
   "recipientEmail"?: string;
@@ -1741,6 +1755,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/users/me/push/attention': {
+    pathTemplate: '/users/me/push/attention',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["recipientEmails","attention"],
   },
   '/users/me/push/devices': {
     pathTemplate: '/users/me/push/devices',

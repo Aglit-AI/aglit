@@ -1247,7 +1247,7 @@ export class PushNotificationService {
     recipientEmails: readonly string[],
     sensitivePayload?: Record<string, unknown>
   ): Promise<ChatAttentionData | null> {
-    return publishChatAttention(
+    const attention = await publishChatAttention(
       payload,
       sensitivePayload,
       data => this.appendNotificationAuditRecord({
@@ -1258,6 +1258,31 @@ export class PushNotificationService {
       }),
       recipientEmails
     );
+    if (attention && recipientEmails.length) {
+      try {
+        const { RemoteAccessService } = await import('./remote-access-service');
+        const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+        if (sourceDeviceId !== attention.deviceId) throw new Error('Attention source device differs');
+        const client = createDesktopPublicApiClient();
+        // Never relay conversation text, titles, asset URLs or action credentials.
+        const { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind } = attention;
+        const input = {
+          recipientEmails: [...recipientEmails],
+          attention: { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind },
+        };
+        const url = client.resolveUrl('/users/me/push/attention', input);
+        const body = JSON.stringify(input);
+        const response = await fetch(url, {
+          method: 'POST', body, signal: AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS),
+          headers: this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId),
+        });
+        if (!response.ok) throw new Error(`Account attention publish failed (${response.status})`);
+      } catch (error) {
+        // Preserve selected-device delivery if the account-wide transport is unavailable.
+        console.warn('[PushNotificationService] Account attention unavailable:', error);
+      }
+    }
+    return attention;
   }
 
   /**
