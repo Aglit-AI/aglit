@@ -76,9 +76,15 @@ async function holdPackagedController(candidate:ControllerCandidate,root:string)
 export async function holdInstalledControllerCandidate(candidate:ControllerCandidate) {
  return holdPackagedController(candidate,installedRoot());
 }
-export async function getInstalledControllerCandidate():Promise<ControllerCandidate> {
+export async function getInstalledControllerCandidate(
+ hasActiveCustodyFor?:(candidate:ControllerCandidate)=>boolean
+):Promise<ControllerCandidate> {
  const root=installedRoot(),manifest=validateManifest(boundedJson(path.join(root,'pipeline-controller-manifest.json')));
- const candidate={root,manifest},custody=await holdInstalledControllerCandidate(candidate);
+ const candidate={root,manifest};
+ // The active Windows worker already holds the exact installed files against
+ // writes and replacement. Reuse that lease for an unchanged candidate.
+ if(process.platform==='win32'&&hasActiveCustodyFor?.(candidate))return candidate;
+ const custody=await holdInstalledControllerCandidate(candidate);
  await custody.close();
  return candidate;
 }

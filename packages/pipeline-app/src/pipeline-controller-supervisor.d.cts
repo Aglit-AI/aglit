@@ -7,6 +7,7 @@ export function createControllerSupervisor(input:{stateRoot:string;selectionFile
  restore(candidate?:ControllerCandidate):Promise<{stateSha256:string}>;
  prepareInstalledPromotion():Promise<{receipt:ControllerDrainReceipt;resume():Promise<void>}>;
  adopt(candidate:ControllerCandidate):Promise<{stateSha256:string}>;
+ hasActiveCustodyFor(candidate:ControllerCandidate):boolean;
  inspect():{ready:boolean;phase:string;sourceCommit?:string;manifestSha256?:string};
  hasSelection():boolean;
  selectionFile:string;
