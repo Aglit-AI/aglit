@@ -83,7 +83,7 @@ test('retired manual reply/question records stay read-only and cannot recreate a
   assert.equal(writes, 0);
 });
 
-test('a recorded pending tool and live PID cannot recreate actionable approval without its original waiter', async () => {
+test('a recorded tool stays visible without recreating its original execution waiter', async () => {
   const pipeline = path.join(os.homedir(), '.aglit-ai/pipelines/native-question-tests');
   fs.mkdirSync(pipeline, { recursive: true, mode: 0o700 });
   const root = fs.mkdtempSync(path.join(pipeline, 'orphan-'));
@@ -101,17 +101,19 @@ test('a recorded pending tool and live PID cannot recreate actionable approval w
     requestedAt: new Date().toISOString(), status: 'pending', pausedType: 'tool', executionOwnerPid: process.pid };
   try {
     service.registerPendingApproval(entry);
-    assert.equal(service.getSessionPausedAction('chat'), null);
-    assert.deepEqual(service.getSessionPendingApprovals('chat'), []);
+    assert.equal(service.getSessionPausedAction('chat').id, entry.id);
+    assert.deepEqual(service.getSessionPendingApprovals('chat').map(action => action.id), [entry.id]);
+    assert.equal(service.hasExecutionOwner(entry.id), false);
     const abort = new AbortController();
     const waiting = service.waitForApprovalResolution(entry.id, { abortSignal: abort.signal });
     assert.equal(service.getSessionPausedAction('chat').id, entry.id);
     assert.equal(projections.at(-1), true);
     abort.abort();
     assert.equal((await waiting).status, 'aborted');
-    assert.equal(service.getSessionPausedAction('chat'), null);
-    assert.deepEqual(service.getSessionPendingApprovals('chat'), []);
-    assert.equal(projections.at(-1), false);
+    assert.equal(service.getSessionPausedAction('chat').id, entry.id);
+    assert.deepEqual(service.getSessionPendingApprovals('chat').map(action => action.id), [entry.id]);
+    assert.equal(projections.at(-1), true);
+    assert.equal(service.hasExecutionOwner(entry.id), false);
     assert.equal(service.getPendingApproval(entry.id).status, 'pending');
   } finally {
     await withApprovalMutationFence(root, async () => {});
@@ -119,4 +121,33 @@ test('a recorded pending tool and live PID cannot recreate actionable approval w
     await withApprovalMutationFence(root, async () => {});
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('restart projects the same pending tool that blocks admission without adopting its execution', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-visibility-'));
+  const projections = [];
+  const entry = { id: randomUUID(), employeeId: 'agent', sessionId: 'chat', sessionPath: root,
+    toolName: 'p1_computer_use', arguments: { action: 'execute' },
+    presentation: { resolvedToolId: 'p1_computer_use', displayName: 'Pending action', actionLabel: null, appIcon: null, appId: null },
+    requestedAt: new Date().toISOString(), status: 'pending', pausedType: 'tool', executionOwnerPid: -1 };
+  let writes = 0;
+  try {
+    const service = new PausedToolService({
+      list: async () => [entry.id], get: async () => entry,
+      put: async () => { writes++; }, delete: async () => { writes++; },
+      getToolApprovalRecoveryStore: () => ({}),
+    }, { resolveSessionPath: () => root, wasSessionFinalized: () => false,
+      setSessionPendingApproval: (_session, pending, options) => { projections.push({ pending, options }); return true; } });
+    await service.ensureStorageLoaded();
+    assert.equal(service.listPendingApprovalsForSession('chat')[0].id, entry.id);
+    assert.equal(service.getSessionPausedAction('chat').id, entry.id);
+    assert.equal(service.getSessionPendingApprovals('chat')[0].id, entry.id);
+    assert.equal(projections.at(-1).pending, true);
+    assert.equal(projections.at(-1).options.pausedAction.id, entry.id);
+    assert.equal(service.hasExecutionOwner(entry.id), false);
+    assert.equal((await service.waitForApprovalResolution(entry.id)).status, 'aborted');
+    assert.equal(service.hasExecutionOwner(entry.id), false);
+    assert.equal(service.getPendingApproval(entry.id).status, 'pending');
+    assert.equal(writes, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
