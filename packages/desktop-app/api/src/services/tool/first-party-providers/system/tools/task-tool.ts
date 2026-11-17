@@ -860,7 +860,7 @@ export class TaskTool extends BaseTool {
         case 'create_ephemeral_play_video_task':
           return await this.createEphemeralPlayVideoTask(scopedArgs);
         case 'update':
-          return await this.updateTask(scopedArgs);
+          return await this.updateTask(scopedArgs, context);
         case 'delete':
           return await this.deleteTask(scopedArgs);
         case 'clone':
@@ -1644,7 +1644,7 @@ this.notifyTaskCreated(
   // UPDATE
   // ─────────────────────────────────────────────────────────────
 
-  private async updateTask(args: TaskToolArgs): Promise<CallToolResult> {
+  private async updateTask(args: TaskToolArgs, context?: ToolExecutionContext): Promise<CallToolResult> {
     const { taskId, ...updates } = args;
 
     if (!taskId) {
@@ -1821,6 +1821,7 @@ this.notifyTaskCreated(
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.stopTaskForTerminalStatus(task, {
         callerSessionId: args._contextSessionId,
+        fromProvider: context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio',
       });
     }
     this.notifyTaskUpdated(task, args._publicApiAccessToken);
