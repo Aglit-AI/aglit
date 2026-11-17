@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import {
   appendSessionTimelineEntry,
   readLatestSessionUserSequence,
@@ -11,6 +11,37 @@ import type { FollowUpDispatcher } from './follow-up-dispatcher';
 export const PENDING_TODO_FOLLOW_UP =
   'Hint: Finish your todos. Do the next actionable step and verify the result before marking it done. Cancel todos that were abandoned or are impossible. Use Require user input when you need a specific answer or action from the user. Leave temporarily blocked todos open and explain what is blocking them.';
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
+const MAX_REMINDERS_PER_INPUT = 3;
+const CONTINUATION_FILE = 'pending-todo-continuation.json';
+
+type TodoContinuation = {
+  hintSequence: number;
+  reminderCount: number;
+  unresolvedIds: string[];
+};
+
+function readContinuation(sessionPath: string): TodoContinuation | null {
+  const file = path.join(sessionPath, CONTINUATION_FILE);
+  if (!fs.existsSync(file)) return null;
+  const value = JSON.parse(fs.readFileSync(file, 'utf8')) as TodoContinuation;
+  if (!Number.isSafeInteger(value.hintSequence) || value.hintSequence < 1 ||
+      !Number.isSafeInteger(value.reminderCount) || value.reminderCount < 1 ||
+      value.reminderCount > MAX_REMINDERS_PER_INPUT || !Array.isArray(value.unresolvedIds) ||
+      !value.unresolvedIds.every(id => typeof id === 'string' && id.length > 0))
+    throw new Error('Cannot inspect pending todo continuation');
+  return value;
+}
+
+function saveContinuation(sessionPath: string, value: TodoContinuation): void {
+  const file = path.join(sessionPath, CONTINUATION_FILE);
+  const temporary = `${file}.${randomUUID()}`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } finally {
+    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+  }
+}
 
 export function canQueuePendingTodoFollowUp(state: {
   userStopped: boolean;
@@ -28,6 +59,7 @@ export function canQueuePendingTodoFollowUp(state: {
 export function readPendingTodoFollowUpState(sessionPath: string): {
   unresolvedIds: string[];
   latestInputSequence: number;
+  reminderCount: number;
 } | null {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   if (!fs.existsSync(todoPath)) return null;
@@ -45,15 +77,19 @@ export function readPendingTodoFollowUpState(sessionPath: string): {
     .sort();
   if (!unresolvedIds.length) return null;
 
-  // Every hint is an ordinary attributed input. Anchor its identity to the latest
-  // input, without a separate progress counter or automation-only history window.
   const latestInputSequence = readLatestSessionUserSequence(sessionPath);
   if (latestInputSequence === null) return null;
 
-  return {
-    unresolvedIds,
-    latestInputSequence,
-  };
+  // Hints remain ordinary input, but cannot earn another turn by advancing the
+  // user sequence themselves. Persist only the last reminder, never scan history.
+  const previous = readContinuation(sessionPath);
+  const continuing = previous?.hintSequence === latestInputSequence;
+  const reminderCount = continuing ? previous.reminderCount : 0;
+  if (continuing && (reminderCount >= MAX_REMINDERS_PER_INPUT ||
+      unresolvedIds.length >= previous.unresolvedIds.length ||
+      !unresolvedIds.every(id => previous.unresolvedIds.includes(id)))) return null;
+
+  return { unresolvedIds, latestInputSequence, reminderCount };
 }
 
 /** Called only by the current native turn owner after a successful ordinary turn. */
@@ -103,11 +139,16 @@ export async function queuePendingTodoFollowUp(options: {
     }
   );
   const timestamp = new Date().toISOString();
-  appendSessionTimelineEntry(sessionPath, {
+  const hint = appendSessionTimelineEntry(sessionPath, {
     role: 'user',
     content: PENDING_TODO_FOLLOW_UP,
     timestamp,
     metadata,
+  });
+  saveContinuation(sessionPath, {
+    hintSequence: hint.sequence,
+    reminderCount: state.reminderCount + 1,
+    unresolvedIds,
   });
   options.emit({
     type: 'message_added',
