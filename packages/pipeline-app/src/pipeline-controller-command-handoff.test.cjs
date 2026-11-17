@@ -61,7 +61,7 @@ test('native binding changes during parent observation deny commit',async()=>{
  const f=fixture();let service;try{const bridge=createControllerParentBridge({stateRoot:f.root});service=createDevicePipelineService({...bridge.options,controllerOwnershipTransfer:async input=>{const proof=await bridge.options.controllerOwnershipTransfer(input);const launch=JSON.parse(fs.readFileSync(f.launchPath));launch.configRevision='e'.repeat(64);write(f.launchPath,launch);return proof;}});await assert.rejects(service.resumeControllerAfterHandoff(f.receipt,f.binding),/Original admitted command handoff binding changed/);assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'state.json'))).controllerDrain.drainId,f.receipt.drainId);}finally{await service?.close();f.cleanup();}
 });
 
-test('restart recovers an exact closed external command without its previous parent handle', {
+test('restart recovers a closed command while preserving an interrupted external agent', {
  skip:process.platform!=='darwin',
 }, async () => {
  const f=fixture();
@@ -77,15 +77,31 @@ test('restart recovers an exact closed external command without its previous par
  const row={id,authorizationId,verified,request,pipelineId,runId,sourceCommit,configRevision,
   kind:'command',command:'build',executionStarted:true,status:'running',closureConfirmed:false,
   token,parentCustodyReference,attemptDirectory};
+ const agentId=crypto.randomUUID(),agentFile=path.join(external,'receipts',agentId+'.json');
+ const agent={...row,id:agentId,kind:'agent',command:undefined,nodeKey:'staging-acceptance',status:'interrupted',
+  request:{...request,kind:'agent'},token:crypto.randomUUID(),parentCustodyReference:crypto.randomUUID(),
+  attemptDirectory:path.join(external,'commands',agentId,crypto.randomUUID())};
+ const agentTask={taskId:crypto.randomUUID(),runId:agentId};
+ let recovered=null,agentClosed=false;
  const receipt={token,executionStarted:true,status:'failed',exitCode:1,closureConfirmed:true,completedAt:new Date().toISOString()};
  const launch={token,runId,sourceCommit,configRevision,script:'build',receiptPath,stateDirectory:f.root};
  const state={version:1,repositories:{},pipelines:{},controllerActivation:f.binding};
  let service;
  try{
   write(path.join(f.root,'state.json'),state);
-  write(path.join(external,'index.json'),{version:1,authorizations:{[authorizationId]:authorization},requests:{},active:[id]});
-  write(rowFile,row);write(launchPath,launch);
-  const bridge=createControllerParentBridge({stateRoot:f.root});
+  write(path.join(external,'index.json'),{version:1,authorizations:{[authorizationId]:authorization},requests:{},active:[id,agentId]});
+  write(rowFile,row);write(agentFile,agent);write(launchPath,launch);
+  const bridge=createControllerParentBridge({stateRoot:f.root,agentAdapter:{
+   start:async()=>assert.fail('An uncertain admission must never launch a fresh task'),
+   recoverAdmission:async input=>{
+    assert.deepEqual(input,{admissionKey:agentId,pipelineId,runId,commandId:agent.nodeKey,sourceCommit,configRevision});
+    return recovered;
+   },
+   poll:async reference=>{
+    assert.deepEqual(reference,agentTask);
+    return agentClosed?{status:'succeeded',closureConfirmed:true,completedAt:receipt.completedAt}:{status:'running'};
+   },
+  }});
   service=createDevicePipelineService(bridge.options);
   write(receiptPath,{...receipt,status:'running',closureConfirmed:false});
   await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
@@ -103,7 +119,20 @@ test('restart recovers an exact closed external command without its previous par
   assert.equal(result.status,'failed');
   assert.equal(result.exitCode,1);
   assert.equal(result.closureConfirmed,true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(external,'index.json'))).active,[]);
+  const active=()=>JSON.parse(fs.readFileSync(path.join(external,'index.json'))).active;
+  const peer={...verified,authorizationId,scopeKind:authorization.scopeKind,
+   targetKeyFingerprint:authorization.targetKeyFingerprint,ownerId:authorization.ownerId};
+  const readAgent=()=>service.getExternalNodeReceipt(agentId,peer);
+  assert.deepEqual(active(),[agentId]);
+  assert.equal((await readAgent()).closureConfirmed,false);
+  recovered={...agentTask,runId:crypto.randomUUID()};
+  assert.equal((await readAgent()).closureConfirmed,false);
+  recovered=agentTask;
+  assert.equal((await readAgent()).closureConfirmed,false);
+  assert.deepEqual(active(),[agentId]);
+  agentClosed=true;
+  assert.equal((await readAgent()).status,'succeeded');
+  assert.deepEqual(active(),[]);
  }finally{await service?.close();f.cleanup();}
 });
 
