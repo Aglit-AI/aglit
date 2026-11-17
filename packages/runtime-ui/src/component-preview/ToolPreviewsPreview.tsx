@@ -4,7 +4,11 @@ import { FormattedToolRequestAndResponse } from '../components/chat/FormattedToo
 import { TimelineToolPreviewProvider } from '../components/chat/tool-previews/TimelineToolPreviewContext';
 
 const code = `export function greeting(name: string) {\n  return \`Hello, \${name}!\`;\n}\n\nconsole.log(greeting('Aglit'));`;
+const promotionArgs = { pipeline_id: 'website', run_id: 'preview-run', source_commit: 'a'.repeat(40), environment: 'staging', request_id: 'preview-promotion' };
+const promotionRun = { id: 'preview-run', sourceCommit: 'a'.repeat(40), nodes: [{ key: 'build', name: 'Build' }, { key: 'staging', name: 'Staging' }, { key: 'production', name: 'Production' }], commands: [{ key: 'build', status: 'succeeded', attempts: [{ attempt: 1, closureConfirmed: true }] }, { key: 'staging', status: 'pending', attempts: [] }, { key: 'production', status: 'pending', attempts: [] }], promotionReceipts: [{ requestId: 'preview-promotion', binding: { runId: 'preview-run', sourceCommit: 'a'.repeat(40), environment: 'staging' }, commandIds: ['staging'] }] };
 const cases = [
+  { label: 'Promote to Staging (example)', tool: 'p1_pipeline', action: 'promote', name: 'Pipelines', reason: 'Promote the verified candidate.', args: promotionArgs, result: promotionRun },
+  { label: 'Promotion conflict (example)', tool: 'p1_pipeline', action: 'promote', name: 'Pipelines', reason: 'Promote the verified candidate.', args: promotionArgs, result: { success: false, error: 'Pipeline candidate changed; refresh before promoting' } },
   { label: 'Read a file', tool: 'p1_file', action: 'view', name: 'File',
     reason: 'Read the greeting implementation.', args: { path: '/workspace/greeting.ts' },
     result: { filePath: '/workspace/greeting.ts', content: code, totalLines: 5 } },

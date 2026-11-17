@@ -2,10 +2,11 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 import type { PipelinePageRoute, PipelineRunnerActivityView } from './contracts';
 import { proofDeviceId, proofImageReference, readPipelineProof } from './proof';
+import { pipelineStageComponents } from './stage-components';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents, scope: Document | ShadowRoot = document,
-  proof = { readPipelineProof, proofImageReference, proofDeviceId }) {
+  proof = { readPipelineProof, proofImageReference, proofDeviceId }, stageComponents = pipelineStageComponents) {
   const { readPipelineProof: readProof, proofImageReference: imageReference, proofDeviceId: validDeviceId } = proof;
   type PipelineView = components['schemas']['PipelineView'];
   type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean } };
@@ -80,18 +81,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     throw Error('Pipeline device access is unavailable. Refresh to retry.');
   }
 
-  function statusBadge(status: string, running = false) {
-    const state = ['Ready', 'Success', 'Passed', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
-    return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
-  }
-  function stageCard(name: string, status: string, text: string, running = false) {
-    const card = element('section', undefined, 'workflow-row release-stage' + (running ? ' is-running' : ''));
-    card.dataset.stepStatus = status;
-    card.setAttribute('aria-label', name + ': ' + status);
-    append(card, element('h3', name), statusBadge(status, running));
-    if (text) append(card, element('small', text, 'workflow-detail'));
-    return card;
-  }
+  const { statusBadge, stageCard } = stageComponents({ element, append });
   type Step = View['definition']['steps'][number] & { commandState?: string; cancellationRequested?: boolean; needs?: readonly string[] };
   function renderTargetMetadata(view: Queue, stageId: string) {
     const rows = element('dl', undefined, 'target-metadata');

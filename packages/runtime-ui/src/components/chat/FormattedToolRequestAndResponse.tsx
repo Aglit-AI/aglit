@@ -48,6 +48,7 @@ import { ChatResultPreview } from './tool-previews/ChatResultPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
+import { PipelinePreview } from './tool-previews/PipelinePreview';
 import { toolResultImage } from './tool-previews/toolResultImage';
 import {
   StandardVisualActionPreview,
@@ -950,6 +951,9 @@ function FormattedToolRequestAndResponseComponent({
       ? 'p1_file'
       : toolId
   ) as TypedToolId;
+  if (normalizedToolId === 'p1_pipeline') {
+    return <PipelinePreview args={argsRecord} result={result} response={showResponse} isError={execution.isError} />;
+  }
   const standardVisualAction = argsRecord.action;
   const mobileTerminalOutput = execution.toolName === 'mini_computer.local_tool' && argsRecord.action === 'terminal_execute'
     ? extractTypedOutput<{ text?: string; output?: string }>(result) : null;
