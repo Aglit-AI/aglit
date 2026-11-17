@@ -20,6 +20,14 @@ export const getMessageIdentityKeys = (message: SessionMessage): string[] => {
   if (typeof persistedClientId === 'string' && persistedClientId.trim())
     keys.push(`client:${persistedClientId.trim()}`);
   if (toolUseId) keys.push(`tool:${toolUseId}`);
+  // Live delivery and canonical history can use different receipt IDs and
+  // timestamps for the same provider item. Scope the alias to its turn/thread
+  // so repeated answers and items from other conversations remain distinct.
+  const provider = message.metadata;
+  const providerIds = [provider?.providerThreadId, provider?.providerTurnId, provider?.providerItemId];
+  if (providerIds.every(value => typeof value === 'string' && value.trim())) {
+    keys.push(`provider:${JSON.stringify(providerIds.map(value => (value as string).trim()))}`);
+  }
   return keys;
 };
 
