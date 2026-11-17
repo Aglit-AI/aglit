@@ -10,6 +10,7 @@ import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { getActiveTaskTriggers, hasFutureTaskRun } from '../tasks/taskTriggerActivity';
 import { formatNextRunLocalTime } from './taskAdmissionBannerState';
+import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 
 type Props = {
   taskId: string;
@@ -184,21 +185,14 @@ export function TaskTriggerSettingsView({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="View task triggers"
-        className="chat-message-agent-bubble chat-message-font flex w-full items-center gap-3 rounded-3xl border px-4 py-3 text-left !border-black !bg-black !text-white"
-      >
-        <CalendarClock className="h-4 w-4 shrink-0 text-white" aria-hidden />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold text-white">Scheduled task</span>
-          <span className="mt-1 block break-words text-xs text-neutral-300">{summary}</span>
-        </span>
-        <span className="chat-dialog-action-theme shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black">
-          Review
-        </span>
-      </button>
+      <UserActionChatDialogCard
+        title="Scheduled task"
+        icon={<CalendarClock className="h-3 w-3" />}
+        description={summary}
+        onReview={() => setOpen(true)}
+        reviewTestId="task-triggers-review-button"
+        testId="task-triggers-banner"
+      />
       {open && typeof document !== 'undefined'
         ? createPortal(
             <div className="fixed inset-0 z-[100030] flex items-end justify-center p-4 sm:items-center">
