@@ -43,6 +43,31 @@ test('message history rejects a cursor cycle', async () => {
   await assert.rejects(history.read('thread'), /cursor did not advance/);
 });
 
+test('native input receipts survive tool-only pages only at their original thread, turn and item', async () => {
+  const receipt = (threadId = 'thread', turnId = 'turn', itemId = 'input', role = 'user') => ({
+    id: `native-input:${threadId}:${turnId}:${itemId}:${role === 'user' ? 'answer' : 'question'}`,
+    role, content: role === 'user' ? 'Show labeled viewer cursors' : 'Cursor requirements?',
+    metadata: { source: 'native_user_input', nativeThreadId: threadId,
+      nativeTurnId: turnId, nativeUserInputItemId: itemId, excludeFromLLM: true },
+  });
+  const cursors = [];
+  const history = reader({
+    initial: { data: [{ turnId: 'turn', item: { type: 'dynamicToolCall', id: 'input' } }], nextCursor: 'older' },
+    older: { data: [{ turnId: 'earlier', item: { type: 'userMessage', id: 'request', content: [{ type: 'text', text: 'Original request' }] } }], nextCursor: null },
+  }, cursors);
+  const saved = [receipt('other'), receipt('thread', 'other'), receipt('thread', 'turn', 'other'),
+    receipt('thread', 'turn', 'input', 'assistant'), receipt(), receipt()];
+  const first = await history.read('thread', { limit: 1 }, saved);
+  assert.deepEqual(cursors, [null]);
+  assert.deepEqual(first.conversation.messages.map(message => message.content),
+    ['Cursor requirements?', 'Show labeled viewer cursors']);
+  assert.equal(first.nextCursor, 'older');
+  const next = await history.read('thread', { limit: 1, cursor: first.nextCursor }, saved);
+  assert.deepEqual(next.conversation.messages.map(message => message.content), ['Original request']);
+  const withoutReceipts = await history.read('thread', { limit: 1 });
+  assert.deepEqual(withoutReceipts.conversation.messages.map(message => message.content), ['Original request']);
+});
+
 test('native history reads a response with literal line breaks inside its JSON string', { skip: process.platform === 'win32' }, async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-native-frame-'));
   const executable = path.join(directory, 'reader');
