@@ -184,17 +184,23 @@ export function resolveNotificationSessionScope(
   const explicitRecipients = [
     ...readAllowedNotificationRecipients(linkedTaskRecord),
     ...readAllowedNotificationRecipients(configRecord),
-    ...normalizeNotificationRecipientEmails(configRecord?.participantEmails),
   ];
+  const participants = normalizeNotificationRecipientEmails(configRecord.participantEmails);
   const allowedNotificationRecipientEmails = linkedTaskRecord?.parentTaskId
     ? readInheritedTaskParticipants(storageManager, linkedTaskRecord)
-    : resolveAllowedNotificationRecipientEmails({
-        requestedByEmail,
-        allowedNotificationRecipientEmails: explicitRecipients,
-      });
+    : Array.from(new Set([
+        ...resolveAllowedNotificationRecipientEmails({
+          requestedByEmail,
+          allowedNotificationRecipientEmails: explicitRecipients,
+        }),
+        // Canonical membership is sufficient even for local/desktop chats with
+        // no remote requester. Notification allowlists retain requester binding.
+        ...participants,
+      ]));
   const deviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
+    readInstalledEmployeeIdentity(storageManager.userDataPath)?.deviceId ||
     undefined;
   return {
     ...(deviceId ? { deviceId } : {}),
