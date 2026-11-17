@@ -22,7 +22,7 @@ export function localModelPools(deps: {
     if (!policy) { if (policies.size >= 128) policies.delete(policies.keys().next().value!);
       policy = createModelAccountPoolPolicyState(); policies.set(key, policy); }
     const members = deps.accounts.filter(value => config.connection_ids.includes(value.id));
-    const models = new Map(members.filter(value => value.available).flatMap(value => value.models.map(model => [model.id, model] as const)));
+    const models = new Map(members.filter(value => value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value => value.models.map(model => [model.id, model] as const)));
     if (models.size > 512) models.clear(); // A changed provider catalog must still satisfy the public contract.
     const assertPool = async () => {
       await deps.assertOwner();

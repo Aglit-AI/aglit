@@ -170,3 +170,16 @@ test('logical account selection follows authorized copies before dispatch withou
  await assert.rejects(service.dispatch({model:'model',connection_id:state.preferred_connection_id},new AbortController().signal),/unavailable/);
  assert.equal(calls.length,3);
 });
+
+test('an explicit remote model route only discovers its pinned device', async () => {
+ const endpoints=['selected','unrelated'].map(id=>({id:'remote:'+id,device_id:id,name:id,identity_fingerprint:'a'.repeat(64)}));
+ const calls=[];
+ const service=new ModelConnectionService({ownerId:'owner',scopeId:'session',assertOwner:async()=>{},
+  state:async()=>({revision:0,endpoints,pools:[],published_models:[],preferred_connection_id:null}),
+  local:async()=>assert.fail('a remote route must not discover local accounts'),
+  remote:async endpoint=>{calls.push(endpoint.device_id);return Response.json({object:'list',data:[
+    {id:'model',name:'Model',provider:'codex',transport:'provider-credential'}]});}});
+ const view=await service.snapshot('model',{connectionId:'remote:selected',provider:'codex'});
+ assert.equal(view.selection.connection_id,'remote:selected');
+ assert.deepEqual(calls,['selected']);
+});

@@ -122,3 +122,31 @@ test('an explicit model account is never replaced by a global voice preference',
  assert.equal(voice.connectionId,'local:paid');assert.equal((await voice.headers())['chatgpt-account-id'],'local:paid');
  assert.ok(f.reads.every(id=>id==='local:paid'));
 });
+
+test('automatic account pool rotates distinct local credentials and skips unavailable members', async () => {
+  const f = fixture();
+  const poolId = 'local:pool:auto:codex';
+  const sharedAccountKey = 'a'.repeat(64);
+  f.accounts[1].account_key = sharedAccountKey;
+  f.accounts[2].account_key = sharedAccountKey;
+  const snapshot = await f.service.snapshot();
+  const pool = snapshot.connections.find(connection => connection.id === poolId);
+  assert.equal(pool.name, 'Pool (Rotate across accounts)');
+  assert.equal(snapshot.selection.connection_id, 'local:pool:test');
+
+  const first = await f.service.credential('gpt-test', undefined, poolId);
+  const second = await f.service.credential('gpt-test', undefined, poolId);
+  assert.notEqual(first.accountId, second.accountId);
+  assert.ok([first.accountId, second.accountId].includes('local:free'));
+  f.accounts[0].available = false;
+  const remaining = await f.service.credential('gpt-test', undefined, poolId);
+  assert.notEqual(remaining.accountId, 'local:free');
+
+  // Both copies of the second identity expire. Discovery must not put
+  // either copy back into rotation, even if a cached availability flag is true.
+  f.accounts[0].available = true;
+  f.accounts[1].expiresAt = Date.now() - 1;
+  f.accounts[2].expiresAt = Date.now() - 1;
+  const current = await f.service.credential('gpt-test', undefined, poolId);
+  assert.equal(current.accountId, 'local:free');
+});

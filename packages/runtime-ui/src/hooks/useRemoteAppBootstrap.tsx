@@ -1112,44 +1112,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         : firstMeaningfulLabel(
             new URL(window.location.href).searchParams.get('sessionInitEmployeeId')
           );
-    const shouldClearPrimaryAgent = Boolean(
-      !hasConcreteChatIdentity && !requestedEmployeeId &&
-      explicitRouteEmployeeId &&
-      resolvedDeviceEmployeeId &&
-      explicitRouteEmployeeId === resolvedDeviceEmployeeId
-    );
     const shouldClearImplicitSessionInit = Boolean(
       normalizedSessionInitEmployeeId &&
       (normalizedSessionInitEmployeeId === ROOT_EMPLOYEE_ID ||
         normalizedSessionInitEmployeeId === resolvedDeviceEmployeeId)
     );
-    if (!shouldClearPrimaryAgent && !shouldClearImplicitSessionInit) {
-      return;
+    if (shouldClearImplicitSessionInit) {
+      replaceRoute({ sessionInitEmployeeId: null });
     }
-
-    // The authenticated device context is authoritative for its primary
-    // assistant. Keep explicit non-primary employee deep links, but remove a
-    // redundant primary agent from the public URL once that context resolves.
-    replaceRoute({
-      employeeId: shouldClearPrimaryAgent ? resolvedDeviceEmployeeId : routeEmployeeId,
-      sessionInitEmployeeId: null,
-    });
-  }, [
-    hasConcreteChatIdentity,
-    requestedEmployeeId,
-    explicitRouteEmployeeId,
-    resolvedDeviceEmployeeId,
-    replaceRoute,
-    routeEmployeeId,
-    routeSessionInitEmployeeId,
-  ]);
-
-  useEffect(() => {
-    if (routeFromLocation?.routeId === 'deviceHome' && routeDeviceId &&
-        routeView === 'new-chat' && resolvedDeviceEmployeeId) {
-      replaceRoute({ employeeId: resolvedDeviceEmployeeId });
-    }
-  }, [routeFromLocation?.routeId, routeDeviceId, routeView, resolvedDeviceEmployeeId, replaceRoute]);
+  }, [resolvedDeviceEmployeeId, replaceRoute, routeSessionInitEmployeeId]);
 
   const resolvedSessionInitEmployeeId =
     firstMeaningfulLabel(
@@ -1234,7 +1205,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     isVanityRootRemoteBootstrap;
 
   const bootstrapRouteKey = JSON.stringify([
-    effectiveRouteDeviceId, requestedEmployeeId, requestedSessionId, routeView,
+    effectiveRouteDeviceId, routeEmployeeId ?? requestedEmployeeId, requestedSessionId, routeView,
   ]);
   const { isInitializing, error, setIsInitializing, setError, routePending } =
     useRemoteRouteBootstrapState(bootstrapRouteKey);
@@ -2585,12 +2556,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   useRemoteAuthBootstrapEffect({
     deviceId,
+    routeKey: bootstrapRouteKey,
     isOAuthCallbackPending,
     hasOAuthCallbackFailed,
     isMobileEmbed,
     mobileBridgeReady,
-    requestedSessionId,
-    routeView,
     runAuthCheckRef,
   });
 

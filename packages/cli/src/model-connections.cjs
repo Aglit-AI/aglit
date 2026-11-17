@@ -16,12 +16,12 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   const deferred = () => ({ view, connectionId: null, unavailable: true });
   if (view.selection.status === 'discovery-unavailable') return deferred();
   if (selectChoice) {
-    let choices = view.connections.filter(value => value.models.length && value.available && !value.id.startsWith('local:pool:') &&
+    let choices = view.connections.filter(value => value.models.length && value.available &&
       (!provider || ['auto','aglit'].includes(provider) || value.models.some(model=>model.provider===provider)));
     // A saved host-default alias is not an additional credential.
     choices = choices.filter(value => value.kind !== 'remote' || value.source_connection_id ||
       !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
-    const choice = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0]?.id, allowDeferred);
+    const choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred);
     if (allowDeferred && choice?.deferred) return deferred();
     if (choice?.refresh) return chooseModelConnection(control, { provider, question, selectChoice, allowDeferred });
     if (choice?.addLocal) {
