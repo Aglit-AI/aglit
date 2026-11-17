@@ -15,6 +15,7 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 import { WebSocket } from 'ws';
+import { waitForVoiceAudioCompletion } from '../../../../voice/voice-audio-completion';
 
 import {
   AgentConfig,
@@ -3330,29 +3331,7 @@ export class ChatTool extends ChatInvocationTool {
       });
     });
 
-    let responseTimedOut = false;
-    const awaitCompletion = new Promise<void>(resolve => {
-      const timeout = setTimeout(() => {
-        responseTimedOut = true;
-        resolve();
-      }, 120000);
-      const clearAndResolve = () => {
-        clearTimeout(timeout);
-        resolve();
-      };
-      ws.on('message', data => {
-        if (typeof data !== 'string') return;
-        try {
-          const msg = JSON.parse(data);
-          if (msg.type === 'llm_end' || msg.type === 'response_complete') {
-            clearAndResolve();
-          }
-        } catch {
-          // ignore
-        }
-      });
-      ws.on('close', clearAndResolve);
-    });
+    const voiceCompletion = waitForVoiceAudioCompletion(ws, { requireAudio: recordConversationAudio });
 
     ws.on('message', (data, isBinary) => {
       if (!isBinary) {
@@ -3392,41 +3371,34 @@ export class ChatTool extends ChatInvocationTool {
       }
     });
 
-    await awaitReady;
-
-    console.log(
-      `🎤 [ChatTool] VoiceWS config: sessionId=${sessionId}, disableWakeWord=true, wakeWords=${wakeWords.join(', ') || 'none'}, sampleRate=${sampleRate}`
-    );
-    ws.send(
-      JSON.stringify({
-        type: 'config',
-        sessionId,
-        employeeId,
-        agentName,
-        language: 'en',
-        sampleRate,
-        serverLoop: true,
-        enableIntentClassification: false,
-        wakeWords,
-        disableWakeWord: true,
-      })
-    );
-
-    await this.streamPcmToWebSocket(ws, pcm, sampleRate, simulateRealtime, trailingSilenceMs);
-
-    const hardCloseTimer = setTimeout(() => {
-      ws.close();
-    }, 150000);
-
     try {
-      await awaitCompletion;
+      await awaitReady;
+
+      console.log(
+        `🎤 [ChatTool] VoiceWS config: sessionId=${sessionId}, disableWakeWord=true, wakeWords=${wakeWords.join(', ') || 'none'}, sampleRate=${sampleRate}`
+      );
+      ws.send(
+        JSON.stringify({
+          type: 'config',
+          sessionId,
+          employeeId,
+          agentName,
+          language: 'en',
+          sampleRate,
+          serverLoop: true,
+          enableIntentClassification: false,
+          wakeWords,
+          disableWakeWord: true,
+        })
+      );
+
+      await this.streamPcmToWebSocket(ws, pcm, sampleRate, simulateRealtime, trailingSilenceMs);
+
+      await voiceCompletion.completion;
     } finally {
-      clearTimeout(hardCloseTimer);
+      voiceCompletion.cancel();
       voiceWebSocketService.releaseAudioInput(inputId);
-      ws.close();
-    }
-    if (responseTimedOut) {
-      timings.responseTimeoutAt = Date.now();
+      ws.terminate();
     }
 
     if (recordConversationAudio && ttsSegments.length === 0 && sessionPath) {
