@@ -44,6 +44,7 @@ const supervisorRuntimeFiles = [
   'electron/skills/employee-email-setup/SKILL.md',
   // FileStorageManager starts this worker separately from the bundled controller.
   'api/src/services/core/sqlite-storage-worker.cjs',
+  'api/src/services/core/sqlite-task-admission-fence.cjs',
   'api/src/services/core/sqlite-storage-request-scope.cjs',
   'api/src/services/core/sqlite-task-list-index.cjs',
   'api/src/services/core/sqlite-pending-requests.cjs',
