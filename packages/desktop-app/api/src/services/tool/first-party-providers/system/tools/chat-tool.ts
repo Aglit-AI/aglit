@@ -425,9 +425,7 @@ export class ChatTool extends ChatInvocationTool {
     context?: ToolExecutionContext
   ): Promise<string> {
     const metadata = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
-    const author = metadata.author as
-      | { kind?: 'user' | 'agent'; id?: string; displayName?: string; role?: string }
-      | undefined;
+    const author = metadata.author;
     // Only the current authenticated call can identify a human sender. The
     // persisted task/session requester is an audience, not the sender of a turn.
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: string } | undefined;
