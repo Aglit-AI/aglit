@@ -566,9 +566,9 @@ class FolderSyncCore {
     return new Set(await fs.readdir(context.location.blocks));
   }
   async configPolicy(record,context) {
-    const entries=context.document.entries(),missing=[],items=[];
+    const missing=[],items=[];
     for(const name of ['.aglitignore','.aglit-config']) {
-      const item=entries.find(({entry})=>entry.path===name);
+      const item=context.document.entry(name);
       if(!item)continue;
       if(item.versions.length)throw Error('Resolve the '+name+' conflict before synchronizing project content');
       if(item.entry.deleted)continue;
