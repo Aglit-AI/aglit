@@ -567,7 +567,10 @@ function createDevicePipelineService(options = {}) {
           if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else if (attempt.kind==='remote') {
-        if (options.executionAdapter) {
+        // Do not consume the initial recovery observation when this runtime
+        // cannot look up the missing reference. A later capable runtime must
+        // still be allowed its first read without replaying the admission.
+        if (options.executionAdapter && (attempt.execution || options.executionAdapter.recoverAdmission)) {
           const observedAt = Date.now();
           const lastObservation = attempt.lastRemoteObservationAt;
           const cancellationAt = Math.max(
