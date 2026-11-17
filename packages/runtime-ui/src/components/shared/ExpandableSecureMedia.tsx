@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, memo, useEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, memo, useEffect, useRef, useState } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 
 import { Focus, Loader2, Maximize2, Play } from 'lucide-react';
@@ -173,12 +173,32 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   containerClassName,
   thumbnailMode = 'contain',
   onActivate,
+  loading = 'lazy',
+  fallback = <span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />,
   ...props
 }: ExpandableSecureImageProps) {
   const title = dialogTitle || alt || 'Image';
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
+  const shouldLoad = loading === 'eager' || nearViewport;
 
-  const image = (
+  useEffect(() => {
+    const button = buttonRef.current;
+    if (shouldLoad || !button || typeof IntersectionObserver === 'undefined') return;
+
+    // SecureImage fetches before <img loading="lazy"> can defer the network request.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      setNearViewport(true);
+    }, { rootMargin: '100px' });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [shouldLoad]);
+
+  return (
     <button
+      ref={buttonRef}
       type="button"
       data-prevent-assistant-dialog
       data-expandable-image
@@ -190,19 +210,21 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       }}
       aria-label={`Expand preview: ${title}`}
     >
-      <SecureImage
-        src={src}
-        alt={alt}
-        className={thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className}
-        fallback={<span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />}
-        {...props}
-      />
+      {shouldLoad ? (
+        <SecureImage
+          src={src}
+          alt={alt}
+          className={thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className}
+          loading={loading}
+          fallback={fallback}
+          {...props}
+        />
+      ) : fallback}
       <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
         <Maximize2 size={15} />
       </span>
     </button>
   );
-  return image;
 });
 
 export interface ExpandableSecureVideoProps extends SecureVideoProps {

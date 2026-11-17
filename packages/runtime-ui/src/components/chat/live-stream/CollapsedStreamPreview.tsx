@@ -298,12 +298,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const latestFramePath = previewFrame ? getRenderableVisualFrameAssetPath(previewFrame) : null;
   useEffect(() => {
-    if (latestFramePath) {
-      setStablePreviewFramePath(latestFramePath);
-    }
-  }, [latestFramePath]);
-
-  useEffect(() => {
     if (terminalFrame?.path) {
       setStableTerminalFramePath(terminalFrame.path);
     }
@@ -327,6 +321,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         return;
       }
       stablePreviewFrameSrcRef.current = previewFrameSrc;
+      setStablePreviewFramePath(latestFramePath ?? previewFrameSrc);
       setStablePreviewFrameSrc(previewFrameSrc);
       setFailedPreviewFrameSrc(null);
       stableCollapsedPreviewFrames.set(stableCacheKey, {
@@ -647,7 +642,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
               placeholder={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
             >
               <SecureImage
+                key={stableCacheKey}
                 src={displayFrameSrc}
+                retainPreviousImageFor={stableCacheKey}
                 loading="eager"
                 assetId={displayFrameAssetId ?? undefined}
                 alt=""
