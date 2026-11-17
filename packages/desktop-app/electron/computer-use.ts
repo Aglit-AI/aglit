@@ -55,7 +55,7 @@ type NativeSetup = {
 };
 
 export function captureInterruptedComputerUseChats() {
-  if (!isComputerUse() || require('../shared/computer-use-development.cjs').readComputerUseDevelopment()) return [];
+  if (!isComputerUse()) return [];
   try { return readInterruptedComputerUseInvocations(); }
   catch (error) {
     console.warn('[Update chat recovery] Could not read the previous provider registry', error);
@@ -223,7 +223,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     const saved = await storage.modelConnections<{ endpoints: unknown[]; preferred_connection_id: string | null; serving_enabled: boolean }>('read', { ownerId: owner.ownerId });
     if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) { await prepareComputerUseModelConnections(storage); await prepareUserModelConnectionBroker(storage); }
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
-  const updateChatRecovery = development ? null : createComputerUseUpdateChatRecovery(storage);
+  const updateChatRecovery = createComputerUseUpdateChatRecovery(storage);
   if (updateChatRecovery) {
     updateChatRecovery.start(interruptedChats);
     app.once('before-quit', updateChatRecovery.stop);
