@@ -51,23 +51,29 @@ function createControllerParentBridge(options){
   if(handles.size>=512){await decision.close?.();throw Error('Parent native custody capacity exceeded');}
   handles.set(key,decision);contexts.set(key,clone(context));references.set(key,crypto.randomUUID());return bind(decision,key);
  };
- // The old worker still expects a close capability for every original parent
- // reference. After a parent restart, recover only positive closure evidence.
- // This capability can confirm closure and cannot authorize work.
- function closedExternalCommand(owner){
+ function readExternalOwner(owner){
   const reference=owner.reference;
   if(process.platform!=='darwin'||owner.kind!=='external'||!uuid.test(owner.attemptId||'')||
-     reference?.receiptId!==owner.attemptId||!uuid.test(reference.parentCustodyReference||'')||reference.hostExecution||reference.task)return false;
+     reference?.receiptId!==owner.attemptId||!uuid.test(reference.parentCustodyReference||'')||reference.hostExecution)return null;
   const external=path.join(stateRoot,'external');
   try{
    const rowFile=path.join(external,'receipts',owner.attemptId+'.json');
-   if(fs.realpathSync(path.dirname(rowFile))!==path.dirname(rowFile))return false;
+   if(fs.realpathSync(path.dirname(rowFile))!==path.dirname(rowFile))return null;
    const row=readPrivate(rowFile);
-   if(row.id!==owner.attemptId||row.kind!=='command'||row.hostExecution||row.task||
+   if(row.id!==owner.attemptId||row.hostExecution||
       row.token!==reference.token||row.parentCustodyReference!==reference.parentCustodyReference||
       row.attemptDirectory!==reference.attemptDirectory||row.sourceCommit!==owner.sourceCommit||
       row.configRevision!==owner.configRevision||row.authorizationId!==reference.authorization?.id||
-      hash(row.request)!==hash(reference.request)||hash(row.verified)!==hash(reference.verified))return false;
+      hash(row.request)!==hash(reference.request)||hash(row.verified)!==hash(reference.verified))return null;
+   return row;
+  }catch{return null;}
+ }
+ // Recovery handles can certify closure only. They cannot admit any work.
+ function closedExternalCommand(owner){
+  const reference=owner.reference,row=readExternalOwner(owner);
+  if(row?.kind!=='command'||row.task||reference.task)return false;
+  const external=path.join(stateRoot,'external');
+  try{
    if(isClosedSourcePreflight(row))return !fs.existsSync(path.join(external,'commands',owner.attemptId));
    if(!uuid.test(reference.token||'')||row.executionStarted!==true||row.custodyReleasePending)return false;
    const directory=reference.attemptDirectory;
@@ -82,6 +88,12 @@ function createControllerParentBridge(options){
    return receipt.status==='succeeded'&&receipt.exitCode===0||receipt.status==='failed'&&
       (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0);
   }catch{return false;}
+ }
+ function recoverableExternalAgent(owner){
+  const row=readExternalOwner(owner);
+  return row?.kind==='agent'&&row.request?.kind==='agent'&&row.executionStarted===true&&
+   (['running','interrupted'].includes(row.status)&&row.closureConfirmed!==true||row.custodyReleasePending===true)&&
+   (!row.task||row.task.runId===row.id);
  }
  async function observe(owner){
   const reference=owner.reference;
@@ -150,6 +162,16 @@ function createControllerParentBridge(options){
     if(closedExternalCommand(owner))custodyHandles.push({
      attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
      close:()=>{if(!closedExternalCommand(owner))throw Error('Original terminal native receipt changed');},
+    });
+    else if(recoverableExternalAgent(owner))custodyHandles.push({
+     attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
+     close:()=>{
+      // The original task runtime still owns execution. Keep the external
+      // attempt active until its exact task returns a durable closure receipt.
+      const actual=readExternalOwner(owner);
+      if(actual?.kind!=='agent'||actual.task?.runId!==owner.attemptId||actual.closureConfirmed!==true||
+         !['succeeded','failed','interrupted'].includes(actual.status))throw Error('Original agent closure remains unconfirmed');
+     },
     });
     continue;
    }

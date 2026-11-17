@@ -114,12 +114,35 @@ function createExternalNodeService(deps,options){
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
     if(row.kind==='agent'){
-      if(!row.task||!options.agentAdapter){row.status='interrupted';row.reason='Original target agent admission remains unconfirmed';saveRow(row);return;}
+      if(!row.task&&row.executionStarted&&options.agentAdapter?.recoverAdmission){
+        const {id,pipelineId,runId,nodeKey,sourceCommit,configRevision}=row;
+        try{
+          const task=await options.agentAdapter.recoverAdmission({admissionKey:id,pipelineId,runId,commandId:nodeKey,sourceCommit,configRevision});
+          if(task?.runId===id){row.task=copy(task);saveRow(row);}
+        }catch(error){options.onError?.(error);}
+      }
+      if(!row.task||!options.agentAdapter){
+        const reason='Original target agent admission remains unconfirmed';
+        if(row.status!=='interrupted'||row.reason!==reason){row.status='interrupted';row.reason=reason;saveRow(row);}
+        return;
+      }
       const receipt=await options.agentAdapter.poll(copy(row.task));
       if(receipt?.task)row.task=copy(receipt.task);
       if(receipt?.log){const file=path.join(row.attemptDirectory,'log.json'),snapshot=deps.read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,1000);if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}snapshot.complete=receipt.closureConfirmed===true&&['succeeded','failed','cancelled','interrupted'].includes(receipt.status);deps.atomic(file,snapshot);}
       retainResult(row,receipt);
-      if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){row.closureConfirmed=receipt.closureConfirmed===true;row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';row.completedAt=receipt.completedAt;if(receipt.error)row.reason=receipt.error;if(row.closureConfirmed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}}saveRow(row);return;
+      if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){
+        row.closureConfirmed=receipt.closureConfirmed===true;
+        row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';
+        row.completedAt=receipt.completedAt;
+        if(receipt.error)row.reason=receipt.error;
+        if(row.closureConfirmed&&row.parentCustodyReference)row.custodyReleasePending=true;
+        saveRow(row);
+        if(row.closureConfirmed&&await releaseParentCustody(row)){
+          index.active=index.active.filter(id=>id!==row.id);save();saveRow(row);
+        }
+        return;
+      }
+      saveRow(row);return;
     }
     const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
@@ -279,7 +302,6 @@ function createExternalNodeService(deps,options){
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
       try{verify(authorization(row.authorizationId),verified);if(node.employeeId&&await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true}))throw Error('Original selected employee changed before native execution');if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
-      if(input.kind==='agent'){row.executionStarted=true;saveRow(row);}
       if(input.kind==='agent'){
         let instruction=node.agent;
         if(node.acceptance&&node.acceptance.target!=='cli'){
@@ -298,6 +320,7 @@ function createExternalNodeService(deps,options){
             if(descriptor.candidate.tag==='staging')instruction+='\nReturn the closed staging v2 report; include actual automatic update before/after versions and all15 functional journeys, with native voice evidence under send-message/follow-up/tools/reconnect. First installation is not an observed update. Schema: '+JSON.stringify(require('./pipeline-cli-acceptance.schema.json').oneOf[1]);
           }catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
         }
+        row.executionStarted=true;saveRow(row);
         row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction,admissionKey:row.id});saveRow(row);return publicReceipt(row);
       }
       const launch=path.join(row.attemptDirectory,'launch.json');
