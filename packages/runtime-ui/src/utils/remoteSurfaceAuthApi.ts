@@ -209,9 +209,14 @@ export async function authenticateRemoteSurfaceSession({
     if (!deviceId || isNativeRemoteSessionContext()) return null;
     authenticatedEmail = await fetchRemoteAuthenticatedAccountEmail({ isCurrent });
     if (!authenticatedEmail || !isCurrent()) return null;
+  }
+  // Key-enrollment repair must use the same verified browser identity as pairing,
+  // just like a team-only restore, rather than falling back to legacy tab keys.
+  if (deviceId && authenticatedEmail && !isNativeRemoteSessionContext()) {
     const keys = await getTeamApprovalKeys(deviceId, authenticatedEmail);
-    if (!keys || !isCurrent() || getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail) return null;
-    clientInstanceId = keys.clientInstanceId;
+    if (!isCurrent() || getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail) return null;
+    if (teamApprovalOnly && !keys) return null;
+    clientInstanceId = keys?.clientInstanceId;
   }
 
   let response: RemoteSurfaceAuthResult | undefined;

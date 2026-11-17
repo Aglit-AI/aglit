@@ -303,6 +303,12 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       if (!current()) return;
       approvals.current.push(saved);
       window.dispatchEvent(new Event('aglit:team-device-verified'));
+      // A scoped visit can open its verified destination without waiting for
+      // other computers in the account to approve this browser as well.
+      if (destination && saved.enrolledDeviceIds.has(destination)) {
+        await openApp(current);
+        return;
+      }
       const pendingDevices = prompt.team.pendingDevices.filter(id => !saved.enrolledDeviceIds.has(id));
       if (pendingDevices.length) remaining.current[0] = { ...prompt.team, pendingDevices };
       else remaining.current.shift();
