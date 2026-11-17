@@ -3,6 +3,8 @@ import {miniComputerCliRuntime} from './mini-computer-environment';
 import {registerMiniComputerNativeControl} from '../api/src/services/sdk/computer-use-control';
 import {getRuntimeDrainStatus} from '../api/src/services/deploy/deployment-continuity';
 import {createComputerUseUpdateControl} from './computer-use-update';
+import {createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations} from './computer-use-update-chats';
+import {ProviderProcessManagerService} from '../api/src/services/provider/provider-process-manager-service';
 import {configureBundledComputerUseHelper} from './computer-use-bundled-helper';
 import {container} from 'tsyringe';
 import {FileStorageManager} from '../api/src/services/core/file-storage-manager';
@@ -11,7 +13,7 @@ import {SystemSettingsService} from '../api/src/services/system-settings-service
 import {RemoteAccessService} from '../api/src/services/remote/remote-access-service';
 import {getDesktopBuildInfo} from '../api/src/build-info';
 
-export function initializeMiniComputerCli():void {
+export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof readInterruptedComputerUseInvocations>):void {
   const runtime = miniComputerCliRuntime;
   if (!runtime) return;
   configureBundledComputerUseHelper(process.resourcesPath);
@@ -34,9 +36,14 @@ export function initializeMiniComputerCli():void {
     connected:Boolean(email&&config.enableAnywhereAccess&&access?.enabled&&access.tunnelUrl),
     provider:config.providerSettings?.chatProvider||null,mode:'headless',miniComputerOwnerSha256:runtime.ownerSha256,
   };};
+  const recovery=createComputerUseUpdateChatRecovery(storage);
+  recovery.start(interruptedChats);
+  app.once('before-quit',recovery.stop);
   const update = createComputerUseUpdateControl({
     root:runtime.root,profile:runtime.profile,installation:runtime.installation,pid:process.pid,status,
-    drain:getRuntimeDrainStatus,quit:()=>app.quit(),
+    drain:getRuntimeDrainStatus,checkpointChats:recovery.checkpoint,
+    stopProviders:checkpoint=>container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
+    quit:()=>app.quit(),
   });
   registerMiniComputerNativeControl(async input=>input.action === 'status' ? status() : update(input.action));
 }

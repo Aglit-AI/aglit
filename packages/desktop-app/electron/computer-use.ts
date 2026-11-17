@@ -37,6 +37,7 @@ import { configureBundledComputerUseHelper } from './computer-use-bundled-helper
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
+import { miniComputerCliRuntime } from './mini-computer-environment';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
@@ -55,7 +56,7 @@ type NativeSetup = {
 };
 
 export function captureInterruptedComputerUseChats() {
-  if (!isComputerUse()) return [];
+  if (!isComputerUse() && !miniComputerCliRuntime) return [];
   try { return readInterruptedComputerUseInvocations(); }
   catch (error) {
     console.warn('[Update chat recovery] Could not read the previous provider registry', error);
@@ -224,17 +225,13 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) { await prepareComputerUseModelConnections(storage); await prepareUserModelConnectionBroker(storage); }
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   const updateChatRecovery = createComputerUseUpdateChatRecovery(storage);
-  if (updateChatRecovery) {
-    updateChatRecovery.start(interruptedChats);
-    app.once('before-quit', updateChatRecovery.stop);
-  }
+  updateChatRecovery.start(interruptedChats);
+  app.once('before-quit', updateChatRecovery.stop);
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,
-    checkpointChats: updateChatRecovery?.checkpoint,
-    stopProviders: updateChatRecovery
-      ? checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint)
-      : undefined,
+    checkpointChats: updateChatRecovery.checkpoint,
+    stopProviders: checkpoint => container.resolve(ProviderProcessManagerService).stopForDesktopUpdate(checkpoint),
     quit: () => {
       app.emit('before-quit-for-update');
       // Cleanup can be blocked on an active tool. Bound the exit transition.

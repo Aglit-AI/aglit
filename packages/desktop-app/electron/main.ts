@@ -11779,7 +11779,7 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
-      initializeMiniComputerCli();
+      initializeMiniComputerCli(interruptedComputerUseChats);
       initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'), async () => {
         const settings = container.resolve(SystemSettingsService);
         const { remoteAccessDeviceId } = await settings.getSettings();
