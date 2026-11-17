@@ -1912,11 +1912,12 @@ function MarketingHomePage() {
                   </Link>
                 )}
               </p>
-              {useDevHero ? (
+              <HomeHeroInstallCommand />
+              {useDevHero && (
                 <a href="#example-workflow" className="mt-5 inline-flex rounded-xl bg-neutral-900 px-5 py-3 text-sm font-semibold text-white">
                   See the workflow
                 </a>
-              ) : <HomeHeroInstallCommand />}
+              )}
             </div>
             <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
             {useDevHero && <HomeDevTaskDemo />}
