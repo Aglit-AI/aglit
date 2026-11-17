@@ -3,7 +3,11 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollmentProposal } from './generated/runtime-api-types';
-export { buildEmployeeChatPath, buildNativeEmployeeChatLink } from './employee-chat-path';
+export {
+  buildEmployeeChatPath, buildNativeEmployeeChatLink,
+  buildChatSessionPath, buildNativeChatSessionLink, readChatSessionTarget,
+} from './employee-chat-path';
+export type { ChatSessionTarget } from './employee-chat-path';
 export { DEFAULT_AGENT_HINTS, resolveAgentHints, validateAgentHints } from './agent-hints';
 export type { AgentHint } from './agent-hints';
 export { buildTaskChatRouteLink } from './task-chat-route-link';

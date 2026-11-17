@@ -1,5 +1,5 @@
 import {MOBILE_DEEP_LINK_SCHEME} from '../config/mobileAppIdentity';
-import { type ChatModeParam, isValidChatModeParam, parseTeamInvitationUrl } from '@aglit-ai/types';
+import { type ChatModeParam, isValidChatModeParam, matchRemoteBrowserRoute, parseTeamInvitationUrl } from '@aglit-ai/types';
 
 const PRIMARY_DEEP_LINK_SCHEME = MOBILE_DEEP_LINK_SCHEME;
 const AGLIT_DEEP_LINK_SCHEMES = new Set(['aglit-ai:', 'aglit-ai-dev:', 'aglit-ai-staging:', `${PRIMARY_DEEP_LINK_SCHEME}:`]);
@@ -19,7 +19,7 @@ const readQueryParam = (value: unknown): string | undefined => {
 
 const parseNativeAglitUrl = (
   url: string
-): { host: string; pathParts: string[]; queryParams: Record<string, string> } | null => {
+): { host: string; pathname: string; pathParts: string[]; queryParams: Record<string, string> } | null => {
   try {
     const parsed = new URL(url);
     if (!AGLIT_DEEP_LINK_SCHEMES.has(parsed.protocol) || parsed.username || parsed.password || parsed.port) {
@@ -31,6 +31,7 @@ const parseNativeAglitUrl = (
     });
     return {
       host: parsed.hostname.toLowerCase(),
+      pathname: parsed.pathname,
       pathParts: parsed.pathname
         .split('/')
         .filter(Boolean)
@@ -90,7 +91,7 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     if (!parsed) {
       return null;
     }
-    const { host, pathParts, queryParams } = parsed;
+    const { host, pathname, pathParts, queryParams } = parsed;
     const modeParam = readQueryParam(queryParams.mode);
     const mode = isValidChatModeParam(modeParam) ? modeParam : null;
     const deviceId = readQueryParam(queryParams.deviceId) ?? null;
@@ -138,27 +139,17 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       };
     }
 
-    if (host === 'employees' && (pathParts.length === 2 || pathParts.length === 3)) {
-      const [employeeIdFromPath, chatsSegment, sessionIdFromPath] = pathParts;
-      if (employeeIdFromPath.trim() && chatsSegment === 'chats') {
-        if (sessionIdFromPath?.trim()) {
-          return {
-            type: 'session',
-            employeeId: employeeIdFromPath.trim(),
-            sessionId: sessionIdFromPath.trim(),
-            mode,
-            deviceId,
-            audit,
-            loginToken,
-            followUp,
-          };
-        }
-        return {
-          type: 'start',
-          employeeId: employeeIdFromPath.trim(),
-          deviceId,
-          mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
-        };
+    if (host === 'employees') {
+      const route = matchRemoteBrowserRoute(('/' + host + pathname).replace(/\/+$/, ''));
+      const params = route?.params;
+      const employeeId = params && 'employeeId' in params ? params.employeeId.trim() : '';
+      if (employeeId && route?.routeId === 'employeeChatSession' && params && 'sessionId' in params) {
+        const sessionId = params.sessionId.trim();
+        if (!sessionId) return null;
+        return { type: 'session', employeeId, sessionId, mode, deviceId, audit, loginToken, followUp };
+      }
+      if (employeeId && route?.routeId === 'employeeChat') {
+        return { type: 'start', employeeId, deviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
       }
     }
 

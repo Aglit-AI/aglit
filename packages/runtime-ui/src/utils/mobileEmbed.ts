@@ -1,3 +1,4 @@
+import { buildEmployeeChatPath, matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { navigateWithinApp } from './appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 
@@ -465,12 +466,12 @@ export const buildDefaultRemoteBackTarget = (): string => {
   if (typeof window === 'undefined') {
     return '/';
   }
-  const employeeMatch = /^\/employees\/([^/]+)\/chats(?:\/|$)/.exec(window.location.pathname);
-  if (employeeMatch) {
-    const url = new URL(window.location.href);
-    url.pathname = `/employees/${employeeMatch[1]}/chats`;
-    const deviceId = url.searchParams.get('deviceId');
-    return url.pathname + (deviceId ? `?${new URLSearchParams({ deviceId })}` : '');
+  const route = matchRemoteBrowserRoute(window.location.pathname.replace(/\/+$/, ''));
+  if (route && (route.routeId === 'employeeChat' || route.routeId === 'employeeChatSession') &&
+      'employeeId' in route.params && route.params.employeeId) {
+    return buildEmployeeChatPath(route.params.employeeId, {
+      deviceId: new URLSearchParams(window.location.search).get('deviceId'),
+    });
   }
   return '/';
 };

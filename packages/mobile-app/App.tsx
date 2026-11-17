@@ -48,7 +48,10 @@ import {
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
+import {
+  ACCOUNT_SESSION_SYNC_PATH, RuntimeApiEndpoint, createRuntimeApiClient,
+  type ChatSessionTarget, type RuntimeApiInput,
+} from '@aglit-ai/types';
 import * as ExpoCrypto from 'expo-crypto';
 import { useFonts } from 'expo-font';
 import { deactivateKeepAwake } from 'expo-keep-awake';
@@ -128,10 +131,13 @@ import { createMobilePublicApiClient } from './lib/publicApiClient';
 import { parseDeepLink } from './links/mobileDeepLinks';
 import { normalizeEmployeeIdForMatch } from './links/mobileWebNavigation';
 import {
-  buildMobileNotificationResponseDeepLink,
   buildMobileNotificationResponseKey,
   buildMobileNotificationSessionSnapshot,
-  resolveMobileNotificationReplyText,
+  dispatchMobileNotificationChatAction,
+  prepareMobileNotificationChatRequest,
+  readMobileNotificationAction,
+  type NotificationChatTarget,
+  type VerifiedMobileNotificationData,
 } from './notifications/mobileNotificationTarget';
 import {
   requestCameraPermission,
@@ -2222,7 +2228,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     };
     const decryptNotificationData = async (
       payload: Record<string, unknown>
-    ): Promise<Record<string, unknown> | null> => {
+    ): Promise<VerifiedMobileNotificationData | null> => {
       const encryptedPayload = readMobileNotificationEnvelope(payload.encryptedPayload) as
         | { senderPublicKey?: unknown; envelope?: unknown; authentication?: unknown }
         | undefined;
@@ -2326,34 +2332,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         ));
         return false;
       }
-      const notificationEmployeeId =
-        typeof notificationData.employeeId === 'string' ? notificationData.employeeId.trim() : '';
-      const notificationSessionId =
-        typeof notificationData.sessionId === 'string' ? notificationData.sessionId.trim() : '';
-      const notificationDeviceId =
-        typeof notificationData.deviceId === 'string' ? notificationData.deviceId.trim() : '';
+      const action = readMobileNotificationAction(
+        notificationData,
+        isDefaultTap ? 'view_notification' : actionIdentifier,
+        response.userText
+      );
+      if (!action) {
+        console.warn('[Notifications] Ignoring an incomplete or unsupported action', { actionIdentifier });
+        return false;
+      }
 
-      const openNotificationChat = (action?: string, openOnly = false) => {
-        const deepLink = buildMobileNotificationResponseDeepLink(
-          notificationData,
-          action
-        );
-        const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
-        if (!parsedTarget || parsedTarget.type !== 'session') {
-          return null;
-        }
-        const target = parsedTarget;
-        const followUp = openOnly ? null : target.followUp;
-
-        const targetDeviceId = notificationDeviceId;
-        if (!targetDeviceId) {
-          console.warn('[Notifications] Cannot open session notification without a device', {
-            sessionId: target.sessionId,
-          });
-          return null;
-        }
-        activeRemoteDeviceIdRef.current = targetDeviceId;
-        setActiveRemoteDeviceId(targetDeviceId);
+      const openNotificationChat = (target: NotificationChatTarget, followUp: string | null) => {
+        activeRemoteDeviceIdRef.current = target.deviceId;
+        setActiveRemoteDeviceId(target.deviceId);
 
         // Save the verified destination before the selected device's session is
         // restored. On a cold start or device switch, repair still sees the old
@@ -2361,13 +2352,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         // The shared chat bootstrap restores auth for this explicit target.
         setExternalLaunchRevision(value => value + 1);
         setNotificationChatTarget({
-          employeeId: target.employeeId,
+          ...target,
           title: 'Session',
-          deviceId: targetDeviceId,
-          sessionId: target.sessionId,
-          mode: target.mode,
-          audit: target.audit === true,
-          loginToken: target.loginToken,
           initialSessionSnapshot:
             buildMobileNotificationSessionSnapshot(notificationData, target, {
               title:
@@ -2386,17 +2372,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           surface: 'chat',
           openLoadingImmediately: true,
         });
-        return target;
       };
 
-      const prepareActionRequest = async (body: unknown, path: string) => {
-        if (!notificationDeviceId) {
-          throw new Error('Notification action is missing its device scope');
-        }
-        activeRemoteDeviceIdRef.current = notificationDeviceId;
-        setActiveRemoteDeviceId(notificationDeviceId);
+      const prepareActionRequest = async (deviceId: string, body: unknown, path: string) => {
+        activeRemoteDeviceIdRef.current = deviceId;
+        setActiveRemoteDeviceId(deviceId);
 
-        let remoteSession = remoteSessionByDeviceRef.current[notificationDeviceId];
+        let remoteSession = remoteSessionByDeviceRef.current[deviceId];
         let signingKeys = signingKeysRef.current;
         let encryptionKeys = encryptionKeysRef.current;
         if (
@@ -2411,7 +2393,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           if (!repaired) {
             throw new Error('Unable to restore Anywhere Access for the notification action');
           }
-          remoteSession = remoteSessionByDeviceRef.current[notificationDeviceId];
+          remoteSession = remoteSessionByDeviceRef.current[deviceId];
           signingKeys = signingKeysRef.current;
           encryptionKeys = encryptionKeysRef.current;
         }
@@ -2450,214 +2432,73 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
 
       };
 
-      if (actionIdentifier === 'approve' || actionIdentifier === 'reject') {
-        const notificationType =
-          typeof notificationData.type === 'string' ? notificationData.type : '';
-        const toolExecutionId =
-          typeof notificationData.id === 'string' ? notificationData.id.trim() : '';
-        if (
-          notificationType !== 'tool_approval_required' ||
-          !toolExecutionId ||
-          !notificationEmployeeId ||
-          !notificationDeviceId
-        ) {
-          console.warn('[Notifications] Ignoring incomplete approval action payload', {
-            actionIdentifier,
-            notificationType,
-            hasToolExecutionId: Boolean(toolExecutionId),
-            hasEmployeeId: Boolean(notificationEmployeeId),
-            hasDeviceId: Boolean(notificationDeviceId),
-          });
-          return false;
-        }
-        try {
-          const userText = (response as { userText?: unknown }).userText;
-          const rejectionReason = typeof userText === 'string' ? userText.trim() : '';
-          const approvalPayload = {
-            ...(notificationSessionId ? { targetSessionId: notificationSessionId } : {}),
-            reason: actionIdentifier === 'approve'
-              ? 'Approved from mobile notification'
-              : rejectionReason || 'Denied from mobile notification',
-          };
-          const approvalUrl = remoteRuntimeClient.url(
-            actionIdentifier === 'approve'
-              ? RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC
-              : RuntimeApiEndpoint.REJECT_TOOL_PUBLIC,
-            { toolExecutionId },
-            { query: { deviceId: notificationDeviceId } }
-          );
-          const prepared = await prepareActionRequest(approvalPayload, approvalUrl);
-          const approvalResponse = await fetch(approvalUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...prepared.headers,
-            },
-            body: JSON.stringify(prepared.jsonBody),
-          });
-          if (!approvalResponse.ok) {
-            throw new Error(`Approval endpoint returned ${approvalResponse.status}`);
-          }
-          const approvalResult = await prepared.readResponse(approvalResponse);
-          if (approvalResult.success === false) throw new Error('Runtime rejected notification approval');
-          console.log('[Notifications] Completed approval action', {
-            actionIdentifier,
-            toolExecutionId,
-          });
-          if (responseKey) {
-            await SecureStore.setItemAsync(
-              'aglit_last_handled_notification_response',
-              JSON.stringify({ key: responseKey, handledAt: Date.now() })
-            );
-          }
-        } catch (error) {
-          console.warn('[Notifications] Approval action failed', {
-            actionIdentifier,
-            toolExecutionId,
-            error,
-          });
-        }
-        return false;
-      }
+      const postActionRequest = async (
+        target: ChatSessionTarget,
+        request: { url: string; method: string; body?: unknown }
+      ) => {
+        const prepared = await prepareActionRequest(target.deviceId, request.body, request.url);
+        const response = await fetch(request.url, {
+          method: request.method,
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...prepared.headers,
+          },
+          body: JSON.stringify(prepared.jsonBody),
+        });
+        if (!response.ok) throw new Error('Notification action returned HTTP ' + response.status);
+        return prepared.readResponse(response);
+      };
 
-      if (actionIdentifier === 'add_todo' || actionIdentifier === 'reopen_todo') {
-        const text = (response as { userText?: unknown }).userText;
-        const content = typeof text === 'string' ? text.trim() : '';
-        const todoId = typeof notificationData.todoId === 'string' ? notificationData.todoId.trim() : '';
-        const type = notificationData.type;
-        const isTodoNotification = type === 'todo_completed' || type === 'todo_cancelled';
-        const isTaskNotification = isTodoNotification || type === 'task_created' || type === 'task_updated' ||
-          type === 'session_completed' || type === 'task_clarification_required' ||
-          type === 'session_error' || type === 'agent_message';
-        if (!content || !notificationEmployeeId || !notificationSessionId || !notificationDeviceId ||
-            !isTaskNotification || (actionIdentifier === 'reopen_todo' && (!isTodoNotification || !todoId))) {
-          return false;
-        }
-        try {
-          const args = actionIdentifier === 'add_todo'
-            ? { action: 'add', items: content.split(/\r?\n|;/).map(item => item.trim()).filter(Boolean) }
-            : { action: 'reopen', todoId, reason: content };
-          const toolPayload = {
+      try {
+        if (action.kind === 'open' || action.kind === 'reply') {
+          const awaitingReply = await dispatchMobileNotificationChatAction(action, openNotificationChat, async reply => {
+            const request = prepareMobileNotificationChatRequest(remoteRuntimeClient, reply);
+            const result = await postActionRequest(reply.target, request);
+            if (result.error || result.success === false || (result.sessionId && result.sessionId !== reply.target.sessionId)) {
+              throw new Error('The runtime did not accept the notification reply for this chat');
+            }
+            console.log('[Notifications] Sent native reply', { sessionId: reply.target.sessionId });
+          });
+          if (awaitingReply) return true;
+        } else if (action.kind === 'approve' || action.kind === 'reject') {
+          const request = prepareMobileNotificationChatRequest(remoteRuntimeClient, action);
+          const result = await postActionRequest(action.target, request);
+          if (result.success === false || result.result?.success === false) {
+            throw new Error('Runtime rejected the notification approval');
+          }
+        } else {
+          const args = action.kind === 'add_todo'
+            ? { action: 'add', items: action.text.split(/\r?\n|;/).map(item => item.trim()).filter(Boolean) }
+            : { action: 'reopen', todoId: action.todoId, reason: action.text };
+          const { employeeId, sessionId, deviceId } = action.target;
+          const input = {
             jsonrpc: '2.0', id: generateNonce(), method: 'tools/call',
             params: { name: 'p1_todo', arguments: {
-              ...args, x_aglit_ai_tool_reason: actionIdentifier === 'add_todo'
+              ...args, x_aglit_ai_tool_reason: action.kind === 'add_todo'
                 ? 'Adding notification todos' : 'Reopening notification todo',
             } },
-            context: { employeeId: notificationEmployeeId, sessionId: notificationSessionId },
+            context: { employeeId, sessionId },
+          } satisfies RuntimeApiInput<'executeToolPublic'> & {
+            jsonrpc: '2.0'; id: string; context: Pick<ChatSessionTarget, 'employeeId' | 'sessionId'>;
           };
-          const toolUrl = remoteRuntimeClient.url(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, {}, {
-            query: { deviceId: notificationDeviceId },
-          });
-          const prepared = await prepareActionRequest(toolPayload, toolUrl);
-          const toolResponse = await fetch(toolUrl, {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...prepared.headers },
-            body: JSON.stringify(prepared.jsonBody),
-          });
-          if (!toolResponse.ok) throw new Error(`Todo action returned ${toolResponse.status}`);
-          const result = await prepared.readResponse(toolResponse);
-          if (result.error || result.success === false || !result.result || result.result.isError || result.result.success === false) {
+          const request = remoteRuntimeClient.prepare(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC, input, { query: { deviceId } });
+          const result = await postActionRequest(action.target, request);
+          if (result.error || result.success === false || !result.result ||
+              result.result.isError || result.result.success === false) {
             throw new Error('Runtime rejected the notification todo action');
           }
-          if (responseKey) await SecureStore.setItemAsync(
+        }
+        if (responseKey) {
+          await SecureStore.setItemAsync(
             'aglit_last_handled_notification_response',
             JSON.stringify({ key: responseKey, handledAt: Date.now() })
           );
-        } catch (error) {
-          console.warn('[Notifications] Todo action failed', { actionIdentifier, error });
         }
-        return false;
+      } catch (error) {
+        console.warn('[Notifications] Action failed', { actionIdentifier, sessionId: action.target.sessionId, error });
       }
-
-      if (actionIdentifier === 'reply' || actionIdentifier === 'send_clarification') {
-        const userText = (response as { userText?: unknown }).userText;
-        const replyText =
-          resolveMobileNotificationReplyText(
-            notificationData,
-            'reply',
-            typeof userText === 'string' ? userText : null
-          ) ?? '';
-        if (!replyText || !notificationEmployeeId || !notificationSessionId || !notificationDeviceId) {
-          console.warn('[Notifications] Ignoring incomplete native reply payload', {
-            hasReply: Boolean(replyText),
-            hasEmployeeId: Boolean(notificationEmployeeId),
-            hasSessionId: Boolean(notificationSessionId),
-            hasDeviceId: Boolean(notificationDeviceId),
-          });
-          return false;
-        }
-        // The OS foregrounds the app for Reply as well as a tap. Select the
-        // reply's chat before restoring credentials or waiting for the send.
-        openNotificationChat(actionIdentifier, true);
-        try {
-          const replyPayload = {
-            employeeId: notificationEmployeeId,
-            query: replyText,
-            message: replyText,
-            sessionId: notificationSessionId,
-          };
-          const replyUrl = remoteRuntimeClient.url(
-            RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC,
-            {},
-            {
-              query: {
-                deviceId: notificationDeviceId,
-              },
-            }
-          );
-          const prepared = await prepareActionRequest(replyPayload, replyUrl);
-          const replyResponse = await fetch(replyUrl, {
-            method: 'POST',
-            headers: {
-              Accept: 'application/json',
-              'Content-Type': 'application/json',
-              ...prepared.headers,
-            },
-            body: JSON.stringify(prepared.jsonBody),
-          });
-          if (!replyResponse.ok) {
-            throw new Error(`Reply endpoint returned ${replyResponse.status}`);
-          }
-          const replyResult = await prepared.readResponse(replyResponse);
-          if (replyResult?.success === false) {
-            throw new Error('The runtime did not accept the notification reply');
-          }
-          if (replyResult?.sessionId && replyResult.sessionId !== notificationSessionId) {
-            throw new Error('The notification reply was routed to a different session');
-          }
-          console.log('[Notifications] Sent native reply', {
-            sessionId: notificationSessionId,
-          });
-          if (responseKey) {
-            await SecureStore.setItemAsync(
-              'aglit_last_handled_notification_response',
-              JSON.stringify({ key: responseKey, handledAt: Date.now() })
-            );
-          }
-        } catch (error) {
-          console.warn('[Notifications] Native reply failed', {
-            sessionId: notificationSessionId,
-            error,
-          });
-        }
-        return false;
-      }
-
-      const isViewSessionAction = actionIdentifier === 'view_session';
-      if (!isDefaultTap && !isViewSessionAction) {
-        console.warn('[Notifications] Ignoring unknown non-navigation action', {
-          actionIdentifier,
-        });
-        return false;
-      }
-
-      const target = openNotificationChat(isDefaultTap ? undefined : actionIdentifier);
-      if (responseKey && target && !target.followUp) {
-        void SecureStore.setItemAsync(
-          'aglit_last_handled_notification_response',
-          JSON.stringify({ key: responseKey, handledAt: Date.now() })
-        ).catch(() => {});
-      }
-      return Boolean(target?.followUp);
+      return false;
     };
 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
@@ -2687,7 +2528,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         if (!account || notificationEnrollmentPausedRef.current ||
             (typeof source === 'string' && (!sourceSession?.verifiedIdentityPublicKey ||
               sourceSession.verifiedAccountId !== account))) {
-          if (Date.now() < pendingNotificationResponseRef.current.expiresAt) return;
+          if (Date.now() < (pendingNotificationResponseRef.current?.expiresAt ?? 0)) return;
           pendingNotificationResponseRef.current = null;
           await Notifications.clearLastNotificationResponseAsync();
           return;

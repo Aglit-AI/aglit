@@ -1,4 +1,4 @@
-import { buildNativeEmployeeChatLink } from '@aglit-ai/types';
+import { buildNativeChatSessionLink, readChatSessionTarget } from '@aglit-ai/types';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
@@ -281,9 +281,8 @@ const isPrivatePushEnvelope = (
         data.allowedNotificationRecipientEmails.length > 50 ||
         data.allowedNotificationRecipientEmails.some(email =>
           typeof email !== 'string' || !NOTIFICATION_RECIPIENT_EMAIL_PATTERN.test(email)))) return false;
-  const expectedDeepLink = typeof data.deviceId === 'string' && typeof data.sessionId === 'string' && typeof data.employeeId === 'string'
-    ? buildNativeEmployeeChatLink(data.employeeId, { deviceId: data.deviceId, sessionId: data.sessionId })
-    : undefined;
+  const chat = readChatSessionTarget(data);
+  const expectedDeepLink = chat ? buildNativeChatSessionLink(chat) : undefined;
   if (data.deepLink !== expectedDeepLink) return false;
   if (payload.imageUrl !== undefined) {
     if (typeof payload.imageUrl !== 'string') return false;

@@ -1,13 +1,28 @@
 import { parseDeepLink } from '../links/mobileDeepLinks';
-import { buildNativeEmployeeChatLink, type SessionConversation, type SessionMessageAttachment } from '@aglit-ai/types';
+import {
+  readChatSessionTarget, RuntimeApiEndpoint, type ChatModeParam, type ChatSessionTarget,
+  type createRuntimeApiClient, type SessionConversation, type SessionMessageAttachment,
+} from '@aglit-ai/types';
 
-export type NotificationTargetData = Record<string, unknown>;
+type NotificationTargetData = Record<string, unknown>;
+export type VerifiedMobileNotificationData = NotificationTargetData & Pick<ChatSessionTarget, 'deviceId'>;
 
-type NotificationSessionTarget = {
-  type: 'session';
-  employeeId: string;
-  sessionId: string;
+export type NotificationChatTarget = ChatSessionTarget & {
+  mode: ChatModeParam | null;
+  audit: boolean;
+  loginToken: string | null;
 };
+
+type OpenChatAction = { kind: 'open'; target: NotificationChatTarget; followUp: string | null };
+type ReplyChatAction = { kind: 'reply'; target: NotificationChatTarget; text: string };
+type ApprovalAction = ({ kind: 'approve' } | { kind: 'reject' }) & {
+  target: ChatSessionTarget;
+  toolExecutionId: string;
+  reason: string;
+};
+type TodoAction =
+  | { kind: 'add_todo'; target: ChatSessionTarget; text: string }
+  | { kind: 'reopen_todo'; target: ChatSessionTarget; text: string; todoId: string };
 
 type NotificationSessionSnapshotOptions = {
   agentName?: string | null;
@@ -114,40 +129,106 @@ const buildNotificationProofAttachment = (
   return attachment;
 };
 
-export function buildMobileNotificationDeepLink(
-  notificationData: NotificationTargetData
-): string | undefined {
-  const explicitLink = readNonEmptyString(notificationData, 'deepLink');
-  const parsed = explicitLink ? parseDeepLink(explicitLink) : null;
-  const linkedChat = parsed?.type === 'session' ? parsed : null;
-  const sessionId = readNonEmptyString(notificationData, 'sessionId') ?? linkedChat?.sessionId;
-  if (!sessionId) return undefined;
+/**
+ * Decode selected actions once, after sender verification supplies the device ID.
+ * Legacy links may complete a tap target or display options. Writes require
+ * explicit identifiers from the signed payload.
+ */
+export function readMobileNotificationAction(
+  data: VerifiedMobileNotificationData,
+  actionIdentifier: string,
+  userText?: unknown
+): OpenChatAction | ReplyChatAction | ApprovalAction | TodoAction | null {
+  const type = readNonEmptyString(data, 'type');
+  const text = typeof userText === 'string' ? userText.trim() : '';
+  const scope = readChatSessionTarget(data);
 
-  const employeeId = readNotificationEmployeeId(notificationData, sessionId) ??
-    linkedChat?.employeeId ?? 'root-agent';
-  // Native callers supply the device from the verified notification signature.
-  // A saved URL can refer to a retired route or carry old ownership metadata.
-  const deviceId = readNonEmptyString(notificationData, 'deviceId') ?? linkedChat?.deviceId;
-  const sameChat = linkedChat?.sessionId === sessionId && linkedChat.employeeId === employeeId &&
-    (!linkedChat.deviceId || linkedChat.deviceId === deviceId);
-  const url = new URL(buildNativeEmployeeChatLink(employeeId, { deviceId, sessionId }));
-  if (shouldOpenProofAudit(notificationData) || (sameChat && linkedChat.audit)) {
-    url.searchParams.set('audit', '1');
+  if (actionIdentifier === 'approve' || actionIdentifier === 'reject') {
+    const toolExecutionId = readNonEmptyString(data, 'id');
+    if (type !== 'tool_approval_required' || !scope || !toolExecutionId) return null;
+    return {
+      kind: actionIdentifier, target: scope, toolExecutionId,
+      reason: actionIdentifier === 'approve' ? 'Approved from mobile notification' :
+        text || 'Denied from mobile notification',
+    };
   }
-  if (sameChat) {
-    if (linkedChat.mode) url.searchParams.set('mode', linkedChat.mode);
-    if (linkedChat.loginToken) url.searchParams.set('loginToken', linkedChat.loginToken);
-    if (linkedChat.followUp) url.searchParams.set('followup', linkedChat.followUp);
+
+  if (actionIdentifier === 'add_todo' || actionIdentifier === 'reopen_todo') {
+    const isTodoNotification = type === 'todo_completed' || type === 'todo_cancelled';
+    const isTaskNotification = isTodoNotification || type === 'task_created' || type === 'task_updated' ||
+      type === 'session_completed' || type === 'task_clarification_required' ||
+      type === 'session_error' || type === 'agent_message';
+    if (!text || !scope || !isTaskNotification) return null;
+    if (actionIdentifier === 'add_todo') return { kind: 'add_todo', target: scope, text };
+    const todoId = readNonEmptyString(data, 'todoId');
+    return isTodoNotification && todoId ? { kind: 'reopen_todo', target: scope, text, todoId } : null;
   }
-  return url.toString();
+
+  const isReply = actionIdentifier === 'reply' || actionIdentifier === 'send_clarification';
+  if (isReply && (!text || !scope)) return null;
+  if (!isReply && actionIdentifier !== 'view_notification' && actionIdentifier !== 'view_session') return null;
+
+  const link = readNonEmptyString(data, 'deepLink');
+  const parsed = link ? parseDeepLink(link) : null;
+  const linkedChat = parsed?.type === 'session' ? parsed : null;
+  const sessionId = readNonEmptyString(data, 'sessionId') ?? linkedChat?.sessionId;
+  const targetScope = scope ?? readChatSessionTarget({
+    deviceId: data.deviceId,
+    employeeId: readNotificationEmployeeId(data, sessionId) ?? linkedChat?.employeeId ?? 'root-agent',
+    sessionId,
+  });
+  if (!targetScope) return null;
+
+  const sameChat = linkedChat?.sessionId === targetScope.sessionId &&
+    linkedChat.employeeId === targetScope.employeeId &&
+    (!linkedChat.deviceId || linkedChat.deviceId === targetScope.deviceId);
+  const target = {
+    ...targetScope,
+    mode: sameChat ? linkedChat.mode : null,
+    audit: shouldOpenProofAudit(data) || (sameChat && linkedChat.audit === true),
+    loginToken: sameChat ? linkedChat.loginToken ?? null : null,
+  };
+  return isReply
+    ? { kind: 'reply', target, text }
+    : { kind: 'open', target, followUp: sameChat ? linkedChat.followUp ?? null : null };
+}
+
+export function prepareMobileNotificationChatRequest(
+  client: ReturnType<typeof createRuntimeApiClient>,
+  action: ReplyChatAction | ApprovalAction
+) {
+  const { employeeId, deviceId, sessionId } = action.target;
+  const options = { query: { deviceId } };
+  if (action.kind === 'reply') {
+    return client.prepare(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC, {
+      employeeId, sessionId, query: action.text, message: action.text,
+    }, options);
+  }
+  return client.prepare(
+    action.kind === 'approve' ? RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC : RuntimeApiEndpoint.REJECT_TOOL_PUBLIC,
+    { employeeId, targetSessionId: sessionId, toolExecutionId: action.toolExecutionId, reason: action.reason },
+    options
+  );
+}
+
+/** The OS foregrounds the app for both actions. Open before starting network I/O. */
+export async function dispatchMobileNotificationChatAction(
+  action: OpenChatAction | ReplyChatAction,
+  open: (target: NotificationChatTarget, followUp: string | null) => void,
+  send: (reply: ReplyChatAction) => Promise<void>
+): Promise<boolean> {
+  const followUp = action.kind === 'open' ? action.followUp : null;
+  open(action.target, followUp);
+  if (action.kind === 'reply') await send(action);
+  return Boolean(followUp);
 }
 
 export function buildMobileNotificationSessionSnapshot(
   notificationData: NotificationTargetData | null | undefined,
-  target: NotificationSessionTarget,
+  target: ChatSessionTarget,
   options: NotificationSessionSnapshotOptions = {}
 ): SessionConversation | null {
-  if (!notificationData || target.type !== 'session') {
+  if (!notificationData) {
     return null;
   }
   const proofImageUrl = readNotificationText(notificationData, 'proofImageUrl', 'imageUrl');
@@ -203,33 +284,6 @@ export function buildMobileNotificationSessionSnapshot(
       recentPreviewLatestIsReasoning: false,
     },
   };
-}
-
-export function buildMobileNotificationResponseDeepLink(
-  notificationData: NotificationTargetData,
-  actionIdentifier?: string | null,
-  _userText?: string | null
-): string | undefined {
-  const notificationType = readNonEmptyString(notificationData, 'type');
-  if (
-    notificationType === 'tool_approval_required' &&
-    actionIdentifier != null &&
-    actionIdentifier !== 'view_session'
-  ) {
-    return undefined;
-  }
-  return buildMobileNotificationDeepLink(notificationData);
-}
-
-export function resolveMobileNotificationReplyText(
-  notificationData: NotificationTargetData,
-  actionIdentifier?: string | null,
-  userText?: string | null
-): string | undefined {
-  if (actionIdentifier === 'reply') {
-    return typeof userText === 'string' && userText.trim().length > 0 ? userText.trim() : undefined;
-  }
-  return undefined;
 }
 
 export function buildMobileNotificationResponseKey(

@@ -1,4 +1,4 @@
-import { buildNativeEmployeeChatLink } from '@aglit-ai/types';
+import { buildNativeChatSessionLink, buildNativeEmployeeChatLink, readChatSessionTarget } from '@aglit-ai/types';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
 import { preparePrivatePushPayload } from './private-push-payload';
@@ -360,7 +360,8 @@ function buildSessionNotificationDeepLink(
   const taskId = readNotificationString(options.taskId);
   const ticketId = readNotificationString(options.ticketId);
 
-  const url = new URL(buildNativeEmployeeChatLink(employeeId, { sessionId, deviceId }));
+  const chat = readChatSessionTarget({ employeeId, sessionId, deviceId });
+  const url = new URL(chat ? buildNativeChatSessionLink(chat) : buildNativeEmployeeChatLink(employeeId, { sessionId }));
   if (taskId) url.searchParams.set('taskId', taskId);
   if (ticketId) url.searchParams.set('ticketId', ticketId);
   return url.toString();
@@ -2581,18 +2582,20 @@ export class PushNotificationService {
     employeeId: string,
     sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {
+    const deviceId = resolveNotificationRemoteDeviceId();
     const sensitivePayload = {
       type: 'session_error',
       employeeId,
       sessionId,
-      deepLink: `${APP_SCHEME}://session/${employeeId}/${sessionId}`,
+      deviceId,
+      deepLink: buildSessionNotificationDeepLink(employeeId, sessionId, { deviceId }),
     };
 
     const payload: PushNotificationPayload = {
       type: 'session_error',
       title: 'Aglit AI',
       body: 'Something went wrong',
-      data: { employeeId, sessionId },
+      data: { employeeId, sessionId, deviceId },
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);

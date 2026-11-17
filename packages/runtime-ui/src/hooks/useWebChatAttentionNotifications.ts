@@ -1,3 +1,4 @@
+import { readChatSessionTarget } from '@aglit-ai/types';
 import { useEffect } from 'react';
 
 import { useWebChatDockStore } from '../stores/webChatDockStore';
@@ -108,16 +109,15 @@ export function useWebChatAttentionNotifications(options: {
       // from reopening a chat the user already closed.
       if (!attentionKind) return;
 
-      const sessionId = readString(data.sessionId);
-      const employeeId = readString(data.employeeId);
-      const deviceId = readString(data.deviceId);
-      if (!sessionId || !employeeId || !deviceId) {
+      const target = readChatSessionTarget(data);
+      if (!target) {
         console.warn('[WebChatAttention] Ignored notification without a chat identity', {
           notificationType,
         });
         return;
       }
 
+      const { sessionId, employeeId, deviceId } = target;
       const receivedAt = Date.now();
       const parsedOccurredAt = Date.parse(
         readString(data.createdAt) || readString(notification.createdAt)
@@ -142,8 +142,7 @@ export function useWebChatAttentionNotifications(options: {
       const notificationTitle = readString(notification.title);
       const outcome = useWebChatDockStore.getState().openAttentionChat(
         {
-          sessionId,
-          employeeId,
+          ...target,
           title: taskName || notificationTitle,
           participants: [
             {
@@ -154,7 +153,6 @@ export function useWebChatAttentionNotifications(options: {
           ],
           taskId,
           ticketLabel: readString(data.ticketId) || null,
-          deviceId: deviceId || null,
           hasExplicitTitle: false,
           returnView: taskId ? 'tasks' : 'new-chat',
           minimized: true,

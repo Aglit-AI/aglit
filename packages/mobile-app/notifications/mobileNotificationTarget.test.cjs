@@ -15,11 +15,20 @@ const load = (file, imports) => {
   });
   return module.exports;
 };
-const { parseDeepLink } = load('../links/mobileDeepLinks.ts', {
+const generatedTypes = require('@aglit-ai/types');
+const types = {
+  ...generatedTypes,
+  ...load('../../types/src/employee-chat-path.ts', { './generated/runtime-api-types': generatedTypes }),
+};
+const links = load('../links/mobileDeepLinks.ts', {
   '../config/mobileAppIdentity': { MOBILE_DEEP_LINK_SCHEME: 'aglit-ai-staging' },
+  '@aglit-ai/types': types,
 });
-const { buildMobileNotificationResponseDeepLink } = load('./mobileNotificationTarget.ts', {
-  '../links/mobileDeepLinks': { parseDeepLink },
+const {
+  dispatchMobileNotificationChatAction, prepareMobileNotificationChatRequest, readMobileNotificationAction,
+} = load('./mobileNotificationTarget.ts', {
+  '../links/mobileDeepLinks': links,
+  '@aglit-ai/types': types,
 });
 const verifiedChat = {
   type: 'task_clarification_required',
@@ -27,33 +36,92 @@ const verifiedChat = {
   sessionId: 'chat',
   deviceId: 'verified-device',
 };
+const client = types.createRuntimeApiClient({ baseUrl: 'https://relay.invalid', context: 'remote' });
 
-test('reply opens the employee chat from verified IDs even with an old device URL', () => {
-  const href = buildMobileNotificationResponseDeepLink({
+test('opens the signed chat before sending, even with an old device link and a failed send', async () => {
+  const action = readMobileNotificationAction({
     ...verifiedChat,
     deepLink: 'aglit-ai://devices/old-device/chats/old-chat',
-  }, 'reply');
-  assert.equal(href, 'aglit-ai://employees/employee/chats/chat?deviceId=verified-device');
-  assert.equal(parseDeepLink(href).sessionId, verifiedChat.sessionId);
+  }, 'reply', ' My answer ');
+  assert.equal(action.kind, 'reply');
+  assert.equal(action.target.sessionId, 'chat');
+  let selected = { deviceId: 'old-device', sessionId: 'old-chat' };
+  let sends = 0;
+  await assert.rejects(() => dispatchMobileNotificationChatAction(
+    action,
+    (target, followUp) => { selected = target; assert.equal(followUp, null); },
+    async reply => {
+      sends++;
+      assert.equal(selected, reply.target);
+      const request = prepareMobileNotificationChatRequest(client, reply);
+      assert.equal(request.method, 'POST');
+      assert.equal(request.url, 'https://relay.invalid/remote-access/api/chats/stream?deviceId=verified-device');
+      assert.deepEqual(request.body, {
+        employeeId: 'employee', sessionId: 'chat', query: 'My answer', message: 'My answer',
+      });
+      throw new Error('Offline');
+    },
+  ), /Offline/);
+  assert.equal(selected.sessionId, 'chat');
+  assert.equal(sends, 1);
 });
 
-test('embedded chat and device cannot override verified identity', () => {
-  const href = buildMobileNotificationResponseDeepLink({
+test('embedded chat and device cannot override signed identity', () => {
+  const action = readMobileNotificationAction({
     ...verifiedChat,
     deepLink: 'aglit-ai://employees/old-owner/chats/old-chat?deviceId=old-device&followup=wrong',
-  });
-  const target = parseDeepLink(href);
-  assert.equal(target.sessionId, verifiedChat.sessionId);
-  assert.equal(target.employeeId, verifiedChat.employeeId);
-  assert.equal(target.deviceId, verifiedChat.deviceId);
-  assert.equal(target.followUp, null);
+  }, 'view_notification');
+  assert.equal(action.kind, 'open');
+  assert.equal(action.target.sessionId, 'chat');
+  assert.equal(action.target.employeeId, 'employee');
+  assert.equal(action.target.deviceId, 'verified-device');
+  assert.equal(action.followUp, null);
 });
 
-test('retains the audit and chat mode for a link to the verified chat', () => {
-  const href = buildMobileNotificationResponseDeepLink({
+test('keeps audit and chat mode from a matching legacy link', () => {
+  const action = readMobileNotificationAction({
     ...verifiedChat,
     deepLink: 'aglit-ai://session/employee/chat?mode=chat&audit=1',
   }, 'view_session');
-  assert.equal(parseDeepLink(href).mode, 'chat');
-  assert.equal(parseDeepLink(href).audit, true);
+  assert.equal(action.kind, 'open');
+  assert.equal(action.target.mode, 'chat');
+  assert.equal(action.target.audit, true);
+});
+
+test('opens an old notification from its link using the signed device and requires explicit reply IDs', () => {
+  const notification = {
+    type: 'session_completed', deviceId: 'verified-device',
+    deepLink: 'aglit-ai://session/employee/chat?deviceId=old-device',
+  };
+  const action = readMobileNotificationAction(notification, 'view_notification');
+  assert.equal(action.kind, 'open');
+  assert.equal(action.target.sessionId, 'chat');
+  assert.equal(action.target.deviceId, 'verified-device');
+  assert.equal(readMobileNotificationAction(notification, 'reply', 'answer'), null);
+  assert.equal(readMobileNotificationAction({ ...notification, deviceId: undefined }, 'view_notification'), null);
+});
+
+test('approval and rejection send the exact employee, chat and tool execution required by the API', () => {
+  const notification = { ...verifiedChat, type: 'tool_approval_required', id: 'tool_execution' };
+  for (const kind of ['approve', 'reject']) {
+    const action = readMobileNotificationAction(notification, kind, 'No thanks');
+    assert.equal(action.kind, kind);
+    const request = prepareMobileNotificationChatRequest(client, action);
+    assert.equal(request.url, 'https://relay.invalid/remote-access/api/tools/approval/tool_execution/' + kind + '?deviceId=verified-device');
+    assert.deepEqual(request.body, {
+      employeeId: 'employee', targetSessionId: 'chat',
+      reason: kind === 'approve' ? 'Approved from mobile notification' : 'No thanks',
+    });
+    assert.equal(readMobileNotificationAction({ ...notification, sessionId: '' }, kind), null);
+    assert.equal(readMobileNotificationAction({ ...notification, employeeId: undefined }, kind), null);
+  }
+});
+
+test('canonical app links round trip through the generated matcher', () => {
+  for (const employeeId of ['employee', 'employee with a space', 'employee+id']) {
+    const target = { employeeId, deviceId: 'selected-device', sessionId: 'existing-chat' };
+    const parsed = links.parseDeepLink(types.buildNativeChatSessionLink(target));
+    assert.equal(parsed.type, 'session');
+    for (const [key, value] of Object.entries(target)) assert.equal(parsed[key], value);
+  }
 });
