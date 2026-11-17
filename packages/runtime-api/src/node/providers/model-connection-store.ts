@@ -2,7 +2,7 @@
 export type RegisteredModelEndpoint = { id: string; name: string; device_id: string; identity_fingerprint: string };
 export type PublishedModel = { connection_id: string; model_id: string };
 export type ModelAccountPool = { id: string; name: string; connection_ids: string[] };
-export type ModelConnectionState = { proxying_enabled: boolean; revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools: ModelAccountPool[] };
+export type ModelConnectionState = { proxying_enabled: boolean; revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools: ModelAccountPool[]; pool_account_id?: string };
 export const emptyModelConnectionState = (): ModelConnectionState => ({ revision: 0, proxying_enabled: false, serving_enabled: false, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] });
 export function modelConnectionStore(database: any, action: string, payload: any, runTransaction: (fn: () => ModelConnectionState) => () => ModelConnectionState): ModelConnectionState {
   if (!payload || typeof payload.ownerId !== 'string' || !payload.ownerId || payload.ownerId.length > 256) throw Error('Model connection owner required');
@@ -16,6 +16,20 @@ export function modelConnectionStore(database: any, action: string, payload: any
     state.serving_enabled = state.published_models.length > 0;
     return state;
   };
+  if (action === 'pin-pool-account') {
+    const { ownerId, poolId, sessionId, accountId } = payload;
+    if (typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionId)) throw Error('Invalid pool session');
+    database.exec('CREATE TABLE IF NOT EXISTS model_pool_sessions (owner_id TEXT, pool_id TEXT, session_id TEXT, account_id TEXT NOT NULL, PRIMARY KEY (owner_id, pool_id, session_id))');
+    return runTransaction(() => {
+      const state = read();
+      if (accountId && state.pools.some(pool => pool.id === poolId && pool.connection_ids.includes(accountId))) {
+        database.prepare('INSERT OR IGNORE INTO model_pool_sessions VALUES (?, ?, ?, ?)').run(ownerId, poolId, sessionId, accountId);
+      }
+      const pin = database.prepare('SELECT account_id FROM model_pool_sessions WHERE owner_id=? AND pool_id=? AND session_id=?')
+        .get(ownerId, poolId, sessionId);
+      return { ...state, pool_account_id: pin?.account_id };
+    })();
+  }
   if (action === 'read') return read();
   return runTransaction(() => {
     const state = read();
