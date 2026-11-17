@@ -4909,7 +4909,7 @@ ${toolsList}
     providerSettings?: ProviderModelSettings
   ): { title: string; source: 'first_message' | 'external_mcp' | 'tool' | 'session_id' } {
     for (const message of messages) {
-      if (message.role !== 'user' || message.metadata?.source === 'tool_rejection_reason') {
+      if (message.role !== 'user' || ['tool_rejection_reason', 'agent_tool_withdrawal'].includes(String(message.metadata?.source))) {
         continue;
       }
       const taskTitle = this.extractTaskTitleFromMessage(message.content);
@@ -5171,7 +5171,7 @@ ${toolsList}
             }
           }
           if (entry.role === 'user') {
-            const canUseForTitle = entry.metadata?.source !== 'tool_rejection_reason';
+            const canUseForTitle = !['tool_rejection_reason', 'agent_tool_withdrawal'].includes(String(entry.metadata?.source));
             if (!taskTitle && !firstUserMessage && canUseForTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
             }
