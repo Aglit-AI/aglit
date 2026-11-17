@@ -157,9 +157,9 @@ export type ChatDialogProps = {
   /** Preview owned by the surrounding stream stage, sharing the normal thumbnail row. */
   additionalStreamPreview?: ReactNode;
   /**
-   * Select the outer desktop stage while keeping this conversation in its dock.
+   * Select the outer desktop stage, optionally for a different stream owner.
    */
-  onRequestStreamSelect?: () => void;
+  onRequestStreamSelect?: (owner?: { employeeId: string; deviceId: string }) => void;
   /**
    * Keep the selected live-media subtree mounted while a dock-owned chat changes presentation.
    * Route updates can transiently clear public-pane selection during mini/fullscreen handoff.

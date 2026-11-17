@@ -45,6 +45,7 @@ import {
   normalizePrimaryAssistantEmployeeId,
 } from '../utils/employee-identity';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
+import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import {
   leaveMiniChatSession,
@@ -1196,7 +1197,7 @@ interface RemoteChatPageProps {
   onAvatarMonitorTargetChange?: (target: HTMLElement | null) => void;
   chatParticipants?: MiniChatDescriptor['participants'];
   onEmbeddedClose?: () => void;
-  onRequestStreamSelect?: () => void;
+  onRequestStreamSelect?: ChatDialogProps['onRequestStreamSelect'];
 }
 
 export function RemoteChatPage(props: RemoteChatPageProps = {}) {

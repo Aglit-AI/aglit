@@ -714,7 +714,7 @@ const MiniChat = memo(function MiniChat({
             allowLiveWebRtcPreview={false}
             onExpand={() => {
               participantInventory.selectParticipant?.(participant.deviceId);
-              selectMiniChatDesktop({ ...participant, });
+              selectMiniChatDesktop(participant);
             }}
           />
         ))}
@@ -807,7 +807,7 @@ const MiniChat = memo(function MiniChat({
                 suppressHeaderBorder={true}
                 suppressPublicStreamPane={true}
                 additionalStreamPreview={additionalStreamPreview}
-                onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
+                onRequestStreamSelect={owner => selectMiniChatDesktop(owner ?? renderedChat)}
               />
             </div>
           </Activity>
