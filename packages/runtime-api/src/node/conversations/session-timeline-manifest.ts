@@ -26,6 +26,7 @@ export type SessionTimelineManifest = {
   activeChunkId: number;
   chunks: SessionTimelineChunkSummary[];
   userTurnTimestamps?: number[];
+  latestUserSequence?: number;
 };
 
 export const emptyCounts = (): TimelineRoleCounts => ({
@@ -111,6 +112,10 @@ export const normalizeManifest = (value: unknown): SessionTimelineManifest => {
     nextSequence,
     activeChunkId: resolvedActiveChunkId,
     chunks,
+    ...(Number.isSafeInteger(candidate.latestUserSequence) &&
+    candidate.latestUserSequence! > 0 && candidate.latestUserSequence! < nextSequence
+      ? { latestUserSequence: candidate.latestUserSequence }
+      : {}),
     ...(userTurnTimestamps && userTurnTimestamps.length > 0 ? { userTurnTimestamps } : {}),
   };
 };

@@ -3,7 +3,7 @@ import * as path from 'path';
 import { createHash } from 'crypto';
 import {
   appendSessionTimelineEntry,
-  readRecentSessionTimelineEntries,
+  readLatestSessionUserSequence,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { withMessageSenderContext } from './message-sender-context';
 import type { PendingUserMessageService } from './pending-user-message-service';
@@ -54,16 +54,12 @@ export function readPendingTodoFollowUpState(sessionPath: string): {
 
   // Every hint is an ordinary attributed input. Anchor its identity to the latest
   // input, without a separate progress counter or automation-only history window.
-  const latestInput = readRecentSessionTimelineEntries(sessionPath, {
-    limit: 1,
-    roles: ['user'],
-    newestFirst: true,
-  })[0];
-  if (!latestInput) return null;
+  const latestInputSequence = readLatestSessionUserSequence(sessionPath);
+  if (latestInputSequence === null) return null;
 
   return {
     unresolvedIds,
-    latestInputSequence: latestInput.sequence,
+    latestInputSequence,
   };
 }
 
