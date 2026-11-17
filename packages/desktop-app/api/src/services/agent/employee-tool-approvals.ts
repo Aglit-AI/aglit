@@ -129,6 +129,7 @@ export class EmployeeToolApprovals {
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      rejectionSource?: PendingApprovalEntry['rejectionSource'];
       decisionGuard?: () => Promise<void>;
       decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
       validate?: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
@@ -164,6 +165,8 @@ export class EmployeeToolApprovals {
       status: 'rejected',
       resolvedAt: rejectedAt,
       message: reason,
+      ...(options?.rejectionSource ? { rejectionSource: options.rejectionSource } : {}),
+      ...(hideReasonFromConversation ? { rejectionSource: { kind: 'system' as const } } : {}),
       ...(options?.decisionActor ? { decisionActor: options.decisionActor } : {}),
     });
 
@@ -182,6 +185,8 @@ export class EmployeeToolApprovals {
           rejectedAt,
           requestedAt,
           reason,
+          rejectionSource: entry.rejectionSource,
+          hideReasonFromConversation,
           displayName: entry.presentation.displayName,
           resolvedToolId,
         },
@@ -189,7 +194,7 @@ export class EmployeeToolApprovals {
       );
     }
 
-    const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
+    const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason, entry.rejectionSource);
     const rejectionEvent = {
       type: 'tool_error',
       data: {

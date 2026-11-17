@@ -30,6 +30,10 @@ export interface ApprovalRuntimeBindings {
 }
 
 export type PausedActionType = 'tool' | 'manual';
+/** Installed by the decision boundary, never read from tool arguments or reason text. */
+export type ApprovalRejectionSource =
+  | { kind: 'agent'; id: string; displayName: string }
+  | { kind: 'system' };
 export type ApprovalDecisionActor = {
   manager_employee_id: string;
   source_device_id: string;
@@ -63,6 +67,7 @@ export interface PendingApprovalEntry {
   requestedAt: string;
   status: 'pending' | 'approved' | 'rejected';
   decisionActor?: ApprovalDecisionActor;
+  rejectionSource?: ApprovalRejectionSource;
   resolvedAt?: string;
   message?: string;
   /** LLM-generated user-facing approval prompt aligned with the tool reason */
@@ -494,6 +499,7 @@ export class PausedToolService {
       chosenActionId?: string;
       userInputAnswers?: NativeUserInputAnswers;
       decisionActor?: ApprovalDecisionActor;
+      rejectionSource?: ApprovalRejectionSource;
     }
   ): void {
     const entry = this.pendingApprovals.get(toolExecutionId);
@@ -517,6 +523,7 @@ export class PausedToolService {
       resolvedAt: resolution.resolvedAt ?? new Date().toISOString(),
       message: resolution.message,
       ...(resolution.decisionActor ? { decisionActor: resolution.decisionActor } : {}),
+      ...(resolution.rejectionSource ? { rejectionSource: resolution.rejectionSource } : {}),
       ...(resolution.chosenActionId ? { chosenActionId: resolution.chosenActionId } : {}),
       ...(entry.userInputRequest && resolution.userInputAnswers ? { userInputAnswers: resolution.userInputAnswers } : {}),
     };
@@ -634,6 +641,7 @@ export class PausedToolService {
       status: entry.status,
       approvalStatus: entry.status,
       ...(entry.decisionActor ? { approvalDecisionActor: entry.decisionActor } : {}),
+      ...(entry.rejectionSource ? { rejectionSource: entry.rejectionSource } : {}),
       ...(entry.chosenActionId ? { chosenActionId: entry.chosenActionId } : {}),
       isExecuting: !entry.userInputRequest && entry.status === 'approved' && this.hasExecutionOwner(entry.id),
       resolvedAt,
@@ -1550,6 +1558,7 @@ export class PausedToolService {
       chosenActionId?: string;
       userInputAnswers?: NativeUserInputAnswers;
       decisionActor?: ApprovalDecisionActor;
+      rejectionSource?: ApprovalRejectionSource;
     }
   ): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
