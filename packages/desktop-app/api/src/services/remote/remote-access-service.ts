@@ -552,7 +552,7 @@ export class RemoteAccessService extends EventEmitter {
   // User-level remote access tunnel tracking
   private companyRelay: { origin:string; userId:string; transport:{ready:Promise<void>;stop():void;readonly connected:boolean} } | null = null;
   private companyRelayGeneration=0;
-  private companyRelayStartup:Promise<string>|null=null;
+  private companyRelayStartup: { origin: string; userId: string; pending: Promise<string> } | null = null;
   public stopCompanyRelay(): void { this.companyRelayGeneration++; this.companyRelay?.transport.stop(); this.companyRelay=null; }
   public async prepareAccountServerChange(): Promise<void> {
     await this.stopUserRemoteAccessRuntime();
@@ -562,29 +562,38 @@ export class RemoteAccessService extends EventEmitter {
     if(settings)await settings.updateSettings({enableAnywhereAccess:false});
   }
 
-  private async ensureCompanyRelay(userId:string): Promise<string> {
-    if(this.companyRelayStartup)return this.companyRelayStartup;
-    const pending=this.startCompanyRelay(userId);this.companyRelayStartup=pending;
-    try{return await pending;}finally{if(this.companyRelayStartup===pending)this.companyRelayStartup=null;}
+  private async ensureCompanyRelay(userId:string, origin:string): Promise<string> {
+    const startup = this.companyRelayStartup;
+    if (startup?.origin === origin && startup.userId === userId) return startup.pending;
+    if (startup) this.stopCompanyRelay();
+    const pending = this.startCompanyRelay(userId, origin);
+    this.companyRelayStartup = { origin, userId, pending };
+    try { return await pending; }
+    finally { if (this.companyRelayStartup?.pending === pending) this.companyRelayStartup = null; }
   }
-  private async startCompanyRelay(userId:string): Promise<string> {
-    const origin=selectedAccountServerOrigin();if(!origin)throw new Error('Company server not selected');
+  private currentRelayOrigin(): string | null {
+    return selectedAccountServerOrigin() ?? (this.privateRoutePolicy?.provider === 'relay'
+      ? new URL(this.managementServiceUrl).origin : null);
+  }
+
+  private async startCompanyRelay(userId:string, origin:string): Promise<string> {
     if(this.companyRelay && (this.companyRelay.origin!==origin || this.companyRelay.userId!==userId))this.stopCompanyRelay();
     const generation=this.companyRelayGeneration;
     if(!this.companyRelay){
       await this.assertAnywhereAccessSubscription(userId);
       await this.refreshUserRemoteAccessDevice(userId);
       const identity=await this.getOrGenerateAppRSAKeypair();
-      if(selectedAccountServerOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
+      const deviceId=await this.getRegisteredDeviceId();
+      if(this.currentRelayOrigin()!==origin||generation!==this.companyRelayGeneration)throw new Error('Account server changed during enrollment');
       const key=crypto.createPrivateKey(identity.privateKey);
       const {startDeviceRelay}=require('../../../../../host-setup-shared/src/remote-relay/connector.cjs');
-      const transport=startDeviceRelay({serverOrigin:origin,deviceId:await this.getRegisteredDeviceId(),localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
+      const transport=startDeviceRelay({serverOrigin:origin,deviceId,localPort:this.getUserRemoteAccessTunnelPort(),allowLoopbackHttp:process.env.NODE_ENV==='development'&&process.env.AGLIT_ACCOUNT_ALLOW_LOOPBACK_HTTP==='1',sign:(payload:Buffer)=>crypto.sign('RSA-SHA256',payload,key).toString('base64')});
       this.companyRelay={origin,userId,transport};
     }
     const owned=this.companyRelay;
     try { if(!owned.transport.connected) await owned.transport.ready; }
     catch(error){ if(this.companyRelay===owned)this.stopCompanyRelay(); throw error; }
-    if(selectedAccountServerOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
+    if(this.currentRelayOrigin()!==origin||this.companyRelay!==owned||generation!==this.companyRelayGeneration){owned.transport.stop();throw new Error('Account server changed during relay startup');}
     this.userRemoteAccessUserId=userId;
     return origin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId());
   }
@@ -598,7 +607,7 @@ export class RemoteAccessService extends EventEmitter {
   private privateDevelopmentReachable = false;
   private privateRoutePolicy:
     | { origin: string; provider: 'tailscale'; tailnet: string; port: number }
-    | { origin: string; provider: 'cloudflare' | 'custom' }
+    | { origin: string; provider: 'cloudflare' | 'custom' | 'relay' }
     | null = null;
   private privateRouteStartup: Promise<string> | null = null;
   private localTailscaleOrigin: string | null = null;
@@ -1412,8 +1421,14 @@ export class RemoteAccessService extends EventEmitter {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
     const companyOrigin=selectedAccountServerOrigin();
-    if (this.privateRoutePolicy) return {enabled: systemEnabled, tunnelUrl: systemEnabled && this.privateDevelopmentReachable
-      ? this.privateRoutePolicy.origin + '/remote-access?deviceId=' + encodeURIComponent(await this.getRegisteredDeviceId()) : null};
+    if (this.privateRoutePolicy) {
+      const { origin, provider } = this.privateRoutePolicy;
+      const reachable = provider === 'relay'
+        ? this.companyRelay?.origin === origin && this.companyRelay.transport.connected
+        : this.privateDevelopmentReachable;
+      return { enabled: systemEnabled, tunnelUrl: systemEnabled && reachable
+        ? origin + '/remote-access?deviceId=' + encodeURIComponent(await this.getRegisteredDeviceId()) : null };
+    }
     if(companyOrigin && !this.privateEnvironmentOrigin())return {enabled:systemEnabled,tunnelUrl:systemEnabled&&this.companyRelay?.origin===companyOrigin&&this.companyRelay.transport.connected?companyOrigin+'/remote-access?deviceId='+encodeURIComponent(await this.getRegisteredDeviceId()):null};
     if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
       return { enabled: false, tunnelUrl: null };
@@ -1865,10 +1880,12 @@ export class RemoteAccessService extends EventEmitter {
       workerIdentityPublicKey?: string;
       deviceTransport?: {provider: string; tailnet: string; port: number};
     };
-    if (!selectedAccountServerOrigin() && this.canDiscoverPrivateEnvironmentTransport() &&
-        deploymentMode === 'self-hosted' && origin === new URL(this.managementServiceUrl).origin) {
+    if (origin !== new URL(this.managementServiceUrl).origin) throw Error('Account server changed during transport discovery');
+    if (!selectedAccountServerOrigin() && this.canDiscoverPrivateEnvironmentTransport() && deploymentMode === 'self-hosted') {
       setDefaultPrivateWorkerIdentityPublicKey(workerIdentityPublicKey);
     }
+    if (deploymentMode === 'self-hosted' && deviceTransport?.provider === 'relay')
+      return { origin, provider: 'relay' };
     if (deviceTransport?.provider === 'cloudflare' || deviceTransport?.provider === 'custom')
       return {origin, provider: deviceTransport.provider};
     if (deviceTransport?.provider !== 'tailscale') return null;
@@ -7074,7 +7091,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async monitorUserRemoteAccessTunnel(): Promise<void> {
-    if (this.privateRoutePolicy) {
+    if (this.privateRoutePolicy && this.privateRoutePolicy.provider !== 'relay') {
       if (this.userRemoteAccessMonitorRunning || !this.userRemoteAccessUserId ||
           Date.now() - this.privateRouteVerifiedAt < 60_000) return;
       this.userRemoteAccessMonitorRunning = true;
@@ -7085,7 +7102,7 @@ export class RemoteAccessService extends EventEmitter {
       } finally { this.userRemoteAccessMonitorRunning = false; }
       return;
     }
-    if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
+    if(this.privateRoutePolicy?.provider === 'relay' || (selectedAccountServerOrigin() && !this.privateEnvironmentOrigin())){
       if(this.userRemoteAccessMonitorRunning)return;
       const userId=this.userRemoteAccessUserId;
       if(!userId)return;
@@ -7576,9 +7593,11 @@ export class RemoteAccessService extends EventEmitter {
   private async enableUserRemoteAccess(userId: string): Promise<string> {
     if (!this.ensureWorkerModeEnabled('user remote access enable')) throw Error('Worker mode disabled');
     if (selectedAccountServerOrigin() || this.canDiscoverPrivateEnvironmentTransport()) {
-      const policy = await this.discoverPrivateRoutePolicy();
+      const policy = await this.discoverPrivateRoutePolicy() ??
+        (this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy : null);
+      if (policy?.provider !== 'relay' && this.privateRoutePolicy?.provider === 'relay') this.stopCompanyRelay();
       this.privateRoutePolicy = policy;
-      if (policy) {
+      if (policy && policy.provider !== 'relay') {
         if (this.privateRouteStartup) return this.privateRouteStartup;
         const startup = this.enablePrivateRouteAccess(userId, policy);
         this.privateRouteStartup = startup;
@@ -7586,13 +7605,13 @@ export class RemoteAccessService extends EventEmitter {
         finally { if (this.privateRouteStartup === startup) this.privateRouteStartup = null; }
       }
     }
-    // A verified private Dev/Staging route retains the selected account server
-    // for enrollment and approval, without starting its optional reverse relay.
-    if(selectedAccountServerOrigin() && !this.privateEnvironmentOrigin()){
-      if(!this.ensureWorkerModeEnabled('company remote access enable'))throw new Error('Worker mode disabled');
+    const accountOrigin = selectedAccountServerOrigin();
+    const relayOrigin = this.privateRoutePolicy?.provider === 'relay' ? this.privateRoutePolicy.origin
+      : accountOrigin && !this.privateEnvironmentOrigin() ? accountOrigin : null;
+    if(relayOrigin){
       if(!await this.getUserRemoteAccessSetting(userId))throw new Error('Anywhere access is not enabled for this user');
       await this.ensureRemoteChatServer();
-      const url=await this.ensureCompanyRelay(userId);
+      const url=await this.ensureCompanyRelay(userId, relayOrigin);
       if(!this.userRemoteAccessHeartbeat)this.startUserRemoteAccessHeartbeat();
       return url;
     }

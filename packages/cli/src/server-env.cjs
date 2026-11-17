@@ -7,9 +7,9 @@ const { createInterface } = require('node:readline/promises');
 const { spawnSync } = require('node:child_process');
 const { privateText } = require('./server-local-testing.cjs');
 
-const targets = ['local', 'managed-release', 'kubernetes', 'aws', 'azure', 'gcp', 'cloudflare'];
+const targets = ['local', 'managed-release', 'kubernetes', 'aws', 'azure', 'gcp'];
 const ingressModes = ['loopback', 'tailscale', 'existing-https', 'private-tailscale'];
-const cloudTargets = ['aws', 'gcp', 'azure', 'cloudflare'];
+const cloudTargets = ['aws', 'gcp', 'azure'];
 
 function tailscaleOrigin() {
   try {
@@ -29,7 +29,6 @@ function suggestedIngress(target, detectedOrigin, localTesting) {
 const fields = {
   kubernetes: ['context', 'namespace', 'storageClassName', 'image', 'proxyImage', 'configMap', 'authSecret'],
   test: ['image', 'proxyImage'],
-  cloudflare: ['accountId', 'worker', 'versionId'],
   'managed-release': ['connectionFile'],
 };
 
@@ -64,7 +63,10 @@ function readProfile(file) {
   for (const [key, value] of [['AGLIT_SERVER_OPTIONS', options], ['AGLIT_DEPLOYMENT', deployment]]) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(key + ' must be a JSON object.');
   }
-  if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET)) throw Error('Unknown AGLIT_TARGET.');
+  if (env.AGLIT_TARGET === 'cloudflare' && env.AGLIT_MANAGED_RELEASE !== 'public-api') {
+    throw Error('Standalone Cloudflare Worker promotion has been retired. Choose a server target or deploy your Worker separately.');
+  }
+  if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET) && env.AGLIT_TARGET !== 'cloudflare') throw Error('Unknown AGLIT_TARGET.');
   if (env.AGLIT_MANAGED_TSIDP !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(env.AGLIT_MANAGED_TSIDP)) throw Error('AGLIT_MANAGED_TSIDP must name the managed OIDC provider.');
   if (env.AGLIT_MANAGED_TSIDP && env.AGLIT_TARGET !== 'local') throw Error('Managed tsidp runs only with the local server target.');
   if (env.AGLIT_INGRESS && !ingressModes.includes(env.AGLIT_INGRESS)) throw Error('Unknown AGLIT_INGRESS.');
@@ -106,7 +108,7 @@ function readProfile(file) {
     allowLoopbackHttp: env.AGLIT_INGRESS === 'loopback', authProviders,
     runtimeVersion: env.AGLIT_SERVER_VERSION, ...(env.AGLIT_MANAGED_TSIDP ? { managedTsidp: env.AGLIT_MANAGED_TSIDP } : {}), deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
   };
-  if (!['managed-release', 'cloudflare'].includes(config.deployment.provider)) {
+  if (config.deployment.provider !== 'managed-release' && env.AGLIT_MANAGED_RELEASE !== 'public-api') {
     if (!config.publicOrigin) missing.push('public origin');
     if (!authProviders.length && !options.builtinAuth) missing.push('an auth provider');
   }
@@ -136,6 +138,9 @@ async function initialize(file, localTesting) {
   if (!Array.isArray(providers)) throw Error('AUTH_PROVIDERS must be a JSON array.');
   const deployment = json(env.AGLIT_DEPLOYMENT, 'AGLIT_DEPLOYMENT', {});
   let target = env.AGLIT_TARGET || (localTesting ? 'kubernetes' : 'local');
+  if (target === 'cloudflare') {
+    throw Error('Standalone Cloudflare Worker promotion has been retired. Choose a server target or deploy your Worker separately.');
+  }
   let ingress = env.AGLIT_INGRESS || (target === 'local' || localTesting ? 'loopback' : 'existing-https');
   let origin = env.AGLIT_APP_ORIGIN || (ingress === 'loopback' ? 'http://127.0.0.1:59090' : '');
   if (interactive()) {
@@ -147,7 +152,7 @@ async function initialize(file, localTesting) {
       const previousTarget = target;
       const location = await question('Run server (local, cloud)', target === 'local' ? 'local' : 'cloud');
       if (!['local', 'cloud'].includes(location)) throw Error('Choose local or cloud.');
-      target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS, cloudflare/existing Worker)', cloudTargets.includes(target) ? target : 'aws');
+      target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS)', cloudTargets.includes(target) ? target : 'aws');
       if (target !== 'local' && !cloudTargets.includes(target)) throw Error('Choose a supported cloud target.');
       if (target !== 'local') delete env.AGLIT_MANAGED_TSIDP;
       const detectedOrigin = target === 'local' ? tailscaleOrigin() : '';
@@ -165,7 +170,7 @@ async function initialize(file, localTesting) {
       const targetFields = fields[localTesting && target === 'kubernetes' ? 'test' : target]
         ?? (['aws', 'azure', 'gcp'].includes(target) ? fields.kubernetes : []);
       for (const key of targetFields) deployment[key] = await question(key, deployment[key]);
-      if (!['cloudflare', 'managed-release'].includes(target) && !env.AGLIT_SERVER_OPTIONS) {
+      if (target !== 'managed-release' && !env.AGLIT_SERVER_OPTIONS) {
         process.stdout.write('Set up one OIDC provider now; existing additional providers are preserved.\n');
         const id = await question('OIDC provider ID', providers[0]?.id || 'work');
         if (!/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw Error('Use lowercase OIDC provider IDs.');
@@ -208,7 +213,7 @@ async function initialize(file, localTesting) {
   } else if (exists) {
     process.stdout.write('Edit the existing private configuration at ' + file + '.\n');
     return;
-  } else if (!providers.length && !['cloudflare', 'managed-release'].includes(target)) {
+  } else if (!providers.length && target !== 'managed-release') {
     providers.push({ id: 'work', type: 'oidc', displayName: 'Work', issuer: '', clientId: '', clientSecret: '' });
   }
 
@@ -216,7 +221,7 @@ async function initialize(file, localTesting) {
   for (const key of ['AGLIT_TARGET', 'AGLIT_INGRESS', 'AGLIT_APP_ORIGIN', 'AGLIT_DEPLOYMENT', 'AUTH_PROVIDERS']) delete env[key];
   const content = envLine('AGLIT_TARGET', target) + envLine('AGLIT_INGRESS', ingress) +
     envLine('AGLIT_APP_ORIGIN', origin) + jsonLine('AUTH_PROVIDERS', providers) +
-    jsonLine('AGLIT_DEPLOYMENT', deployment) +
+    (Object.keys(deployment).length ? jsonLine('AGLIT_DEPLOYMENT', deployment) : '') +
     Object.entries(env).map(([key, value]) => envLine(key, value)).join('');
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = fs.mkdtempSync(path.join(path.dirname(file), '.setup-'));
