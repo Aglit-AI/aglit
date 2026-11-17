@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const Module = require('node:module'), ts = require('typescript');
-function fixture(t) {
+function fixture(t, project) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-source-transfer-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const directory = path.join(root, 'outgoing'); fs.mkdirSync(directory);
@@ -10,7 +10,7 @@ function fixture(t) {
   let journal = { version: 1, requestId: 'transfer', taskId: 'task', sourceEmployeeId: 'source',
     sourceDeviceId: 'source-device', sourceSessionId: 'source-chat', ownerId: 'owner', ownerSessionId: 'session',
     destination: { employeeId: 'destination', deviceId: 'destination-device', sessionId: 'transfer' },
-    fingerprint: 'a'.repeat(64), reason: 'Required phone', status: 'pending', originalStatus: 'active', updatedAt: 1 };
+    fingerprint: 'a'.repeat(64), reason: 'Required phone', status: 'pending', originalStatus: 'active', updatedAt: 1, ...(project ? { project } : {}) };
   const task = { id: 'task', name: 'Original task', description: 'Original outcome', status: 'paused',
     sequence: { tool: { config: { employeeId: 'source', toolId: 'p1_chat' } } } };
   let writer = false, pendingApproval = false, failStage = false, failActivate = false, missingHistory = false, nativeReads = 0;
@@ -41,6 +41,7 @@ function fixture(t) {
     if (name === '../task/task-scheduler-service') return { TaskSchedulerService };
     if (name === '../../runtime/desktop-approvals') return { PausedToolService };
     if (name === './task-reassignment-state') return state;
+    if (name === './task-reassignment-project') return {};
     if (name === '../task/task-definition-contract') return { getTaskDefinitionEmployeeId: task => task.sequence.tool.config.employeeId };
     if (name.endsWith('/canonical-chat-scope')) return {};
     if (name.endsWith('/session-config-utils')) return { getLocalSessionDeviceId: () => 'source-device' };
@@ -100,4 +101,15 @@ test('activation failure retains committed ownership and retries activation with
   assert.equal(f.journal.status, 'committed'); f.retry(); await f.advance();
   assert.equal(f.requests.filter(row => row.operation === 'stage').length, 1);
   assert.equal(f.journal.status, 'completed');
+});
+
+
+test('the immutable task snapshot and destination operations retain the same project identity', async t => {
+  const project = { groupId: '0fb5a39d-5ad8-4e8a-9a31-4e7759234dce', teamId: 'team', directory: 'packages/app' };
+  const f = fixture(t, project);
+  await f.advance();
+  assert.equal(f.journal.status, 'completed');
+  assert.deepEqual(f.requests.map(request => request.project), [project, project]);
+  const snapshot = JSON.parse(require('node:zlib').gunzipSync(Buffer.from(f.requests[0].bundle, 'base64')));
+  assert.deepEqual(snapshot.project, project);
 });

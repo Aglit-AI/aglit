@@ -3796,6 +3796,8 @@ export class ChatTool extends ChatInvocationTool {
       }
     }
 
+    if (existing.reassignedProject) return;
+
     const currentProject =
       typeof existing.project === 'string' && existing.project.trim().length > 0
         ? path.resolve(existing.project)

@@ -8,7 +8,7 @@ import { importCodexHistory, type CodexHistorySnapshot } from '@aglit-ai/runtime
 import { withColdCodexHistoryHome } from '@aglit-ai/runtime-api/provider/codex-history-custody';
 import { createNativeImportReader } from '@aglit-ai/runtime-api/provider/history-import';
 import { getAgentSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
-import { writeSessionConfigFile, getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { writeSessionConfigFile, patchSessionConfigFile, getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
@@ -18,12 +18,13 @@ import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessio
 import { readLocalEmployeeCapacity } from './employee-capacity';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { parseTaskReassignmentHistory, withTaskReassignmentActivation } from './task-reassignment-state';
+import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
 type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status';
-  request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string };
+  request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string; project?: ReassignmentProject };
 type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
   employeeId: string; status: 'staging' | 'staged' | 'activated'; sha256: string;
-  originalStatus: string; reason: string };
+  originalStatus: string; reason: string; project?: ReassignmentProject };
 const flights = new Map<string, Promise<unknown>>();
 const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const fail = (message: string) => Object.assign(Error(message), { status: 409 });
@@ -59,6 +60,13 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       throw fail('Reassignment source or destination changed');
     if (body.operation !== 'stage' && (body.bundle !== undefined || body.sha256 !== undefined))
       throw fail('Snapshot is accepted only during staging');
+    const project = parseReassignmentProject(body.project);
+    const resolveProject = async () => project && resolveReassignmentProject(storage, employee.id, project)
+      .catch(() => {
+        throw Object.assign(fail('The registered synced project is unavailable on the destination'), { code: REASSIGNMENT_PROJECT_NOT_READY });
+      });
+    if (saved && body.operation !== 'status' && JSON.stringify(saved.project) !== JSON.stringify(project))
+      throw fail('Reassignment project changed');
     const tasks = container.resolve(TaskService);
     if (body.operation === 'preflight') {
       if (await tasks.getTaskForExecution(body.task_id)) throw fail('Destination task identity already exists');
@@ -66,6 +74,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       if (capacity.incomplete || capacity.device.load_status !== 'nominal' ||
           capacity.device.disk_free_bytes === null || capacity.device.disk_free_bytes < 1024 * 1024 * 1024)
         throw fail('Destination computer resource readiness is unavailable');
+      await resolveProject();
       // Provider admission remains canonical at activation; a full provider pool
       // queues this task rather than starting a duplicate provider.
       return reply('ready');
@@ -81,7 +90,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 96 * 1024 * 1024 }).toString('utf8')) as {
         version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
         reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
-        reassignmentHistory?: unknown;
+        reassignmentHistory?: unknown; project?: unknown;
       };
       if (snapshot.version !== 1 || snapshot.requestId !== body.request_id || snapshot.task?.id !== body.task_id ||
           snapshot.task.kind === 'project' || snapshot.task.isSystemTask || snapshot.task.status === 'completed' ||
@@ -90,10 +99,13 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
           typeof snapshot.reason !== 'string' || !snapshot.reason.trim() || snapshot.reason.length > 2000 ||
           !['draft', 'active', 'paused'].includes(snapshot.task.status) ||
           (snapshot.todos !== null && !Array.isArray(snapshot.todos?.items))) throw fail('Invalid employee chat task snapshot');
+      if (JSON.stringify(parseReassignmentProject(snapshot.project)) !== JSON.stringify(project))
+        throw fail('Task snapshot project differs from the reassignment request');
+      const workingDirectory = await resolveProject();
       if (!saved && await tasks.getTaskForExecution(body.task_id)) throw fail('Unrelated destination task identity already exists');
       saved ??= { version: 1, requestId: body.request_id, taskId: body.task_id, sourceDeviceId: principal.deviceId,
         employeeId: employee.id, status: 'staging', sha256: body.sha256,
-        originalStatus: snapshot.task.status, reason: snapshot.reason };
+        originalStatus: snapshot.task.status, reason: snapshot.reason, ...(project ? { project } : {}) };
       await principal.assertCurrent();
       await replaceJsonFileDurably(file, JSON.stringify(saved));
       const sourceTask = snapshot.task;
@@ -117,6 +129,9 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         reassignedFrom: { deviceId: principal.deviceId, employeeId: snapshot.sourceEmployeeId,
           sessionId: snapshot.sourceSessionId, requestId: body.request_id },
         taskReassignmentHistory: reassignmentHistory,
+        ...(workingDirectory ? {
+          project: workingDirectory, workingDirectory, workingDirectorySource: 'user', reassignedProject: project,
+        } : {}),
       });
       // Only locally admitted homes can receive history. Sender paths and native
       // account bindings are deliberately excluded from the destination binding.
@@ -131,7 +146,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
             await scope.assertCurrent();
             // A native resume indexes the copied events without submitting a model turn.
             const result = await reader.request('thread/resume', {
-              threadId: fork.threadId, cwd: scope.employeeRoot, excludeTurns: true,
+              threadId: fork.threadId, cwd: workingDirectory ?? scope.employeeRoot, excludeTurns: true,
             });
             if (result?.thread?.id !== fork.threadId || result.thread.path !== fork.rolloutPath)
               throw fail('Destination native fork verification failed');
@@ -190,6 +205,20 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         // Staging deliberately pauses the definition. Restore the original active
         // state only inside committed activation, before the startup transaction
         // checks it; the incoming fence still excludes other provider launches.
+        const workingDirectory = await resolveProject();
+        await principal.assertCurrent();
+        if (workingDirectory) {
+          const sessionPath = getAgentSessionPath(storage, employee.id, body.request_id, { ensureDirectory: true });
+          let patched = false;
+          await patchSessionConfigFile(path.join(sessionPath, 'session-config.json'), current => {
+            if (current.taskId !== task.id || current.employeeId !== employee.id || current.sessionId !== body.request_id ||
+                JSON.stringify(current.reassignedProject) !== JSON.stringify(project))
+              throw fail('Staged task project binding changed');
+            patched = true;
+            return { project: workingDirectory, workingDirectory, workingDirectorySource: 'user' };
+          });
+          if (!patched) throw fail('Staged task project binding is unavailable');
+        }
         await tasks.updateTask(task.id, { status: 'active' });
         await principal.assertCurrent();
         return container.resolve(TaskSchedulerService).runTaskNow(task.id, {

@@ -2461,7 +2461,7 @@ export class TaskSchedulerService {
           !isAppBundleExecutableDirectory(configuredWorkingDirectory) &&
           fs.existsSync(configuredWorkingDirectory)
         );
-        if (!configuredPathIsUsable) {
+        if (!configuredPathIsUsable && !parsed.reassignedProject) {
           const workspaceRoot = resolveAglitWorkspaceRoot();
           if (workspaceRoot) {
             await writeSessionConfigFile(sessionConfigPath, {

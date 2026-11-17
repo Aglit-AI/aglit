@@ -9,6 +9,7 @@ import { RemoteSessionService } from '../services/remote/remote-session-service'
 import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam } from '../services/remote/personal-device-enrollment';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { receiveTaskReassignment } from '../services/devices/task-reassignment-receiver';
+import { REASSIGNMENT_PROJECT_NOT_READY } from '../services/devices/task-reassignment-project';
 import { validateModelOperation } from './model-connections-router';
 
 /** Transport adapter only. The same canonical service owns tool/UI transfers.
@@ -64,8 +65,14 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
       return res.json(result);
     })().catch((error: unknown) => {
       if (res.headersSent) res.destroy();
-      else if (!res.destroyed) res.status((error as { status?: number }).status === 409 ? 409 : 403)
-        .json({ error: (error as { status?: number }).status === 409 ? 'Task reassignment conflict or resources unavailable' : 'Task reassignment access denied' });
+      else if (!res.destroyed) {
+        const failure = error as { status?: number; code?: string };
+        const conflict = failure.status === 409;
+        res.status(conflict ? 409 : 403).json({
+          error: conflict ? 'Task reassignment conflict or resources unavailable' : 'Task reassignment access denied',
+          ...(conflict && failure.code === REASSIGNMENT_PROJECT_NOT_READY ? { code: REASSIGNMENT_PROJECT_NOT_READY } : {}),
+        });
+      }
     }).finally(() => { abort.abort(); res.off('close', close); });
   });
   return router;

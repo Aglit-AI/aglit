@@ -10,6 +10,21 @@ function fixture(t, status = 'active') {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const rows = new Map(), launches = new Map(), events = [];
   let failActivation = false, authorized = true;
+  const groups = [], folders = [], records = [];
+  const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true };
+  const projectFilename = require.resolve('./task-reassignment-project.ts');
+  const projectModule = new Module(projectFilename, module); projectModule.filename = projectFilename;
+  projectModule.require = name => {
+    if (name === './folder-sync-service') return { folderSync: () => ({
+      scope: async () => ({}), account: { snapshot: async () => ({ groups }) },
+      engine: { records: async () => records }, list: async () => ({ folders }),
+    }) };
+    if (name === './folder-sync-management.cjs') return { identityRecords: values => values };
+    if (name.endsWith('/session-config-utils')) return { getLocalSessionDeviceId: () => 'destination-device',
+      parseSessionConfigPayload: raw => ({ value: JSON.parse(raw) }) };
+    return require(name);
+  };
+  projectModule._compile(ts.transpileModule(fs.readFileSync(projectFilename, 'utf8'), { compilerOptions }).outputText, projectFilename);
   class TaskService {}
   class EmployeeManagementService {}
   class TaskSchedulerService {}
@@ -40,7 +55,11 @@ function fixture(t, status = 'active') {
       } };
       throw Error('Unexpected dependency');
     } } };
-    if (name === './task-reassignment-state') return { withTaskReassignmentActivation: (_root, _task, _session, work) => work() };
+    if (name === './task-reassignment-state') return {
+      parseTaskReassignmentHistory: value => value ?? [],
+      withTaskReassignmentActivation: (_root, _task, _session, work) => work(),
+    };
+    if (name === './task-reassignment-project') return projectModule.exports;
     if (name === '../task/task-service') return { TaskService };
     if (name === '../agent/employee-management-service') return { EmployeeManagementService };
     if (name === '../task/task-scheduler-service') return { TaskSchedulerService };
@@ -53,6 +72,11 @@ function fixture(t, status = 'active') {
     } };
     if (name.endsWith('/session-config-utils')) return {
       getLocalSessionDeviceId: () => 'destination-device',
+      patchSessionConfigFile: async (file, patch) => {
+        if (!fs.existsSync(file)) return;
+        const before = JSON.parse(fs.readFileSync(file));
+        fs.writeFileSync(file, JSON.stringify({ ...before, ...patch(before) }));
+      },
       writeSessionConfigFile: async (file, config) => {
         let before = {}; try { before = JSON.parse(fs.readFileSync(file)); } catch {}
         fs.writeFileSync(file, JSON.stringify({ ...before, ...config }));
@@ -72,9 +96,7 @@ function fixture(t, status = 'active') {
     if (name.includes('codex-history-transfer')) return require('../../../../../runtime-api/provider/codex-history-transfer.cjs');
     return require(name);
   };
-  loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-  }).outputText, filename);
+  loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions }).outputText, filename);
   const requestId = randomUUID(), taskId = randomUUID();
   const task = { id: taskId, name: 'Continue the original task', status, description: 'Original outcome',
     ticketId: 'AGLE-1', trigger: [], requiredResources: [{ kind: 'physical_iphone', id: 'original-phone' }], sequence: { tool: { config: { toolId: 'p1_chat', employeeId: 'source',
@@ -82,13 +104,17 @@ function fixture(t, status = 'active') {
   const snapshot = { version: 1, requestId, task, sourceEmployeeId: 'source', sourceSessionId: 'original-chat',
     reason: 'Physical phone is attached to destination', history: null,
     todos: { items: [{ id: 'original-todo', content: 'Verify physical phone', type: 'todo', status: 'pending' }] } };
-  const zipped = gzipSync(Buffer.from(JSON.stringify(snapshot)));
   const input = { version: 1, request_id: requestId, task_id: taskId, employee_id: 'destination' };
-  const stage = { ...input, operation: 'stage', bundle: zipped.toString('base64'),
-    sha256: createHash('sha256').update(zipped).digest('hex') };
+  const stageWith = (project, snapshotProject = project) => {
+    const zipped = gzipSync(Buffer.from(JSON.stringify({ ...snapshot, project: snapshotProject })));
+    return { ...input, operation: 'stage', project, bundle: zipped.toString('base64'),
+      sha256: createHash('sha256').update(zipped).digest('hex') };
+  };
   const principal = { deviceId: 'source-device', assertCurrent: async () => { if (!authorized) throw Error('revoked'); } };
   const invoke = body => loaded.exports.receiveTaskReassignment({ userDataPath: root }, body, principal);
-  return { invoke, input, stage, rows, launches, events, root, principal,
+  return { invoke, input, stage: stageWith(), stageWith, rows, launches, events, root, principal,
+    groups, folders, records, projectHelper: projectModule.exports,
+    config: () => JSON.parse(fs.readFileSync(path.join(root, 'agents', 'destination', 'sessions', requestId, 'session-config.json'))),
     loseActivation: () => { failActivation = true; }, revoke: () => { authorized = false; } };
 }
 test('stage persists the original identity and open todos without starting a provider', async t => {
@@ -135,4 +161,61 @@ test('conflicting payloads and pre-existing unrelated tasks are rejected', async
   await assert.rejects(f.invoke({ ...f.stage, sha256: '0'.repeat(64) }), /integrity/);
   const other = fixture(t); other.rows.set(other.input.task_id, { id: other.input.task_id });
   await assert.rejects(other.invoke(other.stage), /Unrelated/);
+});
+
+
+test('a registered project is resolved to the destination path before activation', async t => {
+  const f = fixture(t);
+  const project = { groupId: randomUUID(), teamId: 'personal-team', directory: 'packages/app' };
+  const local = path.join(f.root, 'destination-monorepo');
+  const initial = path.join(local, ...project.directory.split('/'));
+  fs.mkdirSync(initial, { recursive: true });
+  const folder = { account_group_id: project.groupId, team_id: project.teamId, enabled: true, status: 'pending', local_path: local };
+  f.groups.push({ id: project.groupId, team_id: project.teamId, enabled: true });
+  f.folders.push(folder);
+  const invoke = operation => f.invoke({ ...f.input, operation, project });
+  await assert.rejects(invoke('preflight'), /synced project is unavailable/);
+  assert.equal(f.rows.size, 0);
+  folder.status = 'current';
+  assert.equal((await invoke('preflight')).status, 'ready');
+  assert.equal((await f.invoke(f.stageWith(project))).status, 'staged');
+  assert.equal(f.config().workingDirectory, initial);
+  assert.equal(f.config().workingDirectorySource, 'user');
+  assert.deepEqual(f.config().reassignedProject, project);
+  folder.status = 'conflict';
+  await assert.rejects(invoke('activate'), /synced project is unavailable/);
+  assert.equal(f.rows.get(f.input.task_id).status, 'paused');
+  assert.equal(f.launches.size, 0);
+  folder.local_path = path.join(f.root, 'rebound-monorepo');
+  const rebound = path.join(folder.local_path, ...project.directory.split('/'));
+  fs.mkdirSync(rebound, { recursive: true });
+  folder.status = 'current';
+  assert.equal((await invoke('activate')).status, 'activated');
+  assert.equal(f.config().project, rebound);
+  assert.equal(f.config().workingDirectory, rebound);
+  assert.deepEqual(f.config().reassignedProject, project);
+  assert.deepEqual([...f.launches.keys()], [f.input.request_id]);
+  await invoke('activate');
+  assert.equal(f.launches.size, 1);
+});
+
+test('project lookup ignores retired source bindings and refuses escape paths and project substitution', async t => {
+  const f = fixture(t);
+  const project = { groupId: randomUUID(), directory: 'app' };
+  const local = path.join(f.root, 'monorepo');
+  const selected = path.join(local, 'app');
+  fs.mkdirSync(selected, { recursive: true });
+  const retired = randomUUID();
+  f.groups.push({ id: retired, enabled: false, deleted: true }, { id: project.groupId, enabled: true });
+  for (const id of [retired, project.groupId]) f.records.push({ folder: { account_group_id: id, enabled: true, path: local } });
+  fs.writeFileSync(path.join(f.root, 'session-config.json'), JSON.stringify({ workingDirectory: selected }));
+  assert.deepEqual(await f.projectHelper.readReassignmentProject({}, 'source', f.root), project);
+
+  const folder = { account_group_id: project.groupId, enabled: true, status: 'current', local_path: local };
+  f.folders.push(folder);
+  await assert.rejects(f.invoke({ ...f.input, operation: 'preflight', project: { ...project, directory: '../outside' } }), /Invalid reassignment project/);
+  fs.symlinkSync(f.root, path.join(local, 'outside'), 'junction');
+  await assert.rejects(f.invoke({ ...f.input, operation: 'preflight', project: { ...project, directory: 'outside' } }), /synced project is unavailable/);
+  await assert.rejects(f.invoke(f.stageWith(project, { ...project, groupId: retired })), /snapshot project differs/);
+  assert.equal(f.rows.size, 0);
 });
