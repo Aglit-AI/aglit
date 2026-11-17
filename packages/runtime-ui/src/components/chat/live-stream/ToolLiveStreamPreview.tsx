@@ -692,7 +692,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         }`}
       >
         {terminalPreviewState.primaryContent !== null ? (
-          <div className="w-full">
+          <div className="h-full min-h-0 w-full">
             <div
               className="relative h-full overflow-hidden bg-black py-1.5"
               style={maxHeight ? { maxHeight } : undefined}
