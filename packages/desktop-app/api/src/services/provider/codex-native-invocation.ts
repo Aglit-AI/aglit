@@ -34,6 +34,7 @@ import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { requestCodexUserInput } from './codex-native-user-input';
+import { taskSessionLifecycle } from '../task/task-session-lifecycle';
 import { admitCodexConnectorCall, validateMcpConfirmation } from './codex-connector-admission';
 import { isDeepStrictEqual } from 'node:util';
 import { codexRuntimeApprovalConfig } from '@aglit-ai/runtime-api/provider/approval-policy';
@@ -69,6 +70,7 @@ function nativeSpawnPathMetadata(value: string) {
 }
 
 export interface NativeUserMailbox {
+  subscribeNativeUserEntries?(sessionId: string, changed: () => void, failed: (error: Error) => void): () => void;
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[];
   acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void;
   registerNativeUserDelivery?(sessionId: string): void;
@@ -330,6 +332,51 @@ export class CodexNativeConversation {
   private reconciled = new Map<string, string>();
   private finalMessage: string | null = null;
   private finalMessageIdentity: { itemId: string; threadId: string; turnId: string } | null = null;
+  private lifecycleWrite: Promise<unknown> = Promise.resolve();
+  private lifecycleTurnId: string | null = null;
+  private hookChanges: fs.FSWatcher | null = null;
+  private mailboxChanges: (() => void) | null = null;
+  private hookDirty = true;
+  private scheduledNativeChanges: NodeJS.Immediate | null = null;
+
+  private stopWatchingNativeChanges(): void {
+    this.hookChanges?.close(); this.hookChanges = null;
+    this.mailboxChanges?.(); this.mailboxChanges = null;
+    if (this.scheduledNativeChanges) clearImmediate(this.scheduledNativeChanges);
+    this.scheduledNativeChanges = null;
+  }
+
+  private watchNativeChanges(): void {
+    this.stopWatchingNativeChanges();
+    const changed = () => {
+      if (this.stopped || this.scheduledNativeChanges) return;
+      this.scheduledNativeChanges = setImmediate(() => {
+        this.scheduledNativeChanges = null;
+        try { this.drainLifecycleHooks(); } catch (error) { this.fail(error); return; }
+        void this.deliverFollowUps();
+      });
+    };
+    this.mailboxChanges = this.options.mailbox.subscribeNativeUserEntries?.(
+      this.options.sessionId, changed, error => this.fail(error)
+    ) ?? null;
+    if (this.options.guard) this.hookChanges = fs.watch(
+      this.options.guard.lifecycleDirectory, { persistent: false }, (_event, name) => {
+        if (name === null || String(name).endsWith('.json')) { this.hookDirty = true; changed(); }
+      }
+    ).on('error', error => this.fail(error));
+    // Subscribe before the initial reconciliation so enqueue/receipt arrivals cannot be lost.
+    this.hookDirty = true;
+    changed();
+  }
+
+  private persistLifecycle(action: 'begin' | 'set', turnId: string, state?: string): void {
+    const now = Date.now();
+    this.lifecycleWrite = this.lifecycleWrite.then(() => taskSessionLifecycle(action, {
+      employeeId: this.options.employeeId, sessionId: this.options.sessionId,
+      turnId, source: 'codex', state, now,
+    }));
+    void this.lifecycleWrite.catch(error => this.fail(error));
+  }
   private usage: Record<string, number> | undefined;
   private stopped = false;
   private idle = false;
@@ -356,7 +403,6 @@ export class CodexNativeConversation {
   private completedTurns = new Set<string>();
   private completingTurn = false;
   private pendingTurnCompletion = false;
-  private poll: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly options: {
@@ -656,11 +702,7 @@ export class CodexNativeConversation {
         await this.completeTurn();
         return;
       }
-      this.poll = setInterval(() => {
-        try { this.drainLifecycleHooks(); } catch (error) { this.fail(error); }
-        void this.deliverFollowUps();
-      }, 100);
-      this.poll.unref?.();
+      this.watchNativeChanges();
       await this.deliverFollowUps();
   }
 
@@ -941,7 +983,8 @@ export class CodexNativeConversation {
   }
 
   private drainLifecycleHooks(): void {
-    if (!this.threadId || !this.turnId || !this.options.guard) return;
+    if (!this.hookDirty || !this.threadId || !this.turnId || !this.options.guard) return;
+    this.hookDirty = false;
     drainCodexLifecycleHooks(this.options.guard.lifecycleDirectory, this.threadId, this.turnId,
       (hook, receiptPath) => {
         this.emit({ type: 'native.tool_hook', hook });
@@ -1024,6 +1067,8 @@ export class CodexNativeConversation {
       }
     }
     try {
+      if (['turn/completed', 'item/completed', 'serverRequest/resolved'].includes(message.method ?? ''))
+        this.hookDirty = true;
       this.drainLifecycleHooks();
       if (this.rpc.receive(message)) return;
       if (message.id !== undefined && message.method) {
@@ -1111,9 +1156,12 @@ export class CodexNativeConversation {
             threadId: this.threadId,
             turnId: this.turnId,
             signal: question.controller.signal,
-            request: (request, signal) => requestCodexUserInput({
-              employeeId: this.options.employeeId, sessionId: this.options.sessionId, request, signal,
-            }),
+            request: async (request, signal) => {
+              await this.lifecycleWrite;
+              return requestCodexUserInput({
+                employeeId: this.options.employeeId, sessionId: this.options.sessionId, request, signal,
+              });
+            },
           }).then(result => {
             if (!question.resolved) this.reply({ id: message.id, result });
           }).catch(() => {
@@ -1218,6 +1266,8 @@ export class CodexNativeConversation {
           this.voiceTurn = true; this.idle = false;
         }
         this.turnId = params.turn.id;
+        this.lifecycleTurnId = this.turnId;
+        this.persistLifecycle('begin', params.turn.id);
         this.finalMessage = null;
         this.finalMessageIdentity = null;
         this.emit({ type: 'turn.started' });
@@ -1359,6 +1409,7 @@ export class CodexNativeConversation {
       return;
     this.pendingTurnCompletion = false;
     try {
+      await this.lifecycleWrite;
       if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
         await this.deliverFollowUps();
         return;
@@ -1373,6 +1424,10 @@ export class CodexNativeConversation {
       if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
         await this.deliverFollowUps();
         return;
+      }
+      if (this.lifecycleTurnId) {
+        this.persistLifecycle('set', this.lifecycleTurnId, 'completed');
+        await this.lifecycleWrite;
       }
       if (this.finalMessage) {
         this.emit({ type: 'native.response', message: {
@@ -1395,8 +1450,7 @@ export class CodexNativeConversation {
       this.emit({ type: 'turn.completed', usage: this.usage });
       if (this.options.resident) {
         this.idle = true;
-        if (this.poll) clearInterval(this.poll);
-        this.poll = null;
+        this.stopWatchingNativeChanges();
       } else this.stop();
       if (this.voiceTurn) {
         this.voiceTurn = false;
@@ -1410,6 +1464,10 @@ export class CodexNativeConversation {
 
   private fail(error: unknown): void {
     if (this.stopped) return;
+    if (this.lifecycleTurnId) void this.lifecycleWrite.then(() => taskSessionLifecycle('set', {
+      employeeId: this.options.employeeId, sessionId: this.options.sessionId,
+      turnId: this.lifecycleTurnId!, state: 'failed',
+    })).catch(() => { /* The original failure remains authoritative; recovery never scans history. */ });
     if (error instanceof Error && error.message === 'Codex native request timed out: initialize') {
       const diagnostics = this.options.startupDiagnostics?.();
       if (diagnostics) {
@@ -1494,6 +1552,8 @@ export class CodexNativeConversation {
 
   stop(): void {
     if (this.stopped) return;
+    this.stopWatchingNativeChanges();
+    this.hookDirty = true;
     try { this.drainLifecycleHooks(); } catch {
       this.emit({ type: 'native.hook_evidence_failed' });
     }
@@ -1510,7 +1570,6 @@ export class CodexNativeConversation {
     this.nativeVoiceListeners.clear();
     this.nativeQuestions.clear();
     this.connectorAdmissions.clear();
-    if (this.poll) clearInterval(this.poll);
     this.rpc.reset(new Error('Native conversation closed before acknowledgement'));
   }
 }

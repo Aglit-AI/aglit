@@ -48,6 +48,7 @@ async function buildIsolatedLocalHostShell({ portable = false } = {}) {
       'sqlite-task-list-index.cjs',
       'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',
+      'sqlite-session-lifecycle.cjs',
       'sqlite-email-routing-index.cjs',
       'sqlite-task-capacity-reader.cjs',
       'sqlite-storage-request-scope.cjs',

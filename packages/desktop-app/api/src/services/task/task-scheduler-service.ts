@@ -57,10 +57,6 @@ import {
   persistSessionTerminalState,
   readSessionTerminalReason,
 } from '../../runtime/desktop-conversation-lifecycle';
-import {
-  hasSessionTimelineEntries,
-  readRecentSessionTimelineEntries,
-} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { withScheduledTaskDispatch } from '../chat/scheduled-task-dispatch';
 import {
@@ -69,6 +65,7 @@ import {
 } from '../chat/task-continuation-author';
 import { getDelegatedTaskAuthor } from '../chat/delegated-task-author';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { taskSessionLifecycle, type TaskSessionLifecycle } from './task-session-lifecycle';
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -208,77 +205,37 @@ type PersistedChatDispatchEvidence = {
   taskId?: string;
 };
 
-function readPersistedChatDispatchEvidence(
+async function readPersistedChatDispatchEvidence(
   employeeId: string | null | undefined,
   sessionId: string | null | undefined
-): PersistedChatDispatchEvidence {
-  if (!employeeId || !sessionId) {
-    return {
-      sessionPresent: false,
-      hasConversationHistory: false,
-      hasUserTurn: false,
-      hasAgentTurn: false,
-    };
-  }
-  const userDataPath = PathManager.getUserDataPath();
-  const sessionPaths = [
-    employeeStoragePath(userDataPath, employeeId, 'sessions', sessionId),
-    path.join(userDataPath, 'sessions', sessionId),
-  ];
+): Promise<PersistedChatDispatchEvidence> {
+  if (!employeeId || !sessionId) return {
+    sessionPresent: false, hasConversationHistory: false, hasUserTurn: false, hasAgentTurn: false,
+  };
+  const signal = await taskSessionLifecycle<TaskSessionLifecycle | null>('get', { employeeId, sessionId });
   let taskId: string | undefined;
-  let sessionPresent = false;
-  let hasConversationHistory = false;
-  let hasUserTurn = false;
-  let hasAgentTurn = false;
-  for (const sessionPath of sessionPaths) {
-    if (!fs.existsSync(sessionPath)) {
-      continue;
-    }
-    const hasSessionConfig = fs.existsSync(path.join(sessionPath, 'session-config.json'));
-    if (hasSessionConfig && sessionPath === sessionPaths[0]) {
-      try {
-        const config = JSON.parse(
-          fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')
-        );
-        if (config.employeeId === employeeId && config.sessionId === sessionId) {
-          taskId = typeof config.taskId === 'string' ? config.taskId : undefined;
-        }
-      } catch {
-        // Malformed bookkeeping cannot establish a task's preallocated chat.
+  let sessionPresent = Boolean(signal);
+  // Only the two exact admitted config paths; never enumerate employees or timeline chunks.
+  for (const configPath of [
+    employeeStoragePath(PathManager.getUserDataPath(), employeeId, 'sessions', sessionId, 'session-config.json'),
+    path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'session-config.json'),
+  ]) {
+    try {
+      const config = JSON.parse(await fs.promises.readFile(configPath, 'utf8'));
+      if (config.employeeId === employeeId && config.sessionId === sessionId) {
+        sessionPresent = true;
+        taskId = typeof config.taskId === 'string' ? config.taskId : undefined;
+        break;
       }
-    }
-    const hasTimeline = hasSessionTimelineEntries(sessionPath);
-    hasConversationHistory ||= hasTimeline;
-    // A bare directory is not a chat session. Task/task-preview bookkeeping can leave an empty
-    // agent-scoped shell behind before any provider session is created. Treating that shell as a
-    // resumable chat causes manual runs to reuse a dead session id and remain "running" forever
-    // without persisting a user turn or starting a provider invocation.
-    if (!hasSessionConfig && !hasTimeline) {
-      continue;
-    }
-    sessionPresent = true;
-    if (!hasTimeline) {
-      continue;
-    }
-    // Read only a bounded tail from each supported storage location. During the
-    // canonical-session migration, an older task may have its user turn in the
-    // agent-scoped timeline and its provider response in the canonical timeline.
-    const entries = readRecentSessionTimelineEntries(sessionPath, { limit: 200 });
-    hasUserTurn ||= entries.some(entry => entry?.role === 'user');
-    hasAgentTurn ||= entries.some(entry => entry?.role === 'assistant' || entry?.role === 'tool');
-    if (hasUserTurn && hasAgentTurn) {
-      break;
-    }
+    } catch { /* An absent config cannot establish a preallocated task chat. */ }
   }
   return {
-    sessionPresent,
-    hasConversationHistory,
-    hasUserTurn,
-    hasAgentTurn,
-    taskId,
+    sessionPresent, taskId,
+    hasConversationHistory: Boolean(signal),
+    hasUserTurn: Boolean(signal),
+    hasAgentTurn: Boolean(signal && signal.state !== 'running'),
   };
 }
-
 interface NodeExecutionResult {
   status: 'succeeded' | 'failed';
   outcome?: ConditionOutcome;
@@ -4975,7 +4932,7 @@ export class TaskSchedulerService {
       task.status === 'completed' &&
       task.resolution === 'completed'
     ) {
-      const handoff = this.readTaskRunUserHandoff(latestRun);
+      const handoff = await this.readTaskRunUserHandoff(latestRun, task);
       if (handoff?.action === 'respond_to_user') {
         // A pause can terminalize the run projection before a recovered provider delivers its
         // audited reply. The completed task resolution plus that persisted handoff is enough to
@@ -6594,7 +6551,7 @@ export class TaskSchedulerService {
     const existingTaskSessionPresent = Boolean(
       existingTaskSessionId &&
       configuredEmployeeId &&
-      readPersistedChatDispatchEvidence(configuredEmployeeId, existingTaskSessionId).sessionPresent
+      (await readPersistedChatDispatchEvidence(configuredEmployeeId, existingTaskSessionId)).sessionPresent
     );
     // Resolve explicit creation before durable admission. workflow.sessionId keeps a
     // valid canonical chat, while workflow.runId (or a different literal) selects
@@ -6649,7 +6606,7 @@ export class TaskSchedulerService {
     const latestRunChatIsPersisted = Boolean(
       latestRunNodeSessionId &&
       configuredEmployeeId &&
-      readPersistedChatDispatchEvidence(configuredEmployeeId, latestRunNodeSessionId).sessionPresent
+      (await readPersistedChatDispatchEvidence(configuredEmployeeId, latestRunNodeSessionId)).sessionPresent
     );
     const newTaskSessionId = `task-${task.id}-${runId}`;
     const reusableTaskSessionId =
@@ -6672,7 +6629,7 @@ export class TaskSchedulerService {
     const isChatTask = task.sequence?.tool?.config?.toolId === TOOL_IDS.chat;
     const reusableChatSessionEvidence =
       reusableTaskSessionId && isChatTask && configuredEmployeeId
-        ? readPersistedChatDispatchEvidence(configuredEmployeeId, reusableTaskSessionId)
+        ? await readPersistedChatDispatchEvidence(configuredEmployeeId, reusableTaskSessionId)
         : null;
     // Creation writes a real task-bound config before the first provider turn.
     const isPreallocatedTaskChat =
@@ -6686,9 +6643,8 @@ export class TaskSchedulerService {
       !reusableTaskSessionId ||
       !isChatTask ||
       !configuredEmployeeId ||
-      (reusableChatSessionEvidence?.sessionPresent === true &&
-        reusableChatSessionEvidence.hasUserTurn &&
-        reusableChatSessionEvidence.hasAgentTurn);
+      // Existing exact chat identity survives adoption even before its first SQL callback.
+      reusableChatSessionEvidence?.sessionPresent === true;
     let taskSessionId =
       options?.runtime?.sessionId ??
       (reusableChatSessionExists ? reusableTaskSessionId : null) ??
@@ -7758,168 +7714,46 @@ export class TaskSchedulerService {
     const legacyRunSessionId = coerceNativeSessionId(run.id);
     if (
       legacyRunSessionId &&
-      this.getTaskRunSessionPaths(legacyRunSessionId).some(sessionPath =>
-        fs.existsSync(sessionPath)
-      )
+      legacyRunSessionId === run.chatSessionId
     ) {
       return [legacyRunSessionId];
     }
     return [];
   }
 
-  private getRecentTaskRunSessionActivityMs(run: TaskRunDetail): number {
-    const runStartedAtMs = Date.parse(run.startedAt ?? '');
-    let latestActivityMs = 0;
-    for (const sessionId of this.getTaskRunSessionIds(run)) {
-      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
-        // Keep this bounded. These files are updated by normal provider/timeline activity;
-        // recursively resolving a large session would recreate the I/O problem this guard
-        // is intended to prevent.
-        for (const activityPath of [
-          path.join(sessionPath, 'timeline', 'manifest.json'),
-          path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite'),
-          path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite-wal'),
-          path.join(sessionPath, 'provider-routing-debug.jsonl'),
-          path.join(sessionPath, 'todo-list.json'),
-        ]) {
-          try {
-            const mtimeMs = fs.statSync(activityPath).mtimeMs;
-            if (
-              Number.isFinite(mtimeMs) &&
-              (!Number.isFinite(runStartedAtMs) || mtimeMs >= runStartedAtMs)
-            ) {
-              latestActivityMs = Math.max(latestActivityMs, mtimeMs);
-            }
-          } catch {
-            // Each activity artifact is optional.
-          }
-        }
-      }
-    }
-    return latestActivityMs;
+  private async readTaskRunLifecycle(run: TaskRunDetail, task: Task): Promise<TaskSessionLifecycle | null> {
+    const employeeId = getTaskDefinitionEmployeeId(task);
+    const sessionId = this.getTaskRunNodeSessionId(run) ?? run.chatSessionId ?? task.chatSessionId;
+    if (!employeeId || !sessionId) return null;
+    const state = await taskSessionLifecycle<TaskSessionLifecycle | null>('get', { employeeId, sessionId });
+    const startedAt = Date.parse(run.startedAt ?? '');
+    // An earlier turn in a reused chat must never finalize the current run.
+    return state && (!Number.isFinite(startedAt) || state.updated_at >= startedAt) ? state : null;
   }
 
-  private getTaskRunSessionPaths(sessionId: string): string[] {
-    let userDataPath: string;
-    try {
-      userDataPath = PathManager.getUserDataPath();
-    } catch {
-      return [];
-    }
-
-    const candidates = [path.join(userDataPath, 'sessions', sessionId)];
-    try {
-      const agentsPath = path.join(userDataPath, 'agents');
-      for (const entry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) {
-          continue;
-        }
-        candidates.push(path.join(agentsPath, entry.name, 'sessions', sessionId));
-      }
-    } catch {
-      // Legacy agent-scoped sessions are optional; fall back to the canonical path.
-    }
-
-    return Array.from(new Set(candidates)).filter(sessionPath => fs.existsSync(sessionPath));
+  private async getRecentTaskRunSessionActivityMs(run: TaskRunDetail, task: Task): Promise<number> {
+    return (await this.readTaskRunLifecycle(run, task))?.updated_at ?? 0;
   }
 
-  private readTaskRunUserHandoffState(run: TaskRunDetail): {
-    handoff: {
-      action: 'respond_to_user' | 'request_clarification';
-      timestamp?: string;
-    } | null;
+  private async readTaskRunUserHandoffState(run: TaskRunDetail, task: Task): Promise<{
+    handoff: { action: 'respond_to_user' | 'request_clarification'; timestamp?: string } | null;
     latestUserMessageAtMs: number | null;
-  } {
-    const runStartedAtMs = Date.parse(run.startedAt ?? '');
-    let latestUserMessageAtMs: number | null = null;
-    const handoffs: Array<{
-      action: 'respond_to_user' | 'request_clarification';
-      timestamp: string;
-      timestampMs: number;
-    }> = [];
-    for (const sessionId of this.getTaskRunSessionIds(run)) {
-      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
-        // Reused task sessions can contain years of prior turns. Only inspect a bounded recent
-        // tail, newest first, and never let a handoff from an older run finalize the current run.
-        const entries = readRecentSessionTimelineEntries(sessionPath, {
-          limit: 200,
-          newestFirst: true,
-          roles: ['user', 'assistant', 'tool'],
-          // A busy task can emit hundreds of screenshots, waits, and tool updates between asking
-          // for clarification and the provider exiting. Count only user turns and terminal
-          // handoffs toward this bounded tail; otherwise unrelated tool traffic evicts the
-          // clarification marker and durable recovery immediately relaunches the blocked task.
-          predicate: event => {
-            if (event.role === 'user') return true;
-            if (event.role !== 'tool' || event.tool_name !== 'p1_system') return false;
-            const args =
-              event.arguments && typeof event.arguments === 'object'
-                ? (event.arguments as Record<string, unknown>)
-                : {};
-            return args.action === 'respond_to_user' || args.action === 'request_clarification';
-          },
-        });
-        for (const event of entries) {
-          const eventTimestampMs = Date.parse(event.timestamp);
-          if (
-            event.role === 'user' &&
-            Number.isFinite(eventTimestampMs) &&
-            (!Number.isFinite(runStartedAtMs) || eventTimestampMs >= runStartedAtMs)
-          ) {
-            latestUserMessageAtMs = Math.max(latestUserMessageAtMs ?? 0, eventTimestampMs);
-            continue;
-          }
-          if (
-            event.role !== 'tool' ||
-            event.tool_name !== 'p1_system' ||
-            event.is_error === true ||
-            event.content === 'PENDING_EXECUTION' ||
-            (event.metadata as Record<string, unknown> | undefined)?.waitingForUserResolved === true
-          ) {
-            continue;
-          }
-          if (
-            !Number.isFinite(eventTimestampMs) ||
-            (Number.isFinite(runStartedAtMs) && eventTimestampMs < runStartedAtMs)
-          ) {
-            continue;
-          }
-          const args =
-            event.arguments && typeof event.arguments === 'object'
-              ? (event.arguments as Record<string, unknown>)
-              : {};
-          const action = typeof args.action === 'string' ? args.action : '';
-          if (action === 'respond_to_user' || action === 'request_clarification') {
-            handoffs.push({
-              action,
-              timestamp: event.timestamp,
-              timestampMs: eventTimestampMs,
-            });
-          }
-        }
-      }
-    }
-    const latestHandoff = handoffs
-      .filter(
-        handoff => latestUserMessageAtMs === null || handoff.timestampMs >= latestUserMessageAtMs
-      )
-      .sort((left, right) => right.timestampMs - left.timestampMs)[0];
+  }> {
+    const state = await this.readTaskRunLifecycle(run, task);
     return {
-      handoff: latestHandoff
-        ? {
-            action: latestHandoff.action,
-            timestamp: latestHandoff.timestamp,
-          }
-        : null,
-      latestUserMessageAtMs,
+      handoff: state?.state === 'awaiting_input'
+        ? { action: 'request_clarification', timestamp: new Date(state.updated_at).toISOString() }
+        : state?.state === 'completed'
+          ? { action: 'respond_to_user', timestamp: new Date(state.updated_at).toISOString() }
+          : null,
+      latestUserMessageAtMs: state?.state === 'running' ? state.updated_at : null,
     };
   }
 
-  private readTaskRunUserHandoff(run: TaskRunDetail): {
-    action: 'respond_to_user' | 'request_clarification';
-    timestamp?: string;
-  } | null {
-    return this.readTaskRunUserHandoffState(run).handoff;
+  private async readTaskRunUserHandoff(run: TaskRunDetail, task: Task): Promise<{
+    action: 'respond_to_user' | 'request_clarification'; timestamp?: string;
+  } | null> {
+    return (await this.readTaskRunUserHandoffState(run, task)).handoff;
   }
 
   /**
@@ -7953,7 +7787,10 @@ export class TaskSchedulerService {
       return false;
     }
 
-    const handoffState = this.readTaskRunUserHandoffState(persistedRun);
+    // A live native waiter owns input/approval. Its callback updates SQL when it resolves;
+    // scheduler recovery must not pause or finalize that still-executing turn.
+    if (await this.isTaskRunProviderActive(persistedRun)) return false;
+    const handoffState = await this.readTaskRunUserHandoffState(persistedRun, task);
     const handoff = handoffState.handoff;
     const terminalReason = handoff
       ? ({ type: 'handoff', ...handoff } as const)
@@ -8350,7 +8187,8 @@ export class TaskSchedulerService {
           ) {
             return null;
           }
-          const handoff = this.readTaskRunUserHandoff(latestRun);
+          if (await this.isTaskRunProviderActive(latestRun)) return null;
+          const handoff = await this.readTaskRunUserHandoff(latestRun, task);
           if (handoff) {
             await this.recordUserHandoffRunningTaskRun(
               task,
@@ -8389,7 +8227,7 @@ export class TaskSchedulerService {
             });
             return null;
           }
-          const latestSessionActivityMs = this.getRecentTaskRunSessionActivityMs(latestRun);
+          const latestSessionActivityMs = await this.getRecentTaskRunSessionActivityMs(latestRun, task);
           if (
             latestSessionActivityMs > 0 &&
             now.getTime() - latestSessionActivityMs < DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS
@@ -8427,7 +8265,7 @@ export class TaskSchedulerService {
           latestRun &&
           latestRunStatus === 'succeeded' &&
           (await this.isTaskRunProviderActive(latestRun)) &&
-          !this.readTaskRunUserHandoff(latestRun) &&
+          !(await this.readTaskRunUserHandoff(latestRun, task)) &&
           !this.readTaskRunFinalMessageCompletion(latestRun)
         ) {
           const { finishedAt: _finishedAt, ...resumedRun } = latestRun;
@@ -8653,7 +8491,7 @@ export class TaskSchedulerService {
     // its last todo while it is still composing the terminal response. Marking the task complete
     // at that instant leaves visible background execution attached to a completed task and keeps
     // its retired runtime generation alive without an auditable task owner.
-    const recentProviderSessionActivityMs = this.getRecentTaskRunSessionActivityMs(provisionalRun);
+    const recentProviderSessionActivityMs = await this.getRecentTaskRunSessionActivityMs(provisionalRun, task);
     const providerSessionRecentlyActive =
       recentProviderSessionActivityMs > 0 &&
       finishedAt.getTime() - recentProviderSessionActivityMs <
@@ -8668,7 +8506,7 @@ export class TaskSchedulerService {
     // before preserving a queued chat as running. A truly asynchronous launch has no such
     // metadata and continues through queuedChatAwaitingAssistant below.
     if (runStatus === 'succeeded' && isChatSendMessageTask) {
-      const handoff = this.readTaskRunUserHandoff(provisionalRun);
+      const handoff = await this.readTaskRunUserHandoff(provisionalRun, task);
       if (handoff) {
         const disposition = await this.recordUserHandoffRunningTaskRun(
           task,
