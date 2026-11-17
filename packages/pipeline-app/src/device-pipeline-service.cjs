@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleUnavailableRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const {isRunPromoted}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
@@ -763,15 +763,14 @@ function createDevicePipelineService(options = {}) {
     // A later command's preparation failure must not hide an already completed
     // native result from this workflow's durable history.
     if(JSON.stringify(run)!==beforeReconcile)saveRun(run);
-    const uncertain = command => command.attempts.some(attempt=>
-      attempt.closureConfirmed!==true&&(command.cancelRequestedAt||['running','interrupted'].includes(attempt.status)));
+    const uncertain = command => command.attempts.some(attempt=>attempt.closureConfirmed!==true);
+    const unsettled = command => command.status==='running' || uncertain(command) ||
+      isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair);
     delete run.waitReason;delete value.waitReason;delete value.lastError;
     if (run.cancelRequestedAt) {
       // Reconciliation can return a previously admitted command to pending.
       skipCancelledCommands(run);
-      const stillOwned = run.commands.some(command => command.status === 'running' ||
-        command.attempts.some(attempt => attempt.closureConfirmed !== true) ||
-        isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages, command.resourceRepair));
+      const stillOwned = run.commands.some(unsettled);
       if (stillOwned) {
         run.status = 'waiting';
         run.waitReason = 'Cancellation requested; waiting for admitted work to close';
@@ -789,36 +788,13 @@ function createDevicePipelineService(options = {}) {
       save();
       return;
     }
-    // Finish an admitted candidate's rollout before taking newer source. Yield
-    // at the existing approval/unavailable boundary or closed failure, preserving
-    // every production hold and unresolved native owner.
-    const newest=value.pendingSourceCommit;
-    const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
-    const canSupersede=!admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes) || shouldReplaceFailedRun(run,value.gates,value.nodes);
-    if(newest && newest!==run.sourceCommit && canSupersede && !run.imported && !run.historicalOnly &&
-      ![...run.nodes,...value.nodes].some(node=>node.manualApproval===true &&
-        (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
-         run.commands.find(command=>command.id===node.key)?.attempts.length ||
-         run.commands.find(command=>command.id===node.key)?.status==='succeeded'))){
-      for(const command of run.commands){
-        delete command.retryAt;
-        if(command.status==='pending' && command.attempts.every(attempt=>attempt.closureConfirmed===true)){
-          command.status='skipped';command.reason='Superseded by latest queued source';
-          delete command.capacityRetryAt;delete command.waitReason;
-        }
-      }
-      const stillOwned=run.commands.some(command=>command.status==='running' ||
-        command.attempts.some(attempt=>attempt.closureConfirmed!==true) ||
-        isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair));
-      run.supersededBy=newest;
-      run.status=stillOwned?'waiting':run.commands.some(command=>command.status==='failed')?'failed':'interrupted';
-      if(stillOwned)run.waitReason='Newer source queued; waiting for admitted work to close';
-      else {run.completedAt=now();delete value.activeRunId;value.lastRunId=run.id;}
-      if(value.status!=='configuration-error'){value.status=run.status;if(run.waitReason)value.waitReason=run.waitReason;}
-      saveRun(run);save();return;
-    }
+    const newerSource=value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit;
+    const replaceFailed=newerSource && shouldReplaceFailedRun(run,value.gates,value.nodes);
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
+      // Retry a failed revision only when no corrective source is queued.
+      // Other branches and already admitted children still finish normally.
+      if(replaceFailed && command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true){delete command.retryAt;continue;}
       if(!command.cancelRequestedAt&&!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
         const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.filter(item=>item.status==='failed').length-1));
         command.retryAt=new Date(retryAt).toISOString();
@@ -839,7 +815,7 @@ function createDevicePipelineService(options = {}) {
       if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
       await launch(run,node,command);
     }
-    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!uncertain(item)&&!item.retryAt&&!isRepairActive(item.repair))){
+    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!unsettled(item)&&!item.retryAt)){
       run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded'
         :run.commands.some(item=>item.status==='interrupted')?'interrupted'
         :run.commands.some(item=>item.status==='failed')?'failed'
@@ -852,6 +828,11 @@ function createDevicePipelineService(options = {}) {
       if(value.status!=='configuration-error'){value.status='waiting';value.waitReason=run.waitReason;}
     }
     saveRun(run);save();
+    // One active run and one coalesced next source. Settle only after advancing
+    // ready work, through the same control used by an explicit run request.
+    if(value.activeRunId===run.id && newerSource && !run.commands.some(unsettled) &&
+      (replaceFailed || isIdleUnavailableRun(run,value.gates,value.nodes)))
+      await controls.requestRun(value.id,{sourceCommit:value.pendingSourceCommit,expectedRunId:run.id});
   }
   function nativeSupervisorCustody(){
     const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs'),owners=[];
