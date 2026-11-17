@@ -51,10 +51,11 @@ function run(command, args, companion) {
       reject(Error('Managed tsidp stopped before server startup.')); return;
     }
     const child = spawn(command, args, { stdio: 'inherit' });
-    const companionExit = () => child.kill('SIGTERM');
+    let companionFailed = false, requestedStop = false;
+    const companionExit = () => { companionFailed = !requestedStop; child.kill('SIGTERM'); };
     companion?.once('exit', companionExit);
-    const interrupt = () => child.kill('SIGINT');
-    const terminate = () => child.kill('SIGTERM');
+    const interrupt = () => { requestedStop = true; child.kill('SIGINT'); };
+    const terminate = () => { requestedStop = true; child.kill('SIGTERM'); };
     process.on('SIGINT', interrupt);
     process.on('SIGTERM', terminate);
     child.once('error', error => reject(error.code === 'ENOENT'
@@ -63,7 +64,7 @@ function run(command, args, companion) {
       companion?.off('exit', companionExit);
       process.off('SIGINT', interrupt);
       process.off('SIGTERM', terminate);
-      resolve(code ?? (signal === 'SIGINT' ? 130 : 1));
+      resolve(companionFailed ? 1 : code ?? (signal === 'SIGINT' ? 130 : 1));
     });
   });
 }
