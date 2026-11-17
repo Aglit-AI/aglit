@@ -65,6 +65,8 @@ function readProfile(file) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(key + ' must be a JSON object.');
   }
   if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET)) throw Error('Unknown AGLIT_TARGET.');
+  if (env.AGLIT_MANAGED_TSIDP !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(env.AGLIT_MANAGED_TSIDP)) throw Error('AGLIT_MANAGED_TSIDP must name the managed OIDC provider.');
+  if (env.AGLIT_MANAGED_TSIDP && env.AGLIT_TARGET !== 'local') throw Error('Managed tsidp runs only with the local server target.');
   if (env.AGLIT_INGRESS && !ingressModes.includes(env.AGLIT_INGRESS)) throw Error('Unknown AGLIT_INGRESS.');
   if (env.AGLIT_INGRESS === 'private-tailscale' && env.AGLIT_TARGET !== 'managed-release') {
     throw Error('Private Tailscale with a custom domain requires an existing managed release gateway.');
@@ -102,7 +104,7 @@ function readProfile(file) {
     ...options, publicOrigin: env.AGLIT_APP_ORIGIN, port: Number(env.AGLIT_PORT || '59090'),
     allowedLoginDomains: json(env.AGLIT_ALLOWED_LOGIN_DOMAINS, 'AGLIT_ALLOWED_LOGIN_DOMAINS', []),
     allowLoopbackHttp: env.AGLIT_INGRESS === 'loopback', authProviders,
-    runtimeVersion: env.AGLIT_SERVER_VERSION, deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
+    runtimeVersion: env.AGLIT_SERVER_VERSION, ...(env.AGLIT_MANAGED_TSIDP ? { managedTsidp: env.AGLIT_MANAGED_TSIDP } : {}), deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
   };
   if (!['managed-release', 'cloudflare'].includes(config.deployment.provider)) {
     if (!config.publicOrigin) missing.push('public origin');
@@ -147,6 +149,7 @@ async function initialize(file, localTesting) {
       if (!['local', 'cloud'].includes(location)) throw Error('Choose local or cloud.');
       target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS, cloudflare/existing Worker)', cloudTargets.includes(target) ? target : 'aws');
       if (target !== 'local' && !cloudTargets.includes(target)) throw Error('Choose a supported cloud target.');
+      if (target !== 'local') delete env.AGLIT_MANAGED_TSIDP;
       const detectedOrigin = target === 'local' ? tailscaleOrigin() : '';
       const keepIngress = env.AGLIT_INGRESS && target === previousTarget;
       const choices = localTesting ? ['loopback', 'existing-https']
@@ -167,15 +170,36 @@ async function initialize(file, localTesting) {
         const id = await question('OIDC provider ID', providers[0]?.id || 'work');
         if (!/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw Error('Use lowercase OIDC provider IDs.');
         const old = providers.find(provider => provider.id === id) || {};
-        const preset = await question('OIDC preset (tsidp, google, custom)', old.issuer === 'https://accounts.google.com' ? 'google' : old.issuer ? 'custom' : 'tsidp');
+        const preset = await question('OIDC preset (tsidp, google, custom)', env.AGLIT_MANAGED_TSIDP === id ? 'tsidp' : old.issuer === 'https://accounts.google.com' ? 'google' : old.issuer ? 'custom' : 'tsidp');
         if (!['google', 'tsidp', 'custom'].includes(preset)) throw Error('Choose google, tsidp, or custom.');
         if (preset === 'google') process.stdout.write('Google requires your registered Web OAuth client and secret. Register the callback printed below.\n');
-        if (preset === 'tsidp') process.stdout.write('Use an existing tsidp instance and registered OIDC client. tsidp is experimental; this preset does not install it or change tailnet policy.\n');
+        const identityMode = preset === 'tsidp' && target === 'local'
+          ? await question('Tailscale identity (managed, existing)', 'managed') : 'existing';
+        if (!['managed', 'existing'].includes(identityMode)) throw Error('Choose managed or existing Tailscale identity.');
+        if (preset === 'tsidp') process.stdout.write('tsidp is experimental. Managed setup creates a dedicated private identity; existing setup uses your registered OIDC client. Tailnet policy is never changed automatically.\n');
         const provider = { ...old, id, type: 'oidc' };
         provider.displayName = await question(id + ' display name', old.displayName || (preset === 'google' ? 'Google' : preset === 'tsidp' ? 'Tailscale' : 'Work account'));
-        provider.issuer = preset === 'google' ? 'https://accounts.google.com' : await question(id + ' issuer', old.issuer);
-        provider.clientId = await question(id + ' client ID', old.clientId);
+        if (identityMode === 'managed') {
+          const client = await require('./server-tsidp.cjs').configure(file, origin, id);
+          provider.issuer = client.issuer; provider.clientId = client.clientId;
+          delete provider.clientSecretEnv; delete provider.tokenEndpointAuthMethod;
+          provider.clientSecret = client.clientSecret;
+          env.AGLIT_MANAGED_TSIDP = id;
+        } else {
+          provider.issuer = preset === 'google' ? 'https://accounts.google.com' : await question(id + ' issuer', old.issuer);
+          provider.clientId = await question(id + ' client ID', old.clientId);
+          if (env.AGLIT_MANAGED_TSIDP === id) delete env.AGLIT_MANAGED_TSIDP;
+          if (old.issuer && provider.issuer !== old.issuer) {
+            delete provider.clientSecretEnv; delete provider.tokenEndpointAuthMethod;
+            provider.clientSecret = '';
+          }
+        }
         if (!provider.clientSecretEnv && provider.tokenEndpointAuthMethod !== 'none') provider.clientSecret ??= '';
+        // Retire only this provider's unused previous secret binding. Keep shared bindings intact.
+        if (old.clientSecretEnv && old.clientSecretEnv !== provider.clientSecretEnv &&
+            !providers.some(other => other.id !== id && other.clientSecretEnv === old.clientSecretEnv)) {
+          delete env[old.clientSecretEnv];
+        }
         const index = providers.findIndex(provider => provider.id === id);
         if (index === -1) providers.push(provider);
         else providers[index] = provider;
@@ -202,7 +226,8 @@ async function initialize(file, localTesting) {
     if (exists) fs.renameSync(next, file);
     else fs.linkSync(next, file);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-  process.stdout.write('Saved ' + file + '. Fill any blank OAuth secrets there.\n');
+  const needsSecret = providers.some(provider => provider.clientSecret === '' || provider.clientSecretEnv && !env[provider.clientSecretEnv]);
+  process.stdout.write('Saved ' + file + (needsSecret ? '. Fill any blank OAuth secrets there.\n' : '. Login credentials configured.\n'));
   for (const provider of providers) if (origin) {
     process.stdout.write('OAuth callback for ' + provider.id + ': ' + origin + '/auth/providers/' + provider.id + '/callback\n');
   }

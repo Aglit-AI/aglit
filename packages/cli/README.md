@@ -422,11 +422,29 @@ installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
 
 The wizard first asks **local or cloud**. Local runs the server on this computer;
 cloud then asks for AWS, GCP, Azure, or an
-existing Cloudflare Worker. It registers one OIDC provider per run, with Google, an existing
-experimental `tsidp` instance, or custom OIDC presets. Existing additional
+existing Cloudflare Worker. It configures one OIDC provider per run, with
+experimental `tsidp`, Google, or custom OIDC presets. Existing additional
 providers remain unchanged. Google fills its issuer automatically but requires
-your own registered Web OAuth client and secret. The `tsidp` preset requires an
-existing issuer and registered client; it does not install an identity provider.
+your own registered Web OAuth client and secret.
+
+For local Tailscale login, the default **managed** option downloads a pinned,
+checksum-verified tsidp release, creates a dedicated private identity, and prints
+its first-time Tailscale enrollment link. Your tailnet administrator must permit
+client registration from the setup computer to that identity. The CLI never
+edits tailnet policy. It registers the OIDC client automatically and stores its
+credentials and persistent node state in the owner-only environment directory.
+`server start` supervises that identity alongside the server, reusing its state
+on restart. Choose **existing** to supply your own tsidp issuer and client.
+Neither option enables Funnel or creates a public endpoint. tsidp is an
+experimental BSD-licensed community project; Tailscale account plan limits apply.
+Users must sign in from a user-owned Tailscale device: tagged server/controller
+nodes have no user identity and tsidp rejects their account login. tsidp 0.0.20
+also omits `email_verified`. Aglit requires that signed claim; keep this check
+enabled. A tailnet administrator must explicitly map `extraClaims.email_verified`
+to `true` only for identities whose email the trusted upstream provider verifies,
+scoped to the dedicated tsidp node. Do not assert it for arbitrary tailnet members
+or email-like GitHub/passkey identities. First-time setup therefore includes a
+small admin policy step; it is not an unattended zero-touch login service.
 
 For `local`, setup selects Tailscale first and fills its HTTPS hostname when the
 local client is connected. Existing HTTPS/VPN proxies and development-only
