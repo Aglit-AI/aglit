@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { buildEmployeeChatPath } from '@aglit-ai/types';
+import { buildChatSessionPath, readChatSessionTarget } from '@aglit-ai/types';
 
 import { navigateEmployeeChatLink } from '../employeeChatLinkNavigation';
 
@@ -8,17 +8,10 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-const text = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() ? value.trim() : undefined;
-
 /** Use only the existing chat target returned by the authorized task tool. */
 export function resolveTaskChatHref(task: Record<string, unknown>): string | null {
-  const target = record(task.chatTarget);
-  const deviceId = text(target?.deviceId);
-  const sessionId = text(target?.sessionId);
-  const employeeId = text(target?.employeeId);
-  if (!deviceId || !sessionId || !employeeId) return null;
-  return buildEmployeeChatPath(employeeId, { deviceId, sessionId });
+  const target = readChatSessionTarget(record(task.chatTarget) ?? {});
+  return target ? buildChatSessionPath(target) : null;
 }
 
 export function TaskChatLink({

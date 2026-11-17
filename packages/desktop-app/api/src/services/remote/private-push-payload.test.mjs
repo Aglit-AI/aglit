@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
-import { stripTypeScriptTypes } from 'node:module';
-const source = await readFile(new URL('./private-push-payload.ts', import.meta.url), 'utf8');
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
+
+const { outputFiles: [compiled] } = buildSync({
+  entryPoints: [fileURLToPath(new URL('./private-push-payload.ts', import.meta.url))],
+  bundle: true,
+  format: 'esm',
+  write: false,
+  alias: {
+    '@aglit-ai/types': fileURLToPath(new URL('../../../../../types/src/employee-chat-path.ts', import.meta.url)),
+  },
+});
 const { preparePrivatePushPayload } = await import(
-  'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64')
+  'data:text/javascript;base64,' + Buffer.from(compiled.contents).toString('base64')
 );
 
 test('push relay receives only generic presentation and routing', () => {

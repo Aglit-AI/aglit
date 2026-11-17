@@ -4,6 +4,7 @@ import Firebase
 import GoogleSignIn
 import React
 import ReactAppDependencyProvider
+import UIKit
 import UserNotifications
 
 @UIApplicationMain
@@ -211,6 +212,22 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
+    let request = response.notification.request
+    if request.content.categoryIdentifier == "tool_approval",
+       response.actionIdentifier == "approve" || response.actionIdentifier == "reject" {
+      DispatchQueue.main.async {
+        guard request.trigger is UNPushNotificationTrigger,
+              let payload = SharedKeychainModule.verifiedNotificationPayload(request.content.userInfo),
+              payload["type"] as? String == "tool_approval_required" else {
+          completionHandler()
+          return
+        }
+        let key = request.identifier + ":" + response.actionIdentifier
+        guard AglitNotificationApprovalExecution.shared.begin(key, response: response, completion: completionHandler) else { return }
+        self.downstream.userNotificationCenter?(center, didReceive: response, withCompletionHandler: {})
+      }
+      return
+    }
     if downstream.responds(to: NSSelectorFromString("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:")) {
       downstream.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler)
     } else { completionHandler() }
@@ -218,6 +235,57 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, openSettingsFor notification: UNNotification?) {
     downstream.userNotificationCenter?(center, openSettingsFor: notification)
+  }
+}
+
+// Expo acknowledges when it emits the event. Keep the system response open
+// until the app's encrypted handler settles, or the background budget expires.
+final class AglitNotificationApprovalExecution {
+  static let shared = AglitNotificationApprovalExecution()
+  private struct Execution {
+    let task: UIBackgroundTaskIdentifier
+    let response: UNNotificationResponse
+    let deadline: Double
+    let completion: () -> Void
+    let timeout: DispatchWorkItem
+  }
+  private var active: [String: Execution] = [:]
+
+  private init() {}
+
+  func begin(_ key: String, response: UNNotificationResponse, completion: @escaping () -> Void) -> Bool {
+    precondition(Thread.isMainThread)
+    guard active[key] == nil else {
+      completion()
+      return false
+    }
+    let budget: TimeInterval = 20
+    let timeout = DispatchWorkItem { [weak self] in self?.finish(key) }
+    let task = UIApplication.shared.beginBackgroundTask(withName: "Aglit notification approval") { [weak self] in
+      DispatchQueue.main.async { self?.finish(key) }
+    }
+    active[key] = Execution(task: task, response: response, deadline: (Date().timeIntervalSince1970 + budget) * 1000,
+                            completion: completion, timeout: timeout)
+    DispatchQueue.main.asyncAfter(deadline: .now() + budget, execute: timeout)
+    return true
+  }
+
+  func pendingResponses() -> [[String: Any]] {
+    precondition(Thread.isMainThread)
+    return active.values.map { EXNotificationSerializer.serializedNotificationResponse($0.response) }
+  }
+
+  func deadline(_ key: String) -> Double? {
+    precondition(Thread.isMainThread)
+    return active[key]?.deadline
+  }
+
+  func finish(_ key: String) {
+    precondition(Thread.isMainThread)
+    guard let execution = active.removeValue(forKey: key) else { return }
+    execution.timeout.cancel()
+    execution.completion()
+    if execution.task != .invalid { UIApplication.shared.endBackgroundTask(execution.task) }
   }
 }
 

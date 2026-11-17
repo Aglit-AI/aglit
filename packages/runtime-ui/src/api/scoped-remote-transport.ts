@@ -73,6 +73,23 @@ export type ScopedRemoteTransportDependencies = {
  * Hosts provide their authenticated account/epoch and optional chat-cache integration.
  * Device/session keys and identity verification remain owned by this canonical transport.
  */
+export async function waitForScopedRequest<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  if (signal.aborted) throw signal.reason ?? new DOMException('Request cancelled', 'AbortError');
+  let abort!: () => void;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason ?? new DOMException('Request cancelled', 'AbortError'));
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 export function createScopedRemoteTransport(dependencies: ScopedRemoteTransportDependencies) {
   const getAuthorizationEpoch = dependencies.getAuthorizationEpoch ?? (() => 0);
   const { getRemoteUserEmail, getRemotePublicApiAuthHeaders, getScopeEpoch,
@@ -292,23 +309,6 @@ async function authenticate(
   };
 }
 
-async function waitForSession<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return pending;
-  if (signal.aborted) throw signal.reason ?? new DOMException('Request cancelled', 'AbortError');
-  let abort!: () => void;
-  try {
-    return await Promise.race([
-      pending,
-      new Promise<never>((_, reject) => {
-        abort = () => reject(signal.reason ?? new DOMException('Request cancelled', 'AbortError'));
-        signal.addEventListener('abort', abort, { once: true });
-      }),
-    ]);
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
-}
-
 async function requestScopedRemote<T>(
   scope: Scope,
   path: string,
@@ -377,7 +377,7 @@ async function requestScopedRemote<T>(
   }
   const requestEpoch = getScopeEpoch();
   const readGeneration = warmChatReadInvalidation(`email:${account}`, scope.deviceId, options?.protectedChatRead?.sessionId);
-  const session = await waitForSession(pending, options?.signal);
+  const session = await waitForScopedRequest(pending, options?.signal);
   assertAccount();
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const payload = hasBody
@@ -515,7 +515,7 @@ const requestScopedRemoteJson = <T>(
   const deviceKey = JSON.stringify([getRemoteUserEmail(), scope.deviceId]);
   const readKey = JSON.stringify([deviceKey, options?.sessionId ?? null]);
   const operation = () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal });
-  return waitForSession(scheduleRemoteAssetRead(
+  return waitForScopedRequest(scheduleRemoteAssetRead(
     path,
     () => finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
     signal,

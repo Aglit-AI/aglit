@@ -48,7 +48,7 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
-import { clearAnsweredNativeInput, getPendingNativeInput } from '../nativeUserInputReply';
+import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
@@ -4254,14 +4254,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         <div className={timelineMessagePaddingClass}>
           <NativeUserInputCard key={pendingNativeInput.id}
             request={pendingNativeRequest}
-            onAnswer={async userInputAnswers => {
-              const result = await getRuntimeAPI().approvePendingTool(pendingNativeInput.id, {
-                employeeId, sessionId, userInputAnswers,
-                ...(deviceId ? { ownerScope: { deviceId, employeeId } } : {}),
-              });
-              if (!result.success) throw new Error('The question is no longer waiting for an answer.');
-              clearAnsweredNativeInput(pendingNativeInput, deviceId ?? null);
-            }} />
+            onAnswer={answers => submitNativeInputAnswer(pendingNativeInput, answers, deviceId ?? null)} />
         </div>
       ) : null}
     <UserActionChatDialogArea

@@ -70,3 +70,20 @@ it('discards an old scope read even when it completes after navigation', async (
   expect(apply).toHaveBeenCalledTimes(1);
   expect(apply).toHaveBeenCalledWith({ ...target, sessionId: 'next' });
 });
+
+it('keeps loading while a protected read is within its retry budget', async () => {
+  jest.useFakeTimers();
+  try {
+    const read = deferred<ChatRouteTarget | null>();
+    const resolve = jest.fn(() => read.promise);
+    const apply = jest.fn();
+    const view = renderHook(() => useChatRouteTarget('scope', true, resolve, apply));
+    act(() => jest.advanceTimersByTime(25_000));
+    expect(view.result.current).toBe('loading');
+    await act(async () => { read.resolve(target); });
+    expect(view.result.current).toBe('ready');
+    expect(apply).toHaveBeenCalledWith(target);
+  } finally {
+    jest.useRealTimers();
+  }
+});

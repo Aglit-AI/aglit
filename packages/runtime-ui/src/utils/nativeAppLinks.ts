@@ -1,4 +1,4 @@
-import { buildEmployeeChatPath, isValidChatModeParam } from '@aglit-ai/types';
+import { buildNativeEmployeeChatLink, isValidChatModeParam } from '@aglit-ai/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 
 /** Route identity only: never forward auth tokens, follow-up text or approval data. */
@@ -15,7 +15,7 @@ export function nativeAppRouteLink(address: string): string | null {
     if (employeeId && (route.page === 'chat' || route.page === 'new-chat')) {
       const sessionId = id(route.sessionId);
       if (route.page === 'chat' && !sessionId) return null;
-      target = new URL('aglit-ai:/' + buildEmployeeChatPath(employeeId, {
+      target = new URL(buildNativeEmployeeChatLink(employeeId, {
         sessionId,
         deviceId: source.searchParams.getAll('deviceId').length === 1 ? id(source.searchParams.get('deviceId')) : null,
       }));

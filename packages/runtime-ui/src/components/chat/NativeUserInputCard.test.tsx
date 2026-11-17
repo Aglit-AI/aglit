@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import type { NativeUserInputRequest, SessionPausedAction } from '@aglit-ai/types';
 import { NativeUserInputCard } from './NativeUserInputCard';
-import { clearAnsweredNativeInput, getPendingNativeInput, replyToNativeInput } from './nativeUserInputReply';
+import { clearAnsweredNativeInput, getPendingNativeInput, NativeInputClosedError, replyToNativeInput } from './nativeUserInputReply';
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { getRuntimeAPI } from '../../api/runtime-api';
@@ -68,4 +68,31 @@ it('sends a custom reply to the original scoped request', async () => {
   const secretRequest = { ...request, questions: [{ ...request.questions[0], isSecret: true }] };
   expect(replyToNativeInput({ ...action, userInputRequest: secretRequest }, 'private', 'device')).toBeUndefined();
   expect(approvePendingTool).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  () => Promise.resolve({ success: true, result: { success: true, alreadyResolved: true } }),
+  () => Promise.reject(new Error('The original native question is no longer waiting')),
+])('rejects an expired answer and clears only its question', async respond => {
+  const approvePendingTool = jest.fn().mockImplementation(respond);
+  jest.mocked(getRuntimeAPI).mockReturnValue({ approvePendingTool } as unknown as ReturnType<typeof getRuntimeAPI>);
+  const action: SessionPausedAction = {
+    id: 'expired', type: 'manual', status: 'pending', createdAt: new Date(),
+    employeeId: 'employee', sessionId: 'chat', userInputRequest: request,
+  };
+  await expect(replyToNativeInput(action, 'Tuesday', 'device')).rejects.toBeInstanceOf(NativeInputClosedError);
+  expect(approvePendingTool).toHaveBeenCalledTimes(1);
+  expect(clearPausedAction).toHaveBeenCalledWith('chat', 'expired');
+});
+
+it('does not clear a question when an answer is denied', async () => {
+  const failure = Object.assign(new Error('Wrong chat scope'), { status: 403 });
+  const approvePendingTool = jest.fn().mockRejectedValue(failure);
+  jest.mocked(getRuntimeAPI).mockReturnValue({ approvePendingTool } as unknown as ReturnType<typeof getRuntimeAPI>);
+  const action: SessionPausedAction = {
+    id: 'pending', type: 'manual', status: 'pending', createdAt: new Date(),
+    employeeId: 'employee', sessionId: 'chat', userInputRequest: request,
+  };
+  await expect(replyToNativeInput(action, 'Tuesday', 'device')).rejects.toBe(failure);
+  expect(clearPausedAction).not.toHaveBeenCalled();
 });

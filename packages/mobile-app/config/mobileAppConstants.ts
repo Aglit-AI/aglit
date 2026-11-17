@@ -1,3 +1,4 @@
+import type { NotificationResponse } from 'expo-notifications';
 import { type BuilderShortcutKey, type RootAgentContextId } from '@aglit-ai/types';
 import Constants from 'expo-constants';
 import { NativeModules, Platform, StatusBar as RNStatusBar } from 'react-native';
@@ -22,6 +23,9 @@ interface SharedKeychainModuleInterface {
   clearNotificationTrust(): Promise<boolean>;
   activateNotificationAccount?(userEmail: string): Promise<boolean>;
   setNotificationKeyFingerprint(publicKeyBase64: string): Promise<boolean>;
+  pendingNotificationApprovals?(): Promise<NotificationResponse[]>;
+  notificationApprovalDeadline?(key: string): Promise<number | null>;
+  finishNotificationApproval?(key: string): Promise<void>;
   storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
   getEncryptionKey(): Promise<string | null>;
   deleteEncryptionKey(): Promise<boolean>;
