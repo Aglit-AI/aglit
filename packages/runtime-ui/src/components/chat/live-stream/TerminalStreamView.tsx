@@ -30,6 +30,8 @@ interface TerminalStreamViewProps {
   style?: CSSProperties;
   autoScroll?: boolean;
   variant?: TerminalStreamVariant;
+  /** Exact audited command for the small stream thumbnail. */
+  thumbnailCommand?: string | null;
   title?: string;
   showHeader?: boolean;
   interactive?: boolean;
@@ -220,6 +222,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   style,
   autoScroll = true,
   variant = 'full',
+  thumbnailCommand = null,
   title = 'Terminal',
   showHeader = true,
   interactive = false,
@@ -270,12 +273,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     if (!isCompact) return;
     const preview = compactPreviewRef.current;
     if (!preview) return;
-    const followOutput = () => { preview.scrollTop = preview.scrollHeight; };
+    const followOutput = () => { preview.scrollTop = thumbnailCommand !== null ? 0 : preview.scrollHeight; };
     followOutput();
     const observer = new ResizeObserver(followOutput);
     observer.observe(preview);
     return () => observer.disconnect();
-  }, [isCompact, compactPreviewContent]);
+  }, [isCompact, compactPreviewContent, thumbnailCommand]);
   const resolvedStreamId = streamId ?? 'terminal';
   const shouldLogPreviewDebug = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -884,9 +887,10 @@ export const TerminalStreamView = memo(function TerminalStreamView({
           <pre
             ref={compactPreviewRef}
             data-testid="terminal-compact-preview-content"
-            className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-[10px] leading-[14px] text-neutral-100"
+            className={`h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-neutral-100 ${thumbnailCommand !== null ? 'text-[8px] leading-[10px]' : 'text-[10px] leading-[14px]'}`}
+            title={thumbnailCommand ?? undefined}
           >
-            {compactPreviewContent}
+            {thumbnailCommand !== null ? <><span className="text-emerald-400">{'$ '}</span>{thumbnailCommand}</> : compactPreviewContent}
           </pre>
         ) : (
           <div ref={containerRef} className={`${TERMINAL_HOST_BASE_CLASSES} flex flex-col`} />
