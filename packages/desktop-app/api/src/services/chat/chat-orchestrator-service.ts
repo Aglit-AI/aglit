@@ -5428,9 +5428,6 @@ configEnv.OPENAI_MODEL = requestedModel;
                   mailbox: container.resolve(PendingUserMessageService),
                   dispatcher: getFollowUpDispatcher(),
                   canContinue: async () => {
-                    const initialConfig = readSessionConfig(sessionPath);
-                    const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
-                    const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
                     const { PausedToolService } = await import('../../runtime/desktop-approvals');
                     // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
                     const config = readSessionConfig(sessionPath);
@@ -5443,11 +5440,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                       userStopped: wasSessionUserCancelled(sessionId) ||
                         isSessionPersistentlyTerminal(sessionId, employeeId, sessionPath),
                       released: entry?.status !== 'active' || isSessionProviderExplicitlyReleased(sessionId),
-                      paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
-                        (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
-                          (run.providerPid !== null && run.providerPid !== handle.pid) ||
-                          (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
-                        config?.taskRunId !== initialConfig?.taskRunId,
+                      paused: config?.pausedByUser === true || entry?.pausedByUser === true,
                       awaitingInput: entry?.awaitingUserMessage === true ||
                         wasSessionClarificationRequested(sessionId),
                       pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
