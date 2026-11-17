@@ -1,7 +1,7 @@
 'use strict';
 
 const options = {
-  'pipelines-promote':['to','run','source','request-id','json'],
+  'pipelines-promote':['to','run','source','request-id','source-session','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
   'devices-list':['employee','json'],
@@ -194,6 +194,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const requestId=values['request-id']||require('node:crypto').randomUUID();
     const retained=run.promotionReceipts?.find(item=>item.requestId===requestId);
     const expectedRevision=retained?.binding?.expectedRevision??pipeline.gateRevision??0;
+    await ensureSourceSession('CLI Pipeline promotion');
     process.stderr.write('One-time promotion '+requestId+' for run '+run.id+' to '+values.to+'\n');
     const result=await call('p1_pipeline',{action:'promote',pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,
       environment:values.to,expected_revision:expectedRevision,request_id:requestId,
