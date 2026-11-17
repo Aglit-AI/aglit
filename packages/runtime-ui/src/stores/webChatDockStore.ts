@@ -132,7 +132,7 @@ type WebChatDockState = {
   openChats: (chats: MiniChatDescriptor[]) => void;
   openAttentionChat: (
     chat: MiniChatDescriptor,
-    attention: { eventKey: string; occurredAt: number }
+    attention: { eventKey: string; occurredAt: number; reveal?: boolean }
   ) => MiniChatAttentionOpenOutcome;
   updateChat: (identity: string | MiniChatIdentity, patch: Partial<MiniChatDescriptor>) => void;
   closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
@@ -579,7 +579,10 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats, state.accountScopeKey);
       outcome = 'opened';
-      return { chats };
+      return {
+        chats,
+        ...(attention.reveal ? { chatRevealRequest: { identityKey: miniChatIdentityKey(next) } } : {}),
+      };
     });
     return outcome;
   },
