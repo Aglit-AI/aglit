@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { SharedKeychainModule } from '../config/mobileAppConstants';
 
 import * as Notifications from 'expo-notifications';
 import { setMobileNotificationCategoryAsync } from './mobileNotificationCategories';
@@ -58,14 +59,18 @@ export function configureMobileNotificationSetup(): void {
     },
   ]);
 
-  // Actions run in the authenticated app and use its verified encrypted device
-  // connection. Retired background relay credentials are never reintroduced.
+  // Older shells and platforms without a background response handoff still
+  // need the foreground to submit a verified request.
+  const approvalOpensApp = Platform.OS !== 'ios' ||
+    !SharedKeychainModule?.pendingNotificationApprovals ||
+    !SharedKeychainModule.notificationApprovalDeadline || !SharedKeychainModule.finishNotificationApproval;
   void setMobileNotificationCategoryAsync('tool_approval', [
     {
       identifier: 'approve',
       buttonTitle: 'Approve',
       options: {
-        opensAppToForeground: true,
+        opensAppToForeground: approvalOpensApp,
+        isAuthenticationRequired: !approvalOpensApp,
       },
     },
     {
@@ -73,7 +78,8 @@ export function configureMobileNotificationSetup(): void {
       buttonTitle: 'Reject',
       options: {
         isDestructive: true,
-        opensAppToForeground: true,
+        opensAppToForeground: approvalOpensApp,
+        isAuthenticationRequired: !approvalOpensApp,
       },
       textInput: {
         submitButtonTitle: 'Reject',

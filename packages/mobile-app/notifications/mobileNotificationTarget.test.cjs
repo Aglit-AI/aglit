@@ -125,3 +125,36 @@ test('canonical app links round trip through the generated matcher', () => {
     for (const [key, value] of Object.entries(target)) assert.equal(parsed[key], value);
   }
 });
+
+test('iOS approvals with the native handoff stay in the notification and reject keeps text input', () => {
+  const getApprovalActions = (platform, bridge) => {
+    const categories = new Map();
+    const { configureMobileNotificationSetup } = load('./mobileNotificationSetup.ts', {
+      'react-native': { Platform: { OS: platform } },
+      '../config/mobileAppConstants': { SharedKeychainModule: bridge },
+      'expo-notifications': {
+        setNotificationHandler() {}, setNotificationChannelAsync: async () => {},
+        AndroidImportance: { DEFAULT: 3 },
+      },
+      './mobileNotificationCategories': {
+        setMobileNotificationCategoryAsync: (id, actions) => { categories.set(id, actions); },
+      },
+      '../on-device-computer/taskNotifications': {},
+    });
+    configureMobileNotificationSetup();
+    return categories.get('tool_approval');
+  };
+  const bridge = {
+    pendingNotificationApprovals() {},
+    notificationApprovalDeadline() {},
+    finishNotificationApproval() {},
+  };
+  const [approve, reject] = getApprovalActions('ios', bridge);
+  assert.equal(approve.options.opensAppToForeground, false);
+  assert.equal(reject.options.opensAppToForeground, false);
+  assert.equal(approve.options.isAuthenticationRequired, true);
+  assert.equal(reject.textInput.submitButtonTitle, 'Reject');
+  assert.ok(reject.textInput.placeholder);
+  assert.ok(getApprovalActions('ios', {}).every(action => action.options.opensAppToForeground));
+  assert.ok(getApprovalActions('android', bridge).every(action => action.options.opensAppToForeground));
+});

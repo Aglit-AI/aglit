@@ -142,6 +142,35 @@ class SharedKeychainModule: NSObject {
     }
 
     @objc
+    func pendingNotificationApprovals(_ resolver: @escaping RCTPromiseResolveBlock,
+                                      rejecter: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async {
+            resolver(AglitNotificationApprovalExecution.shared.pendingResponses())
+        }
+    }
+
+    @objc
+    func notificationApprovalDeadline(_ key: String, resolver: @escaping RCTPromiseResolveBlock,
+                                      rejecter: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async {
+            if let deadline = AglitNotificationApprovalExecution.shared.deadline(key) {
+                resolver(deadline)
+            } else {
+                resolver(NSNull())
+            }
+        }
+    }
+
+    @objc
+    func finishNotificationApproval(_ key: String, resolver: @escaping RCTPromiseResolveBlock,
+                                    rejecter: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async {
+            AglitNotificationApprovalExecution.shared.finish(key)
+            resolver(nil)
+        }
+    }
+
+    @objc
     func readNotificationServiceStages(_ resolver: @escaping RCTPromiseResolveBlock,
                                        rejecter: @escaping RCTPromiseRejectBlock) {
         guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile.shared") else {
