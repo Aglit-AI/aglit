@@ -69,9 +69,10 @@ function createLifecycle(options={}) {
  function stagingPipelineOutput(r){
   return r.pool==='staging-ios'&&path.dirname(r.output)===path.join(pipeline,'mobile-staging-ios')&&!!consumerIds(r);
  }
+ const completedPreparation=r=>r.status==='complete'||r.status==='consumer-trimmed'&&Number.isSafeInteger(r.completedAt)&&Number.isSafeInteger(r.sourceRetiredAt);
  function completedPublication(r){
   const consumer=consumerIds(r);
-  if(!stagingPipelineOutput(r)||r.status!=='complete'||!closedPid(r.ownerPid))throw Error('Original completed staging output required');
+  if(!stagingPipelineOutput(r)||!completedPreparation(r)||!closedPid(r.ownerPid))throw Error('Original completed staging output required');
   const registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
   const journal=privateEvidence(path.join(r.output,uploadJournal)),value=journal.value;
   const bytes=journal.bytes.toString('utf8'),ipa=build.value.ipa;
@@ -253,37 +254,44 @@ function createLifecycle(options={}) {
   write(file,{...r,status:'consumer-failed',preparedSnapshot:r.snapshot,snapshot:admitted.first,consumerFailure:{kind:'original-preparation-owner-failed-consumer-v1',ownerPid:process.pid}});return {consumerFailureRecorded:true};
  });}
 
- function trimCompletedDependencies(file,r){
+ function trimCompletedDependencies(file,r,retireSource=false){
   // Publication can remain pending after a successful export. Its signed
   // archive needs custody; the closed preparation's dependencies do not.
-  if(r.pool!=='staging-ios'||r.status!=='complete'||!r.snapshot||
+  if(r.pool!=='staging-ios'||!completedPreparation(r)||!r.snapshot||!closedPid(r.ownerPid)||
      path.dirname(r.output)!==path.join(pipeline,'mobile-staging-ios'))return;
   const source=path.join(r.output,'source');if(!fs.existsSync(source))return;
   const record=privateEvidence(file),registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
   if(build.value.kind!=='aglit-staging-ios-build-v1'||build.value.sourceCommit!==registration.value.sourceCommit||
      build.value.bundleId!==registration.value.bundleId||String(build.value.build)!==String(registration.value.build)||
      build.value.internalOnly!==true||!r.snapshot.entries.includes('staging-build.json'))return;
-  const paths=['node_modules','packages/mobile-app/node_modules','packages/mobile-app/ios/Pods'].map(p=>path.join(source,p)).filter(p=>fs.existsSync(p));
+  const paths=(retireSource?[source]:['node_modules','packages/mobile-app/node_modules','packages/mobile-app/ios/Pods'].map(p=>path.join(source,p))).filter(p=>fs.existsSync(p));
   if(!paths.length)return;
   for(const p of paths){owned(p,true);if(fs.realpathSync(p)!==p)return {disposition:'preserved',reason:'aliased-dependency'};}
   if(pinned(r.output))return {disposition:'preserved',reason:'selected-output'};
   if(!native(r.output))return {disposition:'preserved',reason:'native-reference-or-unavailable-inventory'};
-  // This operation touches dependencies only. A later upload journal or
-  // archive metadata update must not pin them; authored source still must match.
+  // Signed products stay in their original output. Later upload/archive metadata
+  // does not pin preparation inputs; the frozen source itself still must match.
   if(sourceIdentity(r.output)!==r.snapshot.sourceSha256)return {disposition:'preserved',reason:'changed-source'};
   record.assertCurrent();registration.assertCurrent();build.assertCurrent();
   if(pinned(r.output)||!native(r.output)||sourceIdentity(r.output)!==r.snapshot.sourceSha256)return {disposition:'preserved',reason:'consumer-changed'};
   for(const p of paths)fs.rmSync(p,{recursive:true});
   // Dependencies are excluded from source identity: no receipt or source
   // snapshot is rewritten to hide a changed authored file or signed output.
-  return {disposition:'retired-dependencies',paths};
+  if(retireSource){r.status='consumer-trimmed';r.sourceRetiredAt=Date.now();write(file,r);}
+  return {disposition:retireSource?'retired-source':'retired-dependencies',paths};
  }
  function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind);
   for(const {file,r}of all)if(fs.existsSync(r.output))try{
    const result=trimCompletedDependencies(file,r);
    if(result)console.log(JSON.stringify({kind:'aglit-mobile-preparation-dependencies-v1',output:r.output,...result}));
   }catch(error){console.error('Completed preparation dependencies preserved: '+error.message);}
-  const complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
+  const complete=all.filter(x=>completedPreparation(x.r)&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
+  // Bound preparation sources independently of signed archives and upload custody.
+  // Keep the two newest completed sources; an unchanged older source is disposable.
+  for(const {file,r}of complete.filter(x=>fs.existsSync(path.join(x.r.output,'source'))).slice(2))try{
+   const result=trimCompletedDependencies(file,r,true);
+   if(result)console.log(JSON.stringify({kind:'aglit-mobile-preparation-source-v1',output:r.output,...result}));
+  }catch(error){console.error('Completed preparation source preserved: '+error.message);}
   const publications=new Map(),keep=new Set();let otherComplete=0;
   for(const {r}of complete){
    if(stagingPipelineOutput(r)){
@@ -295,7 +303,7 @@ function createLifecycle(options={}) {
    }else if(otherComplete++<2)keep.add(r.id);
   }
   const result=[];
-  for(const {file,r}of all){if(!fs.existsSync(r.output)||keep.has(r.id)||!['complete','preparation-failed','consumer-failed'].includes(r.status)||!r.snapshot)continue;
+  for(const {file,r}of all){if(!fs.existsSync(r.output)||keep.has(r.id)||!(completedPreparation(r)||['preparation-failed','consumer-failed'].includes(r.status))||!r.snapshot)continue;
    try{
     let consumer,original,failureRecord;
     if(r.status==='consumer-failed'){
@@ -310,7 +318,8 @@ function createLifecycle(options={}) {
     const publication=publications.get(r.id);
     const omitUploadJournal=!!publication&&!r.snapshot.entries.includes(uploadJournal);
     const first=snapshot(r.output,omitUploadJournal);
-    if(JSON.stringify(first)!==JSON.stringify(r.snapshot))continue;
+    const expected=r.sourceRetiredAt&&!fs.existsSync(path.join(r.output,'source'))?{...r.snapshot,sourceSha256:null,entries:r.snapshot.entries.filter(name=>name!=='source')}:r.snapshot;
+    if(JSON.stringify(first)!==JSON.stringify(expected))continue;
     if(!native(r.output)||pinned(r.output)||JSON.stringify(snapshot(r.output,omitUploadJournal))!==JSON.stringify(first))continue;
     consumer?.assertCurrent();original?.registration.assertCurrent();failureRecord?.assertCurrent();if(r.status==='consumer-failed'&&!closedPid(r.ownerPid))continue;
     const retained=publication?{...r,publicationJournal:{bytes:publication.bytes,sha256:publication.sha256}}:r;
