@@ -9,12 +9,36 @@ const execute = promisify(execFile);
 export const aglitBrowserExtensionStoreUrl = 'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
 const storeExtensionId = 'bbobmchijgohbkajmidhccpdgmdfinno';
 
+type BrowserInspection = ReturnType<ReturnType<typeof browserExtensionRuntime>['host']['inspect']>;
+let pendingBrowserInspection: Promise<BrowserInspection> | undefined;
+
+function inspectBrowserOffMainThread(resources: string, userData: string): Promise<BrowserInspection> {
+  if (!pendingBrowserInspection) {
+    // Copied extensions can live in protected or stalled folders. Preserve the
+    // complete verification, but keep its filesystem reads off Electron's main thread.
+    pendingBrowserInspection = execute(PathManager.getNodeExecutablePath(), [
+      '-e',
+      'process.stdout.write(JSON.stringify(require(process.argv[1]).inspect(process.argv[2])))',
+      path.join(resources, 'browser-host.cjs'),
+      userData,
+    ], {
+      timeout: 2000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 65536,
+      windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    }).then(({ stdout }) => JSON.parse(stdout) as BrowserInspection)
+      .finally(() => { pendingBrowserInspection = undefined; });
+  }
+  return pendingBrowserInspection;
+}
+
 /** One inspector for setup, native readiness and the actual bundled identity. */
 export async function getComputerUseBrowserStatus() {
   try {
-    const { host } = browserExtensionRuntime();
+    const { host, resources } = browserExtensionRuntime();
     const userData = PathManager.getUserDataPath();
-    const extension = host.inspect(userData);
+    const extension = await inspectBrowserOffMainThread(resources, userData);
     let connected = false;
     if (extension.enabled) {
       try {
