@@ -24,6 +24,8 @@ Explain that coherent commits will be pushed to `dev-swarm` and visual proof pub
 
 For an already signed-in enrolled controller, use `aglit console` (`aglit-dev console` for source Dev or `aglit-staging console` for staging) to open Console with account and device verification completed. The CLI environment selects the profile. A company account server saved in that profile takes precedence over its built-in endpoint. Use Console WebRTC for authorized visual control, or `aglit ssh list` then `aglit ssh DEVICE_ID --command COMMAND` on supported Macs. SSH resolves enrolled device trust automatically; DEVICE_ID is not an employee ID or hostname. Over an existing authorized SSH connection, use the installed SDK and actual employee identity for the same canonical actions as MCP. Preserve passkeys, native approvals and E2E. See [Connect devices](../aglit-connect-devices/SKILL.md) for requirements.
 
+For a newly enrolled development device, verify the project synced and ordinary Git can reach its origin. Follow [Git on a newly enrolled device](../aglit-connect-devices/references/connection-guide.md#git-on-a-newly-enrolled-device) if Git or GitHub access is missing.
+
 ## Establish private hot reload
 
 Verify each original host, account, repository and selected device. Honor the repository's canonical source location. For Aglit enrollment/access only, use [Connect devices](../aglit-connect-devices/SKILL.md) when needed; inspect installed tools rather than invent CLI operations. Network reachability does not grant application authorization.
