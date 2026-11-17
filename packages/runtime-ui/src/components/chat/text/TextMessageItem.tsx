@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 import { AgentHintCard } from './AgentHintCard';
 import { AideOutcomeCard, parseAideReviewReport } from '../shared/AideOutcomeCard';
@@ -14,6 +15,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   Box,
+  CalendarClock,
   CheckCircle2,
   FileText,
   ImageIcon,
@@ -731,11 +733,26 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   const message = props.item.data;
   const metadata = message.metadata;
   const author = getMessageAuthor(message);
+  const isTaskRunPrompt = message.role === 'user' &&
+    metadata?.source === 'p1_chat' && metadata?.sourceDetail === 'background_task_execution';
+  if (isTaskRunPrompt) {
+    return (
+      <aside aria-label="Task run" className="px-1 sm:px-3">
+        <TaskActivityCard icon={CalendarClock} navigation={null}>
+          <p className="whitespace-pre-wrap">
+            <strong className="text-[11px] font-semibold">Task run</strong>{' '}
+            {stripPastedTags(resolveMessageContentText(message.content))}
+          </p>
+        </TaskActivityCard>
+      </aside>
+    );
+  }
   const isTaskAutomation = message.role === 'user' && (
+    // Native user items need no agent identity to present a hint as task activity.
+    /^Hint:\s/.test(resolveMessageContentText(message.content)) ||
     // Older native history pages retain the verified author but omit source.
     (author?.id === 'task-automation' && author.role === 'automation') ||
-    metadata?.source === 'pending_todo_automation' ||
-    (metadata?.source === 'p1_chat' && metadata?.sourceDetail === 'background_task_execution')
+    metadata?.source === 'pending_todo_automation'
   );
   if (isTaskAutomation) {
     return (
