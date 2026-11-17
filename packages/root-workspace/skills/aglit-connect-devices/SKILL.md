@@ -12,7 +12,7 @@ Distinguish the **controller**, the **original control host**, the **employee**,
 - For computer enrollment, automatic browser login with `aglit console`, WebRTC UI control, or private SSH between Macs, read [the connection guide](references/connection-guide.md). Check installed help and runtime compatibility; source Dev validation does not establish availability in an older npm release.
 - For physical phones, existing or new simulators, or registering a printer/drone/other device, read [the device integration guide](references/device-integration.md). It includes discovery, input setup, the shared interface, registration examples, and viewer URLs.
 - For an existing registration, reuse its exact employee/device identity instead of enrolling a duplicate.
-- For GitHub access from a synced project, use [standard Git with device-local SSH keys](references/connection-guide.md#git-on-a-newly-enrolled-device).
+- For GitHub access from a synced project, follow [Git on a newly enrolled device](references/connection-guide.md#git-on-a-newly-enrolled-device).
 - For CLI access settings, saved agent prompts, employee discovery, task reads, and cross-device task messages, read [CLI management](references/cli-management.md). Use the current installation’s help and existing authorized channels.
 
 Computer installer support and peripheral adapter support are separate. The documented computer installer targets Apple silicon macOS and Windows x64 with a compatible Desktop release. iOS/Android peripherals run through their supported original host adapters; this does not establish standalone phone or arbitrary IoT runtime enrollment.
