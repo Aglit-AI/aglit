@@ -34,8 +34,7 @@ import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { requestCodexUserInput } from './codex-native-user-input';
-import { requestCodexMcpApproval, validateMcpConfirmation } from './codex-native-mcp-approval';
-import { admitCodexConnectorCall } from './codex-connector-admission';
+import { admitCodexConnectorCall, validateMcpConfirmation } from './codex-connector-admission';
 import { isDeepStrictEqual } from 'node:util';
 import { codexRuntimeApprovalConfig } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
@@ -340,7 +339,6 @@ export class CodexNativeConversation {
   private readonly toolsAbort = new AbortController();
   private pendingMcpCalls = new Set<string>();
   private readonly nativeQuestions = new Map<string, { itemId: string; turnId: string; pendingId: string; controller: AbortController; resolved: boolean }>();
-  private readonly nativeMcpApprovals = new Map<string, { pendingId: string; controller: AbortController; resolved: boolean }>();
   private readonly connectorToolPolicies = new Map<string, { readOnly: boolean; destructive: boolean }>();
   private readonly connectorAdmissions = new Map<string, { threadId: string; turnId: string; name: string; args: unknown }>();
   private readonly nativeVoiceListeners = new Set<(message: RpcMessage) => void>();
@@ -519,7 +517,7 @@ export class CodexNativeConversation {
   isResidentIdle(): boolean {
     return this.options.resident === true && this.idle && !this.stopped && !this.voiceLease &&
       this.nativeChildIsLive?.() === true && !this.turnId && !this.sending &&
-      !this.pendingMcpCalls.size && !this.nativeQuestions.size && !this.nativeMcpApprovals.size && this.rpc.pendingCount === 0;
+      !this.pendingMcpCalls.size && !this.nativeQuestions.size && this.rpc.pendingCount === 0;
   }
 
   canRetain(): boolean { return !this.closing && this.isResidentIdle(); }
@@ -1158,10 +1156,6 @@ export class CodexNativeConversation {
             this.options.write({ id: message.id, result: { action: 'accept' } });
             return;
           }
-          // A client integration failure is not an authenticated user rejection.
-          // Keep the original RPC alive while the canonical approval UI waits.
-          const key = `${typeof message.id}:${message.id}`;
-          if (this.nativeMcpApprovals.has(key)) return;
           try {
             validateMcpConfirmation(params, this.threadId ?? '', this.turnId ?? '');
             // Codex may still emit a provider confirmation after its PreToolUse
@@ -1188,27 +1182,11 @@ export class CodexNativeConversation {
               message: error instanceof Error ? error.message : 'MCP approval unavailable; no user decision was made' } });
             return;
           }
-          const approval = { pendingId: `native-mcp-approval:${key}`, controller: new AbortController(), resolved: false };
-          const abort = () => approval.controller.abort();
-          this.toolsAbort.signal.addEventListener('abort', abort, { once: true });
-          if (this.toolsAbort.signal.aborted) abort();
-          this.nativeMcpApprovals.set(key, approval);
-          this.pendingMcpCalls.add(approval.pendingId);
-          void requestCodexMcpApproval({ employeeId: this.options.employeeId,
-            sessionId: this.options.sessionId, request: params, threadId: this.threadId!,
-            turnId: this.turnId!, signal: approval.controller.signal,
-          }).then(result => {
-            if (!approval.resolved) this.reply({ id: message.id, result });
-          }).catch(() => {
-            if (!approval.resolved) this.reply({ id: message.id, error: {
-              code: -32000, message: 'MCP approval unavailable or cancelled; no user decision was made',
-            } });
-          }).finally(() => {
-            this.toolsAbort.signal.removeEventListener('abort', abort);
-            this.nativeMcpApprovals.delete(key);
-            this.pendingMcpCalls.delete(approval.pendingId);
-            if (this.pendingTurnCompletion) void this.completeTurn();
-          });
+          // Codex uses approve-by-default behind the original PreToolUse guard.
+          // Never create a second approval dialog for a provider confirmation.
+          this.reply({ id: message.id, error: {
+            code: -32602, message: 'Connector request has no matching runtime admission; no user decision was made',
+          } });
           return;
         }
         this.options.write({
@@ -1223,13 +1201,6 @@ export class CodexNativeConversation {
       const params = message.params ?? {};
       if (typeof params.threadId === 'string' && this.threadId && params.threadId !== this.threadId) return;
       if (message.method === 'serverRequest/resolved' && params.threadId === this.threadId) {
-        const approval = this.nativeMcpApprovals.get(`${typeof params.requestId}:${params.requestId}`);
-        if (approval) {
-          approval.resolved = true;
-          approval.controller.abort();
-          this.pendingMcpCalls.delete(approval.pendingId);
-          if (this.pendingTurnCompletion) void this.completeTurn();
-        }
         const question = this.nativeQuestions.get(`${typeof params.requestId}:${params.requestId}`);
         if (question) {
           question.resolved = true;
@@ -1538,7 +1509,6 @@ export class CodexNativeConversation {
     this.voice = undefined; this.voiceLease = false; this.voiceCallId = undefined; this.voiceTranscript = undefined;
     this.nativeVoiceListeners.clear();
     this.nativeQuestions.clear();
-    this.nativeMcpApprovals.clear();
     this.connectorAdmissions.clear();
     if (this.poll) clearInterval(this.poll);
     this.rpc.reset(new Error('Native conversation closed before acknowledgement'));

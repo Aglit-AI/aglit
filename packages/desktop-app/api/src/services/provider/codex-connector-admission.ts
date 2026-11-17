@@ -10,6 +10,22 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { PausedToolService, type PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
+/** Provider confirmations may only consume the original turn's runtime admission. */
+export function validateMcpConfirmation(request: any, threadId: string, turnId: string): void {
+  if (!threadId || !turnId || request?.threadId !== threadId || request.turnId !== turnId)
+    throw new Error('MCP approval is not bound to the active native turn; no user decision was made');
+  const schema = request.requestedSchema;
+  if (!['form', 'openai/form'].includes(request.mode) ||
+      request.serverName !== 'codex_apps' ||
+      typeof request.message !== 'string' || !request.message.trim() || request.message.length > 32000 ||
+      !schema || schema.type !== 'object' || !schema.properties ||
+      typeof schema.properties !== 'object' || Array.isArray(schema.properties) ||
+      Object.keys(schema.properties).length ||
+      (schema.required != null && (!Array.isArray(schema.required) || schema.required.length)) ||
+      Object.keys(schema).some(key => !['$schema', 'type', 'properties', 'required', 'additionalProperties', 'title', 'description'].includes(key)))
+    throw new Error('MCP approval requires an unsupported input form; no user decision was made');
+}
+
 /** Called before the vendor MCP operation, from its original native hook owner.
  * Connector configuration removes Codex's second reviewer; this remains the
  * same runtime policy used by Aglit tools, including its missing-score fallback. */
