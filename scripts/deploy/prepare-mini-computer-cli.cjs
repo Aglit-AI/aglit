@@ -68,7 +68,7 @@ function bootstrapDependencies(repository) {
   const projected=JSON.parse(files.get('package.json')),workspace=JSON.parse(files.get('source-workspaces.json'));
   const canonical=value=>JSON.stringify(value,(_key,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
   if(lock.lockfileVersion!=='9.0'||projectedLock.lockfileVersion!=='9.0'||!workspace||Object.keys(workspace).sort().join(',')!=='kind,packages'||workspace.kind!=='aglit-host-source-workspaces-v1'||!Array.isArray(workspace.packages)||workspace.packages.length<1||workspace.packages.length>2||projected.name!==host.name)throw Error('Current projected Host workspace proof required');
-  const names=new Set();
+  const names=new Set(),qualifiedRegistryRows=new Map();
   for(const item of workspace.packages){
     const expected=item?.name==='@aglit-ai/cli'?'packages/cli':item?.name==='@aglit-ai/host-setup-shared'?'packages/host-setup-shared':null;
     if(!expected||names.has(item.name)||Object.keys(item).sort().join(',')!=='directory,importer,manifest,name,pin,section'||item.directory!==expected||item.section!=='devDependencies'||item.pin!=='workspace:*'||host.devDependencies?.[item.name]!=='workspace:*')throw Error('Closed current source workspace required');names.add(item.name);
@@ -77,7 +77,16 @@ function bootstrapDependencies(repository) {
     if(manifest.name!==item.name||canonical(item.manifest)!==canonical(manifest)||canonical(item.importer)!==canonical(lock.importers?.[expected])||canonical(linked)!==canonical({specifier:'workspace:*',version:'link:'+path.posix.relative('packages/host-app',expected)}))throw Error('Current source workspace projection changed');
     for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [name,pin]of Object.entries(manifest[section]??{})){
       const original=item.importer[section]?.[name],slots=['dependencies','devDependencies','optionalDependencies'].filter(key=>projected[key]?.[name]!==undefined);
-      if(!original||original.specifier!==pin||slots.length!==1||projected[slots[0]][name]!==pin||canonical(projectedLock.importers?.['.']?.[slots[0]]?.[name])!==canonical(original))throw Error('Exact projected CLI registry dependencies required');
+      const selected=slots.length===1?projectedLock.importers?.['.']?.[slots[0]]?.[name]:undefined;
+      const originalMatch=projected[slots[0]]?.[name]===pin&&canonical(selected)===canonical(original);
+      // The producer reuses a Host dependency when both frozen resolutions agree,
+      // even when the workspace and Host declared different ranges.
+      const hostMatch=['dependencies','devDependencies','optionalDependencies'].some(section=>
+        host[section]?.[name]===projected[slots[0]]?.[name]&&
+        canonical(lock.importers?.['packages/host-app']?.[section]?.[name])===canonical(selected));
+      const workspaceMatch=qualifiedRegistryRows.has(name)&&canonical(qualifiedRegistryRows.get(name))===canonical(selected);
+      if(!original||original.specifier!==pin||slots.length!==1||!selected||canonical({...selected,specifier:pin})!==canonical(original)||(!originalMatch&&!hostMatch&&!workspaceMatch))throw Error('Exact projected CLI registry dependencies required');
+      qualifiedRegistryRows.set(name,selected);
     }
   }
   if(!names.has('@aglit-ai/cli'))throw Error('Original projected CLI workspace required');
