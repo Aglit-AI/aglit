@@ -1026,7 +1026,8 @@ private func postKeyboardEvent(_ event: CGEvent, pid: Int32?, forceHid: Bool = f
 // A 2 ms phase interval preserves distinct down/up events while keeping fast typing responsive.
 private let hidTypingKeyPhaseDelayMicroseconds: useconds_t = 2_000
 
-private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false) {
+private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false,
+                      phaseDelayMicroseconds: useconds_t = hidTypingKeyPhaseDelayMicroseconds) {
     let source = forceHid ? try? inputEventSource() : nil
     for scalar in text.unicodeScalars {
         if forceHid,
@@ -1036,12 +1037,12 @@ private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false)
                 down.flags = stroke.flags
                 postKeyboardEvent(down, pid: nil, forceHid: true)
             }
-            usleep(hidTypingKeyPhaseDelayMicroseconds)
+            usleep(phaseDelayMicroseconds)
             if let up = CGEvent(keyboardEventSource: source, virtualKey: stroke.keyCode, keyDown: false) {
                 up.flags = stroke.flags
                 postKeyboardEvent(up, pid: nil, forceHid: true)
             }
-            usleep(hidTypingKeyPhaseDelayMicroseconds)
+            usleep(phaseDelayMicroseconds)
             continue
         }
         let characters = Array(String(scalar).utf16)
@@ -2269,17 +2270,17 @@ private func dispatchInput(_ command: InputCommand) throws {
             }
             try requireCredentialTarget()
             let selectAll = InputModifiers(shift: false, control: false, option: false, command: true)
-            try postKey("a", keyDown: true, modifiers: selectAll, forceHid: true)
-            // Release pressed keys even if focus changes; never leave a modifier chord held.
-            try postKey("a", keyDown: false, modifiers: selectAll, forceHid: true)
+            try pressKey("a", modifiers: selectAll, holdMs: 18, forceHid: true)
+            // Secure fields can drop rapid synthetic events under host pressure.
+            // Keep the ordinary typing rate, but pace this guarded credential path.
+            usleep(20_000)
             for scalar in text.unicodeScalars {
                 try requireCredentialTarget()
-                typeText(String(scalar), forceHid: true)
+                typeText(String(scalar), forceHid: true, phaseDelayMicroseconds: 20_000)
             }
             if command.pressEnter == true {
                 try requireCredentialTarget()
-                try postKey("return", keyDown: true, modifiers: nil, forceHid: true)
-                try postKey("return", keyDown: false, modifiers: nil, forceHid: true)
+                try pressKey("return", modifiers: nil, holdMs: 18, forceHid: true)
             }
             break
         }
