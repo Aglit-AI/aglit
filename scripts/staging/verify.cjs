@@ -82,7 +82,10 @@ async function verify(){
  const providers=await readOrigin(ORIGIN+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!providers.ok)throw Error('Staging account bootstrap unavailable');
  const discovery=await providers.json();
- if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||JSON.stringify(discovery.providers.map(p=>p.id).sort())!==JSON.stringify(['apple','google'])||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise/provider/reporting configuration differs');
+ if(discovery.deploymentMode!=='self-hosted'||discovery.billing?.provider!=='stripe'||!discovery.billing.enabled||discovery.loginReporting?.enabled!==true||discovery.loginReporting.localRetentionDays!==90||discovery.loginReporting.remoteCollector!==false)throw Error('Staging enterprise, billing, or reporting configuration differs');
+ const providerIds=JSON.stringify(discovery.providers.map(provider=>provider.id).sort());
+ // Qualification requires both OAuth providers. Email-code login has a separate opt-in.
+ if(providerIds!=='["apple","google"]'&&providerIds!=='["apple","email","google"]')throw Error('Staging login providers must include Apple and Google; email code is optional');
  await verifyRenderer(ORIGIN,expected.files,readOrigin);
  if(process.argv.includes('--release')){
   const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(artifact),'acceptance.json'),'utf8'));
