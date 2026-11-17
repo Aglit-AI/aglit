@@ -6316,6 +6316,7 @@ class VoiceWebSocketService {
               metadata: {
                 source: 'queued_user_message',
                 sourceDetail: 'voice_barge_in',
+                author: session.acceptedAudioInput?.author ?? { kind: 'unknown', id: 'unresolved-voice-sender', displayName: 'Unknown speaker' },
               },
             });
           } catch (logError) {
@@ -6474,6 +6475,7 @@ class VoiceWebSocketService {
                     metadata: {
                       source: 'queued_user_message',
                       sourceDetail: 'voice_barge_in',
+                      author: session.acceptedAudioInput?.author ?? { kind: 'unknown', id: 'unresolved-voice-sender', displayName: 'Unknown speaker' },
                     },
                   });
                 } catch (logError) {

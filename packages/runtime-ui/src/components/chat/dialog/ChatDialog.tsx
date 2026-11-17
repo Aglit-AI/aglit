@@ -1,4 +1,5 @@
 import { agentSettingsAction } from '../../settings/agent-settings-action';
+import { withLocalUserMessageIdentity } from './localUserMessage';
 import { AvatarRoom } from '../avatar/AvatarRoom';
 import { defaultStorybookForEmployee } from '@aglit-ai/types';
 import { AvatarScene } from '../avatar/AvatarScene';
@@ -3143,7 +3144,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         typeof existingClientMessageId === 'string' && existingClientMessageId.trim().length > 0
           ? existingClientMessageId.trim()
           : `local-optimistic-${sessionId}-${Date.now().toString(36)}`;
-      const message: SessionMessage = {
+      const message: SessionMessage = withLocalUserMessageIdentity({
         clientMessageId,
         role: 'user',
         content: trimmed,
@@ -3152,7 +3153,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         metadata: {
           source: 'local_optimistic_text_send',
         },
-      };
+      });
       setLocalOptimisticTextMessages(prev => {
         if (
           prev.some(

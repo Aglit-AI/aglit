@@ -511,6 +511,25 @@ export interface RespondToUserAttachmentInput {
  */
 export type SessionMessageStatus = 'queued' | 'sent';
 
+/** Shape validation only: an author record never supplies authentication or authority. */
+export function isMessageAuthor(value: unknown): value is MessageAuthor {
+  if (!value || typeof value !== 'object') return false;
+  const author = value as Record<string, unknown>;
+  return ['agent', 'user', 'system', 'unknown'].includes(String(author.kind)) &&
+    typeof author.id === 'string' && Boolean(author.id.trim()) &&
+    typeof author.displayName === 'string' && Boolean(author.displayName.trim());
+}
+
+/** New user-role timeline writes must identify their actual sender.
+ * Historical reads remain compatible with messages that predate attribution.
+ * System and unknown authors are explicit; a provider role is not a human identity.
+ */
+export interface UserMessageInput {
+  content: string;
+  timestamp: Date;
+  metadata: Record<string, unknown> & { author: MessageAuthor };
+}
+
 export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;

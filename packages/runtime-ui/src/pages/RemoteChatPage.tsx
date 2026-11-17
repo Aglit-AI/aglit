@@ -1,4 +1,5 @@
 import { getPublicAppOrigin } from '../config/service-endpoints';
+import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
 import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
@@ -1765,6 +1766,7 @@ function ResolvedRemoteChatPage({
         appendConversationMessage(sessionId, {
           role: 'user',
           content: `Scenario started: "${scenario.name}"`,
+          metadata: { source: 'scenario_status', author: { kind: 'system', id: 'scenario-runtime', displayName: 'Scenario runtime' } },
           timestamp: new Date(),
           clientMessageId: `scenario-started-${sessionId}-${Date.now().toString(36)}`,
           status: 'sent',
@@ -1823,13 +1825,13 @@ function ResolvedRemoteChatPage({
             throw new Error('Agent ID is required to send a scenario launch message');
           }
           const launchMessage = launchMessageTemplate.replace(/\{scenarioName\}/g, scenario.name);
-          appendConversationMessage(sessionId, {
+          appendConversationMessage(sessionId, withLocalUserMessageIdentity({
             role: 'user',
             content: launchMessage,
             timestamp: new Date(),
             clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
             status: 'sent',
-          });
+          }));
           await runtimeApi.sendMessage(launchMessage, launchEmployeeId, sessionId, {
           });
         }
@@ -4964,7 +4966,7 @@ function ResolvedRemoteChatPage({
         message => message.clientMessageId === clientMessageId
       );
       if (!hasOptimisticMessage) {
-        appendConversationMessage(normalizedSessionId, {
+        appendConversationMessage(normalizedSessionId, withLocalUserMessageIdentity({
           id: clientMessageId,
           clientMessageId,
           role: 'user',
@@ -4975,7 +4977,7 @@ function ResolvedRemoteChatPage({
             source: 'mobile_notification_reply',
             notificationReplyId: pendingReply.id,
           },
-        });
+        }));
       }
 
       try {
@@ -4983,8 +4985,7 @@ function ResolvedRemoteChatPage({
           pendingReply.message,
           replyEmployeeId,
           normalizedSessionId,
-          {
-          }
+          {}
         );
         if (sendResult.success === false) {
           throw new Error('The reply was not accepted by the chat runtime');
@@ -5116,7 +5117,7 @@ function ResolvedRemoteChatPage({
       if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
         appendConversationMessage(
           normalizedSessionId,
-          {
+          withLocalUserMessageIdentity({
             clientMessageId,
             role: 'user',
             content: trimmedMessage,
@@ -5130,7 +5131,7 @@ function ResolvedRemoteChatPage({
             metadata: {
               source: 'remote_new_chat_handoff',
             },
-          },
+          }),
           { employeeId: pendingLaunchEmployeeId }
         );
       }
