@@ -23,9 +23,11 @@ import {
   MicOff,
   Minimize,
   Mouse,
+  Pencil,
   Power,
   RotateCw,
   Terminal,
+  Trash2,
   Volume,
   Volume2,
   VolumeX,
@@ -86,8 +88,12 @@ type WebRtcLiveStreamHeaderControlsProps = {
   deviceHardwareButtons?: readonly DeviceControlAction[];
   onDeviceHardwareButton?: (id: string) => void;
   onCaptureScreenshot?: () => void;
+  annotationEnabled?: boolean;
+  onToggleAnnotation?: () => void;
+  onClearAnnotations?: () => void;
   microphoneEnabled?: boolean;
   speakerEnabled?: boolean;
+  speakerError?: string;
   typeInput: string;
   typeInputRef: React.MutableRefObject<HTMLInputElement | null>;
 };
@@ -136,8 +142,12 @@ export function WebRtcLiveStreamHeaderControls({
   deviceHardwareButtons,
   onDeviceHardwareButton,
   onCaptureScreenshot,
+  annotationEnabled = false,
+  onToggleAnnotation,
+  onClearAnnotations,
   microphoneEnabled = false,
   speakerEnabled = false,
+  speakerError,
   typeInput,
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
@@ -374,6 +384,8 @@ export function WebRtcLiveStreamHeaderControls({
     !onToggleMicrophone &&
     !onToggleSpeaker &&
     !onCaptureScreenshot &&
+    !onToggleAnnotation &&
+    !onClearAnnotations &&
     !(deviceHardwareButtons && deviceHardwareButtons.length > 0)
   ) {
     return undefined;
@@ -658,17 +670,28 @@ export function WebRtcLiveStreamHeaderControls({
         type="button"
         {...buildActionButtonHandlers(onToggleSpeaker)}
         className={actionButtonClass(speakerEnabled)}
-        title={speakerEnabled ? 'Mute remote audio' : 'Play remote audio'}
+        title={speakerError ?? (speakerEnabled ? 'Mute remote audio' : 'Play remote audio')}
         aria-pressed={speakerEnabled}
         aria-label={speakerEnabled ? 'Mute remote audio' : 'Play remote audio'}
       >
         {renderActionContent(
           'Speaker',
-          speakerEnabled ? (
-            <Volume2 className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <VolumeX className="h-4 w-4" aria-hidden="true" />
-          )
+          <span className="relative inline-flex h-4 w-4 items-center justify-center">
+            {speakerEnabled ? (
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            )}
+            {speakerError && (
+              <span
+                className="absolute -right-2 -top-1 text-sm font-bold leading-none text-red-500"
+                role="img"
+                aria-label={speakerError}
+              >
+                !
+              </span>
+            )}
+          </span>
         )}
       </button>
     );
@@ -763,6 +786,31 @@ export function WebRtcLiveStreamHeaderControls({
         {renderActionContent('Chat', <MessageCircle className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
+  }
+
+  if (onToggleAnnotation || onClearAnnotations) {
+    if (actionItems.length > 0) {
+      actionItems.push(
+        <div key="annotation-divider" role="separator" aria-label="Annotation actions"
+          aria-orientation={useHorizontalDockLayout ? 'vertical' : 'horizontal'}
+          className={useHorizontalDockLayout ? 'mx-1 h-7 w-px shrink-0 bg-white/25' : 'my-1 h-px w-7 shrink-0 bg-white/25'} />
+      );
+    }
+    if (onToggleAnnotation) {
+      pushAction('annotate', <button type="button"
+        {...buildActionButtonHandlers(onToggleAnnotation)}
+        className={actionButtonClass(annotationEnabled)} title="Annotate" aria-label="Annotate"
+        aria-pressed={annotationEnabled}>
+        {renderActionContent('Annotate', <Pencil className="h-4 w-4" aria-hidden="true" />)}
+      </button>);
+    }
+    if (onClearAnnotations) {
+      pushAction('clear-annotations', <button type="button"
+        {...buildActionButtonHandlers(onClearAnnotations)}
+        className={actionButtonClass()} title="Clear mine" aria-label="Clear mine">
+        {renderActionContent('Clear mine', <Trash2 className="h-4 w-4" aria-hidden="true" />)}
+      </button>);
+    }
   }
 
   if (actionItems.length === 0) {
