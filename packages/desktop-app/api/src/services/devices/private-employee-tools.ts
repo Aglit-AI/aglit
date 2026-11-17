@@ -10,6 +10,9 @@ import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
 import { issueClientEnrollment, type EnrollmentTeam } from '../remote/remote-client-enrollment';
 import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { readReassignmentProject } from './task-reassignment-project';
+import { REQUIRED_SYNCED_PROJECT_ARGUMENT } from './employee-task-project-binding';
 
 export type PrivateEmployee = {
   employeeId: string; name: string; deviceId: string; fingerprint?: string; local: boolean;
@@ -90,13 +93,27 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
   const forwarded = delegatedCreate ? omitToolExecutionEnvelope(args) : { ...args };
   forwarded.x_aglit_ai_tool_reason = args.x_aglit_ai_tool_reason ??
     `Run ${name} for the requested cross-employee operation`;
+  const audience = delegatedCreate
+    ? await (await import('../task/task-creation-audience')).readTaskCreationAudience(storage, context)
+    : undefined;
+  const sequence = args.sequence as { tool?: { config?: { toolId?: string } } } | undefined;
+  const createsChat = delegatedCreate && args.kind !== 'project' &&
+    args.reportHandoffPolicy !== 'hourly_persistent_chat' && (sequence?.tool?.config?.toolId ?? 'p1_chat') === 'p1_chat';
+  const scopedProject = createsChat && context.employeeId && context.sessionId
+    ? await readReassignmentProject(storage, context.employeeId, resolveSessionPath(storage, {
+        employeeId: context.employeeId, sessionId: context.sessionId,
+      }))
+    : undefined;
+  // Older receivers reject the unknown argument rather than silently ignore
+  // the required project in the signed metadata and launch from a fallback.
+  if (scopedProject) forwarded[REQUIRED_SYNCED_PROJECT_ARGUMENT] = true;
   const reply = await request(storage, { deviceId: employee.deviceId, publicKeyFingerprint: employee.fingerprint },
     employee.employeeId, 'executeAgentTool', {
       jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
       ...(delegatedCreate ? { _meta: {
         privateEmployeeTaskCreate: true,
-        privateEmployeeTaskAudience: await (await import('../task/task-creation-audience'))
-          .readTaskCreationAudience(storage, context),
+        privateEmployeeTaskAudience: audience,
+        ...(scopedProject ? { privateEmployeeTaskProject: scopedProject } : {}),
       } } : {}),
       params: { name, arguments: forwarded },
     }, context.abortSignal, team);

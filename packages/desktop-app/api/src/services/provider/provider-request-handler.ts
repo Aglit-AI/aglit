@@ -3317,7 +3317,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionWorkingDirectoryIsExplicit = false;
-      let reassignedProject = false;
+      let boundSyncedProject = false;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
       let sessionConfigTaskRunId: string | undefined;
@@ -3342,6 +3342,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             workingDirectory?: string;
             workingDirectorySource?: string;
             reassignedProject?: unknown;
+            syncedProject?: unknown;
             workspaceId?: string;
             taskId?: string;
             parentTaskId?: string;
@@ -3377,7 +3378,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               `â„¹ï¸ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
             );
           }
-          reassignedProject = Boolean(parsed.reassignedProject);
+          boundSyncedProject = Boolean(parsed.syncedProject || parsed.reassignedProject);
           const configuredWorkingDirectory =
             (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
             (typeof parsed.project === 'string' && parsed.project.trim()) ||
@@ -3407,8 +3408,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      if (reassignedProject && !sessionConfigWorkingDirectory)
-        throw Error('The reassigned task’s synced project directory is unavailable');
+      if (boundSyncedProject && !sessionConfigWorkingDirectory)
+        throw Error('The selected synced project directory is unavailable');
 
       if (requestBodyTaskRunIdentity !== undefined) {
         const identity =

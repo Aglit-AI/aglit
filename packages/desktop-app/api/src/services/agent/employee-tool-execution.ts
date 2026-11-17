@@ -38,6 +38,8 @@ import { toolInputDeclaresProperty } from '../tool/tool-input-schema-property';
 import type { EmployeeToolApprovalPolicy } from './employee-tool-approval-policy';
 import type { EmployeeToolApprovals } from './employee-tool-approvals';
 import { parseTaskCreationAudience } from '../task/task-creation-audience';
+import { parsePrivateEmployeeTaskProject, REQUIRED_SYNCED_PROJECT_ARGUMENT } from '../devices/employee-task-project-binding';
+import type { ReassignmentProject } from '../devices/task-reassignment-project';
 import type { EmployeeToolHistory } from './employee-tool-history';
 import type { EmployeeNotifications } from './employee-notifications';
 import { SystemSettingsServiceLike, verboseLog, customToolPreviewDebugLog, normalizeToolIdentifier, normalizeOptionalString, resolveWebsiteFaviconUrl, splitToolPreviewPayloadMeta, sanitizeToolReasonText, normalizeApprovalPrompt, buildApprovalRequest } from './employee-tool-support';
@@ -730,6 +732,10 @@ export class EmployeeToolExecution {
       // The source owns the task-creation decision. Only a signed, enrolled
       // peer can use that invocation, and its inputs must match p1_employee.create.
       const delegatedCreate = _meta.privateEmployeeTaskCreate === true;
+      let delegatedProject: ReassignmentProject | undefined;
+      if (!delegatedCreate && (args[REQUIRED_SYNCED_PROJECT_ARGUMENT] !== undefined || _meta.privateEmployeeTaskProject !== undefined)) {
+        return res.status(400).json({ error: 'Invalid private employee task project' });
+      }
       if (delegatedCreate) {
         if (stableId !== 'p1_task' || args.action !== 'create' || requestSessionId || requestSessionPathHint) {
           return res.status(400).json({ error: 'Invalid private employee task creation request' });
@@ -737,6 +743,14 @@ export class EmployeeToolExecution {
         if (!(await isEnrolledEmployeeTaskSource(req as RemoteAccessRequest, this.ports.storageManager).catch(() => false))) {
           return res.status(403).json({ error: 'Enrolled employee computer required' });
         }
+        try {
+          delegatedProject = parsePrivateEmployeeTaskProject(
+            delegatedCreate, args[REQUIRED_SYNCED_PROJECT_ARGUMENT], _meta.privateEmployeeTaskProject,
+          );
+        } catch {
+          return res.status(400).json({ error: 'Invalid private employee task project' });
+        }
+        delete args[REQUIRED_SYNCED_PROJECT_ARGUMENT];
         const employeeInput = validateGeneratedToolInput('p1_employee', { ...args, employee_id: employeeId });
         if (!employeeInput.ok) {
           return res.status(400).json({ jsonrpc: '2.0', id: req.body.id ?? null,
@@ -2100,6 +2114,7 @@ export class EmployeeToolExecution {
             enrolledEmployeeTaskCreate: delegatedCreate,
             enrolledEmployeeTaskAudience: delegatedCreate
               ? parseTaskCreationAudience(_meta.privateEmployeeTaskAudience) : undefined,
+            enrolledEmployeeTaskProject: delegatedProject,
             localSdkOperator: isAuthenticatedLocalSdkRequest(req),
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }

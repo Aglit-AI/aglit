@@ -30,14 +30,25 @@ export async function readReassignmentProject(storage: FileStorageManager, emplo
   let raw: string;
   try { raw = await readFile(path.join(sessionPath, 'session-config.json'), 'utf8'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
-  const { value: config } = parseSessionConfigPayload<{ project?: string; workingDirectory?: string }>(raw);
+  const { value: config } = parseSessionConfigPayload<{
+    project?: string; workingDirectory?: string; syncedProject?: unknown; reassignedProject?: unknown;
+  }>(raw);
+  const saved = parseReassignmentProject(config?.syncedProject ?? config?.reassignedProject);
   const directory = config?.workingDirectory || config?.project;
-  if (!directory || !path.isAbsolute(directory)) return;
+  return saved ?? (directory ? findSyncedProjectForDirectory(storage, employeeId, directory) : undefined);
+}
+
+export async function findSyncedProjectForDirectory(storage: FileStorageManager, employeeId: string, directory: string) {
+  if (!path.isAbsolute(directory)) return;
   const selected = await realpath(directory).catch(() => null);
   if (!selected) return;
 
   const sync = folderSync(storage);
-  const scope = await sync.scope(employeeId, getLocalSessionDeviceId());
+  const scope = await sync.scope(employeeId, getLocalSessionDeviceId()).catch(error => {
+    if (error instanceof Error && error.message === 'Model account owner sign-in required') return null;
+    throw error;
+  });
+  if (!scope) return;
   const projects = identityRecords(await sync.engine.records(), scope).filter(record => record.folder.account_group_id);
   const matches = [];
   for (const record of projects) {
@@ -52,7 +63,7 @@ export async function readReassignmentProject(storage: FileStorageManager, emplo
     group.id === record.folder.account_group_id && group.team_id === record.folder.team_id && group.enabled && !group.deleted));
   active.sort((a, b) => b.root.length - a.root.length);
   const match = active[0];
-  if (!match || active[1]?.root === match.root) throw Error('Select one enabled synced project before reassigning this task');
+  if (!match || active[1]?.root === match.root) throw Error('Select one enabled synced project for this directory');
   return parseReassignmentProject({
     groupId: match.record.folder.account_group_id,
     teamId: match.record.folder.team_id,
