@@ -1123,7 +1123,7 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   }
   // Controller workers can retain detached native/provider owners across code
   // adoption. Only their parent's positive idle/SQL/OS closure clears custody.
-  if (sessionIds === undefined && controllerParentRetainsGeneration(generation.pid)) return 1;
+  if (sessionIds === undefined && await controllerParentRetainsGeneration(generation.pid)) return 1;
   const invocationDir = PathManager.getActiveProviderInvocationsDir();
   let invocationRecords: Awaited<ReturnType<typeof readProviderInvocationRegistry>>;
   try {

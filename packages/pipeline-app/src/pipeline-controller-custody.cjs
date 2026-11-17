@@ -1,14 +1,18 @@
 'use strict';
 // Retention metadata only: never an admission, provider, or execution grant.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {execFile}=require('node:child_process');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const windowsCustody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
 const root=()=>path.join(os.homedir(),'.aglit-ai','pipelines','device','controller-parents');
 function filename(identity){return path.join(root(),identity.pid+'-'+crypto.createHash('sha256').update(identity.birth).digest('hex')+'.json');}
-function read(file){
+async function read(file){
  const stat=fs.lstatSync(file);
- if(process.platform==='win32'){windows.admitPrivateDirectory(root());return JSON.parse(windows.heldPrivateBytes(file,32768).toString('utf8'));}
+ if(process.platform==='win32'){
+  await windowsCustody.admitPrivateWindowsDirectoryAsync(root());
+  return JSON.parse((await windowsCustody.heldPrivateWindowsBytesAsync(file,32768)).toString('utf8'));
+ }
  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>32768||
  typeof process.getuid==='function'&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Private controller parent retention record required');
  return JSON.parse(fs.readFileSync(file,'utf8'));
@@ -70,14 +74,27 @@ function deadParentRetainsGeneration(pid){
  finally{for(const record of held)fs.closeSync(record.fd);}
  return !absent();
 }
-function controllerParentRetainsGeneration(pid){
+async function controllerParentRetainsGeneration(pid){
  if(!Number.isSafeInteger(pid)||pid<=0)return true;
- let identity;try{identity=nativeProcessIdentity(pid);}catch{return true;}
+ let identity;
+ try{
+  if(process.platform==='win32'){
+   // Use the same CIM birth format as the writer without blocking the runtime supervisor.
+   const command='$p=Get-CimInstance Win32_Process -Filter "ProcessId = '+pid+'";if($p){$p.CreationDate.ToUniversalTime().ToString("o")}';
+   const stdout=await new Promise((resolve,reject)=>{
+    execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],
+     {encoding:'utf8',timeout:3000,maxBuffer:1024,windowsHide:true},(error,output)=>error?reject(error):resolve(output));
+   });
+   const birth=stdout.trim();
+   if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/.test(birth))return true;
+   identity={pid,birth};
+  } else identity=nativeProcessIdentity(pid);
+ }catch{return true;}
  // An absent parent can still retain detached work in its historical record.
  // Clear only this guard after native absence and no held/unknown exact-PID record.
  if(typeof identity.birth!=='string'||!identity.birth)return process.platform==='darwin'?deadParentRetainsGeneration(pid):true;
  const file=filename(identity);
- let value;try{value=read(file);}catch(error){if(error.code==='ENOENT')return false;return true;}
+ let value;try{value=await read(file);}catch(error){if(error.code==='ENOENT')return false;return true;}
  if(value.version!==1||value.parent?.pid!==identity.pid||value.parent?.birth!==identity.birth)return true;
  // The parent writes closed only after owner-free SQL shutdown AND actual child
  // close. An absent/crashed child does not independently prove command closure.
