@@ -10,7 +10,7 @@ import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/ses
 import { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { TaskService } from '../task/task-service';
-import { TaskSchedulerService } from '../task/task-scheduler-service';
+import { TaskExecutionService } from '../task/task-execution-service';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
 import { PausedToolService } from '../../runtime/desktop-approvals';
 import { hasProviderInvocationOwnerForSession, releaseProviderInvocationsForSession } from '../chat/chat-orchestrator-service';
@@ -137,7 +137,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     // Persist the fence before pausing, so another direct chat or scheduler launch
     // cannot race the transfer. A restart recovers this same durable intent.
     await saveState(storage, value);
-    await container.resolve(TaskSchedulerService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
+    await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(sourceSessionId, 'Reassigning task: ' + value.reason);
     await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null, waitingReason: 'Reassigning task: ' + value.reason });
     await releaseProviderInvocationsForSession(sourceSessionId, {
       reason: 'Task reassignment', pausedByUser: context.sessionId !== sourceSessionId,
@@ -163,7 +163,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         if (current.status === 'pending') {
           // Recover a crash between the durable fence and the initial release.
           // Deferred release lets an in-flight native tool response finish safely.
-          await container.resolve(TaskSchedulerService).pauseTaskRunForProviderRelease(current.sourceSessionId, 'Task reassignment recovery');
+          await container.resolve(TaskExecutionService).pauseTaskRunForProviderRelease(current.sourceSessionId, 'Task reassignment recovery');
           await releaseProviderInvocationsForSession(current.sourceSessionId, {
             reason: 'Task reassignment recovery', pausedByUser: false,
           });

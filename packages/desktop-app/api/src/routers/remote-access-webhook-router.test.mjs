@@ -25,13 +25,13 @@ const webhookService = {
   async getConfig() { return { enabled: true }; },
   async validateApiKey(key) { keyChecks++; return key === 'valid' ? { id: 'key-1' } : null; },
 };
-const container = { resolve(token) { return token === TaskSchedulerService ? scheduler : webhookService; } };
-class TaskSchedulerService {}
+const container = { resolve(token) { return token === TaskExecutionService ? scheduler : webhookService; } };
+class TaskExecutionService {}
 class TaskWebhookService {}
 const { createRemoteAccessWebhookRouter } = new Function(
-  'express', 'container', 'TaskSchedulerService', 'TaskWebhookService',
+  'express', 'container', 'TaskExecutionService', 'TaskWebhookService',
   `${source}; return { createRemoteAccessWebhookRouter };`
-)(express, container, TaskSchedulerService, TaskWebhookService);
+)(express, container, TaskExecutionService, TaskWebhookService);
 
 function request(app, path, method = 'POST', headers = {}) {
   return new Promise((resolve, reject) => {

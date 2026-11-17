@@ -1774,9 +1774,9 @@ export const releaseProviderInvocationsForSession = async (
   // prevents crash recovery while respond_to_user persists its final result.
   // Only actual handoffs persist a resumable paused task/run.
   if (options.disposition !== 'completed') {
-    const { TaskSchedulerService } = await import('../task/task-scheduler-service');
+    const { TaskExecutionService } = await import('../task/task-execution-service');
     await container
-      .resolve(TaskSchedulerService)
+      .resolve(TaskExecutionService)
       .pauseTaskRunForProviderRelease(normalizedSessionId, releaseReason);
   }
   const releaseStartedAt = new Date().toISOString();

@@ -47,8 +47,8 @@ async function store(file){
  return {send,close:async()=>{const closed=once(child,'close');child.send({close:true});await closed;}};
 }
 function scheduler(context){
- const text=fs.readFileSync(path.join(__dirname,'task-scheduler-service.ts'),'utf8'),parsed=ts.createSourceFile('scheduler.ts',text,ts.ScriptTarget.Latest,true);
- const cls=parsed.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='TaskSchedulerService');assert(cls);
+ const text=fs.readFileSync(path.join(__dirname,'task-execution-service.ts'),'utf8'),parsed=ts.createSourceFile('scheduler.ts',text,ts.ScriptTarget.Latest,true);
+ const cls=parsed.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='TaskExecutionService');assert(cls);
  const methods=['claimDurableRun','tryOwnSchedulerLease'].map(name=>cls.members.find(x=>x.name?.getText(parsed)===name).getText(parsed));
  const js=ts.transpileModule('class Scheduler{'+methods.join('\n')+'}\nthis.Scheduler=Scheduler;',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  vm.runInNewContext(js,context);return context.Scheduler;

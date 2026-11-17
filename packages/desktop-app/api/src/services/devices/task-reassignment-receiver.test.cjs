@@ -27,7 +27,7 @@ function fixture(t, status = 'active') {
   projectModule._compile(ts.transpileModule(fs.readFileSync(projectFilename, 'utf8'), { compilerOptions }).outputText, projectFilename);
   class TaskService {}
   class EmployeeManagementService {}
-  class TaskSchedulerService {}
+  class TaskExecutionService {}
   const service = {
     getTaskForExecution: async id => rows.get(id) ?? null,
     listTaskRuns: async id => [...launches].filter(([, task]) => task === id).map(([runId]) => ({ id: runId, chatSessionId: runId })),
@@ -44,7 +44,7 @@ function fixture(t, status = 'active') {
     if (name === 'tsyringe') return { container: { resolve: ctor => {
       if (ctor === TaskService) return service;
       if (ctor === EmployeeManagementService) return { getInstalledEmployee: async () => ({ id: 'destination', name: 'Destination' }) };
-      if (ctor === TaskSchedulerService) return { runTaskNow: async (id, options) => {
+      if (ctor === TaskExecutionService) return { runTaskNow: async (id, options) => {
         // Match the durable startup transaction: a staged paused definition cannot launch.
         assert.ok(['active', 'draft'].includes(rows.get(id)?.status),
           'Startup activation requires an active or draft definition');
@@ -62,7 +62,7 @@ function fixture(t, status = 'active') {
     if (name === './task-reassignment-project') return projectModule.exports;
     if (name === '../task/task-service') return { TaskService };
     if (name === '../agent/employee-management-service') return { EmployeeManagementService };
-    if (name === '../task/task-scheduler-service') return { TaskSchedulerService };
+    if (name === '../task/task-execution-service') return { TaskExecutionService };
     if (name === '../task/task-definition-contract') return { getTaskDefinitionEmployeeId: task => task.sequence.tool.config.employeeId };
     if (name === './employee-capacity') return { readLocalEmployeeCapacity: async () => ({
       incomplete: false, device: { load_status: 'nominal', disk_free_bytes: 2 ** 32 },

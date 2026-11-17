@@ -171,7 +171,7 @@ Email-trigger tasks are Gmail-backed and can be limited by:
 Relevant code:
 
 - `packages/desktop-app/api/src/services/task/task-email-relay-service.ts`
-- `packages/desktop-app/api/src/services/task/task-scheduler-service.ts`
+- `packages/desktop-app/api/src/services/task/task-execution-service.ts`
 
 The scheduler:
 

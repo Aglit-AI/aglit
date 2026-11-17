@@ -1,7 +1,7 @@
 import express, { Response, NextFunction } from 'express';
 import { container } from 'tsyringe';
 
-import { TaskSchedulerService } from '../services/task/task-scheduler-service';
+import { TaskExecutionService } from '../services/task/task-execution-service';
 import { TaskWebhookService } from '../services/task/task-webhook-service';
 
 const sanitizeWebhookHeaders = (
@@ -26,7 +26,7 @@ const sanitizeWebhookHeaders = (
 
 export function createRemoteAccessWebhookRouter(): express.Router {
   const router = express.Router();
-  const taskSchedulerService = container.resolve(TaskSchedulerService);
+  const taskSchedulerService = container.resolve(TaskExecutionService);
   const taskWebhookService = container.resolve(TaskWebhookService);
 
   // An old integration URL must never process plaintext under the remote-access namespace.

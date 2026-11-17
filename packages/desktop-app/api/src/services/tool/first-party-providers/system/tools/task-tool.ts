@@ -64,9 +64,9 @@ import { compactTasksForList, summarizeTaskForNavigation } from '../../../../tas
 import { createTaskProjectResolver } from '../../../../task/task-project-reference';
 import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
-  TaskSchedulerService,
+  TaskExecutionService,
   getConfiguredTaskEmployeeId,
-} from '../../../../task/task-scheduler-service';
+} from '../../../../task/task-execution-service';
 import { TaskService } from '../../../../task/task-service';
 import type { TaskCreationAudience } from '../../../../task/task-creation-audience';
 import { resolveReassignmentProject, type ReassignmentProject } from '../../../../devices/task-reassignment-project';
@@ -1444,7 +1444,7 @@ this.notifyTaskCreated(
 
     let runId: string | undefined;
     if (openNow) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       const runResult = await scheduler.runTaskNow(task.id, {
         triggerSource: 'manual',
       });
@@ -1621,7 +1621,7 @@ this.notifyTaskCreated(
 
     let runId: string | undefined;
     if (openNow) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       const runResult = await scheduler.runTaskNow(task.id, {
         triggerSource: 'manual',
       });
@@ -1807,7 +1807,7 @@ this.notifyTaskCreated(
       existingTask.status === 'paused' &&
       task.status === 'active'
     ) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       await scheduler.prepareTaskForContinuation(task, {
         sessionId:
           parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).chatSessionId) ??
@@ -1819,7 +1819,7 @@ this.notifyTaskCreated(
       task.delegatedExecution?.role !== 'manager' &&
       (task.status === 'completed' || task.status === 'paused')
     ) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       await scheduler.stopTaskForTerminalStatus(task, {
         callerSessionId: args._contextSessionId,
         fromProvider: context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio',
@@ -2041,7 +2041,7 @@ this.notifyTaskCreated(
       if (!continuedTask) {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       const sender = await resolveTaskContinuationSender(
         context,
         id =>
@@ -2679,7 +2679,7 @@ this.notifyTaskCreated(
         ? requestedAutoApproveTools
         : resolveTaskAutoApproveDefault(task);
 
-    const scheduler = container.resolve(TaskSchedulerService);
+    const scheduler = container.resolve(TaskExecutionService);
     const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
 
     const topLevelProvider =
@@ -2743,7 +2743,7 @@ this.notifyTaskCreated(
     const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
     const hasTaskExecutionOverride = true;
 
-    let runResult: Awaited<ReturnType<TaskSchedulerService['runTaskNow']>>;
+    let runResult: Awaited<ReturnType<TaskExecutionService['runTaskNow']>>;
     try {
       runResult = await scheduler.runTaskNow(task.id, {
         triggerSource,
@@ -2851,7 +2851,7 @@ this.notifyTaskCreated(
     if (!reason || !condition || typeof condition !== 'object') {
       return this.createErrorResult('reason and condition are required.');
     }
-    const scheduler = container.resolve(TaskSchedulerService);
+    const scheduler = container.resolve(TaskExecutionService);
     const task = taskId
       ? await this.resolveAccessibleTask(taskId, args)
       : sessionId
@@ -2925,7 +2925,7 @@ this.notifyTaskCreated(
     const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) return this.createErrorResult(`Task not found: ${taskId}`);
     const run = await container
-      .resolve(TaskSchedulerService)
+      .resolve(TaskExecutionService)
       .resumeTaskRun(task, readTaskScopedIdentifier(rawArgs, 'run_id', 'runId'));
     return this.createSuccessResult({
       success: true,
@@ -2967,7 +2967,7 @@ this.notifyTaskCreated(
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    const scheduler = container.resolve(TaskSchedulerService);
+    const scheduler = container.resolve(TaskExecutionService);
     const schedulerCancelled = scheduler.requestCancel(task.id);
     const orphanCancelled = schedulerCancelled
       ? false

@@ -75,7 +75,7 @@ export { ChatHistoryService } from './services/chat/chat-history-service';
 export { ConversationSearchService } from './services/chat/conversation-search-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { SystemSettingsService } from './services/system-settings-service';
-export { TaskSchedulerService } from './services/task/task-scheduler-service';
+export { TaskExecutionService } from './services/task/task-execution-service';
 export { TaskService } from './services/task/task-service';
 export { OAuthManager } from './services/tool/auth/oauth-manager';
 export { ToolsProviderService } from './services/tool/tools-provider-service';

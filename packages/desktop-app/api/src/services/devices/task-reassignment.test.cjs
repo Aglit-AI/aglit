@@ -15,7 +15,7 @@ function fixture(t, project) {
     sequence: { tool: { config: { employeeId: 'source', toolId: 'p1_chat' } } } };
   let writer = false, pendingApproval = false, failStage = false, failActivate = false, missingHistory = false, nativeReads = 0;
   const requests = [], writes = [];
-  class FileStorageManager {} class EmployeeManagementService {} class TaskService {} class TaskSchedulerService {} class PausedToolService {}
+  class FileStorageManager {} class EmployeeManagementService {} class TaskService {} class TaskExecutionService {} class PausedToolService {}
   const filename = require.resolve('./task-reassignment.ts');
   const loaded = new Module(filename, module); loaded.filename = filename; loaded.paths = module.paths;
   const state = {
@@ -32,13 +32,13 @@ function fixture(t, project) {
       if (ctor === PausedToolService) return { ensureStorageLoaded: async () => {},
         rehydratePendingApprovalsForSession: async () => pendingApproval ? [{}] : [] };
       if (ctor === FileStorageManager) return { userDataPath: root };
-      if (ctor === TaskSchedulerService) return { pauseTaskRunForProviderRelease: async () => {} };
+      if (ctor === TaskExecutionService) return { pauseTaskRunForProviderRelease: async () => {} };
       throw Error('Unexpected dependency');
     } } };
     if (name === '../core/file-storage-manager') return { FileStorageManager };
     if (name === '../agent/employee-management-service') return { EmployeeManagementService };
     if (name === '../task/task-service') return { TaskService };
-    if (name === '../task/task-scheduler-service') return { TaskSchedulerService };
+    if (name === '../task/task-execution-service') return { TaskExecutionService };
     if (name === '../../runtime/desktop-approvals') return { PausedToolService };
     if (name === './task-reassignment-state') return state;
     if (name === './task-reassignment-project') return {};
