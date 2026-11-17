@@ -1471,32 +1471,6 @@ function getEmployeeIdFromToolResult(result: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function isAwaitFinalMessageTimedOut(result: unknown): boolean {
-  if (!isRecord(result)) {
-    return false;
-  }
-  const rawMeta = result['_meta'];
-  const meta = isRecord(rawMeta) ? rawMeta : null;
-  if (!meta) {
-    return false;
-  }
-  return (
-    meta['awaitFinalMessageTimedOut'] === true || meta['await_final_message_timed_out'] === true
-  );
-}
-
-function hasFinalMessageCompletionEvidence(result: unknown): boolean {
-  if (!isRecord(result)) {
-    return false;
-  }
-  const rawMeta = result['_meta'];
-  const meta = isRecord(rawMeta) ? rawMeta : null;
-  if (!meta) {
-    return false;
-  }
-  return isCanonicalTaskFinalMessageMetadata(meta);
-}
-
 function isTodoResolvedForTaskCompletion(item: Record<string, unknown>): boolean {
   const status = typeof item.status === 'string' ? item.status.trim().toLowerCase() : '';
   if (status === 'completed') {
@@ -1521,35 +1495,6 @@ const PLACEHOLDER_TASK_PROMPTS = new Set([
 
 function isPlaceholderTaskPrompt(value: unknown): boolean {
   return typeof value === 'string' && PLACEHOLDER_TASK_PROMPTS.has(value.trim().toLowerCase());
-}
-
-function isAwaitFinalMessageRequested(toolArgs: Record<string, unknown>): boolean {
-  const completionMode =
-    typeof toolArgs.completion_mode === 'string'
-      ? toolArgs.completion_mode.trim().toLowerCase()
-      : typeof toolArgs.completionMode === 'string'
-        ? toolArgs.completionMode.trim().toLowerCase()
-        : '';
-  return (
-    toolArgs.await_final_message === true ||
-    toolArgs.awaitFinalMessage === true ||
-    completionMode === 'finalized'
-  );
-}
-
-function isAwaitFinalMessageBlockedByUnresolvedTodos(result: unknown): boolean {
-  if (!isRecord(result)) {
-    return false;
-  }
-  const rawMeta = result['_meta'];
-  const meta = isRecord(rawMeta) ? rawMeta : null;
-  if (!meta) {
-    return false;
-  }
-  return (
-    meta['awaitFinalMessageBlockedByUnresolvedTodos'] === true ||
-    meta['await_final_message_blocked_by_unresolved_todos'] === true
-  );
 }
 
 const TASK_CONTEXT_TEXT_LIMIT = 8_000;
@@ -8499,23 +8444,9 @@ export class TaskExecutionService {
     const configuredExistingSessionId =
       coerceOptionalString(resolvedTaskArgs.sessionId) ??
       coerceOptionalString(resolvedTaskArgs.session_id);
-    // A task-bound config shell preserves its preallocated ID, but only timeline history can
-    // turn a generated create request into an existing-session resume (the same ChatTool rule).
-    const configuredCreateSessionExists = Boolean(
-      isChatSendMessage &&
-      configuredCreateSessionId &&
-      configuredCreateSessionId === context.sessionId &&
-      configuredTaskEmployeeId &&
-      readPersistedChatDispatchEvidence(configuredTaskEmployeeId, configuredCreateSessionId)
-        .hasConversationHistory
-    );
-    if (configuredCreateSessionExists && configuredCreateSessionId) {
-      delete toolArgs.createSessionId;
-      delete toolArgs.create_session_id;
-      delete toolArgs.sessionId;
-      toolArgs.session_id = configuredCreateSessionId;
-      toolArgs.resume_inactive_session = true;
-    } else if (isChatSendMessage && configuredCreateSessionId && !configuredExistingSessionId) {
+    // Chat determines whether a reserved session needs its first turn or a
+    // follow-up. Keep the task definition's reserved target on the launch.
+    if (isChatSendMessage && configuredCreateSessionId && !configuredExistingSessionId) {
       delete toolArgs.sessionId;
       delete toolArgs.session_id;
     }
@@ -8557,12 +8488,6 @@ export class TaskExecutionService {
       !coerceOptionalString(toolArgs.create_session_id)
     ) {
       toolArgs.session_id = runtimeExistingSessionId;
-      if (
-        typeof toolArgs.resume_inactive_session !== 'boolean' &&
-        typeof toolArgs.resumeInactiveSession !== 'boolean'
-      ) {
-        toolArgs.resume_inactive_session = true;
-      }
     }
     let hasExplicitSessionId =
       Boolean(coerceOptionalString(toolArgs.sessionId)) ||
@@ -8635,7 +8560,6 @@ export class TaskExecutionService {
         context.sessionId
       ) {
         toolArgs.session_id = context.sessionId;
-        toolArgs.resume_inactive_session = true;
       }
       // Task providers own their lifecycle independently of the scheduler generation. Always
       // launch the durable session in queued mode and let task reconciliation observe its
@@ -8685,7 +8609,7 @@ export class TaskExecutionService {
     const baseExecutionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,
       sessionId: createChatSessionId
-        ? 'hidden'
+        ? (createChatSessionId === context.sessionId ? context.sessionId : 'hidden')
         : ((isChatSendMessage
             ? (coerceOptionalString(toolArgs.session_id) ??
               coerceOptionalString(toolArgs.sessionId))
@@ -8975,24 +8899,9 @@ export class TaskExecutionService {
     const nonzeroExitMessage = getNonzeroToolExitMessage(result);
     const providerLimitMessage = getProviderLimitMessage(result);
     const preDispatchRuntimeFailureMessage = getToolRuntimeFailureMessage(result);
-    const awaitFinalMessageRequested = isChatSendMessage && isAwaitFinalMessageRequested(toolArgs);
-    const awaitFinalMessageBlockedByUnresolvedTodos =
-      awaitFinalMessageRequested && isAwaitFinalMessageBlockedByUnresolvedTodos(result);
-    const awaitFinalMessageTimedOut =
-      awaitFinalMessageRequested && isAwaitFinalMessageTimedOut(result);
-    const awaitFinalMessageCompleted =
-      awaitFinalMessageRequested &&
-      !awaitFinalMessageBlockedByUnresolvedTodos &&
-      hasFinalMessageCompletionEvidence(result);
-    const awaitFinalMessageUnresolvedTodosFailed =
-      awaitFinalMessageBlockedByUnresolvedTodos && !awaitFinalMessageCompleted;
-    const awaitFinalMessageFailed =
-      (awaitFinalMessageTimedOut || awaitFinalMessageBlockedByUnresolvedTodos) &&
-      !awaitFinalMessageCompleted;
     const emailRelayFinalResponseMissing =
       isChatSendMessage && emailInbound && isEmailRelayFinalResponseMissing(result);
-    let autopilotEnforcementError: string | null = null;
-    let autopilotSessionId: string | null = null;
+    let dispatchedChatSessionId: string | null = null;
 
     if (
       !resultIsError &&
@@ -9002,6 +8911,7 @@ export class TaskExecutionService {
       isChatSendMessage
     ) {
       const sessionId = getSessionIdFromToolResult(result);
+      if (!sessionId) throw new Error(`Task ${task.id} chat launch returned no session ID`);
       const chatEmployeeId = getEmployeeIdFromToolResult(result) ?? configuredTaskEmployeeId;
       if (maintenanceCanonicalTask && maintenanceOwner) {
         assertMaintenanceChatArguments(
@@ -9020,7 +8930,7 @@ export class TaskExecutionService {
       ) {
         throw new Error(`Hourly report ${task.id} returned a different chat session`);
       }
-      autopilotSessionId = sessionId;
+      dispatchedChatSessionId = sessionId;
       if (sessionId && sessionId !== context.sessionId) {
         const priorSessionId = context.sessionId;
         const durableRun = await this.durableRuntime.get(context.runId);
@@ -9061,105 +8971,21 @@ export class TaskExecutionService {
       }
       await this.ensureTaskSessionRegistered(task, context, {
         employeeId: chatEmployeeId,
-        sessionId: sessionId ?? ensuredTaskSessionId,
+        sessionId,
         autoApproveTools: taskExecution.autoApproveTools,
       });
-      if (sessionId) {
-        // In-product attention is independent of foreground/browser activation. Dispatch only
-        // after the real launcher returns its durable session identity.
-        await this.emitTaskChatReady(task, context, chatEmployeeId, sessionId);
-      }
-      if (sessionId) {
-        setSessionAutoApproveTools(sessionId, taskExecution.autoApproveTools);
-      }
-
-      if (!sessionId) {
-        autopilotEnforcementError =
-          'Task chat execution did not return a session ID, so autopilot mode could not be enforced.';
-        this.appendLog(context, 'error', autopilotEnforcementError);
-      } else {
-        try {
-          const setAgentModeArgs: SetAgentModeInput = {
-            action: 'set_agent_mode',
-            session_id: sessionId,
-            employee_id: chatEmployeeId,
-            auto_approve_tools: taskExecution.autoApproveTools,
-          };
-          const autopilotResult = await this.toolsProviderService.executeTool(
-            TOOL_IDS.chat,
-            setAgentModeArgs,
-            {
-              ...executionContext,
-              id: `${executionContext.id}:set_agent_mode`,
-              employeeId: chatEmployeeId,
-              sessionId,
-            }
-          );
-          const autopilotIsError = isToolError(autopilotResult);
-          if (autopilotIsError) {
-            autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}.`;
-            this.appendLog(context, 'error', autopilotEnforcementError, {
-              employeeId: chatEmployeeId,
-              sessionId,
-              autoApproveTools: taskExecution.autoApproveTools,
-              result: autopilotResult,
-            });
-          } else {
-            this.appendLog(
-              context,
-              'info',
-              `Set chat autopilot for session ${sessionId} to ${taskExecution.autoApproveTools}.`,
-              { employeeId: chatEmployeeId, sessionId, autoApproveTools: taskExecution.autoApproveTools }
-            );
-          }
-        } catch (error) {
-          autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`;
-          this.appendLog(context, 'error', autopilotEnforcementError, {
-            employeeId: chatEmployeeId,
-            sessionId,
-            autoApproveTools: taskExecution.autoApproveTools,
-          });
-        }
-      }
-    }
-    let persistedDispatchError: string | null = null;
-    if (
-      !resultIsError &&
-      !nonzeroExitMessage &&
-      !providerLimitMessage &&
-      !preDispatchRuntimeFailureMessage &&
-      isChatSendMessage &&
-      awaitFinalMessageRequested
-    ) {
-      const dispatchSessionId =
-        autopilotSessionId ?? getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
-      const dispatchEmployeeId = getEmployeeIdFromToolResult(result) ?? configuredTaskEmployeeId;
-      let evidence = readPersistedChatDispatchEvidence(dispatchEmployeeId, dispatchSessionId);
-      for (
-        let attempt = 0;
-        attempt < 5 && evidence.sessionPresent && (!evidence.hasUserTurn || !evidence.hasAgentTurn);
-        attempt += 1
-      ) {
-        await new Promise(resolve => setTimeout(resolve, 200));
-        evidence = readPersistedChatDispatchEvidence(dispatchEmployeeId, dispatchSessionId);
-      }
-      if (evidence.sessionPresent && (!evidence.hasUserTurn || !evidence.hasAgentTurn)) {
-        persistedDispatchError = `Task chat dispatch did not persist a real user and assistant/tool timeline for session ${dispatchSessionId ?? '(unknown)'}.`;
-        this.appendLog(context, 'error', persistedDispatchError, {
-          employeeId: dispatchEmployeeId,
-          sessionId: dispatchSessionId,
-          ...evidence,
-        });
-      }
+      setSessionAutoApproveTools(sessionId, taskExecution.autoApproveTools);
+      // Chat has accepted the turn. Completion is tracked by the durable run.
+      await this.emitTaskChatReady(task, context, chatEmployeeId, sessionId);
     }
     if (!resultIsError && isChatSendMessage && slackInbound) {
-      const resolvedSlackSessionId = autopilotSessionId ?? ensuredTaskSessionId;
+      const resolvedSlackSessionId = dispatchedChatSessionId ?? ensuredTaskSessionId;
       if (resolvedSlackSessionId) {
         this.slackRelayService.bindInboundToSession(slackInbound, resolvedSlackSessionId);
       }
     }
     if (!resultIsError && isChatSendMessage && emailInbound) {
-      const resolvedEmailSessionId = autopilotSessionId ?? ensuredTaskSessionId;
+      const resolvedEmailSessionId = dispatchedChatSessionId ?? ensuredTaskSessionId;
       if (resolvedEmailSessionId) {
         this.emailRelayService.bindInboundToSession(
           emailInbound,
@@ -9169,13 +8995,6 @@ export class TaskExecutionService {
       }
     }
 
-    if (awaitFinalMessageFailed) {
-      this.appendLog(
-        context,
-        'error',
-        `Task chat session ${ensuredTaskSessionId} timed out waiting for a final response.`
-      );
-    }
     if (emailRelayFinalResponseMissing) {
       this.appendLog(
         context,
@@ -9190,9 +9009,6 @@ export class TaskExecutionService {
       Boolean(nonzeroExitMessage) ||
       Boolean(providerLimitMessage) ||
       Boolean(runtimeFailureMessage) ||
-      Boolean(autopilotEnforcementError) ||
-      Boolean(persistedDispatchError) ||
-      awaitFinalMessageFailed ||
       emailRelayFinalResponseMissing;
 
     if (nodeFailed && result && typeof result === 'object' && !Array.isArray(result)) {
@@ -9208,11 +9024,13 @@ export class TaskExecutionService {
       (isChatSendMessage ? undefined : executionContext.employeeId) ??
       configuredTaskEmployeeId ??
       undefined;
-    await this.ensureTaskSessionRegistered(task, context, {
-      employeeId: postToolEmployeeId,
-      sessionId: autopilotSessionId ?? ensuredTaskSessionId,
-      autoApproveTools: taskExecution.autoApproveTools,
-    });
+    if (!dispatchedChatSessionId) {
+      await this.ensureTaskSessionRegistered(task, context, {
+        employeeId: postToolEmployeeId,
+        sessionId: ensuredTaskSessionId,
+        autoApproveTools: taskExecution.autoApproveTools,
+      });
+    }
     context.nodes[node.id] = {
       ...context.nodes[node.id],
       finishedAt,
@@ -9225,12 +9043,8 @@ export class TaskExecutionService {
         ...(nonzeroExitMessage ? { toolNonzeroExitMessage: nonzeroExitMessage } : {}),
         ...(isChatSendMessage
           ? {
-              chatSessionId: autopilotSessionId,
+              chatSessionId: dispatchedChatSessionId,
               chatEmployeeId: postToolEmployeeId,
-              chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
-              chatPersistedDispatchError: persistedDispatchError ?? undefined,
-              chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
-              chatAwaitFinalMessageBlockedByUnresolvedTodos: awaitFinalMessageUnresolvedTodosFailed,
               chatEmailRelayFinalResponseMissing: emailRelayFinalResponseMissing,
               chatProviderLimitMessage: providerLimitMessage ?? undefined,
             }
@@ -9240,14 +9054,6 @@ export class TaskExecutionService {
 
     const resultKey = node.config.resultKey || node.id;
     context.results[resultKey] = result;
-
-    if (autopilotEnforcementError) {
-      return { status: 'failed', error: new Error(autopilotEnforcementError), result };
-    }
-
-    if (persistedDispatchError && !awaitFinalMessageUnresolvedTodosFailed) {
-      return { status: 'failed', error: new Error(persistedDispatchError), result };
-    }
 
     if (providerLimitMessage) {
       this.appendLog(context, 'error', providerLimitMessage, { result });
@@ -9262,23 +9068,6 @@ export class TaskExecutionService {
     if (nonzeroExitMessage) {
       this.appendLog(context, 'error', nonzeroExitMessage, { result });
       return { status: 'failed', error: new Error(nonzeroExitMessage), result };
-    }
-
-    if (awaitFinalMessageFailed) {
-      if (awaitFinalMessageUnresolvedTodosFailed) {
-        return {
-          status: 'failed',
-          error: new Error(
-            `Task chat session ${ensuredTaskSessionId} provider lifecycle did not finalize unresolved todos before the await timeout`
-          ),
-          result,
-        };
-      }
-      return {
-        status: 'failed',
-        error: new Error(`Timed out waiting for final message in session ${ensuredTaskSessionId}`),
-        result,
-      };
     }
 
     if (emailRelayFinalResponseMissing) {
