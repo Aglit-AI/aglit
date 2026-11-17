@@ -562,6 +562,9 @@ runSqliteStartup(`
     ON task_runtime_runs(owner_id, state, lease_expires_at);
 `);
 
+const taskAdmissionFences = runSqliteStartup(() => require('./sqlite-task-admission-fence.cjs')
+  .createTaskAdmissionFence(database, runTransaction));
+
 const taskRuntimeRunColumns = new Set(
   database
     .prepare('PRAGMA table_info(task_runtime_runs)')
@@ -890,6 +893,9 @@ function executeTaskRuntime(action, payload) {
       .prepare('SELECT expires_at FROM task_runtime_leases WHERE resource_key = ?')
       .get(String(payload.resourceKey));
     return !lease || Number(lease.expires_at) <= now;
+  }
+  if (action === 'run.fence-unstarted-admission') {
+    return taskAdmissionFences.fence(payload);
   }
   if (action === 'run.enqueue') {
     return runTransaction(() => {

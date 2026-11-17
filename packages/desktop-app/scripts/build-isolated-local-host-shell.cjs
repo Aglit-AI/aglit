@@ -45,6 +45,7 @@ async function buildIsolatedLocalHostShell({ portable = false } = {}) {
     // Copy code assets only; do not read any installed user profile or identity material.
     for (const name of [
       'sqlite-storage-worker.cjs',
+      'sqlite-task-admission-fence.cjs',
       'sqlite-task-list-index.cjs',
       'sqlite-pending-requests.cjs',
       'sqlite-task-discovery-index.cjs',
