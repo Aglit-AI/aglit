@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const {isRunPromoted}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
@@ -790,11 +790,11 @@ function createDevicePipelineService(options = {}) {
       return;
     }
     // Finish an admitted candidate's rollout before taking newer source. Yield
-    // at the existing closed approval/unavailable boundary, preserving every
-    // production hold and unresolved native owner.
+    // at the existing approval/unavailable boundary or closed failure, preserving
+    // every production hold and unresolved native owner.
     const newest=value.pendingSourceCommit;
     const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
-    const canSupersede=!admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes);
+    const canSupersede=!admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes) || shouldReplaceFailedRun(run,value.gates,value.nodes);
     if(newest && newest!==run.sourceCommit && canSupersede && !run.imported && !run.historicalOnly &&
       ![...run.nodes,...value.nodes].some(node=>node.manualApproval===true &&
         (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
