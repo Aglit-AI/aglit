@@ -86,8 +86,7 @@ import {
 } from '../config/remote-runtime';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import {
-  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+  INITIAL_CHAT_HISTORY_READ,
 } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
@@ -5724,15 +5723,9 @@ function ResolvedRemoteChatPage({
             sessionIdParam,
             sessionEmployeeId,
             {
-              includeMessages: true,
-              // Primary cards are projected as messages. Fetch only the newest tool
-              // window so the latest action pill is visible; older reasoning paginates later.
-              includeToolExecutions: true,
-              includeFullToolData: includeFullToolDataForAudit,
-              messageLimit: isAuditMode ? 50 : INITIAL_SESSION_HISTORY_PAGE_SIZE,
-              messageOffset: 0,
-              toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-              toolExecutionOffset: 0,
+              ...(isAuditMode
+                ? { includeFullToolData: includeFullToolDataForAudit, messageLimit: 50, toolExecutionLimit: 50 }
+                : INITIAL_CHAT_HISTORY_READ),
             },
             remoteRouteDeviceId
           );

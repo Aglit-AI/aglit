@@ -3425,26 +3425,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (!targetEmployeeId) {
           return;
         }
-        const fetchToolWindow = async (limit: number, requestedOffset?: number) =>
+        const fetchToolWindow = (limit: number, offset: number, full: boolean) =>
           getRuntimeAPI().getChat(
             session.id,
             targetEmployeeId,
             {
               includeMessages: false,
               includeToolExecutions: true,
-              includeFullToolData: true,
+              compactHistory: !full,
+              includeFullToolData: full,
               toolExecutionLimit: limit,
-              toolExecutionOffset:
-                typeof requestedOffset === 'number' && Number.isFinite(requestedOffset)
-                  ? Math.max(0, Math.trunc(requestedOffset))
-                  : 0,
+              toolExecutionOffset: offset,
             },
             deviceId
           );
 
         let fetchedConversation: unknown = null;
         if (offset !== null) {
-          const result = await fetchToolWindow(1, offset);
+          const result = await fetchToolWindow(1, offset, true);
           if (result.success && result.conversation) {
             fetchedConversation = result.conversation;
           }
@@ -3452,10 +3450,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
         let hydratedTool = extractToolFromConversation(fetchedConversation);
         if (!hydratedTool || !hasFullToolDataHydrated(hydratedTool)) {
-          const fallbackResult = await fetchToolWindow(TOOL_DETAIL_FULL_DATA_SCAN_LIMIT, 0);
-          if (fallbackResult.success && fallbackResult.conversation) {
-            const fallbackConversation = fallbackResult.conversation;
-            hydratedTool = extractToolFromConversation(fallbackConversation);
+          const fallback = await fetchToolWindow(TOOL_DETAIL_FULL_DATA_SCAN_LIMIT, 0, false);
+          const summaries = fallback.conversation?.toolExecutions ?? [];
+          const index = summaries.findIndex(candidate =>
+            typeof candidate.id === 'string' && candidate.id.trim() === toolExecutionId
+          );
+          if (fallback.success && index >= 0) {
+            const result = await fetchToolWindow(1, summaries.length - 1 - index, true);
+            hydratedTool = result.success ? extractToolFromConversation(result.conversation) : null;
           }
         }
 

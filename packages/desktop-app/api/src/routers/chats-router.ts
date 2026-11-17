@@ -82,6 +82,7 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
+import { projectCompactChatHistory } from '../services/chat/compact-chat-history';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
 import {
@@ -1388,7 +1389,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const nativeScope = customerGuestConsoleReceipt(req);
       const selectedNative = nativeHistoryRequestBinding(req, sessionId);
       const includeMessages = parseBooleanQuery('includeMessages', true);
+      const includeToolExecutions = parseBooleanQuery('includeToolExecutions', true);
+      const includeFullToolData = parseBooleanQuery('includeFullToolData', false);
+      const compactHistory = !includeFullToolData && parseBooleanQuery('compactHistory', false);
+      const messageOffset = parsePositiveIntQuery('messageOffset') ?? 0;
+      const toolExecutionOffset = parsePositiveIntQuery('toolExecutionOffset') ?? 0;
       const messageCursor = typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined;
+      const initialCompactHistory = compactHistory && !messageCursor &&
+        messageOffset === 0 && toolExecutionOffset === 0;
       let conversation = await chatHistoryService.getConversationById(
         sessionId,
         explicitEmployeeId,
@@ -1398,12 +1406,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ) === true,
           includeMessages: includeMessages && (!selectedNative ||
             (!messageCursor && isNativeHistoryDeliveryTarget(selectedNative.scope, selectedNative.binding))),
-          includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
-          includeFullToolData: parseBooleanQuery('includeFullToolData', false),
+          includeToolExecutions,
+          includeFullToolData,
+          compactHistory,
           messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
-          messageOffset: parsePositiveIntQuery('messageOffset'),
+          messageOffset,
           toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit') ?? 100,
-          toolExecutionOffset: parsePositiveIntQuery('toolExecutionOffset'),
+          toolExecutionOffset,
         },
         `${sessionId.slice(0, 8)}-${startedAtMs}`
       );
@@ -1417,8 +1426,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
         includeMessages,
+        compactHistory: initialCompactHistory,
         messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
-        messageOffset: parsePositiveIntQuery('messageOffset'),
+        messageOffset,
         messageCursor,
       });
       const taskId = conversation?.taskId ?? conversation?.sessionContext?.taskId;
@@ -1427,7 +1437,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const target = taskReassignmentTarget(storageManager.userDataPath, taskId);
         if (target) conversation.sessionContext = { ...conversation.sessionContext, reassignmentTarget: target };
       }
-      return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
+      if (initialCompactHistory && includeMessages && includeToolExecutions) {
+        conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };
+      }
+      return sendTimedChatDetailResponse(
+        res, sessionId, startedAtMs,
+        compactHistory ? projectCompactChatHistory(conversation) : conversation
+      );
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to get chat:', error);
       return res.status(error?.status === 403 ? 403 : 500).json({

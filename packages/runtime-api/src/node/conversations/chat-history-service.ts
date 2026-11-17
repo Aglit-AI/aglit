@@ -657,6 +657,7 @@ type ExtractedLLMInfo = {
 type ConversationHydrationOptions = {
   /** Internal only: the route's original native principal authorized this read. */
   allowOwnedEmptySession?: boolean;
+  compactHistory?: boolean;
   includeMessages: boolean;
   includeToolExecutions: boolean;
   includeFullToolData: boolean;
@@ -1885,6 +1886,7 @@ export class ChatHistoryService {
       sessionId,
       employeeId?.trim() || null,
       options.allowOwnedEmptySession === true,
+      options.compactHistory === true,
       options.includeMessages ?? true,
       options.includeToolExecutions ?? true,
       options.includeFullToolData ?? false,
@@ -1935,6 +1937,7 @@ export class ChatHistoryService {
         : options.toolExecutionLimit;
     const hydrationOptions: ConversationHydrationOptions = {
       allowOwnedEmptySession: options.allowOwnedEmptySession === true,
+      compactHistory: options.compactHistory === true,
       includeMessages: options.includeMessages ?? true,
       includeToolExecutions,
       includeFullToolData,
@@ -3357,7 +3360,7 @@ export class ChatHistoryService {
     // A bounded newest page can omit the original ask when later follow-ups or a long
     // assistant/tool tail fill the window. Always pin the first visible user turn onto the
     // initial page so scrolling to the top still shows what the user originally asked.
-    if (options.includeMessages && messageOffset === 0 && loadedMessageCount > 0) {
+    if (!options.compactHistory && options.includeMessages && messageOffset === 0 && loadedMessageCount > 0) {
       const [originalUserAsk] = await this.loadConversationMessages(sessionPath, [], {
         readLimit: 1,
         onlyUserMessages: true,
@@ -3499,14 +3502,16 @@ ${toolsList}
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
     recordPhase('agent-metadata');
-    const liveStreamSnapshots = await this.loadLiveStreamSnapshots(sessionPath, employeeId, sessionId);
+    const liveStreamSnapshots = options.compactHistory
+      ? {}
+      : await this.loadLiveStreamSnapshots(sessionPath, employeeId, sessionId);
     recordPhase('streams');
     const recentPreviewFramePath =
       extractedInfo.coverImageAssetUri ??
       (await this.resolveRecentPreviewFramePath(
         liveStreamSnapshots,
         sessionPath,
-        { allowToolUseFallback: !hasPagedRequest }
+        { allowToolUseFallback: !hasPagedRequest && !options.compactHistory }
       ));
     recordPhase('preview');
     const todoSummaryContext = await readTodoSummaryContext(sessionPath);

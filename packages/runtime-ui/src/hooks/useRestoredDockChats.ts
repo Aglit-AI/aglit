@@ -7,7 +7,7 @@ import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation }
 import { isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
-import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
@@ -182,10 +182,9 @@ export function useRestoredDockChatState(
                       chat.sessionId,
                       chat.employeeId,
                       {
-                        includeMessages: includeFirstPage,
-                        includeToolExecutions: false,
-                        includeFullToolData: false,
-                        ...(includeFirstPage ? { messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE } : {}),
+                        ...(includeFirstPage
+                          ? INITIAL_CHAT_HISTORY_READ
+                          : { includeMessages: false, includeToolExecutions: false }),
                       },
                       chat.deviceId,
                       { revalidateAuthorization: true, timeoutMs: 8_000, signal: controller.signal }

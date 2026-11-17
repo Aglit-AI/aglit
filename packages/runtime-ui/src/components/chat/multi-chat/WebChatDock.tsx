@@ -23,10 +23,7 @@ import { customerHostChatDeviceMatches } from '../../../api/customer-host-transp
 import { warmChatHistorySnapshot } from '../../../utils/chatRouteSessionRead';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
-import {
-  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-  INITIAL_SESSION_HISTORY_PAGE_SIZE,
-} from '../../../constants/sessionHistoryPagination';
+import { INITIAL_CHAT_HISTORY_READ } from '../../../constants/sessionHistoryPagination';
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
@@ -458,13 +455,7 @@ const MiniChat = memo(function MiniChat({
           chat.sessionId,
           chat.employeeId,
           {
-            includeMessages: true,
-            includeToolExecutions: true,
-            includeFullToolData: false,
-            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            messageOffset: 0,
-            toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-            toolExecutionOffset: 0,
+            ...INITIAL_CHAT_HISTORY_READ,
           },
           chat.deviceId,
           { revalidateAuthorization: true, timeoutMs: 15_000 }
@@ -1049,23 +1040,38 @@ export function WebChatDock({
                 aria-label={restoringSavedChats ? "Loading saved chat" : "Saved chat unavailable"}
                 aria-busy={restoringSavedChats}
                 style={{ zoom: 0.9 }}
-                className={`pointer-events-auto flex shrink-0 items-center justify-center rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
+                className={`pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white text-sm text-neutral-600 shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
                   chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
                 }`}
               >
-                {restoringSavedChats ? 'Loading chat…' : chat.minimized ? (
-                  <button type="button" onClick={onRetryRestore}
-                    aria-label="Retry opening saved chats"
-                    className="h-full w-full px-3 text-neutral-950 hover:bg-neutral-100">
-                    Couldn’t open chat · Retry
-                  </button>
-                ) : (
-                  <div className="flex flex-col items-center gap-3 p-5 text-center">
-                    <p>Couldn’t open this saved chat.</p>
-                    <button type="button" onClick={onRetryRestore}
-                      className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100">
-                      Retry opening saved chats
-                    </button>
+                <CompactChatHeader
+                  chat={{
+                    ...chat,
+                    // A saved layout does not authorize exposing the original title or reading metadata.
+                    sessionId: '',
+                    title: 'Saved chat',
+                    participants: [],
+                    taskId: null,
+                    ticketLabel: null,
+                    requestedByEmail: null,
+                  }}
+                  density="mini"
+                  loadTaskMetadata={false}
+                  onMinimize={chat.minimized ? undefined : () => handleMinimize(chat)}
+                  onRestore={chat.minimized ? () => updateChat(chat, { minimized: false }) : undefined}
+                  onClose={() => onClose(chat)}
+                />
+                {!chat.minimized && (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-center">
+                    {restoringSavedChats ? 'Loading chat…' : (
+                      <>
+                        <p>Couldn’t open this saved chat.</p>
+                        <button type="button" onClick={onRetryRestore}
+                          className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100">
+                          Retry opening saved chats
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

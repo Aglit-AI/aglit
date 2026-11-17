@@ -14,6 +14,7 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
+import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
 import {
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
@@ -128,7 +129,20 @@ export const AssistantReasoningToolRow = React.memo(
     );
     const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
 
-    const previewNode = hasFormatted ? (
+    const compactPreview = row.tool.metadata?.compactHistoryPreview === true;
+    const previewNode = compactPreview ? (
+      row.frameSrc || typeof row.tool.result === 'string' ? (
+        <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
+          {row.frameSrc ? (
+            <ToolLiveStreamPreview frameSrc={row.frameSrc} hideHeader maxHeight="96px" />
+          ) : (
+            <p className="line-clamp-3 whitespace-pre-wrap break-words px-2 py-1 text-neutral-600">
+              {row.tool.result}
+            </p>
+          )}
+        </TimelinePreviewViewport>
+      ) : null
+    ) : hasFormatted ? (
       <LazyPreview minHeight={previewMinHeight}>
         <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
           <TimelineToolPreviewProvider value={timelinePreviewValue}>

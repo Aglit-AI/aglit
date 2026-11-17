@@ -4,10 +4,7 @@ import type { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, isCustomerHostGuestView } from '../api/customer-host-transport';
 import type { ChatRouteScope, ChatRouteTarget } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
-import {
-  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-  INITIAL_SESSION_HISTORY_PAGE_SIZE,
-} from '../constants/sessionHistoryPagination';
+import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from './recentChatSnapshotCache';
 
 export type AuthorizedChatHistorySnapshot = {
@@ -65,13 +62,7 @@ export async function readChatRouteSession(
         employeeId,
         includeHistory
           ? {
-              includeMessages: true,
-              includeToolExecutions: true,
-              includeFullToolData: false,
-              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-              messageOffset: 0,
-              toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-              toolExecutionOffset: 0,
+              ...INITIAL_CHAT_HISTORY_READ,
             }
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,

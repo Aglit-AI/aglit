@@ -13,9 +13,8 @@ import {
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { INITIAL_CHAT_HISTORY_READ } from '../../../constants/sessionHistoryPagination';
 import {
-  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-  INITIAL_SESSION_HISTORY_PAGE_SIZE,
   RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS,
   SESSION_CONVERSATION_CACHE_TTL_MS,
   SESSION_HYDRATION_FORCE_COOLDOWN_MS,
@@ -440,11 +439,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
               targetSessionId,
               targetEmployeeId,
               {
+                ...INITIAL_CHAT_HISTORY_READ,
                 includeMessages: false,
-                includeToolExecutions: true,
-                includeFullToolData: false,
-                toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-                toolExecutionOffset: 0,
               },
               deviceId ?? undefined
             );
@@ -569,8 +565,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       if (!targetSessionId) {
         return;
       }
-      const shouldHydrateToolsInBackground = false;
-
       const conversationStore = useSessionConversationStore.getState();
       const existingConversation = conversationStore.getConversation(
         targetSessionId,
@@ -598,11 +592,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       const matchingInitialSession =
         initialSession?.id === targetSessionId &&
-        (initialSession.messages?.length ?? 0) > 0 &&
+        (initialSession.sessionContext?.compactHistory || (initialSession.messages?.length ?? 0) > 0) &&
         matchesSessionConversationScope(initialSession, deviceId, employeeId)
           ? initialSession
           : null;
-      if (!force && !terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
+      if (!terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId) &&
+          (!force || matchingInitialSession.sessionContext?.compactHistory)) {
         // RemoteChatPage already owns the concrete route preload. Adopt that bounded message
         // window synchronously instead of fetching the same offset again when ChatDialog mounts.
         hydratedSessionsRef.current.add(targetSessionId);
@@ -611,7 +606,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         useSessionConversationStore
           .getState()
           .markConversationHydrated(targetSessionId, Date.now());
-        if ((matchingInitialSession.toolExecutions?.length ?? 0) > 0) {
+        if (matchingInitialSession.sessionContext?.compactHistory || (matchingInitialSession.toolExecutions?.length ?? 0) > 0) {
           recentToolHydratedSessionsRef.current.add(targetSessionId);
           recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
         } else {
@@ -673,7 +668,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         sessionId: targetSessionId,
         targetEmployeeId,
         includeMessages: true,
-        includeToolExecutions: !shouldHydrateToolsInBackground,
+        includeToolExecutions: true,
         force: force === true,
         executionEmployeeId: 'root-agent',
       });
@@ -694,17 +689,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
               targetSessionId,
               targetEmployeeId,
               {
-                includeMessages: true,
-                includeToolExecutions: !shouldHydrateToolsInBackground,
-                includeFullToolData: false,
-                messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-                messageOffset: 0,
-                ...(!shouldHydrateToolsInBackground
-                  ? {
-                      toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-                      toolExecutionOffset: 0,
-                    }
-                  : {}),
+                ...INITIAL_CHAT_HISTORY_READ,
               },
               deviceId ?? undefined
             );
@@ -742,7 +727,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             if (streamsEmployeeId) {
               void hydrateSessionLiveStreams(streamsEmployeeId, targetSessionId);
             }
-            if ((conversation.toolExecutions?.length ?? 0) > 0) {
+            if (conversation.sessionContext?.compactHistory || (conversation.toolExecutions?.length ?? 0) > 0) {
               recentToolHydratedSessionsRef.current.add(targetSessionId);
               recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
             } else if (streamsEmployeeId) {

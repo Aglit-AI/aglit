@@ -496,6 +496,7 @@ export interface GetChatResponse {
 }
 
 export interface GetChatOptions {
+  compactHistory?: boolean;
   includeMessages?: boolean;
   includeToolExecutions?: boolean;
   includeFullToolData?: boolean;
@@ -3566,6 +3567,7 @@ export class RuntimeAPI {
     appendBooleanParam('includeMessages', options?.includeMessages, true);
     appendBooleanParam('includeToolExecutions', options?.includeToolExecutions, true);
     appendBooleanParam('includeFullToolData', options?.includeFullToolData, false);
+    appendBooleanParam('compactHistory', options?.compactHistory, false);
     appendNumberParam('messageLimit', options?.messageLimit);
     appendNumberParam('messageOffset', options?.messageOffset);
     if (options?.messageCursor) queryParams.set('messageCursor', options.messageCursor);
