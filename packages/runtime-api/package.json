@@ -111,6 +111,10 @@
       "types": "./provider/tools.d.cts",
       "default": "./provider/tools.cjs"
     },
+    "./provider/tool-schema": {
+      "types": "./provider/tool-schema.d.cts",
+      "default": "./provider/tool-schema.cjs"
+    },
     "./provider/input-schema": {
       "types": "./provider/input-schema.d.cts",
       "default": "./provider/input-schema.cjs"
@@ -213,6 +217,9 @@
       ],
       "provider/tools": [
         "provider/tools.d.cts"
+      ],
+      "provider/tool-schema": [
+        "provider/tool-schema.d.cts"
       ],
       "provider/input-schema": [
         "provider/input-schema.d.cts"
