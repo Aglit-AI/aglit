@@ -90,13 +90,7 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           prewarmExamplePhrases: [],
         });
         updateAwaitingUserMessageState(trackedSessionId);
-        markSessionActive(trackedSessionId, {
-          lastActivity: Date.now(),
-          isStreaming: false,
-          hasPendingApproval: false,
-          pausedAction: null,
-        });
-        markSessionEnded(trackedSessionId);
+        markSessionEnded(trackedSessionId, { confirmedTurnEnd: true });
         setSlowTextFillerPending(false);
         setSlowTextFillerText('');
         setStreamingOutput('');
