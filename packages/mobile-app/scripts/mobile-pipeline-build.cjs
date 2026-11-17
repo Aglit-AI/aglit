@@ -16,8 +16,9 @@ function run(script, args) {
   });
 }
 
-async function main(platform) {
-  if (process.platform !== 'darwin' || !['ios', 'android'].includes(platform)) {
+async function main(platform, channel = 'all') {
+  if (process.platform !== 'darwin' || !['ios', 'android'].includes(platform) ||
+      !['all', 'staging'].includes(channel)) {
     throw Error('Use the original macOS Pipeline runner for iOS or Android');
   }
   const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', timeout: 20000}).trim();
@@ -31,7 +32,7 @@ async function main(platform) {
   if (!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) {
     require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire(pool);
     run(path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), [
-      '--label', 'mobile-pipeline-' + platform, '--', process.execPath, __filename, platform,
+      '--label', 'mobile-pipeline-' + platform, '--', process.execPath, __filename, platform, channel,
     ]);
     return;
   }
@@ -43,10 +44,12 @@ async function main(platform) {
   } else {
     await require('./mobile-staging-android-pipeline.cjs').build(context);
   }
-  run(path.join(__dirname, 'package-commands.cjs'), ['build', '--' + platform]);
+  if (channel === 'all') {
+    run(path.join(__dirname, 'package-commands.cjs'), ['build', '--' + platform]);
+  }
 }
 
-if (require.main === module) main(process.argv[2]).catch(error => {
+if (require.main === module) main(process.argv[2], process.argv[3]).catch(error => {
   console.error(error.message);
   process.exitCode = error.exitCode || 1;
 });

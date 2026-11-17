@@ -119,8 +119,8 @@ function createLifecycle(options={}) {
   original.receipt.assertCurrent();return {first,registration:original.receipt};
  }
  function stagingIosBuild(key,script,pool='staging-ios'){
-  if(pool==='staging-android')return key==='android/build'&&script==='build:apps:android';
-  return key==='staging-ios/build'&&script==='build:staging:ios'||(key==='ios/build'||key==='ios/build-apps')&&script==='build:apps:ios';
+  if(pool==='staging-android')return key==='android/build'&&script==='build:apps:android'||key==='android/build-staging'&&script==='build:staging:android';
+  return (key==='staging-ios/build'||key==='ios/build-staging')&&script==='build:staging:ios'||(key==='ios/build'||key==='ios/build-apps')&&script==='build:apps:ios';
  }
  function failedExternalPipelineEvidence(r,run,attempt){
   const device=path.join(os.homedir(),'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines');
@@ -166,7 +166,8 @@ function createLifecycle(options={}) {
    const directory=path.join(commands,name,run,attempt),file=path.join(directory,'launch.json');if(!fs.existsSync(file))continue;
    const launch=privateEvidence(file),v=launch.value,receiptFile=path.join(directory,'receipt.json');
    if(!['build:staging:ios','build:apps:ios'].includes(v.script)||v.runId!==run||v.stateDirectory!==device||v.receiptPath!==receiptFile||v.logPath!==path.join(directory,'log.json')||v.cwd!==path.join(v.buildDirectory,'packages/mobile-app')||typeof v.token!=='string'||!v.token||v.token.length>512)throw Error('Original staging consumer launch required');
-   const branch=v.script==='build:staging:ios'?'staging-ios':'ios';
+   const branch=path.relative(path.join(pipeline,'mobile-app',name,'branches'),v.buildDirectory).split(path.sep)[0];
+   if(!(v.script==='build:staging:ios'?['staging-ios','ios']:['ios']).includes(branch))throw Error('Original staging consumer branch required');
    const relative=path.relative(path.join(pipeline,'mobile-app',name,'branches',branch,'builds'),v.buildDirectory).split(path.sep);if(relative.length!==3||relative[1]!=='reusable-v1'||relative[2]!=='source'||relative[0]==='..')throw Error('Original reusable staging source required');
    const receipt=privateEvidence(receiptFile),q=receipt.value,runRecord=privateEvidence(path.join(device,'runs',name,run+'.json')),command=runRecord.value.commands?.find(x=>stagingIosBuild(x.key,v.script)),issued=command?.attempts?.find(x=>x.id===attempt);
    if(q.token!==v.token||q.status!=='failed'||q.closureConfirmed!==true||q.exitCode!==1||!q.supervisorIdentity||q.supervisorIdentity.pid!==q.supervisorPid||!closedPid(q.supervisorPid)||!issued||issued.token!==v.token||issued.status!=='failed'||issued.closureConfirmed!==true||issued.exitCode!==1||issued.supervisorPid!==q.supervisorPid||runRecord.value.sourceCommit!==v.sourceCommit)throw Error('Original failed closed staging consumer required');
