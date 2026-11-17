@@ -521,6 +521,12 @@ export class RemoteSessionService {
     return summary;
   }
 
+  /** Identity lookup for a request already admitted by encrypted-session middleware. */
+  getAdmittedSessionEmail(sessionId: string): string | undefined {
+    const session = this.sessions.get(sessionId);
+    return session?.status === 'active' ? session.userEmail : undefined;
+  }
+
   /** The original desktop approval window can be notified by a different API process. */
   async readApprovalChallenges(): Promise<RemoteSessionSummary['challenges']> {
     await this.ensureInitialized();

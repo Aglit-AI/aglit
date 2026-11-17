@@ -813,6 +813,7 @@ export function addRemoteDesktopWebRtcRoutes(
           data: {
             streamId: hostContext.streamId,
             webrtcSessionId: session.sessionId,
+            viewerEmail: session.viewerEmail,
             chatSessionId: hostContext.chatSessionId,
             employeeId: hostContext.employeeId,
             iceServers: sessionIceServers,
@@ -838,6 +839,7 @@ export function addRemoteDesktopWebRtcRoutes(
           timestamp: new Date().toISOString(),
         });
         emitRemoteDesktopWebRtcRequest({
+          viewerEmail: session.viewerEmail,
           employeeId: hostContext.employeeId,
           streamId: hostContext.streamId,
           webrtcSessionId: session.sessionId,

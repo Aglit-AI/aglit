@@ -1,6 +1,7 @@
 import type { RemoteDesktopWebRtcIceServer } from './remote-desktop-webrtc-service';
 
 type RemoteDesktopWebRtcRequestPayload = {
+  viewerEmail?: string;
   registeredDeviceId?: string;
   attachmentOwnerKey?: string;
   primaryLaptopDeviceId?: string;
