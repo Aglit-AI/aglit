@@ -9,7 +9,7 @@ const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs');
-const serverFiles = ['src/server.cjs', 'src/server-deploy.cjs', 'src/server-kubernetes.cjs', 'src/server-local-testing.cjs', 'src/server-env.cjs', 'src/server-managed.cjs', 'src/server-tsidp.cjs'];
+const serverFiles = ['src/server.cjs', 'src/server-deploy.cjs', 'src/server-kubernetes.cjs', 'src/server-local-testing.cjs', 'src/server-env.cjs', 'src/server-managed.cjs'];
 files.push(...serverFiles);
 const installers = ['bin/install.sh', 'bin/install.ps1'];
 const vendorFile = 'src/npm-vendors.json';
