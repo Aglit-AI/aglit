@@ -1361,8 +1361,8 @@ function buildArchiveCommand(archivePath, signingConfig, mode, derived, cacheSet
   return `${commonArgs} \
       CODE_SIGN_STYLE=Automatic \
       ${xcodeCodeSignArgs} \
-      ${allowProvisioningUpdates ? '-allowProvisioningUpdates' : ''} \
-      ${allowProvisioningUpdates ? xcodeAuthArgs : ''}`;
+      -allowProvisioningUpdates \
+      ${xcodeAuthArgs}`;
 }
 
 function projectArchiveBuildPaths(derived) {
