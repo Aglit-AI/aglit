@@ -801,7 +801,26 @@ const finishRuntimeRun = runTransaction(
 
 const executeSessionLifecycle = require('./sqlite-session-lifecycle.cjs')(database, runTransaction);
 
+// Execution callbacks and admission maintain this index; never reconstruct it by scanning history.
+database.exec(`CREATE TABLE IF NOT EXISTS chat_tool_execution_ids (
+  session_path TEXT NOT NULL, execution_id TEXT NOT NULL,
+  PRIMARY KEY(session_path, execution_id)
+)`);
+const recordToolExecutionId = database.prepare(
+  'INSERT INTO chat_tool_execution_ids (session_path, execution_id) VALUES (?, ?) ON CONFLICT DO NOTHING'
+);
+function executeToolExecutionIndex(action, payload) {
+  if (typeof payload.sessionPath !== 'string' || !path.isAbsolute(payload.sessionPath) ||
+      typeof payload.toolExecutionId !== 'string' || !payload.toolExecutionId || payload.toolExecutionId.length > 4096)
+    throw Error('Original session and execution identity required');
+  if (action !== 'tool-execution.claim' && action !== 'tool-execution.record')
+    throw Error('Unknown tool execution index operation');
+  const inserted = recordToolExecutionId.run(path.normalize(payload.sessionPath), payload.toolExecutionId).changes > 0;
+  return action === 'tool-execution.claim' ? inserted : true;
+}
+
 function executeTaskRuntime(action, payload) {
+  if (action.startsWith('tool-execution.')) return executeToolExecutionIndex(action, payload);
   if (action.startsWith('session.lifecycle.')) return executeSessionLifecycle(action, payload);
   const now = Number(payload.now || Date.now());
   if (action === 'follow-up.prepare') {

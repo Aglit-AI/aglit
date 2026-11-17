@@ -397,11 +397,16 @@ export class EmployeeToolHistory {
   }
 
 
+  private async rememberToolExecutionId(sessionPath: string, toolExecutionId: string): Promise<void> {
+    await this.ports.storageManager.taskRuntime('tool-execution.record', { sessionPath, toolExecutionId });
+  }
+
   async logToolExecutionStart(
     employeeId: string, toolName: string, args: any, sessionPath: string,
     options: { toolExecutionId: string; timestamp: string; displayName?: string; metadata?: Record<string, unknown> }
   ): Promise<void> {
     if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
+    await this.rememberToolExecutionId(sessionPath, options.toolExecutionId);
     appendSessionTimelineEntry(sessionPath, {
       role: 'tool', tool_name: toolName, tool_use_id: options.toolExecutionId,
       content: 'PENDING_EXECUTION', arguments: args,
@@ -420,6 +425,7 @@ export class EmployeeToolHistory {
     try {
       if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) return;
       const toolUseId = options?.toolExecutionId ?? crypto.randomUUID();
+      await this.rememberToolExecutionId(sessionPath, toolUseId);
       const response = result ?? null;
       const responseMeta = response?._meta;
       const pendingInteraction = this.ports.toolApprovalService.getPendingApproval(toolUseId);
@@ -479,6 +485,7 @@ export class EmployeeToolHistory {
     const resolvedAt = new Date().toISOString();
     try {
       const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
+      await this.rememberToolExecutionId(sessionPath, entry.id);
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool',
         tool_name: resolvedToolId,
@@ -559,6 +566,7 @@ export class EmployeeToolHistory {
         },
       };
 
+      await this.rememberToolExecutionId(sessionPath, pendingEntry.id);
       appendSessionTimelineEntry(sessionPath, toolLogEntry);
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
@@ -629,6 +637,7 @@ export class EmployeeToolHistory {
         appendSessionTimelineEntry(sessionPath, userMessage);
       }
 
+      await this.rememberToolExecutionId(sessionPath, rejection.toolExecutionId);
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool', tool_name: toolName, tool_use_id: rejection.toolExecutionId,
         content: { isError: true, content: [{ type: 'text', text: rejectionReason || 'User rejected the request.' }] },
