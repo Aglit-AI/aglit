@@ -84,9 +84,8 @@ if(process.env.AGLIT_DEV_LAUNCH_PREPARED_ONCE === '1') {
  })().catch(error=>{console.error(error.message);process.exitCode=1;});
 } else {
 process.argv=[process.execPath,path.join(__dirname,'watch-computer-use.cjs'),'--root',profileRoot];
-// API handlers and registered service methods own HMR. An unrelated chat must
-// never trigger a native rebuild/retirement loop merely because source changed.
-// Native/bootstrap changes use the explicit guarded --reload-native invocation.
+// Registered handlers adopt HMR first. Remaining source changes use the shared
+// checkpoint/restart/resume path, just like installed Computer Use updates.
 const reloadOnce = process.env.AGLIT_DEV_RELOAD_NATIVE_ONCE === '1';
 if(reloadOnce || process.env.AGLIT_DEV_RELOAD_NATIVE === '1') process.argv.push('--reload-native');
 if(reloadOnce) process.argv.push('--once');

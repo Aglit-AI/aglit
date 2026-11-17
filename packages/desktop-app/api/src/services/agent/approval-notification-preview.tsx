@@ -1,5 +1,6 @@
 import { type ToolExecutionRecord, createToolPresentation } from '@aglit-ai/types';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { BrowserWindow } from 'electron';
@@ -93,7 +94,8 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     }
   }
   if (!dist && !devOrigin) throw new Error('Built preview-capture.html is missing');
-  const isolated = electron.session.fromPartition('tool-preview', { cache: false });
+  const partition = `tool-preview-${randomUUID()}`;
+  const isolated = electron.session.fromPartition(partition, { cache: false });
   const origin = 'https://preview.aglit.invalid';
   const previewUrl = origin + devBasePath + 'preview-capture.html';
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -124,9 +126,16 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
   });
   let window: BrowserWindow | null = null;
   let deadline: NodeJS.Timeout | undefined;
+  let captureStage = 'load preview';
+  let rejectCapture: (error: Error) => void = () => {};
+  const expired = new Promise<never>((_resolve, reject) => { rejectCapture = reject; });
+  const waitForCapture = <T,>(operation: Promise<T>, stage: string): Promise<T> => {
+    captureStage = stage;
+    return Promise.race([operation, expired]);
+  };
   try {
   window = new electron.BrowserWindow({ width: 390, height: 900, show: false, useContentSize: true,
-    webPreferences: { partition: 'tool-preview', nodeIntegration: false,
+    webPreferences: { partition, nodeIntegration: false,
       contextIsolation: true, sandbox: true, backgroundThrottling: false, webSecurity: true } });
   activeCaptureWindows.add(window);
   // Only static, code-owned modules run before the proof payload is supplied.
@@ -136,25 +145,28 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     if (level >= 2 && bootErrors.length < 3) bootErrors.push(message.slice(0, 500));
   };
   window.webContents.on('console-message', onBootConsole);
-  deadline = setTimeout(() => { if (window && !window.isDestroyed()) window.destroy(); }, 25_000);
+  deadline = setTimeout(() => {
+    rejectCapture(new Error(`Preview capture timed out during ${captureStage}`));
+    if (window && !window.isDestroyed()) window.destroy();
+  }, 25_000);
   deadline.unref();
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== previewUrl) event.preventDefault(); });
-    await window.loadURL(previewUrl);
-    const ready = await window.webContents.executeJavaScript(`(async () => {
+    await waitForCapture(window.loadURL(previewUrl), 'load preview');
+    const ready = await waitForCapture(window.webContents.executeJavaScript(`(async () => {
       const deadline = Date.now() + 15000;
       while (typeof window.__aglitRenderToolPreview !== 'function' && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 50));
       }
       return typeof window.__aglitRenderToolPreview === 'function';
-    })()`);
+    })()`), 'initialize renderer');
     window.webContents.removeListener('console-message', onBootConsole);
     if (!ready) throw new Error(`Shared preview renderer unavailable: ${bootErrors.join('; ') || 'module initialization timed out'}`);
     // Electron needs a loaded render frame before device emulation is enabled.
     const { x, y } = window.getBounds();
     window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', viewPosition: { x, y }, screenSize: {width:390,height:900},
       viewSize: {width:390,height:900}, deviceScaleFactor: 2, scale: 1 });
-    const inspected = await window.webContents.executeJavaScript(`(async () => {
+    const inspected = await waitForCapture(window.webContents.executeJavaScript(`(async () => {
       if (typeof window.__aglitRenderToolPreview !== 'function') throw new Error('Shared preview renderer unavailable');
       await window.__aglitRenderToolPreview(${JSON.stringify(input)});
       await document.fonts.ready;
@@ -165,7 +177,7 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
       return { text: preview.innerText, images: preview.querySelectorAll('img').length,
         auditedBody: preview.getAttribute('data-audited-response'),
         rect: {x:Math.floor(rect.x), y:Math.floor(rect.y), width:Math.ceil(rect.width), height:Math.ceil(rect.height)} };
-    })()`);
+    })()`), 'render audited result');
     if (!inspected.text?.trim() && !inspected.images) throw new Error('Empty tool preview');
     if (input.phase === 'response' && !input.sourceImage) {
       const result = input.execution.result;
@@ -180,8 +192,8 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     window.setContentSize(390, height);
     window.webContents.enableDeviceEmulation({ screenPosition:'desktop', viewPosition: { x, y },screenSize:{width:390,height},
       viewSize:{width:390,height},deviceScaleFactor:2,scale:1 });
-    await window.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-    const image = await window.webContents.capturePage(rect, { stayHidden: true });
+    await waitForCapture(window.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))'), 'paint preview');
+    const image = await waitForCapture(window.webContents.capturePage(rect, { stayHidden: true }), 'capture preview');
     if (image.isEmpty()) throw new Error('Preview capture returned no image');
     return image.toPNG();
   } finally {
@@ -189,7 +201,8 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     if (window) { activeCaptureWindows.delete(window); if (!window.isDestroyed()) window.destroy(); }
     isolated.protocol.unhandle('https');
     isolated.webRequest.onBeforeRequest(null);
-    await isolated.clearStorageData();
+    // Chromium teardown must not hold the serialized capture queue indefinitely.
+    void isolated.clearStorageData().catch(() => {});
   }
 }
 

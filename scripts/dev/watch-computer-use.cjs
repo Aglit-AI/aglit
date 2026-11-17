@@ -80,8 +80,8 @@ const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-
 let pending=true,running=false,closing=false,timer,launcher;
 let lastVerifiedWindowMode=null;
 // Normal Dev follows source changes; --once remains one bounded native update.
-const followNativeChanges = values['reload-native'] && !values.once;
-let nativeReloadRequested = values['reload-native'];
+const followNativeChanges = !values.once;
+let nativeReloadRequested = values['reload-native'] || followNativeChanges;
 let servingInputs=null,buildingInputs=null,adoptedHashes=null;
 const pendingFiles=new Set();
 const ownedGenerations=[];
@@ -400,8 +400,7 @@ async function stopObserving(){closing=true;clearTimeout(timer);await watcher.cl
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stopObserving);
 log('Watching canonical source '+source);
 watcher.once('ready',()=>{
-if(values['reload-native']){void (async()=>{const state=await current(true);if(state&&currentSourceMatches(state)){pending=false;nativeReloadRequested=followNativeChanges;adoptedHashes=inputHashes(servingInputs);log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
-else log('Automatic generation replacement disabled. Registered source-API paths own HMR; use --reload-native only for an explicit native restart.');
+if(nativeReloadRequested){void (async()=>{const state=await current(true);if(state&&currentSourceMatches(state)){pending=false;nativeReloadRequested=followNativeChanges;adoptedHashes=inputHashes(servingInputs);log('Current native source already adopted');if(values.once)await stopObserving();}else await rebuild();})().catch(async error=>{log(error.message);if(values.once){process.exitCode=1;await stopObserving();}});}
 });
 
 }
