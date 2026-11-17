@@ -145,6 +145,15 @@ switching to Agle without another pairing code, and Mac-to-Mac SSH. Package or
 plugin inclusion alone does not establish that an older installed runtime supports
 these commands. Offline targets still need their existing service restored.
 
+## Git SSH for synced projects
+
+Use ordinary Git in the checkout. Check the device's existing access with
+`git ls-remote origin HEAD`. If it needs an SSH key, provision a repository key
+for that device. Use `.aglit-ai/ssh/` in the project when both `.gitignore` and
+`.aglitignore` exclude it, or use the device's `~/.ssh/` directory. Configure
+OpenSSH on the device and register only its public key with GitHub.
+Share setup instructions with the team and keep private keys device-local.
+
 ## Phones, simulators, and other peripherals
 
 After enrolling the control host, use the [device integration guide](device-integration.md) for discovery and assignment, iOS simulator keyboard/idb setup, Android USB authorization, and registering a vendor app or localhost device UI. These capabilities require the corresponding installed runtime schema and adapters. They do not imply standalone iOS, Android, or IoT computer enrollment.
