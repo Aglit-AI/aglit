@@ -15,6 +15,7 @@ import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
 import { createCodexHistoryIndexReader } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
+import { readRecentSessionTimelineEntries } from './session-timeline-log';
 import type { ChatHistoryRuntimeBindings } from './history-runtime-bindings';
 
 
@@ -806,7 +807,11 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         title: result.thread.name || result.thread.preview || conversation.title,
         sessionContext: { ...conversation.sessionContext, nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId } };
     }
-    const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) });
+    const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) },
+      ownsDelivery ? readRecentSessionTimelineEntries(scope.sessionPath, {
+        roles: ['user', 'assistant'],
+        predicate: entry => entry.metadata?.source === 'native_user_input' && entry.metadata.nativeThreadId === binding.threadId,
+      }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : []);
     const all = read.conversation.messages as any[];
     // The original delivery session can already contain a verified final reply
     // while the native index reports an empty thread. Keep that saved page for

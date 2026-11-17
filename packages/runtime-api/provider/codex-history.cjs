@@ -108,7 +108,7 @@ class CodexHistory {
     }
   }
 
-  async read(threadId, options = {}) {
+  async read(threadId, options = {}, deliveryMessages = []) {
     string(threadId, 'thread ID');
     const input = page(options);
     const seen = new Set(input.cursor ? [input.cursor] : []);
@@ -116,7 +116,7 @@ class CodexHistory {
     // to get past consecutive pages of tool calls and reasoning.
     let result;
     for (let scanned = 0; scanned < 8; scanned++) {
-      result = await this.#readPage(threadId, input);
+      result = await this.#readPage(threadId, input, deliveryMessages);
       const next = result.nextCursor;
       if (next && seen.has(next)) throw new Error('Native message history cursor did not advance');
       if (result.conversation.messages.length || !next) return result;
@@ -126,7 +126,7 @@ class CodexHistory {
     return result;
   }
 
-  async #readPage(threadId, input) {
+  async #readPage(threadId, input, deliveryMessages) {
     let { thread } = await this.adapter.readThread(threadId);
     let items;
     let nativeTimeline = false;
@@ -161,6 +161,20 @@ class CodexHistory {
     });
     for (const entry of items.data) {
       const item = entry?.item;
+      // Native input RPC answers are display-only delivery receipts, rather
+      // than userMessage items. Join them at their exact original native item,
+      // before skipping tool-only pages. Never use timestamps or prose to match.
+      for (const saved of deliveryMessages) {
+        const metadata = saved?.metadata;
+        if (metadata?.source !== 'native_user_input' || metadata.nativeThreadId !== threadId ||
+            !entry.turnId || metadata.nativeTurnId !== entry.turnId || !item?.id ||
+            metadata.nativeUserInputItemId !== item.id ||
+            !['user', 'assistant'].includes(saved.role)) continue;
+        const kind = saved.role === 'user' ? 'answer' : 'question';
+        const id = `native-input:${threadId}:${entry.turnId}:${item.id}:${kind}`;
+        if ((saved.id ?? metadata.messageId) !== id || messages.some(message => message.id === id)) continue;
+        messages.push({ ...saved, id });
+      }
       if (nativeTimeline && entry.type === 'realtime') {
         speechTimestamp = typeof item?.startedAtMs === 'number' ? new Date(item.startedAtMs).toISOString() : date(thread.createdAt);
         await transcribe({ method: 'thread/realtime/item/completed', params: { threadId, item } });
