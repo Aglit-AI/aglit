@@ -90,7 +90,9 @@ export const isPendingNativeApprovalRecord = (
       : {};
   return (
     isPendingApprovalStatus(metadata.approvalStatus) ||
-    isPendingApprovalStatus(response.status) ||
+    // A deferred execution's `pending` receipt is not a user decision.
+    response.status === 'pending_approval' ||
+    response.status === 'PENDING_APPROVAL' ||
     parsed.content === 'PENDING_APPROVAL'
   );
 };

@@ -105,14 +105,8 @@ const resolveIsPendingToolApproval = ({
     return true;
   }
 
-  const requiresApproval =
-    toolMeta?.requiresApproval === true || toolMeta?.requiresApprovalConfigured === true;
-  // Back-compat for older events that omitted explicit pending status.
-  // Pending approvals are emitted with `isExecuting: false`; active child tool starts are true.
-  if (requiresApproval && toolMeta?.isExecuting === false) {
-    return true;
-  }
-
+  // Configuration describes policy, not a live user decision. Completed tools also
+  // have isExecuting=false, so only explicit pending-approval state may open controls.
   return false;
 };
 

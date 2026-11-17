@@ -210,7 +210,7 @@ export class PausedToolService {
       const requestedAt = this.normalizeNonEmptyString(metadata.requestedAt) ??
         this.normalizeNonEmptyString(current.timestamp);
       const pending = current.response?.status === 'pending_approval' ||
-        metadata.status === 'pending' || metadata.approvalStatus === 'pending';
+        metadata.approvalStatus === 'pending';
       if (!pending || this.isResolvedApprovalRecord(current) || !requestedAt ||
           !this.isPendingApprovalExpired({ requestedAt }) ||
           this.hasPersistedApprovalResolution(path.dirname(path.dirname(toolUseFilePath)),
@@ -1321,12 +1321,10 @@ export class PausedToolService {
           : null;
 
       const responseStatus = typeof response?.status === 'string' ? response.status : null;
-      const metadataStatus = typeof metadata?.status === 'string' ? metadata.status : null;
       const approvalStatus =
         typeof metadata?.approvalStatus === 'string' ? metadata.approvalStatus : null;
       const isStillPending =
         responseStatus === 'pending_approval' ||
-        metadataStatus === 'pending' ||
         approvalStatus === 'pending';
       if (!isStillPending) {
         return null;
@@ -1518,7 +1516,6 @@ export class PausedToolService {
                 : null;
             if (
               response?.status !== 'pending_approval' &&
-              metadata?.status !== 'pending' &&
               metadata?.approvalStatus !== 'pending'
             ) {
               continue;
