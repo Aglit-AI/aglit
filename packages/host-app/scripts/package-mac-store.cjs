@@ -9,18 +9,15 @@ const {parseRelease,readMacStoreRelease,readProfile,unchangedProfile}=require('.
 const root=path.resolve(__dirname,'../../..');
 const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or original distribution build unavailable');};
 
-function descriptor(pin){
- need(pin&&Object.keys(pin).sort().join(',')==='path,sha256');
- const original=files.read(pin.path);need(original&&original.sha256===pin.sha256);
- return {original,value:parseRelease(JSON.parse(original.bytes))};
-}
-
 // Use the compiler's existing task-local namespace; keep one release-scoped
 // controller output and bind its cleanup to the original source manifest.
 function controllerOutput(version,build){return path.join(root,'packages/host-app/.build','customer-controller-mac-store-'+version+'-'+build);}
-function nativeBuild(work,pin){
- need(process.platform==='darwin'&&process.arch==='arm64'&&path.dirname(work)===path.join(root,'.deploy-state/mac-app-store'));
- const {original,value}=descriptor(pin),version=value.marketingVersion,profile=readProfile(value.profile);
+function nativeBuild(work){
+ need(process.platform==='darwin'&&process.arch==='arm64');
+ const {pin,original,value}=readMacStoreRelease(root),version=value.marketingVersion,profile=readProfile(value.profile);
+ need(work===path.join(root,'.deploy-state/mac-app-store',version+'-'+value.buildNumber));
+ const intent=files.read(path.join(work,'build-intent.json'));
+ need(intent&&JSON.parse(intent.bytes).descriptorSha256===original.sha256);
  need(execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim()==='');
  const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_MAC_STORE_MODE:'distribution',AGLIT_MAC_STORE_BUILD_NUMBER:value.buildNumber,AGLIT_MAC_STORE_PROFILE:value.profile.path,AGLIT_MAC_STORE_INSTALLER_IDENTITY:value.installerIdentity};
  for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_ENTRY_MANIFEST','AGLIT_CUSTOMER_CONTROLLER_BUILD','AGLIT_CUSTOMER_OUTPUT_DIR','AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY','AGLIT_MAC_STORE_RUNTIME_MANIFEST','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
@@ -77,7 +74,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
   files.exclusiveDirectory(work);
   files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,createdAt:Date.now()})+'\n');
   const environment=require('./cd-native-inputs.cjs').buildEnvironment(process.env,nativeAdmission);
-  const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mac-app-store-distribution','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',work,pin.path,pin.sha256],{cwd:root,env:environment,stdio:'inherit'});
+  const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mac-app-store-distribution','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',work],{cwd:root,env:environment,stdio:'inherit'});
   need(!result.error&&result.status===0&&!result.signal);await nativeAdmission.verify();
   const directory=path.join(work,'distribution/mas-arm64');files.directory(directory);
   const name='Aglit-'+value.marketingVersion+'-arm64.pkg';need(JSON.stringify(fs.readdirSync(directory).filter(file=>file.endsWith('.pkg')))===JSON.stringify([name]));
@@ -103,6 +100,9 @@ async function macAppStore({source,nativeAdmission},buildOnly){
   require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/host-app',platform:'mac',version:saved.candidate.version,build:String(saved.candidate.build),artifactSha256:saved.candidate.sha256,channel:'mac-app-store'});
   console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,...observed,reusedUploadedBuild:true,cleanup,submittedForReview:false,released:false}));return;
  }
+ // Upload is a separate invocation from the build; restore the same private
+ // signing scope before validating the retained package's installer identity.
+ process.env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
  const held=await files.holdAssets(path.dirname(saved.candidate.file),[path.basename(saved.candidate.file)],4*1024**3);
  let uploadedBuild;
  try{
@@ -123,7 +123,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
 const buildMacAppStore=options=>macAppStore(options,true);
 const publishMacAppStore=options=>macAppStore(options,false);
 if(require.main===module){
- try{const args=process.argv.slice(2);need(args.length===4&&args[0]==='--native-build'&&/^[a-f0-9]{64}$/.test(args[3]));nativeBuild(args[1],{path:args[2],sha256:args[3]});}
+ try{const args=process.argv.slice(2);need(args.length===2&&args[0]==='--native-build');nativeBuild(args[1]);}
  catch(error){console.error(error?.code==='AGLIT_MAC_STORE_NATIVE_BUILD'&&['runtime','controller','oauth','package'].includes(error.stage)?'Mac App Store native build failed ('+error.stage+'); retain the original private output.':'Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
 module.exports={parseRelease,readProfile,unchangedProfile,nativeBuild,buildMacAppStore,publishMacAppStore};
