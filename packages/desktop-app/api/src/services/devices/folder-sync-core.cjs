@@ -47,6 +47,9 @@ class SourceChangedError extends Error {
 function fetchHeadChanged(name,file,error) {
   return name===FETCH_HEAD_PATH && error.path===file && (error instanceof SourceChangedError || error.code==='ENOENT');
 }
+function outboundBinding(record,peer) {
+  return JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
+}
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
 function relative(value) {
@@ -903,7 +906,7 @@ class FolderSyncCore {
     }catch(error){this.sessions.delete(binding);throw error;}finally{session.busy=false;}
   }
   async synchronize(record,peer,authentication) {
-    const binding=JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
+    const binding=outboundBinding(record,peer);
     const sessionKey=hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
     for(const [key,item]of this.outbound)if(item.expires<this.now())this.outbound.delete(key);
     let held=this.outbound.get(binding);
@@ -987,9 +990,14 @@ class FolderSyncCore {
   async sync(scope,folderId,authentication,resolvePaths) {
     const record=await this.shared(scope,folderId),location=this.locations(scope.employeeId,folderId);
     try {
-      let members,initialRevision;
+      let members,initialRevision,initializing;
       const captureStarted=syncEngineTimingEnabled?performance.now():0;
-      try{await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});}
+      try{await this.locked(record,async context=>{
+        initialRevision=context.receipt.revision;
+        initializing=context.receipt.initializing===true;
+        await this.capture(record,context,resolvePaths);
+        members=context.document.members();
+      });}
       finally{reportSyncEnginePhase('capture',captureStarted);}
       const unique=new Map();if(record.folder.source)unique.set(JSON.stringify(record.folder.source),record.folder.source);
       for(const member of members){if(member.device_id===scope.deviceId&&member.employee_id===scope.employeeId&&member.folder_id===folderId)continue;
@@ -1004,12 +1012,24 @@ class FolderSyncCore {
       // Keep the configured source responsive even when another enrolled peer is
       // offline. Rotate the remaining peers across existing bounded passes.
       const selected=primary?[primary]:[];
-      for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
-      const nextCursor=others.length?(cursor+selected.length-(primary?1:0))%others.length:0;
-      this.peerCursors.set(peerKey,nextCursor);
+      // A fresh replica lets the pinned source make progress before opening other
+      // streams. If that source fails, continue this folder's existing alternate
+      // before taking another outbound slot.
+      const heldAlternate=initializing&&primary&&others.find(peer=>
+        this.outbound.get(outboundBinding(record,peer))?.expires>=this.now());
+      for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(heldAlternate||others[(cursor+i)%others.length]);
       reportSyncEnginePhase('peer-selection',syncEngineTimingEnabled?performance.now():0,{offered:offered.length,peers:peers.length,selected:selected.length});
-      const failures=[];let sourceFailure,connected=0,pending=selected.length<peers.length&&nextCursor!==0;
-      for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}}
+      const failures=[];let sourceFailure,connected=0,pending=false,nextCursor=others.length?cursor%others.length:0;
+      for(const peer of selected){
+        if(peer!==primary)nextCursor=(others.indexOf(peer)+1)%others.length;
+        try{
+          pending=await this.synchronize(record,peer,authentication)||pending;
+          connected++;
+          if(initializing&&peer===primary)break;
+        }catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}
+      }
+      this.peerCursors.set(peerKey,nextCursor);
+      if((!initializing||!primary||sourceFailure)&&selected.length<peers.length&&nextCursor!==0)pending=true;
       if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});if(!connected)throw sourceFailure;}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
