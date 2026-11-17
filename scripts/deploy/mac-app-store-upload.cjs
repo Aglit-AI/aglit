@@ -26,6 +26,51 @@ async function admitStore(request,candidate,releaseTypes=['MANUAL','AFTER_APPROV
  need(Array.isArray(result?.data)&&result.data.length===1&&!result.links?.next);
  const version=result.data[0];need(version.type==='appStoreVersions'&&id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&releaseTypes.includes(version.attributes.releaseType));
 }
+
+// Version creation is metadata preparation only. Never attach a build, submit
+// review or change an existing publication hold. An intent is a no-replay fence.
+async function prepareStoreVersion({candidate,directory,account,request,verify,authorize}){
+ need(candidate&&Object.keys(candidate).sort().join(',')==='appId,build,bundleId,file,sha256,sourceCommit,version'&&candidate.appId===appId&&candidate.bundleId===bundleId&&/^[a-f0-9]{40}$/.test(candidate.sourceCommit)&&/^[a-f0-9]{64}$/.test(candidate.sha256)&&/^\d+\.\d+\.\d+$/.test(candidate.version)&&/^[1-9][0-9]{0,3}$/.test(candidate.build)&&path.isAbsolute(candidate.file)&&candidate.file.endsWith('.pkg'));
+ need(account&&Object.keys(account).sort().join(',')==='issuerId,keyId'&&/^[a-f0-9-]{36}$/i.test(account.issuerId)&&/^[A-Z0-9]{10}$/.test(account.keyId)&&typeof verify==='function'&&typeof authorize==='function'&&typeof request==='function');
+ files.directory(directory,true);
+ const intentFile=path.join(directory,'version-create-intent.json'),receiptFile=path.join(directory,'version-prepared.json');
+ const binding={kind:'aglit-mac-store-version-preparation-v1',candidate,account,platform:'MAC_OS',releaseType:'MANUAL'};
+ const bytes=Buffer.from(JSON.stringify(binding)+'\n'),intent=files.read(intentFile),receipt=files.read(receiptFile);
+ if(intent)need(intent.bytes.equals(bytes));
+ if(receipt)need(intent&&JSON.parse(receipt.bytes).binding&&JSON.stringify(JSON.parse(receipt.bytes).binding)===JSON.stringify(binding));
+ const observe=async()=>{
+  await verify();
+  const app=(await request('/v1/apps/'+appId+'?fields[apps]=bundleId')).data;
+  need(app?.type==='apps'&&app.id===appId&&app.attributes?.bundleId===bundleId);
+  const result=await request('/v1/apps/'+appId+'/appStoreVersions?'+new URLSearchParams({'filter[platform]':'MAC_OS','filter[versionString]':candidate.version,'fields[appStoreVersions]':'versionString,platform,releaseType',limit:'200'}));
+  need(Array.isArray(result?.data)&&result.data.length<=1&&!result.links?.next&&(!result.meta?.paging||result.meta.paging.total===result.data.length));
+  const row=result.data[0];
+  if(row)need(row.type==='appStoreVersions'&&id(row.id)&&row.attributes?.platform==='MAC_OS'&&row.attributes.versionString===candidate.version&&['MANUAL','AFTER_APPROVAL'].includes(row.attributes.releaseType));
+  await verify();return row;
+ };
+ const finish=row=>{
+  need(row&&row.attributes.releaseType==='MANUAL');
+  const complete=Buffer.from(JSON.stringify({binding,versionId:row.id})+'\n');
+  if(receipt)need(receipt.bytes.equals(complete));else files.exclusive(receiptFile,complete);
+  return {versionId:row.id,releaseType:'MANUAL'};
+ };
+ let row=await observe();
+ if(row){if(intent)return finish(row);need(!receipt);return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};}
+ need(!intent&&!receipt); // Unknown previous POST is status-only, never replayed.
+ const permission=await authorize();need(permission?.authorized===true&&permission.compileOnly!==true);
+ row=await observe(); // Fresh zero rows after authorization, before intent.
+ if(row)return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};
+ await verify();
+ files.exclusive(intentFile,bytes); // fsync before the only external POST.
+ const heldIntent=files.read(intentFile);need(heldIntent?.bytes.equals(bytes));
+ try{
+  await verify();files.unchanged(intentFile,heldIntent);
+  await request('/v1/appStoreVersions',{method:'POST',body:JSON.stringify({data:{type:'appStoreVersions',attributes:{platform:'MAC_OS',versionString:candidate.version,releaseType:'MANUAL'},relationships:{app:{data:{type:'apps',id:appId}}}}})});
+ }catch{throw Error('Mac Store version creation unconfirmed; preserve intent and inspect Apple, never replay POST');}
+ row=await observe();
+ return finish(row);
+}
+
 function altoolArguments(candidate,credential,validate=false){
  need(candidate.appId===appId&&candidate.bundleId===bundleId&&typeof candidate.file==='string'&&path.isAbsolute(candidate.file)&&candidate.file.endsWith('.pkg')&&/^\d+\.\d+\.\d+$/.test(candidate.version)&&/^[1-9][0-9]{0,3}$/.test(candidate.build));
  need(typeof credential.keyId==='string'&&/^[A-Z0-9]{10}$/.test(credential.keyId)&&typeof credential.issuerId==='string'&&/^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/.test(credential.issuerId)&&path.basename(credential.keyPath)==='AuthKey_'+credential.keyId+'.p8');
@@ -111,4 +156,4 @@ async function upload({candidate,directory,verify,request,command,onObservation=
  }
  throw Error('Mac App Store build is still processing or not yet visible; original upload is retained and will not be repeated');
 }
-module.exports={appId,bundleId,admitStore,observeBuild,altoolArguments,altoolSucceeded,resolveAltool,runAltool,upload};
+module.exports={appId,bundleId,prepareStoreVersion,admitStore,observeBuild,altoolArguments,altoolSucceeded,resolveAltool,runAltool,upload};
