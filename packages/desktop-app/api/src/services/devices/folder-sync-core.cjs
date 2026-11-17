@@ -192,9 +192,9 @@ class FolderSyncCore {
           this.layoutErrors.delete(key);this.projectSources.set(key,source);
           if(record.folder.path && record.folder.path!==source) {record.folder.path=source;await atomic(location.config,JSON.stringify(record));}
         } catch(error) {
-          if(!(error instanceof AglitDriveReplicaSourceConflict))throw error;
-          // Keep the original record/index and both sources. Only this project's
-          // operations fail closed; unrelated owned projects must remain usable.
+          if(!(error instanceof AglitDriveReplicaSourceConflict)&&error.code!=='ENOENT')throw error;
+          // Keep the original record/index and retained sources. A removed local
+          // folder must not stop synchronization of unrelated owned projects.
           this.projectSources.delete(key);this.layoutErrors.set(key,error);
         }
       }
