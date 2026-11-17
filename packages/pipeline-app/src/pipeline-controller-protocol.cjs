@@ -17,6 +17,21 @@ const runnerWaitReasons=Object.freeze([
 function runnerWaitReason(error){
  return runnerWaitReasons.includes(error?.message)?error.message:undefined;
 }
+// Promotion conflicts contain only fixed policy text and validated plan keys.
+// Keep arbitrary controller exceptions and private native output off IPC.
+function promotionConflictMessage(message){
+ if(typeof message!=='string'||message.length>512)return undefined;
+ if([
+  'Promotion stage not found; use its exact stage ID or branch/stage path',
+  'Promotion request identifier already has a different binding',
+  'Pipeline candidate changed; refresh before promoting',
+  'Pipeline progression changed; refresh before promoting',
+  'This candidate already has a one-time promotion',
+ ].includes(message))return message;
+ const prefix=/^(?:Promotion prerequisites have not completed successfully: |Promotion requires an unstarted pending stage: )/;
+ if(prefix.test(message)&&/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,7}$/.test(message.replace(prefix,'')))return message;
+ return undefined;
+}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function parseMessage(input,channel){
  if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==VERSION||input.channel!==channel||!uuid.test(input.id||'')||!['call','return'].includes(input.type))throw Error('Invalid controller IPC frame');
@@ -27,4 +42,4 @@ function parseMessage(input,channel){
  if(input.type==='return'&&(Object.hasOwn(input,'value')===Object.hasOwn(input,'error')||input.error!==undefined&&(typeof input.error!=='string'||input.error.length>512)))throw Error('Invalid controller IPC response');
  return input;
 }
-module.exports={VERSION,MAX_BYTES,MAX_PENDING_BYTES,MAX_PENDING,methods,controls,callbacks,parseMessage,randomUUID,runnerWaitReason};
+module.exports={VERSION,MAX_BYTES,MAX_PENDING_BYTES,MAX_PENDING,methods,controls,callbacks,parseMessage,randomUUID,runnerWaitReason,promotionConflictMessage};

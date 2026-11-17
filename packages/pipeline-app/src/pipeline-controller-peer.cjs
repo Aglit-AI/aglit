@@ -38,7 +38,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
   if(frame.type==='return'){
    const selected=pending.get(frame.id);if(!selected)return;
    pending.delete(frame.id);clearTimeout(selected.timer);bytesPending-=selected.size;for(const ref of selected.issued)functions.delete(ref);
-   if(frame.error){const error=Error(frame.error);returnedErrors.add(error);if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
+   if(frame.error){const error=Error(frame.error);returnedErrors.add(error);if(contract.promotionConflictMessage(frame.error))error.code='PIPELINE_CONFLICT';if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
   }
   const frameBytes=Buffer.byteLength(JSON.stringify(frame));
   if(active>=contract.MAX_PENDING||activeBytes+frameBytes>contract.MAX_PENDING_BYTES){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller IPC operation capacity exceeded'});}catch{}return;}
@@ -52,7 +52,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
    send({version:1,channel,id:frame.id,type:'return',value:encode(value)});
   }catch(error){
    const notStarted=error?.pipelineAdmissionNotStarted===true;
-   const message=contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
+   const message=(error?.code==='PIPELINE_CONFLICT'?contract.promotionConflictMessage(error.message):undefined)??contract.runnerWaitReason(error)??(notStarted&&error.message===missingRunnerBinding ? missingRunnerBinding
      : 'Controller operation could not be confirmed; inspect saved execution evidence');
    try{send({version:1,channel,id:frame.id,type:'return',error:message,...(notStarted?{admissionNotStarted:true}:{})});}catch{}
   }
