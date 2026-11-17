@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
-import { runtimeAPI } from '../api/runtime-api';
-import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import { tools } from '../generated/tool-client';
 import {
-  approvalOwnerScope,
   pendingApprovalItems,
   type ApprovalChatTarget,
   type PendingApprovalItem,
@@ -53,50 +51,52 @@ export function usePendingApprovalGroups(
         ])
       ).values(),
     ];
+    const devices = new Map<string, ApprovalChatTarget[]>();
     for (const target of uniqueTargets) {
-      if (!active()) break;
+      const key = target.deviceId ?? '';
+      devices.set(key, [...(devices.get(key) ?? []), target]);
+    }
+    // One canonical indexed read per owning device, never a request per chat.
+    await Promise.all([...devices].map(async ([deviceId, targets]) => {
       try {
-        const response = await runtimeAPI.instance.getChat(
-          target.sessionId,
-          target.employeeId,
-          { includeMessages: false, includeToolExecutions: false },
-          target.deviceId,
-          { revalidateAuthorization: true }
-        );
-        if (!active()) break;
-        const conversation = (response.conversation ?? response.chat) as
-          | SessionConversation
-          | undefined;
-        if (response.success === false || !conversation) throw new Error('Chat unavailable');
-        const rows = pendingApprovalItems(conversation, {
-          ...target,
-          deviceId: target.deviceId || conversation.sessionContext?.deviceId || undefined,
-          title: target.title || conversation.title,
-          ticketId:
-            target.ticketId || ticketLabelFromSession(conversation.sessionContext) || undefined,
-          taskId: target.taskId || resolveSessionTaskId(conversation) || undefined,
+        const response = await tools.p1_chat({
+          action: 'list_pending_requests',
+          targets: targets.map(target => ({ employee_id: target.employeeId, session_id: target.sessionId })),
+        }, 'Read pending requests for the current filtered chats', {
+          employeeId: targets[0].employeeId, deviceId: deviceId || undefined,
+          persistExecution: false,
         });
-        if (snapshot.matchesUser && !snapshot.matchesUser(conversation)) continue;
-        const store = useSessionConversationStore.getState();
-        const existing = store.getConversation(target.sessionId, approvalOwnerScope(target));
-        store.updateConversation(target.sessionId, {
-          ...conversation,
-          messages: existing?.messages ?? conversation.messages,
-          toolExecutions: existing?.toolExecutions ?? conversation.toolExecutions,
-        });
+        if (!active()) return;
+        const data = response.data;
+        if (!response.success || !data || data.action !== 'list_pending_requests' ||
+            !data.success || !Array.isArray(data.conversations)) throw new Error('Requests unavailable');
+        const rows: PendingApprovalItem[] = [];
+        for (const conversation of data.conversations as SessionConversation[]) {
+          const target = targets.find(target => target.sessionId === conversation.id && target.employeeId === conversation.employeeId);
+          if (!target) throw new Error('Unexpected approval chat scope');
+          if (snapshot.matchesUser && !snapshot.matchesUser(conversation)) continue;
+          rows.push(...pendingApprovalItems(conversation, {
+            ...target,
+            deviceId: target.deviceId || conversation.sessionContext?.deviceId || undefined,
+            title: target.title || conversation.title,
+            ticketId: target.ticketId || ticketLabelFromSession(conversation.sessionContext) || undefined,
+            taskId: target.taskId || resolveSessionTaskId(conversation) || undefined,
+          }));
+        }
+        if (!active()) return;
         items.push(...rows);
-        if (active()) setState({ identity: snapshot.identity, items: [...items], loading: true, error: '' });
+        setState({ identity: snapshot.identity, items: [...items], loading: true, error: '' });
       } catch {
         failures++;
       }
-    }
+    }));
     if (active())
       setState({
         identity: snapshot.identity,
         items,
         loading: false,
         error: failures
-          ? `${failures} chat${failures === 1 ? '' : 's'} could not be checked. Retry to refresh the list.`
+          ? `${failures} device${failures === 1 ? '' : 's'} could not be checked. Retry to refresh the list.`
           : '',
       });
   }, []);

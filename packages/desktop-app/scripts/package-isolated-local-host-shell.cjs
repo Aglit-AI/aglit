@@ -108,6 +108,7 @@ function createIsolatedHostControllerStagingManifest(native, configuration, elec
     'native/local-host-shell-preload.js',
     'native/sqlite-storage-worker.cjs',
     'native/sqlite-task-list-index.cjs',
+    'native/sqlite-pending-requests.cjs',
     'native/sqlite-task-capacity-reader.cjs',
     'native/sqlite-storage-diagnostics.cjs',
     'renderer/index.html',
