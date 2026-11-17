@@ -63,6 +63,7 @@ export interface RemoteDesktopWebRtcErrorPayload {
 
 interface RemoteDesktopWebRtcSession {
   sessionId: string;
+  viewerEmail?: string;
   remoteClientSessionId?: string;
   chatSessionId: string;
   employeeId?: string;
@@ -1283,6 +1284,9 @@ export class RemoteDesktopWebRtcService {
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       remoteClientSessionId: remoteClientRequestContext.getStore(),
+      viewerEmail: remoteClientRequestContext.getStore()
+        ? container.resolve(RemoteSessionService).getAdmittedSessionEmail(remoteClientRequestContext.getStore()!)
+        : undefined,
       chatSessionId,
       employeeId: normalizedEmployeeId,
       streamId,
@@ -1555,6 +1559,7 @@ export class RemoteDesktopWebRtcService {
     since: number
   ): Array<{
     sessionId: string;
+    viewerEmail?: string;
     chatSessionId: string;
     employeeId?: string;
     streamId: string;
@@ -1586,6 +1591,7 @@ export class RemoteDesktopWebRtcService {
       })
       .map(session => ({
         sessionId: session.sessionId,
+        viewerEmail: session.viewerEmail,
         chatSessionId: session.chatSessionId,
         ...(session.employeeId ? { employeeId: session.employeeId } : {}),
         streamId: session.streamId,
@@ -1602,6 +1608,7 @@ export class RemoteDesktopWebRtcService {
 
   listSessionsSince(since: number): Array<{
     sessionId: string;
+    viewerEmail?: string;
     chatSessionId: string;
     employeeId?: string;
     streamId: string;
@@ -1629,6 +1636,7 @@ export class RemoteDesktopWebRtcService {
       })
       .map(session => ({
         sessionId: session.sessionId,
+        viewerEmail: session.viewerEmail,
         chatSessionId: session.chatSessionId,
         ...(session.employeeId ? { employeeId: session.employeeId } : {}),
         streamId: session.streamId,
@@ -1645,6 +1653,7 @@ export class RemoteDesktopWebRtcService {
 
   listActiveSessions(now = Date.now()): Array<{
     sessionId: string;
+    viewerEmail?: string;
     chatSessionId: string;
     employeeId?: string;
     streamId: string;
@@ -1675,6 +1684,7 @@ export class RemoteDesktopWebRtcService {
       })
       .map(session => ({
         sessionId: session.sessionId,
+        viewerEmail: session.viewerEmail,
         chatSessionId: session.chatSessionId,
         ...(session.employeeId ? { employeeId: session.employeeId } : {}),
         streamId: session.streamId,

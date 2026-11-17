@@ -74,6 +74,7 @@ import { nativeDesktopPreviewRequested, observeNativeDesktopPreview, rememberNat
 
 type WebRTCLiveStreamPlayerProps = {
   deviceSelector?: ReactNode;
+  collaborationOverlay?: ReactNode;
   variant?: LiveStreamWindowVariant;
   showControls?: boolean;
   stream: LiveStream;
@@ -302,6 +303,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   floatingRightContent,
   webAuthnPanel,
   deviceSelector,
+  collaborationOverlay,
   onBack,
   className,
   borderless = false,
@@ -1295,7 +1297,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : undefined;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
   const desktopControlBanner =
-    streamType === 'desktop'
+    (streamType === 'desktop' || Boolean(desktopInputControl))
       ? resolvePrimaryDesktopStreamBanner({
           canTakeControl: Boolean(onTakeDesktopControl),
           connected: Boolean(webRtcConnected),
@@ -2135,6 +2137,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : null}
+        {collaborationOverlay}
         {shouldRenderSyntheticCursorOverlay && localCursorOverlay ? (
           <div
             className="pointer-events-none absolute left-0 top-0 z-[70]"
