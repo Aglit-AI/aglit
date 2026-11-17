@@ -103,9 +103,10 @@ export function useWebChatAttentionNotifications(options: {
           ? (notification.data as NotificationData)
           : {};
       const attentionKind = resolveAttentionKind(notificationType, data);
-      // Ordinary replies still update unread state. Only actionable attention
-      // should insert a window; a completed turn must not reopen a closed chat.
-      if (!attentionKind || attentionKind === 'reply') return;
+      // Fresh replies (including activity from mobile) belong in the collapsed
+      // dock too. Timestamp and dismissal checks below keep replayed activity
+      // from reopening a chat the user already closed.
+      if (!attentionKind) return;
 
       const sessionId = readString(data.sessionId);
       const employeeId = readString(data.employeeId);

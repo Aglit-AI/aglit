@@ -260,6 +260,11 @@ function RemoteScopedApp() {
   // Open chats belong to the authenticated account, independently of the
   // selected employee's connection, challenge or bootstrap status.
   const dockAccountScopeKey = buildWebChatDockAccountScopeKey(remote.accountScopeEmail);
+  const attentionEnabled = Boolean(dockAccountScopeKey) && !isElectronDesktopContext();
+  // Attention belongs to the account-level dock, including while the selected
+  // employee is reconnecting and its AppShell has not mounted yet.
+  useWebChatAttentionNotifications({ enabled: attentionEnabled });
+  useUserNotificationAttention(attentionEnabled, dockAccountScopeKey);
   useLayoutEffect(() => {
     useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
   }, [dockAccountScopeKey]);
@@ -408,24 +413,9 @@ function AppShell({
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
-  const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
-  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   useEffect(() => installEmployeeChatLinkInterceptor(), []);
   useEffect(() => installAppNavigationInterceptor(), []);
-  const locationDockRoute =
-    remoteScoped && typeof window !== 'undefined'
-      ? matchRemoteRoute(window.location.pathname ?? '')
-      : null;
-  const dockEmployeeDeviceId =
-    locationDockRoute?.deviceId?.trim() ||
-    remoteRouteDeviceId?.trim() ||
-    remoteScopeDeviceId?.trim() ||
-    null;
-  useWebChatAttentionNotifications({
-    enabled: remoteScoped && !isElectronDesktopContext(),
-    deviceId: dockEmployeeDeviceId,
-  });
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
@@ -605,10 +595,6 @@ function AppShell({
       useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
     }
   }, [dockAccountScopeKey, remoteScoped, storeIsAuthenticated]);
-  useUserNotificationAttention(
-    remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext(),
-    remoteScoped ? buildWebChatDockAccountScopeKey(effectiveRemoteAccountLabel) : dockAccountScopeKey
-  );
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   useWebPushNotifications(!isElectronDesktopContext() && isAuthResolved && isAuthenticated);
 
