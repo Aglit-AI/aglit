@@ -38,7 +38,7 @@ function fixture(tasks, targetAudience = ['owner@example.invalid'], failPersiste
       resolveLocalAttentionOwner:async()=> 'owner@example.invalid',
       resolveNotificationSessionScope:(_storage,_employee,session)=> ({allowedNotificationRecipientEmails:session === 'caller-chat' ? ['owner@example.invalid'] : targetAudience}),
     };
-    if (name.endsWith('/task-scheduler-service')) return {getConfiguredTaskEmployeeId:task=> task.sequence?.tool?.config?.employeeId};
+    if (name.endsWith('/task-execution-service')) return {getConfiguredTaskEmployeeId:task=> task.sequence?.tool?.config?.employeeId};
     if (name.endsWith('/task-chat-target')) return targets;
     if (name.endsWith('/chat-orchestrator-service')) return {broadcastSessionEventGlobally:(...args)=> events.push(args)};
     throw Error('Unexpected dependency: ' + name);

@@ -27,7 +27,7 @@ export function installSourceServiceHmr(): void {
   const native = (process as any)[statusKey];
   if (native?.version !== 1 || !Object.isFrozen(native)) return;
   const specifications = [
-    ['./src/services/task/task-scheduler-service', 'TaskSchedulerService'],
+    ['./src/services/task/task-execution-service', 'TaskExecutionService'],
     ['./src/services/tool/first-party-providers/system/tools/chat-tool', 'ChatTool'],
     ['./src/services/tool/first-party-providers/system/tools/task-tool', 'TaskTool'],
     ['./src/services/tool/first-party-providers/system/tools/employee-tool', 'EmployeeTool'],

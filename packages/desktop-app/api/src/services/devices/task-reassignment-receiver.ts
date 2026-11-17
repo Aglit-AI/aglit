@@ -13,7 +13,7 @@ import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/nat
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { TaskService } from '../task/task-service';
-import { TaskSchedulerService } from '../task/task-scheduler-service';
+import { TaskExecutionService } from '../task/task-execution-service';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { readLocalEmployeeCapacity } from './employee-capacity';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
@@ -221,7 +221,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         }
         await tasks.updateTask(task.id, { status: 'active' });
         await principal.assertCurrent();
-        return container.resolve(TaskSchedulerService).runTaskNow(task.id, {
+        return container.resolve(TaskExecutionService).runTaskNow(task.id, {
           triggerSource: 'manual', runtime: { runId: body.request_id, sessionId: body.request_id },
         });
       });

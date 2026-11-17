@@ -59,7 +59,7 @@ import { PushNotificationService } from './services/remote/push-notification-ser
 import { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 
 import { TaskService } from './services/task/task-service';
-import { TaskSchedulerService } from './services/task/task-scheduler-service';
+import { TaskExecutionService } from './services/task/task-execution-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
 export interface BootstrapOptions {
   /**
@@ -97,7 +97,7 @@ export interface BootstrapResult {
   toolMetricsService: ToolMetricsService;
   desktopCapturerService: WindowRecordingService;
   taskService: TaskService;
-  taskScheduler: TaskSchedulerService;
+  taskScheduler: TaskExecutionService;
   taskSlackSocketModeService: TaskSlackSocketModeService;
 }
 
@@ -372,10 +372,10 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
   // Initialize task services
   const taskService = container.resolve<TaskService>(TaskService);
-  const taskScheduler = container.resolve(TaskSchedulerService);
+  const taskScheduler = container.resolve(TaskExecutionService);
   const taskSlackSocketModeService = container.resolve(TaskSlackSocketModeService);
 
-  // Every managed generation starts the scheduler, while TaskSchedulerService's shared PID
+  // Every managed generation starts the scheduler, while TaskExecutionService's shared PID
   // lease elects exactly one owner. Disabling it in every supervised generation leaves managed
   // deployments with no scheduler at all because the lightweight supervisor does not host app
   // services.
