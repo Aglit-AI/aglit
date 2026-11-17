@@ -1,4 +1,5 @@
 import { getLocalSdkAuthorizationHeaders } from '../../../../sdk/local-sdk-authorization';
+import { listPendingRequests } from './pending-requests-tool';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
   createAuthenticatedUserAuthor,
@@ -165,6 +166,7 @@ const normalizeReasoningEffortInput = (value: unknown): ProviderReasoningEffort 
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
 type ChatAction =
+  | 'list_pending_requests'
   | 'send_message'
   | 'queue_message'
   | 'view'
@@ -197,6 +199,7 @@ type HistoryAction =
   | 'errors';
 
 const VALID_CHAT_ACTIONS: readonly ChatAction[] = [
+  'list_pending_requests',
   'send_message',
   'queue_message',
   'view',
@@ -591,6 +594,13 @@ export class ChatTool extends ChatInvocationTool {
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
+      case 'list_pending_requests':
+        try {
+          return this.createSuccessResult(await listPendingRequests(
+            normalizedArgs as Extract<P1ChatInput, { action: 'list_pending_requests' }>, context));
+        } catch (error) {
+          return this.createErrorResult(error instanceof Error ? error.message : 'Pending requests unavailable');
+        }
       // Direct actions
       case 'send_message':
         return this.withMessagePresentation(

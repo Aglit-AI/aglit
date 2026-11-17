@@ -529,6 +529,7 @@ p1_chat:
   displayName: Chat
   description: Chat + history actions:...
   x_aglit_ai_autoexecute:
+    - list_pending_requests
     - view
     - list
     - get
@@ -539,6 +540,7 @@ p1_chat:
     - set_agent_mode
   inputSchema:
     oneOf:
+      - $ref: ./list_pending_requests.yaml#/$defs/P1ChatListPendingRequestsInput
       - $ref: ./send_message.yaml#/$defs/P1ChatSendMessageInput
       - $ref: ./queue_message.yaml#/$defs/P1ChatQueueMessageInput
       - $ref: ./view.yaml#/$defs/P1ChatViewInput
@@ -563,6 +565,7 @@ p1_chat:
     discriminator:
       propertyName: action
       mapping:
+        list_pending_requests: ./list_pending_requests.yaml#/$defs/P1ChatListPendingRequestsInput
         send_message: ./send_message.yaml#/$defs/P1ChatSendMessageInput
         queue_message: ./queue_message.yaml#/$defs/P1ChatQueueMessageInput
         view: ./view.yaml#/$defs/P1ChatViewInput
@@ -586,6 +589,7 @@ p1_chat:
         unpublish: ./unpublish.yaml#/$defs/P1ChatUnpublishInput
   outputSchema:
     oneOf:
+      - $ref: ./list_pending_requests.yaml#/$defs/P1ChatListPendingRequestsOutput
       - $ref: ./send_message.yaml#/$defs/P1ChatSendMessageOutput
       - $ref: ./view.yaml#/$defs/P1ChatViewOutput
       - $ref: ./queue_message.yaml#/$defs/P1ChatQueueMessageOutput

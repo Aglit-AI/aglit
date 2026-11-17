@@ -15,6 +15,7 @@ function stageSqliteStorageWorker({ packageDir, outputDirectory, release = false
   for (const filename of [
     'sqlite-storage-worker.cjs', 'sqlite-storage-request-scope.cjs', 'sqlite-storage-revisions.cjs',
     'sqlite-session-lifecycle.cjs',
+    'sqlite-pending-requests.cjs',
     'sqlite-task-list-index.cjs', 'sqlite-task-discovery-index.cjs', 'sqlite-task-capacity-reader.cjs',
     'sqlite-email-routing-index.cjs', 'sqlite-storage-diagnostics.cjs',
   ]) {

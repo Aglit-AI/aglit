@@ -16,6 +16,7 @@ export interface ApprovalStorage {
   list(namespace: string, prefix?: string): Promise<string[]>;
   getFullFilePath?(segments: string[], options?: { ensureDirectory?: boolean; ensureParent?: boolean }): string;
   getToolApprovalRecoveryStore(): import('./native-mcp-recovery-gate').RecoveryApprovalStore;
+  readPendingRequests?<T>(targets: Array<{ employeeId: string; sessionId: string }>): Promise<T[]>;
 }
 export interface ApprovalRuntimeBindings {
   resolveSessionPath(options: { sessionId: string; employeeId?: string }): string;
@@ -1640,6 +1641,18 @@ export class PausedToolService {
       });
     }
     return filtered;
+  }
+
+  async readPendingRequests(targets: Array<{ employeeId: string; sessionId: string }>): Promise<SessionPausedAction[]> {
+    if (!this.storageManager.readPendingRequests) throw Error('Pending request SQL storage unavailable');
+    await this.ensureStorageLoaded();
+    const entries = await this.storageManager.readPendingRequests<PendingApprovalEntry>(targets);
+    return entries.filter(entry => this.isValidPendingApprovalEntry(entry) && entry.status === 'pending' &&
+      !this.isRetiredManualInteraction(entry) &&
+      !this.findExactIdToolUseResolution(entry.id, entry.sessionId)?.terminal &&
+      (!entry.sessionId || !this.bindings.wasSessionFinalized(entry.sessionId) || entry.pausedType === 'manual') &&
+      (!entry.userInputRequest || this.hasExecutionOwner(entry.id)))
+      .map(entry => this.toSessionPausedAction(entry));
   }
 
   getSessionPendingApprovals(sessionId: string | undefined): SessionPausedAction[] {

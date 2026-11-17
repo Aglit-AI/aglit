@@ -1,0 +1,32 @@
+$defs:
+  P1ChatListPendingRequestsInput:
+    type: object
+    additionalProperties: false
+    required: [action, targets]
+    properties:
+      action:
+        type: string
+        const: list_pending_requests
+        description: Read pending tool approvals and input requests for authorized chats in one indexed lookup.
+      targets:
+        type: array
+        maxItems: 500
+        items:
+          type: object
+          additionalProperties: false
+          required: [employee_id, session_id]
+          properties:
+            employee_id: { type: string, minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9_-]+$' }
+            session_id: { type: string, minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9_-]+$' }
+        description: Chat selectors from the current filtered scope on this device. Each matching chat is independently authorized; selectors grant no access.
+  P1ChatListPendingRequestsOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, conversations]
+    properties:
+      action: { type: string, const: list_pending_requests }
+      success: { type: boolean }
+      conversations:
+        type: array
+        items: { $ref: '#/$defs/P1ChatConversation' }
+        description: Authorized pending requests only; transcript and tool history are omitted.
