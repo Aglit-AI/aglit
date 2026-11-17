@@ -14,13 +14,37 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["action","releases","environment","request_id"],
+          "properties": {
+            "action": {"type":"string","const":"promote"},
+            "releases": {
+              "type":"array","minItems":1,"maxItems":16,
+              "description":"Exact selected candidates to approve in one request. Each original run retains its own durable promotion receipt; a blocked or uncertain candidate is reported without replaying another candidate.",
+              "items": {
+                "type":"object","additionalProperties":false,
+                "required":["pipeline_id","run_id","source_commit","expected_revision"],
+                "properties": {
+                  "pipeline_id":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"},
+                  "run_id":{"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"},
+                  "source_commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},
+                  "expected_revision":{"type":"integer","minimum":0}
+                }
+              }
+            },
+            "environment":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]+(?:/[a-zA-Z0-9._:-]+)*$","description":"prod/production approves the selected production boundaries, including configured manual store review/publication boundaries. Approval may precede prerequisites; the scheduler still waits for successful checks and original native closure."},
+            "request_id":{"type":"string","format":"uuid","description":"Reuse this exact request and candidate bindings after an uncertain reply; original per-run receipts prevent duplicate approval."}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["action","pipeline_id","run_id","source_commit","environment","expected_revision","request_id"],
           "properties": {
             "action": {"type":"string","const":"promote"},
             "pipeline_id": {"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"},
             "run_id": {"type":"string","pattern":"^[a-zA-Z0-9._:-]{1,200}$"},
             "source_commit": {"type":"string","pattern":"^[a-f0-9]{40}$"},
-            "environment": {"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]+(?:/[a-zA-Z0-9._:-]+)*$","description":"Exact stage ID or branch/stage path; prod selects production. An exact configured stage name also resolves. Approval is limited to this run and source; prerequisites and native admission remain enforced."},
+            "environment": {"type":"string","minLength":1,"maxLength":200,"pattern":"^[a-zA-Z0-9._:-]+(?:/[a-zA-Z0-9._:-]+)*$","description":"Exact stage ID or branch/stage path; prod selects production or configured manual store boundaries. Approval is recorded for this run/source even while prerequisites are pending; execution still waits for successful checks and native admission."},
             "expected_revision": {"type":"integer","minimum":0},
             "request_id": {"type":"string","format":"uuid","description":"Idempotency key for this one-time promotion."}
           }

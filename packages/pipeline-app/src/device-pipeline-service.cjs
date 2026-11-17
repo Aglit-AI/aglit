@@ -21,7 +21,7 @@ const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-r
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
 const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,settleCancelledSteps,shouldReplaceFailedRun,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
-const {isRunPromoted}=require('./pipeline-promotion.cjs');
+const {isRunPromoted,promotionPrerequisitesComplete}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
@@ -835,6 +835,7 @@ function createDevicePipelineService(options = {}) {
     // branches may run together; joins wait for every predecessor's outcome.
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||command.cancelRequestedAt||isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair))continue;
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
+      if(isRunPromoted(run,node.key)&&!promotionPrerequisitesComplete(run,node))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
       if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
