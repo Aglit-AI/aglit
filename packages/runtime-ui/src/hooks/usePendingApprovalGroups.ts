@@ -56,36 +56,40 @@ export function usePendingApprovalGroups(
       const key = target.deviceId ?? '';
       devices.set(key, [...(devices.get(key) ?? []), target]);
     }
-    // One canonical indexed read per owning device, never a request per chat.
+    // One indexed read per device/page, including when scrolling accumulates more chats.
     await Promise.all([...devices].map(async ([deviceId, targets]) => {
       try {
-        const response = await tools.p1_chat({
-          action: 'list_pending_requests',
-          targets: targets.map(target => ({ employee_id: target.employeeId, session_id: target.sessionId })),
-        }, 'Read pending requests for the current filtered chats', {
-          employeeId: targets[0].employeeId, deviceId: deviceId || undefined,
-          persistExecution: false,
-        });
-        if (!active()) return;
-        const data = response.data;
-        if (!response.success || !data || data.action !== 'list_pending_requests' ||
-            !data.success || !Array.isArray(data.conversations)) throw new Error('Requests unavailable');
-        const rows: PendingApprovalItem[] = [];
-        for (const conversation of data.conversations as SessionConversation[]) {
-          const target = targets.find(target => target.sessionId === conversation.id && target.employeeId === conversation.employeeId);
-          if (!target) throw new Error('Unexpected approval chat scope');
-          if (snapshot.matchesUser && !snapshot.matchesUser(conversation)) continue;
-          rows.push(...pendingApprovalItems(conversation, {
-            ...target,
-            deviceId: target.deviceId || conversation.sessionContext?.deviceId || undefined,
-            title: target.title || conversation.title,
-            ticketId: target.ticketId || ticketLabelFromSession(conversation.sessionContext) || undefined,
-            taskId: target.taskId || resolveSessionTaskId(conversation) || undefined,
-          }));
+        for (let offset = 0; offset < targets.length; offset += 500) {
+          if (!active()) return;
+          const page = targets.slice(offset, offset + 500);
+          const response = await tools.p1_chat({
+            action: 'list_pending_requests',
+            targets: page.map(target => ({ employee_id: target.employeeId, session_id: target.sessionId })),
+          }, 'Read pending requests for the current filtered chats', {
+            employeeId: page[0].employeeId, deviceId: deviceId || undefined,
+            persistExecution: false,
+          });
+          if (!active()) return;
+          const data = response.data;
+          if (!response.success || !data || data.action !== 'list_pending_requests' ||
+              !data.success || !Array.isArray(data.conversations)) throw new Error('Requests unavailable');
+          const rows: PendingApprovalItem[] = [];
+          for (const conversation of data.conversations as SessionConversation[]) {
+            const target = page.find(target => target.sessionId === conversation.id && target.employeeId === conversation.employeeId);
+            if (!target) throw new Error('Unexpected approval chat scope');
+            if (snapshot.matchesUser && !snapshot.matchesUser(conversation)) continue;
+            rows.push(...pendingApprovalItems(conversation, {
+              ...target,
+              deviceId: target.deviceId || conversation.sessionContext?.deviceId || undefined,
+              title: target.title || conversation.title,
+              ticketId: target.ticketId || ticketLabelFromSession(conversation.sessionContext) || undefined,
+              taskId: target.taskId || resolveSessionTaskId(conversation) || undefined,
+            }));
+          }
+          if (!active()) return;
+          items.push(...rows);
+          setState({ identity: snapshot.identity, items: [...items], loading: true, error: '' });
         }
-        if (!active()) return;
-        items.push(...rows);
-        setState({ identity: snapshot.identity, items: [...items], loading: true, error: '' });
       } catch {
         failures++;
       }
