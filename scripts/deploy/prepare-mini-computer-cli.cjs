@@ -249,11 +249,18 @@ function prepareHostCliBootstrap(sourceRoot) {
     // npm/chalk even when native filesystem reads use extended paths. Keep the
     // private reconstruction under this same Pipeline root, shorter than the
     // admitted fingerprint cache instead of appending another long suffix.
-    const qualified=prepareBootstrapArchive(path.join(path.dirname(output),'q-'+crypto.randomUUID()),{
-      dependencies:path.join(output,'stage','mini-computer-cli'),dependencyRoot:path.join(output,'stage'),
-    });
-    if(!fs.readFileSync(qualified.archive).equals(bytes)||JSON.stringify(qualified.descriptor)!==JSON.stringify(descriptor))
-      throw Error('Cached CLI bootstrap differs from qualified public inputs; preserved');
+    // Rebuild from the admitted source toolchain. The public capsule deliberately
+    // excludes development dependencies, including the TypeScript compiler.
+    const qualification=path.join(path.dirname(output),'q-'+crypto.randomUUID());
+    const qualified=prepareBootstrapArchive(qualification);
+    try {
+      if(!fs.readFileSync(qualified.archive).equals(bytes)||JSON.stringify(qualified.descriptor)!==JSON.stringify(descriptor))
+        throw Error('Cached CLI bootstrap differs from qualified public inputs; preserved');
+    } finally {
+      // Preparation returned only after its finite native readers joined.
+      // Retain the selected capsule; retire this disposable reconstruction.
+      fs.rmSync(qualification,{recursive:true});
+    }
     prepared={archive,manifest,descriptor};
   } else prepared=prepareBootstrapArchive(output);
   const manifestBytes=fs.readFileSync(prepared.manifest);
