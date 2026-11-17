@@ -93,7 +93,11 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
   const reply = await request(storage, { deviceId: employee.deviceId, publicKeyFingerprint: employee.fingerprint },
     employee.employeeId, 'executeAgentTool', {
       jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
-      ...(delegatedCreate ? { _meta: { privateEmployeeTaskCreate: true } } : {}),
+      ...(delegatedCreate ? { _meta: {
+        privateEmployeeTaskCreate: true,
+        privateEmployeeTaskAudience: await (await import('../task/task-creation-audience'))
+          .readTaskCreationAudience(storage, context),
+      } } : {}),
       params: { name, arguments: forwarded },
     }, context.abortSignal, team);
   if (reply.error) throw Error(typeof reply.error.message === 'string' ? reply.error.message : 'Private employee tool failed');
