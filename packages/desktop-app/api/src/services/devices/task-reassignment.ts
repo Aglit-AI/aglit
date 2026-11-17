@@ -99,9 +99,6 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     if (task.kind === 'project' || task.status === 'completed' || task.isSystemTask ||
         task.sequence?.tool?.config?.toolId !== 'p1_chat')
       throw Error('Only unfinished employee chat tasks can be reassigned');
-    const { AideControllerService } = await import('../task/aide-controller-service');
-    if (await new AideControllerService(storage).active(task.id))
-      throw Error('An active controller and its child executions must finish or stop before this task can move');
     if ((await tasks.getIncompleteDependencyIds(task)).length)
       throw Error('Resolve this task’s original dependencies before moving its execution to another computer');
     const employee = await container.resolve(EmployeeManagementService).getInstalledEmployee();

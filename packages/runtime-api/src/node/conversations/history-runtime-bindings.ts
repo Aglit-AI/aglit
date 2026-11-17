@@ -1,4 +1,4 @@
-import type { AgentConfig, ToolResultMeta } from '@aglit-ai/types';
+import type { AgentConfig } from '@aglit-ai/types';
 import type { PausedToolService } from '../approvals/paused-tool-service';
 
 /** Device-owned storage; HTTP selectors cannot construct this capability. */
@@ -25,9 +25,6 @@ export interface HistoryMetrics {
 }
 /** Composition hooks only. History parsing, persistence and resource checks stay in the runtime. */
 export interface ChatHistoryRuntimeBindings {
-  resolveTaskCreationActor?(input: { taskId: string; employeeId: string; sessionId: string }): Promise<
-    Pick<NonNullable<ToolResultMeta['taskLifecycle']>, 'actorLabel' | 'navigation'> | undefined
-  >;
   listAgents(includeHidden: boolean): Promise<AgentConfig[]>;
   getAgent(employeeId: string): Promise<AgentConfig | null>;
   closeTerminalSession(sessionId: string): Promise<unknown>;

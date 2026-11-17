@@ -31,6 +31,5 @@ Cached history re-reads the selected cover, including clears, while the existing
 session-title event triggers the usual history refresh. Images retain existing
 authenticated session-asset delivery; identifiers do not grant access.
 
-An explicit title also renames the automatically generated chat task, including
-Aide chat requests, so its authoritative task presentation does not hide the
-selected title. Existing workspace task definitions retain their names.
+An explicit title also renames the automatically generated chat task, so task
+presentation shows the selected title. Existing workspace task definitions retain their names.

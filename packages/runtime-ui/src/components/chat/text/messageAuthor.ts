@@ -82,7 +82,7 @@ export const resolveMessageSenderLabel = ({
   if (!isAssistantMessage && isCustomerHostGuestView() &&
       speaker?.kind === 'agent' && speaker.id === 'local-sdk-operator' &&
       speaker.role === 'operator' &&
-      (source === 'queued_user_message' || source === 'aide-chat-request')) {
+      source === 'queued_user_message') {
     return 'You';
   }
   if (speaker?.displayName) {

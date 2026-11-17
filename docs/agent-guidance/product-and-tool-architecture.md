@@ -75,12 +75,6 @@ the authenticated workspace and agent. That authoritative selection admits the
 original managed task even when its definition has no legacy `source` tag;
 caller-provided task or `managedSource` metadata cannot add a resource.
 
-AIDE experiment evidence reads also admit the exact backend-owned startup intent
-while dispatch is settling its journal record. This read-only path rechecks the
-active root and child, unchanged leaf binding, current goal definition and both
-persisted chat/device owners. Missing, replaced, stopped or foreign intents stay
-denied; a source tag or caller-selected child ID cannot grant access.
-
 Tool discovery's `local` provider filter uses the registered provider type, not
 an ID prefix. Discovery does not grant invocation access to the listed tools.
 
@@ -120,19 +114,18 @@ without granting the employee a manager chat tool. The loaded list response adve
 receipt support before mutation admission. Missing support blocks the step.
 Closed request IDs route acceptance only; consolidated authorization still binds the
 original employee, device and persisted chat. The composer supplies the authenticated
-local operator principal and returns actual provider or Aide metadata.
+local operator principal and returns the actual provider reply and receipt.
 The collector preserves a private exclusive intent and original response, labels them
-as HTTP evidence, and retains unresolved request custody. Aide may change the task
-source; subsequent reads still require the same canonical task/chat/device/employee.
-Work acceptance requires the genuine terminal run and separate artifact review.
+as HTTP evidence, and retains custody of unresolved requests. Subsequent reads
+require the same canonical task, chat, device, and employee.
 
 ```mermaid
 flowchart LR
   Plan[Admitted original request] --> Scope[Consolidated employee and chat authorization]
   Scope --> Controller[Composer or recent-chat controller]
-  Controller --> Result[Actual provider reply or Aide admission]
+  Controller --> Result[Actual provider reply or recent chats]
   Result --> Receipt[Private original request and response receipt]
-  Receipt --> Gate[Original scope and independent work evidence]
+  Receipt --> Gate[Original scope and response evidence]
 ```
 
 ## Conversation visibility
@@ -313,42 +306,6 @@ custody and quarantine stay intact; the same source cannot be replayed while its
 host build is active or uncertain. This does not reconcile a job, change a VM,
 relax deployment ownership, admit legacy GitHub builds, or replace native lane
 and output isolation.
-
-### Persisted chat work admission
-
-Substantial authenticated chat requests use the existing task scheduler and AIDE
-controller. Before dispatch, the backend stores the complete accepted message,
-attachments, actual sender provenance, and preallocated canonical task/run/chat
-binding in the shared SQLite database. A narrow greeting and conversational
-acknowledgement fast path retains an ordinary provider reply; ambiguous work
-requests use controlled execution. A delivery flag is never sender identity.
-
-Text composer creation, follow-ups, queued submissions, and direct streams share
-this admission. Voice server-loop and wake-word dispatch also admit before direct
-provider delivery. The audio tool passes its original file and resolved sender
-through a short-lived backend-only, one-use provenance record; the record grants
-no authentication or approval authority. Existing execution and QA leaves keep
-native dispatch and do not start nested controllers. Internal hidden, recovery,
-and prewarm exclusions require a one-use backend ticket bound to the exact request
-and task invocations also validate their current durable lease; neither routing
-IDs nor caller booleans can claim an exemption.
-
-A substantive follow-up to a running controller keeps its exact occurrence. The
-backend preserves prior goals, criteria, and execution receipts, waits for existing
-children to settle, and reconciles the complete amended request. An atomic
-acceptance fence prevents the old goal from completing while the amendment is
-pending. Failed or paused native children remain their original recovery targets.
-Human pause/cancel/resume controls use the original native task operation and
-retain pending approvals. Neither a model nor this admission store can approve a
-tool or fabricate successful execution evidence.
-
-The original chat receives controller progress and the canonical reviewed worker's
-terminal reply, with independent-review feedback and links to original artifacts.
-Artifact files may contain code or audit records and are not dumped into the reply.
-A persisted result outbox recovers delivery after interruption; no duplicate root
-provider is launched to render a response. Live acceptance still must prove a fresh
-Hello, real audited work, independent review, follow-up amendments, native holds,
-and recovery on each deployed runtime.
 
 ## Proactive Autopilot retirement
 

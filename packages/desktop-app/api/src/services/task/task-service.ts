@@ -20,7 +20,6 @@ import {
   parseTaskCompletionArtifacts,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { AideControllerService, aideTaskDefinitionSha256 } from './aide-controller-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { getConfiguredTeamId } from '../remote/configured-team';
@@ -1784,14 +1783,6 @@ export class TaskService {
       return null;
     }
 
-    if (updates.status === 'completed' && updates.resolution !== 'cancelled') {
-      const controller = await new AideControllerService(this.storageManager).active(task.id);
-      if (controller) {
-        const run = await this.storageManager.taskRuntime<{ state: string } | null>('run.get', { runId: controller.root.runId });
-        if (!controller.terminal || run?.state !== 'succeeded') return task;
-      }
-    }
-
     const title = toTrimmedString(updates.title);
     const latestUpdate = toTrimmedString(updates.latestUpdate);
     const requestedByEmail = toTrimmedString(updates.requestedByEmail)?.toLowerCase();
@@ -1810,7 +1801,7 @@ export class TaskService {
       !currentDescription || currentDescription.toLowerCase() === 'chat session task';
     const nextName = title && (isGenericChatTaskName ||
       updates.renameChatTask === true &&
-      (task.source === 'chat-session' || task.source === 'aide-chat-request')) ? title : task.name;
+      task.source === 'chat-session') ? title : task.name;
     const nextDescription =
       latestUpdate && isGenericChatTaskDescription ? latestUpdate : task.description;
     const nextRequestedByEmail =
@@ -3592,33 +3583,6 @@ export class TaskService {
     return advanced;
   }
 
-  /** Accept only the exact reviewed controller, with one atomic task/runtime
-   * write. A concurrent pause or edit changes the full-row comparison and wins. */
-  async acceptAideControllerIfCurrent(task: Task, runId: string, ownerId: string,
-    nextRunAt: string | null, status: 'active' | 'completed'): Promise<boolean> {
-    const controller = await new AideControllerService(this.storageManager).active(task.id);
-    if (!controller || controller.root.runId !== runId || controller.terminal !== 'accepted') return false;
-    const namespace = TASK_DATABASE;
-    const key = this.getTaskKey(task.id);
-    const stored = await this.storageManager.get<Task>(namespace, key);
-    if (!stored) return false;
-    const current = normalizeTask(stored);
-    if (current.status !== 'active' || current.updatedAt !== task.updatedAt ||
-        aideTaskDefinitionSha256(current) !== controller.definitionSha256) return false;
-    const updated = { ...stored, status, nextRunAt: nextRunAt ?? undefined,
-      ...(status === 'completed' ? { resolution: 'completed' as const } : {}),
-      updatedAt: new Date().toISOString() };
-    const accepted = await this.storageManager.taskRuntime<boolean>('task.accept-aide', {
-      namespace, key, expectedValue: JSON.stringify(stored), value: JSON.stringify(updated),
-      runId, ownerId, now: Date.now(),
-    });
-    if (accepted) {
-      this.clearTaskListCache();
-      await this.recordTaskLifecycle({ ...current, ...updated }, current.status);
-    }
-    return accepted;
-  }
-
   async updateTask(
     taskId: string,
     updates: UpdateTaskRequest,
@@ -3635,15 +3599,6 @@ export class TaskService {
       throw new Error('Invalid task attentionReason');
     }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
-    if (updates.status === 'completed' && updates.resolution !== 'cancelled') {
-      const controller = await new AideControllerService(this.storageManager).active(canonicalTaskId);
-      if (controller) {
-        const run = await this.storageManager.taskRuntime<{ state: string } | null>('run.get', { runId: controller.root.runId });
-        if (!controller.terminal || run?.state !== 'succeeded')
-          throw new Error('Original AIDE goal awaits atomic independent acceptance; pause it to stop work');
-      }
-    }
-
     const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
     if (!existing) {
@@ -3984,10 +3939,6 @@ export class TaskService {
       runs.push(...this.readLegacyTaskRunArray(canonicalTaskId));
     }
 
-    for (let index = 0; index < runs.length; index += 1)
-      if (['pending', 'running'].includes(runs[index].status))
-        runs[index] = await this.projectAideAcceptedRun(runs[index] as TaskRunDetail);
-
     return this.sortRuns(runs);
   }
 
@@ -4033,19 +3984,7 @@ export class TaskService {
     if (!storedRun) return null;
     const run = compactTaskRunForPersistence(storedRun);
     if (taskRunNeedsStorageCompaction(storedRun)) await this.storageManager.put(runsDb, key, run);
-    return this.projectAideAcceptedRun(run);
-  }
-
-  private async projectAideAcceptedRun(run: TaskRunDetail): Promise<TaskRunDetail> {
-    if (!['pending', 'running'].includes(run.status)) return run;
-    const controller = await new AideControllerService(this.storageManager).read(run.id, run.taskId);
-    if (controller?.root.runId !== run.id || controller.terminal !== 'accepted') return run;
-    const durable = await new DurableTaskRuntimeStore(this.storageManager).get(run.id);
-    if (durable?.state !== 'succeeded' || durable.finishedAt === null) return run;
-    // The atomic transaction is authoritative even if the process exited before
-    // writing its secondary TaskRun projection. No read side effects or rerun.
-    return { ...run, status: 'succeeded', finishedAt: new Date(durable.finishedAt).toISOString(),
-      summary: 'AIDE original goal accepted by independent artifact review.' };
+    return run;
   }
 
   async recordTaskRun(

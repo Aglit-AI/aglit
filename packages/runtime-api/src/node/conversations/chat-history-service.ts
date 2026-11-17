@@ -4,7 +4,6 @@ import { employeeStoragePath, readInstalledEmployeeIdentity } from '../identity/
 import { NativeSessionStore } from '../../../provider/session-store.cjs';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
-import { hydrateHistoricalTaskCreationEntry } from './task-lifecycle-history';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
   projectTaskAssignmentPresentation,
@@ -4404,11 +4403,8 @@ ${toolsList}
               entry.role === 'user'
           );
 
-    for (const storedEntry of timelineEntries) {
+    for (const entry of timelineEntries) {
       try {
-        const entry = await hydrateHistoricalTaskCreationEntry(
-          storedEntry, employeeId, sessionId, this.runtime.resolveTaskCreationActor
-        );
         const taskMessage = projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, employeeId);
         if (taskMessage) {
           messages.push(taskMessage);

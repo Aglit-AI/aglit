@@ -49,8 +49,6 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
-import { AideControllerService } from '../../../../task/aide-controller-service';
-import { readAideRunEvidence } from '../../../../task/aide-run-evidence';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { getTaskDefinitionEmployeeId } from '../../../../task/task-definition-contract';
 import {
@@ -3054,18 +3052,10 @@ this.notifyTaskCreated(
       hasProviderOwner: hasProviderInvocationOwnerForSession,
     });
 
-    const aideEvidence = await readAideRunEvidence({
-      task, run, deviceId: getLocalSessionDeviceId(),
-      controller: new AideControllerService(container.resolve(FileStorageManager)),
-      durable: container.resolve(DurableTaskRuntimeStore), tasks: this.taskService,
-      history: container.resolve(ChatHistoryService), storage: container.resolve(FileStorageManager),
-    });
-
     return this.createSuccessResult({
       success: true,
       action: 'get_run',
       activity,
-      ...(aideEvidence ? { aideEvidence } : {}),
       taskId: task.id,
       task: {
         name: task.name || 'Untitled task',

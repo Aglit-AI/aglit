@@ -301,15 +301,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     // Publish the explicit service boundary only after its owner was accepted.
     if (require.cache[__filename] !== module) return;
     try {
-      const helper = path.join(__dirname, '../../source-aide-service-hmr');
-      const owner = (process as any)[Symbol.for('aglit.source-aide-service-hmr.v1')];
+      const helper = path.join(__dirname, '../../source-service-hmr');
+      const owner = (process as any)[Symbol.for('aglit.source-service-hmr.v1')];
       if (owner && owner.version !== 7) {
         delete require.cache[require.resolve(helper)];
         delete require.cache[require.resolve(path.join(__dirname, '../../hmr-service-methods'))];
       }
-      require(helper).installAideServiceHmr();
+      require(helper).installSourceServiceHmr();
     }
-    catch (error) { console.warn('[source-api] AIDE service HMR unavailable:', error); }
+    catch (error) { console.warn('[source-api] Service HMR unavailable:', error); }
   });
   // ===========================================
   // Resolve all dependencies from container (deps allows overrides for testing)

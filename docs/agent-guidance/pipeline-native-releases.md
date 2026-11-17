@@ -209,21 +209,14 @@ resets still require new canary proof. Legacy promotion gates remain unchanged.
 ### Original guest product evidence producers
 
 Guest feature verification preserves each original execution ID across observer
-restarts. New plans append `aide-hello`, `recent-chats`, `aide-work`, and
-`proxy-response` after the owned terminal has closed. Upgrading an older plan adds
-only never-dispatched intents; existing attempts, outcomes, approvals and holds
-are preserved. A missing original response stays uncertain and is never resent.
+restarts. Plans use `chat-hello`, `recent-chats`, and `proxy-response` after the
+owned diagnostic terminal closes. A missing original response stays uncertain
+and is never resent.
 
-The protected `featureAcceptanceContexts[deviceId]` must bind the intended existing
-QA task and its canonical agent/chat, plus the bounded search fixture. Verification
-sends the ordinary message `hello` and one release-specific artifact goal in that
-QA task. It does not send work to the migration conversation. Hello runs before the one-shot recent-chat read so a new QA chat has a real
-message before it must appear in Recents. Hello requires a real finalized reply. Work reads only the exact controller run returned by the
-original admitted message; `get_run.aideEvidence` must bind the raw message digest,
-original task/run/session/device, immutable criterion and actual inspected
-artifact bytes, a separate subsequent reviewer, and the authoritative acceptance
-event owned by the current deployed generation and PID. A succeeded run summary
-or a model-authored JSON assertion cannot satisfy this gate.
+The protected `featureAcceptanceContexts[deviceId]` must bind the intended
+existing QA task and its canonical agent and chat, plus the bounded search
+fixture. Verification sends `hello` to that chat and requires a finalized provider
+reply before the one-shot recent-chat read.
 
 Configure `proxyPort` and `proxyModel` in the same protected context using the
 actually installed signer and configured model. Missing configuration is a
@@ -247,8 +240,8 @@ marks these checks verified.
 
 Worker publication and native command-listener adoption are separate. The new
 collectors run only after a guarded listener update loads the reviewed source;
-the Aide SDK proof also requires the new guest build. Source checks do not prove
-any installed device has passed acceptance.
+the feature plan producer and guest collector must use the same schema. Source
+checks do not prove any installed device has passed acceptance.
 
 
 ### Review original product images and renew a guest-bound host check

@@ -421,7 +421,7 @@ export class SqliteStorageBackend {
     const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests',
       'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation);
     const storageWrite = operation === 'put' || operation === 'delete' ||
-      (operation === 'task-runtime' && ['task.advance-next-run', 'task.accept-aide'].includes(String(payload.action)));
+      (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
     const writeNamespace = operation === 'task-runtime' && storageWrite
       ? String((payload.payload as Record<string, unknown> | undefined)?.namespace || '')
       : namespace;

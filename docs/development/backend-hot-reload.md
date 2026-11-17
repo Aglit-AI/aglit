@@ -22,9 +22,7 @@ An edit to an exclusive router dependency replaces that registered router and it
 aliases. A dependency shared by several registered routers affects those paths;
 it does not replace unrelated routers. Changes with an unregistered/global
 consumer are deferred for an explicit restart rather than updating some consumers
-and leaving others stale. AIDE has explicit service-method boundaries: its original
-DI tokens, scheduler instance, static locks and stores survive replacement. Async
-calls retain one service-method generation, including calls to another AIDE service.
+and leaving others stale.
 The source chat, task, todo, employee and pipeline tools also use explicit method
 boundaries. Handler edits reach their existing instances without replacing the
 native runtime or their backing controllers. Each changed file is prepared and
@@ -40,7 +38,7 @@ one explicit registration (use an absolute resolved path):
 registerServiceHmr(require.resolve('./src/services/example-service'), 'ExampleService');
 ```
 
-Import `registerServiceHmr` from `api/source-aide-service-hmr`. Registration is
+Import `registerServiceHmr` from `api/source-service-hmr`. Registration is
 idempotent for the same file/export and inert outside a verified Dev profile. It
 does not instantiate services or recursively opt their dependencies into HMR.
 Register from the source bootstrap, not from a candidate module being evaluated.
@@ -83,7 +81,7 @@ and original process identity. It preserves the profile, enrollment and accounts
 Renderer changes continue through Vite without rebuilding the native generation.
 
 The managed private Dev launcher leaves native generation replacement off by
-default. Registered routers and AIDE service methods own their affected-module HMR;
+default. Registered routers and service methods own their affected-module HMR;
 unrelated chat processes and pending approvals do not delay those replacements.
 `AGLIT_DEV_RELOAD_NATIVE=1` or an explicit `--reload-native` invocation selects the
 existing guarded native update path for bootstrap/native changes. It is not an
