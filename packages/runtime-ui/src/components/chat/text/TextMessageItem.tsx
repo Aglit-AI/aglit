@@ -57,7 +57,8 @@ import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
-import { getChatCardKind, isAgentOutputCard, isBackgroundChatFailure } from './chatCardModel';
+import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
+import { isBackgroundChatFailure } from '@aglit-ai/runtime-api/provider/conversation-history';
 import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,

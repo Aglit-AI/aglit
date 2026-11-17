@@ -6,11 +6,6 @@ import type { TextChatTimelineItem } from './TextChatTimeline';
 import { getMessageAuthor } from './messageAuthor';
 
 type Message = SessionConversation['messages'][number];
-
-export function isBackgroundChatFailure(message: Message): boolean {
-  return message.role === 'system' && message.metadata?.source === 'p1_chat' &&
-    message.metadata?.error === true;
-}
 export type ChatCardKind =
   | 'user'
   | 'agent-input'

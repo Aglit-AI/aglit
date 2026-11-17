@@ -1,7 +1,7 @@
 /** Platform-neutral timeline identity and newest-first page policy. Platform adapters own admission and storage. */
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.paginatePrimaryTimelineMessages = exports.paginateFromNewest = exports.isTimelinePrimaryCard = exports.isTimelineReasoningMessage = exports.messageIdentityKey = void 0;
+exports.paginatePrimaryTimelineMessages = exports.paginateFromNewest = exports.isTimelinePrimaryCard = exports.isBackgroundChatFailure = exports.isTimelineReasoningMessage = exports.messageIdentityKey = void 0;
 const toNonNegativeInt = (value, fallback = 0) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
         return fallback;
@@ -32,6 +32,9 @@ const isTimelineReasoningMessage = (message) => {
             metadata.isReasoning === true));
 };
 exports.isTimelineReasoningMessage = isTimelineReasoningMessage;
+const isBackgroundChatFailure = (message) => message.role === 'system' &&
+    message.metadata?.source === 'p1_chat' && message.metadata?.error === true;
+exports.isBackgroundChatFailure = isBackgroundChatFailure;
 const isTimelinePrimaryCard = (message) => {
     if (message.hidden === true) {
         return false;
@@ -43,7 +46,7 @@ const isTimelinePrimaryCard = (message) => {
         ? message.metadata
         : {};
     if (message.role === 'system' &&
-        (metadata.source === 'task_lifecycle' || metadata.source === 'task_message')) {
+        (metadata.source === 'task_lifecycle' || metadata.source === 'task_message' || isBackgroundChatFailure(message))) {
         return true;
     }
     if (metadata.fromTodoCompletedTool === true ||

@@ -74,7 +74,8 @@ import {
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
 import { TimelineRows } from './TimelineRows';
-import { getChatCardKind, groupChatCards, isAgentOutputCard, isBackgroundChatFailure } from './chatCardModel';
+import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
+import { isBackgroundChatFailure } from '@aglit-ai/runtime-api/provider/conversation-history';
 import {
   resolveCompletedTodoProofItem,
   resolveCompletedTodoProofItemFromTodo,
