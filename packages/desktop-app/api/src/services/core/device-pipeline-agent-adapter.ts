@@ -79,8 +79,6 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           'Each passed QA case must cite an original /session-assets/ screenshot returned by a successful device tool in this task session. Prior sessions, arbitrary URLs and prose are not native execution proof.',
         ] : []),
       ].join('\n');
-      input.beforeSubmit?.();
-      admissionStarted=true;
       const task = await tasks.createTask({
         name: input.repair ? 'Repair blocked pipeline' : `Pipeline: ${input.commandId}`,
         description: message,
@@ -102,6 +100,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       });
       const sessionId = (await tasks.getTaskForExecution(task.id))?.chatSessionId;
       if (typeof sessionId !== 'string' || !sessionId) throw Error('Pipeline task chat session unavailable');
+      // Triggerless metadata cannot launch a provider. Only deterministic
+      // enqueue crosses the execution boundary; failures above remain retryable.
+      input.beforeSubmit?.();
+      admissionStarted=true;
       const result = await enqueue.enqueue({
         taskId: task.id, sessionId, runId: input.admissionKey,
         trigger: { kind: 'manual', key: `pipeline:${input.admissionKey}`, payload: {
