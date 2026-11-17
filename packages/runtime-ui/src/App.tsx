@@ -69,7 +69,7 @@ import { useUserNotificationAttention } from './hooks/useUserNotificationAttenti
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { NewChatPage } from './pages/NewChatPage';
-const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
+import { DeferredTasksPage } from './components/tasks/DeferredTasksPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -1877,9 +1877,7 @@ function AppShell({
                     aria-hidden={!isTasksSurface || undefined}
                     className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
                   >
-                    <React.Suspense fallback={<StartupPhaseStatus label="Opening tasks" />}>
-                      <TasksPage active={isTasksSurface} />
-                    </React.Suspense>
+                    <DeferredTasksPage active={isTasksSurface} />
                   </div>}
                   {(isChatSurface || isTasksSurface || hasMountedNewChatOnce) && (
                     <div
