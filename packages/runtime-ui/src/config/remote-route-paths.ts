@@ -87,7 +87,8 @@ export const isRemoteDevHostLocation = (
   if (!locationLike) {
     return false;
   }
-  if (isStandaloneServer()) return true;
+  // A standalone deployment is never the desktop development bridge.
+  if (isStandaloneServer()) return false;
   const hostname = typeof locationLike.hostname === 'string' ? locationLike.hostname : '';
   const port = typeof locationLike.port === 'string' ? locationLike.port : '';
   // Hosted consoles discover the account's devices through the public API.
