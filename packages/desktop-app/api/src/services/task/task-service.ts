@@ -28,10 +28,7 @@ import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ensureCanonicalStandupChat, stableStandupTitle } from '@aglit-ai/runtime-api/node/conversations/canonical-standup-chat';
 import { getAgentSessionPath, resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
-import {
-  ensureSessionTimeline,
-  readRecentSessionTimelineEntriesAsync,
-} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
@@ -1723,90 +1720,6 @@ export class TaskService {
     }
   }
 
-  private async readChatSessionPreviewForTask(task: Task): Promise<{
-    firstUserMessage?: string;
-    latestMessage?: string;
-  }> {
-    const sessionId = getTaskChatSessionId(task);
-    if (!sessionId) {
-      return {};
-    }
-    try {
-      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
-      const entries = await readRecentSessionTimelineEntriesAsync(sessionPath, {
-        limit: 80,
-        newestFirst: false,
-        predicate: entry => {
-          return entry.role === 'user' || entry.role === 'assistant';
-        },
-      });
-      let firstUserMessage: string | undefined;
-      let latestMessage: string | undefined;
-      for (const entry of entries) {
-        const content = toTrimmedString((entry as unknown as Record<string, unknown>).content);
-        if (!content) {
-          continue;
-        }
-        if (!firstUserMessage && entry.role === 'user') {
-          firstUserMessage = content;
-        }
-        latestMessage = content;
-      }
-      return { firstUserMessage, latestMessage };
-    } catch {
-      return {};
-    }
-  }
-
-  private buildChatTaskTitleFromMessage(message: string | undefined): string | undefined {
-    const raw = toTrimmedString(message);
-    if (!raw) {
-      return undefined;
-    }
-    const taskTitleMatch = raw.match(/^Task title:\s*(.+)$/im);
-    const explicitTaskMatch = raw.match(/^Task:\s*(.+)$/im);
-    const userRequestMatch = raw.match(
-      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
-    );
-    const normalized = (
-      taskTitleMatch?.[1]?.trim() ||
-      explicitTaskMatch?.[1]?.trim() ||
-      userRequestMatch?.[1]?.trim() ||
-      raw
-    )
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(line => {
-        if (!line) return false;
-        if (/^background task execution:/i.test(line)) return false;
-        if (/^important task execution instruction:/i.test(line)) return false;
-        if (/^this message is the actual user task/i.test(line)) return false;
-        if (/^do not merely acknowledge readiness/i.test(line)) return false;
-        if (/^you are being invoked via/i.test(line)) return false;
-        if (/^you are continuing an existing chat triggered via/i.test(line)) return false;
-        if (/^answer the request below/i.test(line)) return false;
-        if (/^respond with the best possible answer/i.test(line)) return false;
-        if (/^continue the conversation naturally/i.test(line)) return false;
-        return true;
-      })
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!normalized || isPlaceholderTaskPrompt(normalized)) {
-      return undefined;
-    }
-    const words = normalized
-      .replace(/[.!?]+$/g, '')
-      .split(' ')
-      .filter(Boolean)
-      .slice(0, 8);
-    if (words.length === 0) {
-      return undefined;
-    }
-    const title = words.join(' ');
-    return title.length > 72 ? `${title.slice(0, 69).trim()}...` : title;
-  }
-
   private async enrichChatSessionTaskFromSessionConfig(task: Task): Promise<Task> {
     const sessionConfig = await this.readChatSessionConfigForTask(task);
     const remoteAuth = asRecord(sessionConfig?.remoteAuth);
@@ -1814,7 +1727,6 @@ export class TaskService {
     const requestedByEmail = toTrimmedString(remoteAuth?.userEmail)?.toLowerCase();
     const taskRecord = task as Record<string, unknown>;
     const currentName = toTrimmedString(task.name);
-    const currentDescription = toTrimmedString(task.description);
     const currentRequestedByEmail =
       toTrimmedString(taskRecord.requestedByEmail)?.toLowerCase() ??
       toTrimmedString(taskRecord.requestedBy)?.toLowerCase();
@@ -1822,23 +1734,13 @@ export class TaskService {
       !currentName ||
       currentName.toLowerCase() === 'untitled task' ||
       currentName.toLowerCase().startsWith('chat with ');
-    const isGenericChatTaskDescription =
-      !currentDescription || currentDescription.toLowerCase() === 'chat session task';
-    const timelinePreview =
-      isGenericChatTaskName || isGenericChatTaskDescription
-        ? await this.readChatSessionPreviewForTask(task)
-        : {};
-    const inferredTitle = this.buildChatTaskTitleFromMessage(timelinePreview.firstUserMessage);
+    // Titles and message previews arrive through syncChatSessionTaskMetadata callbacks.
+    // Listing legacy tasks must not reconstruct missing metadata from chat history.
     const nextName =
       title && isGenericChatTaskName && !title.toLowerCase().startsWith('chat with ')
         ? title
-        : inferredTitle && isGenericChatTaskName
-          ? inferredTitle
-          : task.name;
-    const nextDescription =
-      timelinePreview.latestMessage && isGenericChatTaskDescription
-        ? timelinePreview.latestMessage
-        : task.description;
+        : task.name;
+    const nextDescription = task.description;
     const shouldSetRequester = requestedByEmail && !currentRequestedByEmail;
 
     if (nextName === task.name && nextDescription === task.description && !shouldSetRequester) {
