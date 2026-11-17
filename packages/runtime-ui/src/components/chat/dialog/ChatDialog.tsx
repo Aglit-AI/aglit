@@ -185,7 +185,7 @@ import {
   resolveChatDialogDeviceId,
   resolveSessionActionDeviceId,
 } from './resolveSessionActionDeviceId';
-import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, replyToNativeInput } from '../nativeUserInputReply';
+import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, NativeInputClosedError, replyToNativeInput } from '../nativeUserInputReply';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -6389,11 +6389,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         try {
           await replyToNativeInput(pendingNativeInput, trimmedMessage, replyDeviceId);
           // Reconcile the display-only reply with the runtime's recorded answer.
-          if (replySessionId) {
-            useSessionStreamingStore.getState().clearPausedAction(replySessionId, id);
-            void hydrateSession(replySessionId, { force: true });
-          }
-        } catch {
+          void hydrateSession(replySessionId, { force: true });
+        } catch (error) {
           if (optimisticReplyId) {
             clearTimeout(localOptimisticTextMessageTimersRef.current[optimisticReplyId]);
             delete localOptimisticTextMessageTimersRef.current[optimisticReplyId];
@@ -6402,8 +6399,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           if (sessionIdRef.current === replySessionId) {
             setMessage(current => current || (messageOverride ?? message));
+            showError(error instanceof NativeInputClosedError
+              ? 'This question has closed.'
+              : 'Unable to answer the question. Please try again.');
+            void hydrateSession(replySessionId, { force: true });
           }
-          showError('Unable to answer the question. Please try again.');
         } finally {
           if (nativeReplyInFlightRef.current === id) nativeReplyInFlightRef.current = null;
           setLocalSendPending(false);
