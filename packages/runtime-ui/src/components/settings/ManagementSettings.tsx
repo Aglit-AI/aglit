@@ -28,7 +28,7 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
   const [enrollingTeam, setEnrollingTeam] = useState<{ id: string; name: string } | null>(null);
   const account = getRemoteUserEmail();
   const [teamDevices, setTeamDevices] = useState<{ account: typeof account; devices: RemoteHeaderDeviceOption[] } | null>(null);
-  const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined, { includeSetup: view === 'teams' });
+  const connectionWarnings = useEmployeeConnectionWarnings(teamDevices?.account === account ? teamDevices?.devices : undefined);
   const warningsRef = useRef(connectionWarnings);
   warningsRef.current = connectionWarnings;
   useEffect(() => {

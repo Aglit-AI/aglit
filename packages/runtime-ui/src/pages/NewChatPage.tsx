@@ -13,7 +13,6 @@ import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSe
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
 import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
-import { RemoteEmployeeUnavailable } from '@/components/aglit/RemoteEmployeeUnavailable';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
 import { normalizePrimaryAssistantEmployeeId } from '../utils/employee-identity';
 import { type AttachmentPayload, ROOT_EMPLOYEE_ID } from '@/components/chat/dialog/types';
@@ -61,7 +60,6 @@ import {
   buildRemoteEmployeeSelectionScopeKey,
   persistRemoteEmployeeSelection,
   readRemoteEmployeeSelection,
-  resolveOpenChatStashEmployeeId,
   resolveRemoteEmployeeSelection,
 } from '@/utils/remoteEmployeeSelection';
 
@@ -107,7 +105,9 @@ import {
 
   p1_todoTools,
 } from '../generated/tool-client';
-import { isSelectedDeviceUnavailableError } from '../hooks/useRemoteAppBootstrap';
+import { getPublicAppOrigin } from '../config/service-endpoints';
+import { isRemoteClientUpdateRequired } from '../utils/remoteClientCompatibility';
+import { isRemoteDeviceEnrollmentRequired } from '../utils/remoteBootstrapFailurePolicy';
 import { useRemoteEmployeeSelection } from '../hooks/useRemoteEmployeeSelection';
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
@@ -173,6 +173,8 @@ import {
   shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
+
+const RemoteStreamVerification = React.lazy(() => import('./RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
 
 const loadChatDialog = () => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog }));
 const ChatDialog = React.lazy(loadChatDialog);
@@ -1103,6 +1105,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     state => state.remoteHeaderSelectedDeviceId
   );
   const remoteRuntimeAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
+  const pairingRequired = useRemoteBootstrapStore(state => state.status === 'needs_2fa');
+  const completePairing = useRemoteBootstrapStore(state => state.onTwoFactorComplete);
+  const bootstrapRetryLabel = useRemoteBootstrapStore(state => state.retryLabel);
   const remoteBootstrapError = useRemoteBootstrapStore(state => state.error);
   const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
     state => state.onRefreshRemoteHeaderDevices
@@ -1223,7 +1228,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const nativeAgent = React.useContext(NativeRuntimeAgentContext);
   const agents = useAgentStore(state => state.agents);
-  const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const isDemoComputer = useProviderSettingsStore(state => state.isDemoComputer);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
@@ -1236,10 +1240,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeEmployeeId = useRemoteRouteStore(state => state.employeeId);
   const routeSessionInitEmployeeId = useRemoteRouteStore(state => state.sessionInitEmployeeId);
-  const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const {
-    refreshEmployees,
     selectedEmployee,
     isRemoteScopedPage,
     deviceId: taskRouteDeviceId,
@@ -1482,12 +1484,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedAssistantId,
     availableEmployees,
   ]);
-  const selectedEmployeeRepairNeeded = Boolean(
-    isRemoteScopedPage &&
-    selectedAssistantId &&
-    availableEmployees.length > 0 &&
-    !selectedAssistant
-  );
   const themedEmployeeId =
     (isRemoteScopedPage || isElectronDesktopContext()
       ? [selectedAssistant?.id, selectedAssistantId, primaryAssistantId]
@@ -1661,13 +1657,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   // A concrete session id is immutable routing context, so asynchronous workspace
   // discovery must never replace it with the generic workspace/new-chat surface.
   const hasConcreteChatRoute = Boolean(concreteRouteSessionId);
-  const isRouteDeviceUnavailable =
-    isRemoteScopedPage && isSelectedDeviceUnavailableError(remoteBootstrapError);
   const isConcreteChatRuntimePending = Boolean(
     isRemoteScopedPage &&
     hasConcreteChatRoute &&
-    !remoteScopedAgentReady &&
-    !isRouteDeviceUnavailable
+    !remoteScopedAgentReady
   );
   // A transient auth/bootstrap refresh must not replace an already-mounted concrete chat.
   // Replacing this subtree tears down ChatDialog and its persistent WebRTC surface, which loses
@@ -1700,7 +1693,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const shouldShowEmployeeLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteDeviceId;
   const employeeConnectionPending =
-    isRemoteScopedPage && (shouldShowEmployeeLoading || !remoteScopedDesktopStreamAuthReady);
+    isRemoteScopedPage && (pairingRequired || shouldShowEmployeeLoading || !remoteScopedDesktopStreamAuthReady);
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
       return;
@@ -2705,80 +2698,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ),
     [headerSelectorDevices]
   );
-  const navigateHeaderSelectorDevice = React.useCallback(
-    (
-      deviceId: string,
-      options?: { routeManagedByBootstrap?: boolean }
-    ) => {
-      const normalizedDeviceId = deviceId.trim();
-      if (!normalizedDeviceId) {
-        return;
-      }
-      const currentDeviceId = effectiveRemoteDeviceId?.trim() || null;
-      const isEmployeeSwap = currentDeviceId && currentDeviceId !== normalizedDeviceId;
-      const openSessionId = concreteRouteSessionId?.trim() || null;
-      if (isEmployeeSwap && openSessionId) {
-        const conversationRecord = selectEmployeeConversation(
-          useSessionConversationStore.getState().conversations,
-          openSessionId,
-          { deviceId: currentDeviceId, }
-        );
-        // The transcript cache can be evicted while a concrete chat remains open.
-        // Its creation binding or explicit route agent still identifies that chat.
-        const stashEmployeeId = resolveOpenChatStashEmployeeId({
-          conversationEmployeeId: conversationRecord?.employeeId,
-          createdSessionEmployeeId: createdSessionEmployeeIdsRef.current[openSessionId],
-          explicitRouteEmployeeId: routeRequestedChatEmployeeId,
-        });
-        const taskId = resolveSessionTaskId(conversationRecord) || null;
-        const title = resolveMiniChatTitle(
-          conversationRecord?.title,
-          conversationRecord?.sessionContext,
-          { taskId }
-        );
-        if (stashEmployeeId)
-          openMiniChat({
-            sessionId: openSessionId,
-            employeeId: stashEmployeeId,
-            title: title.title,
-            hasExplicitTitle: title.hasExplicitTitle,
-            participants: [
-              {
-                id: stashEmployeeId,
-                name: conversationRecord?.agentName?.trim() || 'Assistant',
-              },
-            ],
-            taskId,
-            deviceId: currentDeviceId,
-            returnView: 'new-chat',
-          });
-      }
-      if (options?.routeManagedByBootstrap) {
-        return;
-      }
-      pushRemoteRoute({
-        deviceId: normalizedDeviceId,
-        view: 'new-chat',
-        sessionId: null,
-        mode: 'text',
-        employeeId: null,
-        sessionInitEmployeeId: null,
-      });
+  const selectEmployeeDevice = (deviceId: string) => {
+    if (onSelectRemoteHeaderDevice) {
+      onSelectRemoteHeaderDevice(deviceId);
+    } else {
+      pushRemoteRoute({ deviceId, view: 'new-chat', sessionId: null, mode: 'text', employeeId: null, sessionInitEmployeeId: null });
       setCurrentView('new-chat');
-    },
-    [
-      employeeId,
-      concreteRouteSessionId,
-      effectiveRemoteDeviceId,
-      openMiniChat,
-      pushRemoteRoute,
-      routeChatEmployeeId,
-      routeRequestedChatEmployeeId,
-      selectedAssistant?.name,
-      sessionLaunchEmployeeId,
-      setCurrentView,
-    ]
-  );
+    }
+  };
   const newChatHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
@@ -4604,7 +4531,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const participantBaseStream = participantDesktopOpen
     ? compactDesktopStream
     : streamStagePrimaryStream;
-  const showVmStreamStage = vmDisplayVisible || Boolean(participantBaseStream && !isVisualLiveStream(participantBaseStream));
+  const showVmStreamStage = vmDisplayVisible ||
+    (employeeConnectionPending && (!activeChatSessionId || pairingRequired || Boolean(remoteBootstrapError))) ||
+    Boolean(participantBaseStream && !isVisualLiveStream(participantBaseStream));
   const showConversationTextOnly = shouldShowConversationTextOnly({
     hasActiveChat: Boolean(activeChatSessionId),
     participantDesktopOpen,
@@ -4908,27 +4837,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       devices={headerSelectorDevices}
       selectedDeviceId={headerSelectorSelectedDeviceId}
       onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-      onSelectDevice={deviceId => {
-        if (onSelectRemoteHeaderDevice) {
-          navigateHeaderSelectorDevice(deviceId, { routeManagedByBootstrap: true });
-          onSelectRemoteHeaderDevice(deviceId);
-          return;
-        }
-        navigateHeaderSelectorDevice(deviceId);
-      }}
+      onSelectDevice={selectEmployeeDevice}
       onDeleteDevice={deviceId => {
         if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
         return onDeleteRemoteHeaderDevice(deviceId);
       }}
       devicePreviewSrcs={devicePreviewSrcs}
-      selectionPending={employeeConnectionPending}
       onOpenAgentSettings={target => {
-        if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
-          if (onSelectRemoteHeaderDevice) {
-            navigateHeaderSelectorDevice(target.device.deviceId, { routeManagedByBootstrap: true });
-            onSelectRemoteHeaderDevice(target.device.deviceId);
-          } else navigateHeaderSelectorDevice(target.device.deviceId);
-        }
         openAgentConfigForTarget({
           employeeId: target.employeeId,
           agentName: target.agentName,
@@ -4939,111 +4854,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const handleRecentEmployeeSelect = (deviceId: string) => {
-    if (onSelectRemoteHeaderDevice) {
-      navigateHeaderSelectorDevice(deviceId, { routeManagedByBootstrap: true });
-      onSelectRemoteHeaderDevice(deviceId);
-    } else {
-      navigateHeaderSelectorDevice(deviceId);
-    }
+    selectEmployeeDevice(deviceId);
     setChatsDrawerOpen(false);
   };
-
-  if (isRouteDeviceUnavailable) {
-    return (
-      <RemoteEmployeeUnavailable
-        devices={headerSelectorDevices}
-        selectedDeviceId={routeDeviceId || headerSelectorSelectedDeviceId}
-        onSelect={handleRecentEmployeeSelect}
-        onRefresh={() => onRefreshRemoteHeaderDevices?.()}
-        onRetry={() => {
-          if (onRetryRemoteBootstrap) onRetryRemoteBootstrap();
-          else void onRefreshRemoteHeaderDevices?.();
-        }}
-        error={remoteBootstrapError}
-      />
-    );
-  }
-
-  if (selectedEmployeeRepairNeeded && !hasConcreteChatRoute) {
-    return (
-      <div
-        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
-        style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-1 pb-1 pt-1 sm:px-3.5 sm:pb-3.5 sm:pt-2">
-          <EmployeePageHeader
-            selector={remoteWorkspaceHeaderSelector}
-            recentChatDeviceId={runtimeDeviceId}
-            chatsOpen={chatsDrawerOpen}
-            chatsPanel={
-              <RecentConversationsPanel
-                hideHeader={true}
-                employeeStreams={headerSelectorDevices}
-                selectedEmployeeDeviceId={runtimeDeviceId}
-                onEmployeeSelect={handleRecentEmployeeSelect}
-                onConversationClick={summary => handleRecentConversationClick(summary)}
-              />
-            }
-            tasksOpen={false}
-            showChatToggle={true}
-            todoCount={queuedPendingCount}
-            chatMode={rightChatPanelOpen ? 'existing' : 'new'}
-            onToggleChats={() => setChatsDrawerOpen(open => !open)}
-            onToggleTasks={handleOpenTasksPage}
-            tasksHref={tasksHref}
-            brandHref={newChatHref}
-            onBrandClick={handleOpenNewChatPage}
-            onNewChat={handleOpenNewChatPage}
-            newChatHref={newChatHref}
-          />
-          <div className="mx-auto flex w-full max-w-[560px] flex-1 items-center justify-center px-4">
-            <div
-              className="w-full rounded-3xl border border-amber-200 bg-white/95 p-7 text-center shadow-xl"
-              role="alert"
-            >
-              <div className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">
-                Selected employee needs repair
-              </div>
-              <h1 className="mt-3 text-2xl font-semibold text-neutral-950">
-                {selectedAssistantId} is not available in this workspace
-              </h1>
-              <p className="mt-3 text-sm leading-6 text-neutral-600">
-                The app kept your selected employee instead of switching to a different one. Retry
-                after the device finishes syncing, or explicitly use this workspace&apos;s primary
-                employee.
-              </p>
-              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
-                  onClick={() => {
-                    void refreshAgents();
-                    void refreshEmployees();
-                  }}
-                >
-                  Retry selected employee
-                </button>
-                <button
-                  type="button"
-                  className="rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-semibold text-neutral-900"
-                  onClick={() => {
-                    setSelectedAssistantId(primaryAssistantId);
-                    replaceRemoteRoute({
-                      employeeId: primaryAssistantId,
-                      sessionInitEmployeeId: primaryAssistantId,
-                    });
-                  }}
-                >
-                  Use workspace primary
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div
@@ -5139,20 +4952,35 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
                 data-avatar-monitor-placement={avatarMonitorTarget ? true : undefined}
-                inert={employeeConnectionPending || Boolean(avatarMonitorTarget)}
-                aria-busy={employeeConnectionPending || undefined}
+                inert={Boolean(avatarMonitorTarget)}
+                aria-busy={employeeConnectionPending && !pairingRequired && !remoteBootstrapError || undefined}
               >
                 {employeeConnectionPending && (
-                  <div className="pointer-events-none absolute inset-0 z-10 flex h-full min-h-0 w-full bg-white" aria-busy="true" aria-label={`Connecting to ${selectedEmployeeDisplayName}`}>
-                    <EmployeeStreamThumbnail
-                      src={devicePreviewSrcs[headerSelectorSelectedDeviceId]}
-                      platform={headerSelectorDevices.find(device => device.deviceId === headerSelectorSelectedDeviceId)?.platform}
-                      displayName={selectedEmployeeDisplayName}
-                      className="h-full w-full overflow-hidden rounded-none"
-                    />
+                  <div className="absolute inset-0 z-10 flex min-h-0 flex-col overflow-auto bg-white">
+                    {pairingRequired ? (
+                      <React.Suspense fallback={<EmployeeLoadingState />}>
+                        <RemoteStreamVerification embedded onComplete={completePairing ?? undefined} />
+                      </React.Suspense>
+                    ) : remoteBootstrapError ? (
+                      <div className="m-auto flex max-w-md flex-col items-center gap-4 p-5 text-center" role="status">
+                        <p>{remoteBootstrapError}</p>
+                        {isRemoteDeviceEnrollmentRequired(remoteBootstrapError) && <p>Reconnect this computer in Aglit, then retry.</p>}
+                        {isRemoteClientUpdateRequired(remoteBootstrapError) && (
+                          <a className="underline" href={new URL(newChatHref, getPublicAppOrigin()).href} target="_blank" rel="noopener noreferrer">Open web app</a>
+                        )}
+                        {onRetryRemoteBootstrap && <button type="button" className="rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white" onClick={onRetryRemoteBootstrap}>{bootstrapRetryLabel}</button>}
+                      </div>
+                    ) : (
+                      <EmployeeStreamThumbnail
+                        src={devicePreviewSrcs[headerSelectorSelectedDeviceId]}
+                        platform={headerSelectorDevices.find(device => device.deviceId === headerSelectorSelectedDeviceId)?.platform}
+                        displayName={selectedEmployeeDisplayName}
+                        className="h-full w-full overflow-hidden rounded-none"
+                      />
+                    )}
                   </div>
                 )}
-                <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} aria-hidden={employeeConnectionPending || undefined}>
+                <div className={`h-full min-h-0 w-full ${employeeConnectionPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending}>
                   <AssignedDeviceSelectorHostContext.Provider value={deviceSelectorHost}>
                     <NewChatFocusedStreamStage
                       avatarMonitorActive={Boolean(avatarMonitorTarget)}
@@ -5277,7 +5105,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       projects={registeredProjects}
                       preferenceError={projectPreferenceError}
                       onAvailabilityChange={reportProjectAvailability}
-                      disabled={launchingText || launchingVoice || initializingSession || employeeConnectionPending}
+                      disabled={launchingText || launchingVoice || initializingSession}
                       onSelect={selectProjectDirectory}
                       onOpenChange={setProjectPickerOpen}
                     />

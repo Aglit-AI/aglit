@@ -15,10 +15,15 @@ const compiled = ts.transpileModule(
     },
   },
 ).outputText;
+let renderEffects;
 const exportsObject = {};
 vm.runInNewContext(compiled, {
   exports: exportsObject,
-  require: id => (id === 'react' ? { useCallback: callback => callback } : {}),
+  window: { addEventListener() {}, removeEventListener() {} },
+  require: id => (id === 'react' ? {
+    useCallback: callback => callback,
+    useEffect: (callback, deps) => renderEffects(callback, deps),
+  } : {}),
 });
 
 test('Retry connection checks the server again after a cached missing-auth failure', async () => {
@@ -62,4 +67,31 @@ test('a failed OAuth callback still requires normal sign-in', () => {
   action.onRetry();
   assert.equal(signIns, 1);
   assert.equal(action.retryLabel, 'Sign in again');
+});
+
+test('canonicalizing to an employee on the same device reruns auth', () => {
+  const checked = [];
+  const previous = [];
+  const runAuthCheckRef = { current: null };
+  const render = routeEmployeeId => {
+    let index = 0;
+    renderEffects = (callback, deps) => {
+      const old = previous[index];
+      previous[index++] = deps;
+      if (!old || old.some((value, i) => !Object.is(value, deps[i])) || old.length !== deps.length) callback();
+    };
+    runAuthCheckRef.current = async () => { checked.push(routeEmployeeId); };
+    exportsObject.useRemoteAuthBootstrapEffect({
+      deviceId: 'staging-device',
+      routeKey: JSON.stringify(['staging-device', routeEmployeeId, null, 'new-chat']),
+      isOAuthCallbackPending: false,
+      hasOAuthCallbackFailed: false,
+      isMobileEmbed: false,
+      mobileBridgeReady: false,
+      runAuthCheckRef,
+    });
+  };
+  render(null);
+  render('staging-employee');
+  assert.deepEqual(checked, [null, 'staging-employee']);
 });

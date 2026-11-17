@@ -6,7 +6,6 @@ import { detectMobileEmbed } from './utils/mobileEmbed';
 import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, privateNativeRuntimeConfiguredAgent, mobileNativeRuntimeBridge } from './api/private-native-runtime';
-import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
@@ -37,8 +36,6 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost';
 import { Dialog } from './components/Dialog';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
-import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
-import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
 import { StartupPhaseStatus } from './components/StartupPhaseStatus';
 const LocalEmployeeSetupPage = lazy(() => import('./components/setup/LocalEmployeeSetupPage').then(module => ({ default: module.LocalEmployeeSetupPage })));
 import { getApiBaseUrl } from './config/api';
@@ -60,7 +57,6 @@ import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import {
   RemoteMobileAppDownloadHint,
-  isSelectedDeviceUnavailableError,
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
 import { useToastStore } from './hooks/useToast';
@@ -75,7 +71,6 @@ import { View, resolveActiveView, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from './stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from './stores/remoteRouteStore';
-import { useRemoteScopeStore } from './stores/remoteScopeStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
@@ -275,21 +270,12 @@ function RemoteScopedApp() {
         accountScopeKey={dockAccountScopeKey}
       />
     ) : null;
-  const selectedEmployeeUnavailable =
-    remote.remoteAuthenticated && isSelectedDeviceUnavailableError(remote.error);
-  const connectingAfterFailure = useRemoteConnectionFailureNotice({
-    deviceId: remote.remoteHeaderSelectedDeviceId,
-    failed: isSelectedDeviceUnavailableError(remote.error),
-    recovered: remote.remoteRuntimeAuthReady,
-    reset: remote.status === 'needs_email' || remote.status === 'needs_2fa',
-  });
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
     !isHostedEnvironmentAppHostname(window.location.hostname) &&
-    remote.status === 'needs_email' &&
-    remote.showLoginDialog;
+    !remote.accountScopeEmail && remote.showLoginDialog;
 
   useEffect(() => {
     if (!shouldRedirectBrowserHostedRemoteLogin || typeof window === 'undefined') {
@@ -299,23 +285,9 @@ function RemoteScopedApp() {
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
   const bootstrapFallback = remote.status === 'needs_2fa' ? (
-    <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}>
-      <RemoteTwoFactorPage
-        onComplete={remote.onTwoFactorComplete}
-        targetDeviceName={remote.remoteHeaderDevices.find(device => device.deviceId === remote.remoteHeaderSelectedDeviceId)?.deviceName}
-      />
+    <React.Suspense fallback={<StartupPhaseStatus label="Preparing device verification" />}>
+      <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />
     </React.Suspense>
-  ) : !remote.showLoginDialog && !remote.shouldShowMobileAppHint && remote.remoteHeaderSelectedDeviceId ? (
-    <RemoteEmployeeUnavailable
-      devices={remote.remoteHeaderDevices}
-      selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
-      onSelect={remote.onSelectRemoteHeaderDevice}
-      onRefresh={remote.onRefreshRemoteHeaderDevices}
-      onRetry={remote.onRetry}
-      retryLabel={remote.retryLabel}
-      error={remote.error}
-      connecting={remote.status === 'booting'}
-    />
   ) : (
     <>
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
@@ -340,41 +312,22 @@ function RemoteScopedApp() {
         ) : null}
         {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
           <div className="flex flex-1 items-center justify-center">
-            <StartupPhaseStatus label={remote.remoteAuthenticated
-              ? remote.remoteHeaderDevices.length ? 'Connecting to computer' : 'Loading computers'
-              : 'Restoring account'} />
+            {remote.error ? (
+              <div className="flex max-w-sm flex-col items-center gap-4 px-4 text-center" role="status">
+                <p>{remote.error}</p>
+                <button type="button" className="rounded-lg bg-neutral-900 px-4 py-2 text-sm text-white" onClick={remote.onRetry}>{remote.retryLabel}</button>
+              </div>
+            ) : <StartupPhaseStatus label="Restoring account" />}
           </div>
         ) : null}
       </div>
     </>
   );
 
-  // Bootstrap changes presentation/readiness, never the mounted shell identity.
-  // The boundary retains an admitted shell inertly while recovery is visible.
   return (
     <>
-    <RemoteWorkspaceShellBoundary
-      status={remote.status}
-      remoteAuthenticated={remote.remoteAuthenticated}
-      deviceUnavailable={selectedEmployeeUnavailable}
-      unavailableFallback={
-        <RemoteEmployeeUnavailable
-          devices={remote.remoteHeaderDevices}
-          selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
-          onSelect={remote.onSelectRemoteHeaderDevice}
-          onRefresh={remote.onRefreshRemoteHeaderDevices}
-          onRetry={remote.onRetry}
-          retryLabel={remote.retryLabel}
-          authError={remote.oauthError}
-          error={remote.error}
-          connecting={connectingAfterFailure}
-        />
-      }
-      fallback={bootstrapFallback}
-    >
-      <AppShell remoteScoped={true} />
-    </RemoteWorkspaceShellBoundary>
-    {retainedChatDock}
+      {remote.accountScopeEmail ? <AppShell remoteScoped={true} /> : bootstrapFallback}
+      {retainedChatDock}
     </>
   );
 }
@@ -398,18 +351,12 @@ const detectMobileEmbeddedRemote = (): boolean => {
 function AppShell({
   remoteScoped = false,
   initialView,
-  remoteAccountLabel = null,
 }: AppProps = {}) {
   useMobileFolderSync();
   const { t } = useTypedTranslation();
   const storeInitialView = useRemoteBootstrapStore(state => state.initialView);
-  const storeRemoteAuthResolved = useRemoteBootstrapStore(state => state.remoteAuthResolved);
-  const storeRemoteRuntimeAuthReady = useRemoteBootstrapStore(
-    state => state.remoteRuntimeAuthReady
-  );
   const storeRemoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const effectiveInitialView = remoteScoped ? storeInitialView : initialView;
-  const effectiveRemoteAccountLabel = remoteScoped ? storeRemoteAccountLabel : remoteAccountLabel;
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
@@ -584,8 +531,8 @@ function AppShell({
     isAuthenticated: storeIsAuthenticated,
     isAuthResolved: storeIsAuthResolved,
   } = useAuth();
-  const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
-  const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
+  const isAuthenticated = remoteScoped ? Boolean(storeRemoteAccountLabel) : storeIsAuthenticated;
+  const isAuthResolved = remoteScoped || storeIsAuthResolved;
   const dockAccountScopeKey =
     !remoteScoped && storeIsAuthenticated && storeIsAuthResolved
       ? buildWebChatDockAccountScopeKey(user?.email, user?.userId || user?.id)

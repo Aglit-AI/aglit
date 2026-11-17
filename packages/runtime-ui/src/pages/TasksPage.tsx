@@ -2195,9 +2195,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
-    state => state.onSelectRemoteHeaderDevice
-  );
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
@@ -2322,10 +2319,9 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   };
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
-  const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
   const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
-  const currentUserEmail = (user?.email || (remoteAuthenticated ? remoteAccountEmail : '') || '')
+  const currentUserEmail = (user?.email || remoteAccountEmail || '')
     .trim()
     .toLowerCase();
   const filterScopeKey = taskFilterScopeKey(currentUserEmail, taskDeviceId);
@@ -2579,7 +2575,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       employeeScopeId,
     ]
   );
-  const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices, { includeSetup: false });
+  const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices);
   const selectedComputerUnavailable = Boolean(taskDeviceId && connectionWarnings.has(taskDeviceId));
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -3363,7 +3359,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       setChatsOpen(false);
       return;
     }
-    onSelectRemoteHeaderDevice?.(deviceId);
     navigateHeaderSelectorDevice(deviceId);
     setChatsOpen(false);
   };
