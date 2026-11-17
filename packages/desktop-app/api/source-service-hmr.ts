@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createServiceMethodBoundary } from './hmr-service-methods';
 import { beginHotModuleReplacement } from './hmr-module-graph';
 
-const ownerKey = Symbol.for('aglit.source-aide-service-hmr.v1');
+const ownerKey = Symbol.for('aglit.source-service-hmr.v1');
 
 /** Register one already-loaded service; never construct a second DI instance. */
 export function registerServiceHmr(filename: string, exported: string): void {
@@ -15,9 +15,9 @@ export function registerServiceHmr(filename: string, exported: string): void {
   owner.register(filename, exported);
 }
 
-/** Explicit source-only boundaries for the chat controller. No service is
+/** Explicit source-only boundaries for backend services. No service is
  * constructed, disposed, restarted or granted a new native owner by this hook. */
-export function installAideServiceHmr(): void {
+export function installSourceServiceHmr(): void {
   if (process.env.NODE_ENV !== 'development' ||
       !require('../shared/computer-use-development.cjs').readComputerUseDevelopment()) return;
   const key = ownerKey;
@@ -27,8 +27,6 @@ export function installAideServiceHmr(): void {
   const native = (process as any)[statusKey];
   if (native?.version !== 1 || !Object.isFrozen(native)) return;
   const specifications = [
-    ['./src/services/task/aide-controller-service', 'AideControllerService'],
-    ['./src/services/task/chat-aide-admission-service', 'ChatAideAdmissionService'],
     ['./src/services/task/task-scheduler-service', 'TaskSchedulerService'],
     ['./src/services/tool/first-party-providers/system/tools/chat-tool', 'ChatTool'],
     ['./src/services/tool/first-party-providers/system/tools/task-tool', 'TaskTool'],
@@ -38,7 +36,7 @@ export function installAideServiceHmr(): void {
   const boundaries = specifications.map(([name, exported]) => {
     const file = require.resolve(name), loaded = require.cache[file];
     if (!loaded || typeof loaded.exports[exported] !== 'function')
-      throw Error('Original AIDE service module is not loaded: ' + exported);
+      throw Error('Original service module is not loaded: ' + exported);
     return { file, exported, boundary: createServiceMethodBoundary(loaded.exports[exported]) };
   });
   // This factory is imported dynamically at dispatch. It owns no durable state,
@@ -85,7 +83,7 @@ export function installAideServiceHmr(): void {
       if (!name || !files.includes(path.join(directory, String(name)))) return;
       clearTimeout(timer); timer = setTimeout(refresh, 150);
     });
-    watched.on('error', error => console.warn('[source-api] AIDE method watcher error: ' + error.message));
+    watched.on('error', error => console.warn('[source-api] Service method watcher error: ' + error.message));
     watchers.push(watched);
   }
   const owner = Object.freeze({ version: 7, refresh,
@@ -121,7 +119,7 @@ export function installAideServiceHmr(): void {
   (process as any)[statusKey] = Object.freeze({ version: 1, read() {
     const state = native.read();
     return { ...state, applied: { ...state.applied, ...Object.fromEntries(applied) },
-      aideServices: { watching: true, lastError: [...errors.values()].join('; ') || undefined,
+      sourceServices: { watching: true, lastError: [...errors.values()].join('; ') || undefined,
         errors: Object.fromEntries(errors), files: [...applied.keys()] } };
   } });
   registerServiceHmr(require.resolve('./src/services/tool/first-party-providers/system/tools/todo-tool'), 'TodoTool');

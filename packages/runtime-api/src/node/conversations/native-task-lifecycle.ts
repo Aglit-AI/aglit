@@ -1,6 +1,4 @@
 import { readFirstSessionTimelineEntriesAsync } from './session-timeline-log';
-import { hydrateHistoricalTaskCreationEntry } from './task-lifecycle-history';
-import type { ChatHistoryRuntimeBindings } from './history-runtime-bindings';
 import type { ToolResultMeta } from '@aglit-ai/types';
 
 /** Native provider transcripts do not contain the app-owned creation receipt. */
@@ -8,19 +6,17 @@ export async function readNativeTaskCreationMessage(
   sessionPath: string,
   employeeId: string,
   sessionId: string,
-  readOnly: boolean,
-  resolve: ChatHistoryRuntimeBindings['resolveTaskCreationActor']
+  readOnly: boolean
 ) {
   // A fork owns neither the source task nor its lifecycle/navigation receipt.
   if (readOnly) return undefined;
   const prefix = await readFirstSessionTimelineEntriesAsync(sessionPath, 8);
-  const stored = prefix.find(entry => {
+  const entry = prefix.find(entry => {
     const lifecycle = (entry.metadata as { taskLifecycle?: ToolResultMeta['taskLifecycle'] } | undefined)?.taskLifecycle;
     return entry.role === 'system' && entry.metadata?.source === 'task_lifecycle' &&
       lifecycle?.action === 'created';
   });
-  if (!stored) return undefined;
-  const entry = await hydrateHistoricalTaskCreationEntry(stored, employeeId, sessionId, resolve);
+  if (!entry) return undefined;
   const lifecycle = (entry.metadata as { taskLifecycle: NonNullable<ToolResultMeta['taskLifecycle']> }).taskLifecycle;
   return {
     id: `${sessionId}:${employeeId}:task-lifecycle:${lifecycle.eventId}`,

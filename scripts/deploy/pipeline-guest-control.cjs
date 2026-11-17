@@ -232,8 +232,7 @@ async function control(input) {
       const tool=args=>maintenanceTool(args,'Run the operator-requested Pipeline cleanup workflow on this verified device');
       const key='pipeline-device-maintenance:'+input.deviceId;
       // A prior private receipt identifies the original workflow directly. Broad
-      // text search also matches its historical Aide review descendants; do not
-      // replace that known task because a bounded discovery page is incomplete.
+      // text search can match related tasks. Keep the known task when a discovery page is incomplete.
       const journalNames=fs.readdirSync(root);if(journalNames.length>100)throw Error('Maintenance receipt lookup is incomplete');
       const journalTasks=new Set();
       for(const name of journalNames.filter(name=>/^[A-Za-z0-9._-]{1,128}\.json$/.test(name))){

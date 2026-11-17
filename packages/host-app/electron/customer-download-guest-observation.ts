@@ -99,9 +99,7 @@ const chat=(await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=
 need(chat&&chat.id===sessionId&&chat.employeeId===employeeId&&!chat.sessionContext?.__aglitPlaceholderSnapshot);
 const tools=(chat.toolExecutions||[]).filter(x=>typeof x.id==='string'&&x.id.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.imageAssetUri===proof.imageAssetUri&&x.isError!==true&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.toolExecutionContext?.status==='completed'&&(x.fullToolData?.response??x.result)?.isError!==true&&(x.fullToolData?.response??x.result)?.structuredContent?.success===true);
 need(tools.length===1);
-// A completed controller turn is not a model answer. Require the canonical
-// selected-provider producer and the latest real user boundary; never promote
-// AIDE controller/status/review prose or a reasoning/progress projection.
+// Require a reply from the selected provider after the latest user message.
 const users=(chat.messages||[]).filter(x=>x.role==='user'&&x.hidden!==true&&typeof x.content==='string'&&x.content.trim()&&Number.isFinite(Date.parse(x.timestamp)));
 need(users.length>0);const latestUserAt=Math.max(...users.map(x=>Date.parse(x.timestamp)));
 const candidateReplies=(chat.messages||[]).filter(x=>{

@@ -3,7 +3,6 @@ import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/share
 import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 import { AgentHintCard } from './AgentHintCard';
-import { AideOutcomeCard, parseAideReviewReport } from '../shared/AideOutcomeCard';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -780,15 +779,6 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   if (props.item.data.metadata?.source === 'task_lifecycle') {
     return <div className="flex justify-start px-1 sm:px-3">
       <TaskLifecycleCard metadata={props.item.data.metadata} employeeName={props.agentName} />
-    </div>;
-  }
-  const review = message.role === 'assistant' && getChatCardKind(message) === 'reply'
-    ? parseAideReviewReport(message.content) : null;
-  if (review) {
-    return <div className="flex justify-start px-1 sm:px-3">
-      <AideOutcomeCard report={review} employeeName={resolveMessageSenderLabel({
-        message, isAssistantMessage: true, agentName: props.agentName,
-      })} />
     </div>;
   }
   return <ConversationMessageItem {...props} />;

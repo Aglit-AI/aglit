@@ -1264,7 +1264,7 @@ export class ChatTool extends ChatInvocationTool {
       employeeId: effectiveEmployeeId,
       agentName: agentConfig.name ?? effectiveEmployeeId,
       audioPath: resolvedPath,
-      authorMetadata: { author: await this.resolveAcceptedChatAuthor(effectiveEmployeeId, runSessionId, context) },
+      authorMetadata: await this.getMessageAuthorMetadata(effectiveEmployeeId, context, runSessionId),
       localSdkOperator: context?.metadata?.localSdkOperator === true,
       wakeWords,
       recordConversationAudio,
@@ -1342,9 +1342,6 @@ export class ChatTool extends ChatInvocationTool {
    * Create a new chat session
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
-  private async resolveAcceptedChatAuthor(employeeId: string, sessionId: string, context?: ToolExecutionContext): Promise<import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender']> {
-    return (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'];
-  }
 
   private async createChat(
     args: SendMessageTextInput,
@@ -3310,7 +3307,7 @@ export class ChatTool extends ChatInvocationTool {
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
     const { voiceWebSocketService } = await import('../../../../voice/voice-websocket-service');
     const inputId = voiceWebSocketService.registerAudioInput({ employeeId, sessionId, path: audioPath, localSdkOperator,
-      author: authorMetadata.author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'] });
+      author: authorMetadata.author as Parameters<typeof voiceWebSocketService.registerAudioInput>[0]['author'] });
     const ws = new WebSocket(`ws://localhost:${serverPort}/voice/ws?acceptedAudioInput=${encodeURIComponent(inputId)}`,
       { headers: getLocalSdkAuthorizationHeaders() });
 

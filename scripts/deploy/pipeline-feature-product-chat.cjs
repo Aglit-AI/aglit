@@ -2,14 +2,13 @@
 // Original product-controller evidence, never an employee p1_chat execution.
 // One private intent per admitted request; an interrupted mutation is not retried.
 async function probeProductChat(input,authority,stepName,dispatch=false){
- const {check,context:scope}=input,{fs,path,crypto,ipcDir,readPrivate,generation,assertEndpointFresh,assertSocketOwner,ipc,call,unpack}=authority;
+ const {check,context:scope}=input,{fs,path,crypto,ipcDir,readPrivate,generation,assertEndpointFresh,assertSocketOwner,ipc}=authority;
  const step=check.steps[stepName],reason='Verify the existing Pipeline feature workflow';
  const base={executionId:step.executionId,toolName:'aglit_chat_http',action:stepName==='recent-chats'?'list':'send_message',employeeId:scope.employeeId,sessionId:scope.sessionId,state:'absent',approvalPending:false,output:'',exitCode:null,resultSuccess:false,matchCount:0,unknownRejected:false,toolReason:reason,rejectionProof:null};
  const digest=value=>crypto.createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
- const goal='Create a UTF-8 text artifact containing exactly AGLIT_PIPELINE_WORK_'+check.deploymentId+'_'+check.deviceId+'_'+check.sourceCommit+'. Have a separate subsequent reviewer inspect the actual artifact bytes and independently verify this exact criterion before accepting the work. Use this existing Pipeline QA task; preserve approvals and stop if blocked.';
  const listPath='/chats?'+new URLSearchParams({employeeId:scope.employeeId,deviceId:check.deviceId,limit:'20',includeHidden:'false'});
- const request=stepName==='recent-chats'?{method:'GET',path:listPath}:{method:'POST',path:'/chats/'+encodeURIComponent(scope.sessionId)+'/pending-message',body:{employeeId:scope.employeeId,message:stepName==='aide-hello'?'hello':goal,clientMessageId:step.executionId,completionMode:stepName==='aide-hello'?'finalized':'queued'}};
+ const request=stepName==='recent-chats'?{method:'GET',path:listPath}:{method:'POST',path:'/chats/'+encodeURIComponent(scope.sessionId)+'/pending-message',body:{employeeId:scope.employeeId,message:'hello',clientMessageId:step.executionId,completionMode:'finalized'}};
  const binding={kind:'aglit-feature-chat-http-intent-v1',deploymentId:check.deploymentId,releaseId:check.releaseId,releaseReceiptDigest:check.releaseReceiptDigest,deviceId:check.deviceId,sourceCommit:check.sourceCommit,generationId:check.generationId,generationPid:generation.pid,executionId:step.executionId,employeeId:scope.employeeId,taskId:scope.taskId,sessionId:scope.sessionId,planCreatedAt:check.createdAt,attemptedAt:step.attemptedAt,requestSha256:digest(request)};
  const receiptFile=path.join(ipcDir,'feature-chat-http-'+step.executionId+'.json'),intentFile=receiptFile+'.intent';
  const privacy=file=>{
@@ -43,7 +42,7 @@ async function probeProductChat(input,authority,stepName,dispatch=false){
  if(!same(intent,binding)||!same(receipt.binding,binding)||!same(receipt.request,request)||receipt.configDigest!==digest(authority.configBytes.toString())||receipt.endpointStamp!==(authority.endpointStamp??null)||!Number.isSafeInteger(receipt.receivedAt)||receipt.receivedAt<step.attemptedAt||receipt.receivedAt>Date.now()+5000)throw Error('Original authenticated chat receipt differs');
  const response=receipt.response;
  const wrap=proof=>JSON.stringify({kind:'aglit-feature-chat-http-proof-v1',generationPid:generation.pid,requestId:step.executionId,method:request.method,path:request.path,requestSha256:binding.requestSha256,responseSha256:digest(response),receivedAt:receipt.receivedAt,proof});
- let resultSuccess=false,matchCount=0,state='completed',proof;
+ let resultSuccess=false,matchCount=0,proof;
  if(stepName==='recent-chats'){
   const summaries=response?.summaries;
   resultSuccess=response?.success===true&&response.messageAcceptanceVersion===1&&Array.isArray(summaries)&&summaries.length<=20&&summaries.some(item=>item.id===scope.sessionId&&item.employeeId===scope.employeeId);
@@ -52,23 +51,12 @@ async function probeProductChat(input,authority,stepName,dispatch=false){
  }else{
   const m=response?.receipt;
   if(response?.success!==true||response.sessionId!==scope.sessionId||m?.requestId!==step.executionId||m.employeeId!==scope.employeeId||m.sessionId!==scope.sessionId||m.action!=='send_message'||m.completionMode!==request.body.completionMode)throw Error('Original product chat acceptance differs');
-  if(stepName==='aide-hello'){
-   const reply=typeof m.finalMessage==='string'?m.finalMessage:'';
-   resultSuccess=m.awaitFinalMessage===true&&m.awaitFinalMessageTimedOut===false&&m.awaitFinalMessageBlockedByUnresolvedTodos!==true&&['respond_to_user','assistant_message'].includes(m.finalMessageSource)&&reply.trim().length>0;
-   proof={kind:'aglit-hello-proof-v1',employeeId:scope.employeeId,sessionId:scope.sessionId,provider:typeof m.provider==='string'?m.provider:'',finalMessageSource:typeof m.finalMessageSource==='string'?m.finalMessageSource:'',replySha256:digest(reply),replyLength:reply.length,finalized:resultSuccess};
-  }else{
-   if(m.aideController!==true||m.taskId!==scope.taskId||typeof m.runId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(m.runId))return {...base,state:'pending',output:'Original product Aide admission is unconfirmed; preserve its work owner'};
-   const fresh=unpack(await call('p1_task',{action:'get_run',taskId:scope.taskId,runId:m.runId},crypto.randomUUID()));
-   const e=fresh?.aideEvidence,run=fresh?.run,durable=fresh?.durable_state;
-   const terminal=fresh?.success===true&&run?.id===m.runId&&run.taskId===scope.taskId&&run.chatSessionId===scope.sessionId&&['succeeded','failed','cancelled'].includes(run.status)&&durable?.status===run.status&&Number.isFinite(Date.parse(run.finishedAt));
-   if(e?.state!=='verified'&&!terminal)return {...base,state:'pending',output:'Original independently reviewed Aide work is active or uncertain'};
-   resultSuccess=e?.state==='verified'&&e.reason==='none'&&Array.isArray(e.requests)&&e.requests.some(r=>r.messageId===step.executionId&&r.messageSha256===digest(goal)&&Date.parse(r.acceptedAt)>=step.attemptedAt);
-   if(!e)return {...base,state:'failed',output:'Terminal original Aide run has no accepted independent work proof'};
-   proof={kind:'aglit-pipeline-aide-proof-v1',generationPid:generation.pid,requestedGoalSha256:digest(goal),evidence:e};
-  }
+  const reply=typeof m.finalMessage==='string'?m.finalMessage:'';
+  resultSuccess=m.awaitFinalMessage===true&&m.awaitFinalMessageTimedOut===false&&m.awaitFinalMessageBlockedByUnresolvedTodos!==true&&['respond_to_user','assistant_message'].includes(m.finalMessageSource)&&reply.trim().length>0;
+  proof={kind:'aglit-hello-proof-v1',employeeId:scope.employeeId,sessionId:scope.sessionId,provider:typeof m.provider==='string'?m.provider:'',finalMessageSource:typeof m.finalMessageSource==='string'?m.finalMessageSource:'',replySha256:digest(reply),replyLength:reply.length,finalized:resultSuccess};
  }
  const output=wrap(proof);
  if(output.length>4096)return {...base,state:'failed',output:'Bounded original product chat proof required'};
- return {...base,state,matchCount:Math.min(200,matchCount),resultSuccess,output};
+ return {...base,state:'completed',matchCount:Math.min(200,matchCount),resultSuccess,output};
 }
 module.exports={probeProductChat};

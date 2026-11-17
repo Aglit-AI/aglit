@@ -7,8 +7,6 @@ import { PausedToolService } from '../../runtime/desktop-approvals';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { TaskService } from '../task/task-service';
-import { AideControllerService } from '../task/aide-controller-service';
-import { resolveHistoricalTaskCreationActor } from './task-lifecycle-presentation';
 import type { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { DefaultAgentService } from '../agent/default-agent-service';
@@ -34,11 +32,6 @@ export class ChatHistoryService extends RuntimeHistoryService {
       getAgent: employeeId => container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<AgentConfig | null> }>('EmployeeManagementService').getAgent(employeeId, { skipProviderHydration: true }),
       closeTerminalSession: sessionId => container.resolve(TerminalService).closeSession(sessionId),
       emitEventToSession, isSessionActive, wasSessionFinalized, resolveCanonicalToolAppIcon,
-      resolveTaskCreationActor: input => resolveHistoricalTaskCreationActor(input, {
-        task: id => tasks.getTaskForExecution(id),
-        creator: task => new AideControllerService(desktopStorage).creationSource(task),
-        employeeName: async id => (await container.resolve<{ getAgent(id: string): Promise<AgentConfig | null> }>('EmployeeManagementService').getAgent(id))?.name,
-      }),
     });
   }
 

@@ -99,25 +99,23 @@ export function createPendingChatMessageHandler(deps: {
       const meta = result._meta ?? {};
       if (meta.employeeId !== undefined && meta.employeeId !== employeeId ||
           meta.sessionId !== undefined && meta.sessionId !== sessionId)
-        throw new Error('Original chat controller receipt differs');
+        throw new Error('Original chat receipt differs');
       const receipt: ChatMessageAcceptanceReceipt = { requestId, employeeId, sessionId, action, completionMode };
-      for (const key of ['provider','finalMessage','finalMessageSource','taskId','runId','status'] as const) {
+      for (const key of ['provider', 'finalMessage', 'finalMessageSource'] as const) {
         const value = meta[key];
         if (value === undefined) continue;
         const maximum = key === 'finalMessage' ? 65536 : 100;
-        if (typeof value !== 'string' || value.length > maximum ||
-            ['taskId','runId'].includes(key) && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value) ||
-            key === 'status' && !['pending','admitted','accepted'].includes(value))
-          throw new Error('Bounded actual chat controller receipt required');
+        if (typeof value !== 'string' || value.length > maximum)
+          throw new Error('Bounded actual chat receipt required');
         Object.assign(receipt, { [key]: value });
       }
       for (const key of ['awaitFinalMessage','awaitFinalMessageTimedOut',
-        'awaitFinalMessageBlockedByUnresolvedTodos','aideController'] as const) {
+        'awaitFinalMessageBlockedByUnresolvedTodos'] as const) {
         if (meta[key] === undefined) continue;
-        if (typeof meta[key] !== 'boolean') throw new Error('Actual chat controller receipt required');
+        if (typeof meta[key] !== 'boolean') throw new Error('Actual chat receipt required');
         Object.assign(receipt, { [key]: meta[key] });
       }
-      const resumed = result._meta?.aideController === true ? false : deps.resumePausedSession(sessionId).resumed;
+      const resumed = deps.resumePausedSession(sessionId).resumed;
       return res.json({
         success: true,
         sessionId,
