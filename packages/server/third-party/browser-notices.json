@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "packages": {
+    "micromark-util-normalize-identifier@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-util-resolve-all@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "@radix-ui/react-popover@1.1.6": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "micromark-util-chunked@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-factory-space@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "html-parse-stringify@3.0.1": {
+      "file": "browser-5ed6c1b89d9cbc44-LICENSE",
+      "source": "https://github.com/henrikjoreteg/html-parse-stringify/blob/ce46022f537ef9b050fac592f9fcc30bf838e5ba/README.md ; https://raw.githubusercontent.com/spdx/license-list-data/v3.25.0/text/MIT.txt",
+      "sha256": "5ed6c1b89d9cbc4418c80a55efc2cd48b5dc5a826662c6500d7c2a092c1b78a1"
+    },
+    "micromark-util-character@1.2.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-core-commonmark@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "@radix-ui/react-focus-guards@1.1.1": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/157415ed1f34c53b5afbf53a047895ed6a7f957f/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-primitive@2.0.2": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-slot@1.1.2": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/primitive@1.1.1": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/3c5e05fab070dfa68212230e85baf0879269c57d/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "micromark-util-decode-string@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "@radix-ui/react-compose-refs@1.1.1": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/3c5e05fab070dfa68212230e85baf0879269c57d/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-portal@1.1.4": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "fastdom@1.0.12": {
+      "file": "browser-cd934e048592152b-LICENSE",
+      "source": "npm:fastdom@1.0.12/README.md",
+      "sha256": "cd934e048592152bc2566009021659db990b707a19a834d902a59ba4a453ecec"
+    },
+    "@radix-ui/react-focus-scope@1.1.2": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-presence@1.1.2": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/3c5e05fab070dfa68212230e85baf0879269c57d/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-popper@1.2.2": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@excalidraw/excalidraw@0.18.1": {
+      "file": "browser-1352d204fdb90d5e-LICENSE",
+      "source": "https://raw.githubusercontent.com/excalidraw/excalidraw/a2ec2889babf7d2295469c6d90ebe77fae57df84/LICENSE",
+      "sha256": "1352d204fdb90d5e482c13139d848bc2c9300a9a7de358a0a558a23e72d0d8be"
+    },
+    "@radix-ui/react-use-controllable-state@1.1.0": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/704069ee4c40c3b6f342c104dff5ad873ee39c43/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-id@1.1.0": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/704069ee4c40c3b6f342c104dff5ad873ee39c43/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "micromark-util-decode-numeric-character-reference@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "@radix-ui/react-dismissable-layer@1.1.5": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-context@1.1.1": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/157415ed1f34c53b5afbf53a047895ed6a7f957f/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-use-layout-effect@1.1.0": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/704069ee4c40c3b6f342c104dff5ad873ee39c43/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-use-callback-ref@1.1.0": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/704069ee4c40c3b6f342c104dff5ad873ee39c43/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-use-size@1.1.0": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/704069ee4c40c3b6f342c104dff5ad873ee39c43/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "micromark-util-html-tag-name@1.2.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-util-classify-character@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "@radix-ui/react-arrow@1.1.2": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/e1bdb77ea2445407b239558f2902c2e1950586fe/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "@radix-ui/react-use-escape-keydown@1.1.0": {
+      "file": "browser-0e80a2d229d2fd4f-LICENSE",
+      "source": "https://raw.githubusercontent.com/radix-ui/primitives/704069ee4c40c3b6f342c104dff5ad873ee39c43/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "micromark-factory-whitespace@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-factory-title@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-factory-destination@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-factory-label@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "micromark-util-subtokenize@1.1.0": {
+      "file": "browser-536804b3adbff17d-LICENSE",
+      "source": "https://raw.githubusercontent.com/micromark/micromark/94b7679646bc0221899bba034f52f4abb3700f81/license",
+      "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61"
+    },
+    "react-remove-scroll-bar@2.3.8": {
+      "file": "browser-a79aae0c0f21990d-LICENSE",
+      "source": "https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/8ca9ba5ea52de03308fe8ced94f7b159a44d28ff/LICENSE",
+      "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84"
+    }
+  }
+}
