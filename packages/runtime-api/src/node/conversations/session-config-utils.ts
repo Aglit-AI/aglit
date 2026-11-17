@@ -39,6 +39,7 @@ const DURABLE_SESSION_LINK_FIELDS = [
   'reassignedFrom',
   'taskReassignmentHistory',
 ] as const;
+const DURABLE_SESSION_PROJECT_FIELDS = ['syncedProject', 'project', 'workingDirectory', 'workingDirectorySource'] as const;
 const DURABLE_SESSION_TITLE_FIELDS = ['title', 'titleSource'] as const;
 
 /** Only placeholder titles are eligible for automatic initial naming. */
@@ -121,7 +122,9 @@ const writeSessionConfigFileUnlocked = async (
     const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
     if (currentConfig) {
       durableLinkage = Object.fromEntries(
-        [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS].flatMap(field =>
+        [...DURABLE_SESSION_LINK_FIELDS, ...DURABLE_SESSION_TITLE_FIELDS,
+          ...(currentConfig.syncedProject ? DURABLE_SESSION_PROJECT_FIELDS : []),
+        ].flatMap(field =>
           Object.prototype.hasOwnProperty.call(config, field) ||
           !Object.prototype.hasOwnProperty.call(currentConfig, field)
             ? []

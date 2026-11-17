@@ -26,6 +26,7 @@ import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { hasCustomerModelCatalog } from '../provider/customer-model-catalog';
 import { resolveProjectDirectory } from './project-directory';
+import { findSyncedProjectForDirectory, type ReassignmentProject } from '../devices/task-reassignment-project';
 
 export interface InitSessionDeps {
   employeeManagementService: EmployeeManagementService;
@@ -282,9 +283,14 @@ export async function initializeAgentSession(
           : undefined;
 
     let requestedDirectory: string | undefined;
+    let syncedProject: ReassignmentProject | undefined;
     if (params.workingDirectory !== undefined) {
-      try { requestedDirectory = await resolveProjectDirectory(params.workingDirectory); }
-      catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : 'Project folder unavailable' } }; }
+      try {
+        requestedDirectory = await resolveProjectDirectory(params.workingDirectory);
+        syncedProject = await findSyncedProjectForDirectory(storageManager, employeeId, requestedDirectory);
+      } catch (error) {
+        return { status: 400, body: { error: error instanceof Error ? error.message : 'Project folder unavailable' } };
+      }
     }
     const sessionId = crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,
@@ -318,6 +324,7 @@ export async function initializeAgentSession(
       context: sessionContext,
       ...(params.purpose ? { purpose: params.purpose } : {}),
       ...(requestedDirectory ? { workingDirectorySource: 'user' } : {}),
+      ...(syncedProject ? { syncedProject } : {}),
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       hiddenUntilUserMessage: true,

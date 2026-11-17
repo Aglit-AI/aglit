@@ -71,6 +71,7 @@ import {
 } from '../../../../task/task-scheduler-service';
 import { TaskService } from '../../../../task/task-service';
 import type { TaskCreationAudience } from '../../../../task/task-creation-audience';
+import { resolveReassignmentProject, type ReassignmentProject } from '../../../../devices/task-reassignment-project';
 import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
@@ -847,7 +848,9 @@ export class TaskTool extends BaseTool {
         case 'create':
           return await this.createTask(scopedArgs, context?.metadata?.enrolledEmployeeTaskCreate === true,
             context?.metadata?.enrolledEmployeeTaskCreate === true
-              ? context.metadata.enrolledEmployeeTaskAudience as TaskCreationAudience | undefined : undefined);
+              ? context.metadata.enrolledEmployeeTaskAudience as TaskCreationAudience | undefined : undefined,
+            context?.metadata?.enrolledEmployeeTaskCreate === true
+              ? context.metadata.enrolledEmployeeTaskProject as ReassignmentProject | undefined : undefined);
         case 'create_ephemeral_browser_link_task':
           return await this.createEphemeralBrowserLinkTask(scopedArgs);
         case 'create_ephemeral_native_link_task':
@@ -1048,7 +1051,7 @@ export class TaskTool extends BaseTool {
   // CREATE
   // ─────────────────────────────────────────────────────────────
 
-  private async createTask(args: TaskToolArgs, delegatedCreate: boolean, sourceAudience?: TaskCreationAudience): Promise<CallToolResult> {
+  private async createTask(args: TaskToolArgs, delegatedCreate: boolean, sourceAudience?: TaskCreationAudience, syncedProject?: ReassignmentProject): Promise<CallToolResult> {
     const { name, description, categories, status, trigger, sequence } = args;
 
     if (!name) {
@@ -1071,6 +1074,20 @@ export class TaskTool extends BaseTool {
       imageAttachments[0]?.imageAssetUri ?? parseOptionalNonEmptyString(args.imageUrl);
     const defaultSequence = sequence ?? buildDefaultChatTaskSequence(args, !delegatedCreate);
     const baseSequence = defaultSequence;
+    let chatProject: { binding: ReassignmentProject; workingDirectory: string } | undefined;
+    if (syncedProject) {
+      const employeeId = parseOptionalNonEmptyString(args._contextEmployeeId);
+      if (!delegatedCreate || !employeeId || args.kind === 'project' ||
+          baseSequence?.tool?.config?.toolId !== 'p1_chat' ||
+          baseSequence.tool.config.employeeId !== employeeId)
+        return this.createErrorResult('A synced project requires a delegated chat task and its original receiver.');
+      try {
+        const workingDirectory = await resolveReassignmentProject(container.resolve(FileStorageManager), employeeId, syncedProject);
+        chatProject = { binding: syncedProject, workingDirectory };
+      } catch {
+        return this.createErrorResult('Check Sync on the receiving computer and confirm the registered project is Current before delegating this task.');
+      }
+    }
     const sequenceWithPreview =
       imageUrl && baseSequence
         ? applyTaskPreviewImage(baseSequence, {
@@ -1210,7 +1227,7 @@ export class TaskTool extends BaseTool {
                 ...(inheritedRequester ? [inheritedRequester.toLowerCase()] : []),
                 ...(readStringList(callerConfig.participantEmails) ?? []).map(value => value.toLowerCase()),
               ])],
-            } : undefined))
+            } : undefined), chatProject)
     );
 
 this.notifyTaskCreated(

@@ -73,6 +73,11 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
   ephemeral: false,
 };
+type TaskChatProject = {
+  binding: import('../devices/task-reassignment-project').ReassignmentProject;
+  workingDirectory: string;
+};
+
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
@@ -2942,7 +2947,8 @@ export class TaskService {
       delegatedExecution?: NonNullable<Task['delegatedExecution']>;
       reassignmentOrigin?: { deviceId: string; employeeId: string; taskId: string; sessionId: string };
     },
-    sourceParticipants?: { requesterEmail?: string; participantEmails: string[] }
+    sourceParticipants?: { requesterEmail?: string; participantEmails: string[] },
+    chatProject?: TaskChatProject
   ): Promise<Task> {
     // Only authenticated employee-task admission supplies a preallocated identity.
     // Public task payloads cannot select or overwrite an existing task record.
@@ -3060,6 +3066,11 @@ export class TaskService {
       lastRunAt: undefined,
       nextRunAt: undefined,
     };
+    if (chatProject && (suppliedChatSessionId || kind === 'project' ||
+        taskWithoutTicket.sequence.tool?.config?.toolId !== 'p1_chat' ||
+        taskWithoutTicket.reportHandoffPolicy === 'hourly_persistent_chat'))
+      throw new Error('A synced project must be attached to a newly provisioned task chat');
+
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
       now,
     });
@@ -3075,8 +3086,11 @@ export class TaskService {
       );
     }
     const provisionedTask = await this.provisionHourlyReportChat(admission.task);
+    // Persist the verified destination cwd before the scheduler can see an
+    // active delegated task. The existing chatSessionId is its durable link.
+    if (chatProject) await this.ensureTaskChatSession(provisionedTask, chatProject);
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), provisionedTask);
-    if (!suppliedChatSessionId && provisionedTask.reportHandoffPolicy !== 'hourly_persistent_chat') {
+    if (!chatProject && !suppliedChatSessionId && provisionedTask.reportHandoffPolicy !== 'hourly_persistent_chat') {
       await this.ensureTaskChatSession(provisionedTask);
     }
     this.clearTaskListCache();
@@ -3140,7 +3154,7 @@ export class TaskService {
     return { ...task, name: stableStandupTitle(task.name), chatSessionId: chat.sessionId };
   }
 
-  private async ensureTaskChatSession(task: Task): Promise<void> {
+  private async ensureTaskChatSession(task: Task, chatProject?: TaskChatProject): Promise<void> {
     const employeeId = getTaskDefinitionEmployeeId(task);
     if (!employeeId || !task.chatSessionId) throw new Error('Task chat needs an owning agent');
     const sessionPath = getAgentSessionPath(this.storageManager, employeeId, task.chatSessionId, {
@@ -3156,6 +3170,12 @@ export class TaskService {
       titleSource: 'task',
       requestedByEmail: task.requestedByEmail,
       participantEmails: task.allowedNotificationRecipientEmails ?? [],
+      ...(chatProject ? {
+        syncedProject: chatProject.binding,
+        project: chatProject.workingDirectory,
+        workingDirectory: chatProject.workingDirectory,
+        workingDirectorySource: 'user',
+      } : {}),
     });
     ensureSessionTimeline(sessionPath);
   }
