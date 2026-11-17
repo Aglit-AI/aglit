@@ -5,9 +5,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 
 import {
   LiveStream,
-  P1TodoInput,
   ToolExecutionRecord,
-  ToolId,
   TypedToolId,
   VisualFrame,
   deriveStreamTitle,
@@ -19,7 +17,6 @@ import { ApprovalRequestFallback } from './ApprovalRequestFallback';
 import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
-import { FileTextContent } from './shared/FileTextPreview';
 import {
   ToolPreviewPresentationProvider,
   useToolPreviewPresentation,
@@ -68,6 +65,7 @@ import {
   resolveToolResponseFallbackSummary,
   resolveToolResponsePreviewSummary,
 } from './tool-previews/readable-tool-summary';
+import type { ToolResponseProps } from './tools/shared';
 import { normalizeToolIdentifier } from './toolIdentifiers';
 // New tool components - organized by provider and request/response
 import {
@@ -291,6 +289,49 @@ const extractScreenshotUrl = (
   return toolResultImage(result);
 };
 
+// Uniform actions share one request/response mapping in every presentation surface.
+type ActionPresentation = {
+  request: React.ComponentType<ToolResponseProps>;
+  response: React.ComponentType<ToolResponseProps & { proofPreview?: React.ReactNode }>;
+};
+const ACTION_PRESENTATIONS: Record<string, Record<string, ActionPresentation>> = {
+  p1_browser: {
+    close_tab: { request: BrowserCloseTabRequest, response: BrowserCloseTabResponse },
+    list: { request: BrowserListBrowsersRequest, response: BrowserListBrowsersResponse },
+    list_tabs: { request: BrowserListTabsRequest, response: BrowserListTabsResponse },
+    list_windows: { request: BrowserListWindowsRequest, response: BrowserListWindowsResponse },
+    open_tab: { request: BrowserOpenTabRequest, response: BrowserOpenTabResponse },
+    switch_tab: { request: BrowserSwitchTabRequest, response: BrowserSwitchTabResponse },
+    view_logs: { request: BrowserViewLogsRequest, response: BrowserViewLogsResponse },
+  },
+  p1_desktop: {
+    focus: { request: DesktopWindowRequest, response: DesktopFocusWindowResponse },
+  },
+  p1_file: {
+    image_analyze: { request: FileImageAnalyzeRequest, response: FileImageAnalyzeResponse },
+    image_to_text: { request: FileImageToTextRequest, response: FileImageToTextResponse },
+    open: { request: FileOpenRequest, response: FileOpenResponse },
+    search: { request: FileSearchRequest, response: FileSearchResponse },
+    search_content: { request: FileSearchRequest, response: FileSearchResponse },
+    search_paths: { request: FileSearchRequest, response: FileSearchResponse },
+  },
+  p1_system: {
+    create_api_key: { request: CreateApiKeyRequest, response: CreateApiKeyResponse },
+    list_tools: { request: ListToolsRequest, response: ListToolsResponse },
+    preview_agent: { request: PreviewAgentRequest, response: PreviewAgentResponse },
+    respond_to_user: { request: FinalizeMessageRequest, response: FinalizeMessageResponse },
+    set_chat_title: { request: InitializeTaskRequest, response: InitializeTaskResponse },
+    speak: { request: SpeakRequest, response: SpeakResponse },
+    update: { request: UpdateSystemRequest, response: UpdateSystemResponse },
+    wait: { request: WaitRequest, response: WaitResponse },
+  },
+  p1_todo: {
+    add: { request: AddTodosRequest, response: AddTodosResponse },
+    view: { request: ViewTodosRequest, response: ViewTodosResponse },
+    mark_done: { request: MarkTodoDoneRequest, response: MarkTodoDoneResponse },
+  },
+};
+
 const renderFallbackSummary = (
   title: string,
   isError = false,
@@ -444,8 +485,15 @@ function FormattedToolRequestAndResponseComponent({
     resolvedToolId === 'p1_todo' || resolvedToolId.startsWith('p1_todo_')
       ? 'p1_todo'
       : resolvedToolId
-  ) as ToolId;
-  const rawArgs = execution.arguments || {};
+  );
+  const previewMeta = useMemo(() => resolveToolPreviewMetadata(execution), [execution]);
+  // Restore the invocation contract once, before either request or response dispatch.
+  const rawArgs = useMemo(() => {
+    const savedArgs = execution.arguments || {};
+    const action = savedArgs.action ?? previewMeta?.action ??
+      extractTypedOutput<{ action?: string }>(execution.result, previewMeta)?.action;
+    return action ? { ...savedArgs, action } : savedArgs;
+  }, [execution.arguments, execution.result, previewMeta]);
   const args = useMemo(() => {
     if (!rawArgs || typeof rawArgs !== 'object') {
       return rawArgs;
@@ -461,23 +509,10 @@ function FormattedToolRequestAndResponseComponent({
     }
     return {};
   }, [args]);
-  const rawNormalizedToolId = useMemo(() => {
-    const resolved = (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
-    const rawId =
-      typeof resolved === 'string' && resolved.trim().length > 0 ? resolved : execution.toolName;
-    return normalizeToolIdentifier(rawId);
-  }, [execution.metadata, execution.toolName]);
-  const normalizedToolId = useMemo(() => {
-    const resolved = (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
-    const rawId =
-      typeof resolved === 'string' && resolved.trim().length > 0 ? resolved : execution.toolName;
-    const normalized = normalizeToolIdentifier(rawId);
-    if (normalized === 'p1_todo' || normalized.startsWith('p1_todo_')) {
-      return 'p1_todo';
-    }
-    return normalized;
-  }, [execution.metadata, execution.toolName]);
-  const previewMeta = useMemo(() => resolveToolPreviewMetadata(execution), [execution]);
+  const rawNormalizedToolId = normalizeToolIdentifier(
+    execution.metadata?.resolvedToolId || execution.toolId || execution.toolName
+  );
+  const normalizedToolId = toolId;
   const executeToolsChildExecutions = useMemo(() => {
     if (toolId !== 'p1_system' || argsRecord.action !== 'execute_tools') {
       return [] as ToolExecutionRecord[];
@@ -1036,8 +1071,28 @@ function FormattedToolRequestAndResponseComponent({
     return <TaskMessagePreview args={args} result={result}
       _meta={componentPreviewMeta} isError={execution.isError} />;
   }
+  const mappedAction = typedToolId === 'p1_file' ? fileAction
+    : typedToolId === 'p1_todo' ? resolveTodoAction(args, rawNormalizedToolId)
+    : toTrimmedString(argsRecord.action);
+  const actionPresentations = ACTION_PRESENTATIONS[typedToolId];
+  const mappedPresentation = mappedAction && actionPresentations &&
+    Object.prototype.hasOwnProperty.call(actionPresentations, mappedAction)
+    ? actionPresentations[mappedAction] : undefined;
+  if (mappedPresentation) {
+    if (typedToolId === 'p1_file' && !filePath && !['search', 'search_paths', 'search_content'].includes(mappedAction ?? '')) {
+      return showResponse ? fallbackResponse : fallbackRequest;
+    }
+    const Component = showResponse ? mappedPresentation.response : mappedPresentation.request;
+    return <Component args={args} result={result} isError={execution.isError}
+      _meta={typedToolId === 'p1_todo' && mappedAction === 'view'
+        ? { ...componentPreviewMeta, isExecuting: execution.metadata?.isExecuting }
+        : componentPreviewMeta}
+      proofPreview={todoProofExecution ? (
+        <FormattedToolRequestAndResponse execution={todoProofExecution} sessionId={executionSessionId} showResponse />
+      ) : undefined} />;
+  }
   // Persisted histories can contain retired tool identifiers.
-  switch (typedToolId as TypedToolId | 'p1_custom' | 'p1_photos') {
+  switch (typedToolId as TypedToolId | 'p1_custom' | 'p1_photos' | 'p1_iphone') {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
       if (
@@ -1090,56 +1145,6 @@ function FormattedToolRequestAndResponseComponent({
               sessionId={executionSessionId}
             />
           );
-        case 'image_analyze':
-          if (showResponse) {
-            return (
-              <FileImageAnalyzeResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <FileImageAnalyzeRequest args={args} />;
-        case 'image_to_text':
-          if (showResponse) {
-            return (
-              <FileImageToTextResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <FileImageToTextRequest args={args} />;
-        case 'search':
-        case 'search_paths':
-        case 'search_content':
-          if (showResponse) {
-            return (
-              <FileSearchResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <FileSearchRequest args={args} />;
-        case 'open':
-          if (showResponse) {
-            return (
-              <FileOpenResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <FileOpenRequest args={args} />;
         default:
           return showResponse ? fallbackResponse : fallbackRequest;
       }
@@ -1278,18 +1283,6 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_browser': {
       const browserAction = typeof args.action === 'string' ? args.action : undefined;
       switch (browserAction) {
-        case 'list':
-          if (showResponse) {
-            return (
-              <BrowserListBrowsersResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserListBrowsersRequest args={args} />;
         case 'navigate':
           // Check for network logs or debugger mode
           if (args.networkLogs) {
@@ -1320,78 +1313,6 @@ function FormattedToolRequestAndResponseComponent({
           return renderBrowserExecuteJavascript();
         case 'query_dom':
           return renderBrowserExecuteJavascript('Query DOM');
-        case 'list_windows':
-          if (showResponse) {
-            return (
-              <BrowserListWindowsResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserListWindowsRequest args={args} />;
-        case 'list_tabs':
-          if (showResponse) {
-            return (
-              <BrowserListTabsResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserListTabsRequest args={args} />;
-        case 'open_tab':
-          if (showResponse) {
-            return (
-              <BrowserOpenTabResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserOpenTabRequest args={args} />;
-        case 'close_tab':
-          if (showResponse) {
-            return (
-              <BrowserCloseTabResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserCloseTabRequest args={args} />;
-        case 'switch_tab':
-          if (showResponse) {
-            return (
-              <BrowserSwitchTabResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserSwitchTabRequest args={args} />;
-        case 'view_logs':
-          if (showResponse) {
-            return (
-              <BrowserViewLogsResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserViewLogsRequest args={args} />;
         case 'select_file':
           if (showResponse) {
             return (
@@ -1532,18 +1453,6 @@ function FormattedToolRequestAndResponseComponent({
           );
         }
 
-        case 'focus':
-          if (showResponse) {
-            return (
-              <DesktopFocusWindowResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <DesktopWindowRequest args={args} />;
 
         // Fallback for list, close, update_bounds, get_menu, select_menu, etc.
         default:
@@ -1578,85 +1487,9 @@ function FormattedToolRequestAndResponseComponent({
       }
       return <MobileDeviceRequest platform={platform} args={args} />;
     }
-    // Todo Tools (unified) - route by action
-    case 'p1_todo': {
-      const todoAction = resolveTodoAction(args as P1TodoInput, rawNormalizedToolId);
-      if (!todoAction) {
-        return showResponse ? fallbackResponse : fallbackRequest;
-      }
-      switch (todoAction) {
-        case 'add':
-          if (showResponse) {
-            return (
-              <AddTodosResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <AddTodosRequest args={args} />;
-        case 'view':
-          if (showResponse) {
-            return (
-              <ViewTodosResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={{ ...componentPreviewMeta, isExecuting: execution.metadata?.isExecuting }}
-              />
-            );
-          }
-          return <ViewTodosRequest args={args} />;
-        case 'mark_done':
-          if (showResponse) {
-            return (
-              <MarkTodoDoneResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-                proofPreview={todoProofExecution ? (
-                  <FormattedToolRequestAndResponse execution={todoProofExecution} sessionId={executionSessionId} showResponse={true} />
-                ) : undefined}
-              />
-            );
-          }
-          return <MarkTodoDoneRequest args={args} />;
-        default:
-          return showResponse ? fallbackResponse : fallbackRequest;
-      }
-    }
-
-    // System Core (unified: wait, speak, update, respond_to_user, etc.)
     case 'p1_system': {
       const systemAction = (args as { action?: string }).action;
       switch (systemAction) {
-        case 'speak':
-          if (showResponse) {
-            return (
-              <SpeakResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <SpeakRequest args={args} />;
-        case 'wait':
-          if (showResponse) {
-            return (
-              <WaitResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <WaitRequest args={args} />;
         case 'execute_tools':
           if (showResponse) {
             if (executeToolsChildExecutions.length > 0) {
@@ -1693,78 +1526,6 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <ExecuteToolsRequest args={args} _meta={componentPreviewMeta} />;
-        case 'list_tools':
-          if (showResponse) {
-            return (
-              <ListToolsResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <ListToolsRequest args={args} />;
-        case 'respond_to_user':
-          if (showResponse) {
-            return (
-              <FinalizeMessageResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <FinalizeMessageRequest args={args} />;
-        case 'set_chat_title':
-          if (showResponse) {
-            return (
-              <InitializeTaskResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <InitializeTaskRequest args={args} />;
-        case 'update':
-          if (showResponse) {
-            return (
-              <UpdateSystemResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <UpdateSystemRequest args={args} />;
-        case 'create_api_key':
-          if (showResponse) {
-            return (
-              <CreateApiKeyResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <CreateApiKeyRequest args={args} />;
-        case 'preview_agent':
-          if (showResponse) {
-            return (
-              <PreviewAgentResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <PreviewAgentRequest args={args} />;
         case 'computer_metrics':
           if (showResponse) {
             return (
