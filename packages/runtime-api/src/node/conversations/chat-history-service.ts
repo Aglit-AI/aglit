@@ -16,6 +16,7 @@ import {
   ConversationLogEntry,
   HIDDEN_SESSION_ID,
   isHiddenEmployeeId,
+  isMessageAuthor,
   isNativeApprovalPausedAction,
   ProviderModelSettings,
   SessionBugReport,
@@ -24,6 +25,7 @@ import {
   SessionHistoryQuery,
   SessionHistoryResponse,
   SessionMessage,
+  UserMessageInput,
   SessionMessageAttachment,
   SessionMetadata,
   SessionPausedAction,
@@ -6089,12 +6091,11 @@ ${toolsList}
   async logUserMessage(
     sessionId: string,
     employeeId: string,
-    message: {
-      content: string;
-      timestamp: Date;
-      metadata?: Record<string, unknown>;
-    }
+    message: UserMessageInput
   ): Promise<ReturnType<typeof appendSessionTimelineEntry>> {
+    if (!isMessageAuthor(message.metadata?.author)) {
+      throw new Error('A user message requires explicit sender attribution');
+    }
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
       employeeId,

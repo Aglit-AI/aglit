@@ -4,6 +4,7 @@ import {
   useSessionConversationStore,
 } from '../stores/sessionConversationStore';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
+import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
 
 export type NewChatLaunchMessage = SessionConversationIdentity & {
   sessionId: string;
@@ -15,7 +16,7 @@ export function appendNewChatLaunchMessage(input: NewChatLaunchMessage): string 
   const clientMessageId = `remote-new-chat-${input.sessionId}`;
   useSessionConversationStore.getState().appendMessage(
     input.sessionId,
-    {
+    withLocalUserMessageIdentity({
       clientMessageId,
       role: 'user',
       content: input.message.trim(),
@@ -23,7 +24,7 @@ export function appendNewChatLaunchMessage(input: NewChatLaunchMessage): string 
       status: 'queued',
       ...(input.attachments?.length ? { attachments: input.attachments as any } : {}),
       metadata: { source: 'remote_new_chat_handoff' },
-    },
+    }),
     input
   );
   return clientMessageId;

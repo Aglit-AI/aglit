@@ -1262,7 +1262,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             await history.logUserMessage(scope.sessionId, scope.employeeId, {
               content: message,
               timestamp: new Date(),
-              metadata: { source: 'notification_action', action },
+              metadata: { source: 'notification_action', action,
+                author: { kind: 'unknown', id: 'notification-capability-holder', displayName: 'Notification responder' } },
             });
             return resumePausedSession(scope.sessionId).resumed;
           };

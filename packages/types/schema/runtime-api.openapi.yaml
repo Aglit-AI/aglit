@@ -1806,7 +1806,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [agent]
+          enum: [agent, user, system, unknown]
         id:
           type: string
         displayName:

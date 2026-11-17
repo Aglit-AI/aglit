@@ -24,10 +24,8 @@ import {
 import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { MAX_REQUEST_ATTACHMENT_BYTES, persistRequestAttachments } from './request-attachments';
 import { queueProviderFollowUp } from './queue-provider-follow-up';
-import {
-  createAuthenticatedUserAuthor,
-  withMessageSenderContext,
-} from '../chat/message-sender-context';
+import { withMessageSenderContext } from '../chat/message-sender-context';
+import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
@@ -1790,10 +1788,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       );
       const authenticatedSenderEmail =
         (req as any).remoteUser?.email ?? (req as any).userEmail ?? forwardedSenderEmail;
-      const authenticatedUserAuthor = createAuthenticatedUserAuthor(authenticatedSenderEmail);
+      const authenticatedUserAuthor = await resolveAuthenticatedMessageAuthor(storageManager, authenticatedSenderEmail);
       const attributeHumanMessage = (message: string): string =>
         !hidden && !suppressUserMessageLog && authenticatedUserAuthor
-          ? withMessageSenderContext(message, undefined, null, authenticatedUserAuthor.id)
+          ? withMessageSenderContext(message, authenticatedUserAuthor, null)
           : message;
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
@@ -2079,7 +2077,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           metadata: {
             source: 'queued_user_message',
             sourceDetail,
-            ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
+            author: authenticatedUserAuthor ?? { kind: 'unknown', id: 'unresolved-request-sender', displayName: 'Unknown sender' },
           },
           logMessage: async metadata => {
             if (suppressUserMessageLog) return;
@@ -2326,7 +2324,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                         source: 'waiting_user_reply',
                         messageId: userTurnId,
                         clientMessageId: userTurnId,
-                        ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
+                        author: authenticatedUserAuthor ?? { kind: 'unknown', id: 'unresolved-request-sender', displayName: 'Unknown sender' },
                       },
                     });
                     emitEventToSession(sessionId, {

@@ -1,4 +1,5 @@
 import type { Task } from '@aglit-ai/types';
+import type { MessageAuthor } from '@aglit-ai/types/generated/runtime-api-types';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { container, inject, singleton } from 'tsyringe';
@@ -22,7 +23,7 @@ export interface AcceptedChatRequest {
   message: string;
   attachments: readonly unknown[];
   requestedByEmail?: string;
-  sender?: { kind: 'user' | 'agent' | 'unknown'; id?: string; displayName?: string; role?: string };
+  sender: MessageAuthor;
 }
 interface ChatRequest extends AcceptedChatRequest {
   acceptedAt: string;

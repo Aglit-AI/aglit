@@ -1627,6 +1627,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       await chatHistoryService.logUserMessage(scope.sessionId, scope.employeeId, {
         content: `Requested ${action} for pending tool.`, timestamp: new Date(),
         metadata: { source: 'approval_oversight_decision', toolExecutionId: id,
+          author: { kind: 'user', id: scope.actorEmail, displayName: scope.actorEmail },
           decision: action, actorEmail: scope.actorEmail,
           deviceId: scope.deviceId },
       });

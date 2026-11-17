@@ -1,21 +1,18 @@
 import { formatAttributedUserInput } from '@aglit-ai/runtime-api/provider/prompt';
-import { participantDisplayName } from '@aglit-ai/types';
+import type { MessageAuthor } from '@aglit-ai/types/generated/runtime-api-types';
 
-export type AuthenticatedUserAuthor = {
-  kind: 'user';
-  id: string;
-  displayName: string;
-};
+export type AuthenticatedUserAuthor = MessageAuthor & { kind: 'user' };
 
 /** Persist only identity supplied by the authenticated request boundary. */
-export function createAuthenticatedUserAuthor(email: unknown): AuthenticatedUserAuthor | null {
+export function createAuthenticatedUserAuthor(email: unknown, displayName?: unknown): AuthenticatedUserAuthor | null {
   if (typeof email !== 'string') return null;
   const normalizedEmail = email.trim();
   if (!normalizedEmail) return null;
   return {
     kind: 'user',
     id: normalizedEmail,
-    displayName: participantDisplayName(normalizedEmail),
+    displayName: typeof displayName === 'string' && displayName.trim()
+      ? displayName.trim() : normalizedEmail,
   };
 }
 

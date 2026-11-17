@@ -2,9 +2,9 @@ import { getLocalSdkAuthorizationHeaders } from '../../../../sdk/local-sdk-autho
 import { listPendingRequests } from './pending-requests-tool';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
-  createAuthenticatedUserAuthor,
   withMessageSenderContext,
 } from '../../../../chat/message-sender-context';
+import { resolveAuthenticatedMessageAuthor } from '../../../../chat/authenticated-message-author';
 import {
   getEmployeeReportAuthor,
   getEmployeeReportScope,
@@ -18,6 +18,7 @@ import { WebSocket } from 'ws';
 
 import {
   AgentConfig,
+  isMessageAuthor,
   CallToolResult,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
@@ -360,20 +361,21 @@ export class ChatTool extends ChatInvocationTool {
     targetEmployeeId: string,
     context?: ToolExecutionContext,
     targetSessionId?: string
-  ): Promise<Record<string, unknown>> {
+  ): Promise<{ author: import('@aglit-ai/types/generated/runtime-api-types').MessageAuthor }> {
     const continuationAuthor = getTaskContinuationAuthor(context);
     if (continuationAuthor) return { author: continuationAuthor };
     const employeeAuthor = getEmployeeReportAuthor(context);
     if (employeeAuthor) return { author: employeeAuthor };
     if (context?.metadata?.completionProofFollowUp === true) {
-      return { author: context.metadata.reviewerAuthor ?? COMPLETION_REVIEWER_AUTHOR };
+      return { author: isMessageAuthor(context.metadata.reviewerAuthor)
+        ? context.metadata.reviewerAuthor : COMPLETION_REVIEWER_AUTHOR };
     }
     // The scheduler deliberately omits the calling agent and uses a hidden transport
     // session for initial dispatch. Preserve its canonical run provenance separately.
     const scheduledOrigin = getScheduledTaskOrigin(context);
     if (scheduledOrigin) {
       const author = await this.agentService.getAgent(scheduledOrigin.employeeId).catch(() => null);
-      if (!author) return {};
+      if (!author) return { author: { kind: 'system', id: 'task-scheduler', displayName: 'Task automation' } };
       let deviceId: string | undefined;
       try {
         deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
@@ -384,7 +386,7 @@ export class ChatTool extends ChatInvocationTool {
         author: {
           kind: 'agent',
           id: author.id,
-          displayName: author.name,
+          displayName: author.name?.trim() || author.id,
           ...(deviceId ? { origin: { ...scheduledOrigin, deviceId } } : {}),
         },
       };
@@ -395,15 +397,11 @@ export class ChatTool extends ChatInvocationTool {
       return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } };
     }
     const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined;
-    const authenticatedUserAuthor = createAuthenticatedUserAuthor(remoteAuth?.userEmail);
+    const authenticatedUserAuthor = await resolveAuthenticatedMessageAuthor(container.resolve(FileStorageManager), remoteAuth?.userEmail);
     if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
     const sourceEmployeeId = context?.employeeId;
-    if (
-      !sourceEmployeeId ||
-      (sourceEmployeeId === targetEmployeeId &&
-        (!targetSessionId || !context?.sessionId || context.sessionId === targetSessionId))
-    ) {
-      return {};
+    if (!sourceEmployeeId) {
+      return { author: { kind: 'unknown', id: 'unresolved-message-sender', displayName: 'Unknown sender' } };
     }
     const author = await this.agentService.getAgent(sourceEmployeeId).catch(() => null);
     const origin = author ? await resolveMessageOrigin(context) : undefined;
@@ -412,11 +410,11 @@ export class ChatTool extends ChatInvocationTool {
           author: {
             kind: 'agent',
             id: author.id,
-            displayName: author.name,
+            displayName: author.name?.trim() || author.id,
             ...(origin ? { origin } : {}),
           },
         }
-      : {};
+      : { author: { kind: 'unknown', id: 'unresolved-message-sender', displayName: 'Unknown sender' } };
   }
 
   private async prepareAttributedMessage(
@@ -1343,7 +1341,7 @@ export class ChatTool extends ChatInvocationTool {
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
   private async resolveAcceptedChatAuthor(employeeId: string, sessionId: string, context?: ToolExecutionContext): Promise<import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender']> {
-    return (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'];
+    return (await this.getMessageAuthorMetadata(employeeId, context, sessionId)).author;
   }
 
   private async createChat(

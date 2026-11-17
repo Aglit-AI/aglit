@@ -69,6 +69,11 @@ const useAuthStore = create<AuthState>(set => ({
   setIsAuthResolved: isAuthResolved => set({ isAuthResolved }),
 }));
 
+/** Snapshot the authenticated account when composing a new local message.
+ * This must never be used to assign authors to historical messages.
+ */
+export const getAuthenticatedUser = (): UserType | null => useAuthStore.getState().user;
+
 const authObserver = createAuthObserver<UserType>({
   setUser: user => useAuthStore.getState().setUser(user),
   setResolved: () => useAuthStore.getState().setIsAuthResolved(true),
