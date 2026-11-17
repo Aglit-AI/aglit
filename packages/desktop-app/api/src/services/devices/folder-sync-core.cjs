@@ -11,6 +11,11 @@ const { projectSyncExcludes, ignored } = require('./folder-sync-policy.cjs');
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
+const MAX_RECEIVER_SESSIONS = 4;
+const RECEIVER_SESSION_TTL_MS = 600_000;
+// A pending transfer wakes again in 500 ms and the periodic check runs every
+// 30–35 seconds. Allow time for a 60-second private request before reclaiming.
+const STALLED_RECEIVER_MS = 120_000;
 const syncEngineTimingEnabled=process.env.NODE_ENV==='development'&&Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
 let syncEngineTimingWindow=0,syncEngineTimingCount=0,syncEngineOrdinaryTimingCount=0;
 function reportSyncEnginePhase(phase,started,counts={}) {
@@ -835,11 +840,15 @@ class FolderSyncCore {
   async exchange(scope,input,sender) {
     if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     const record=await this.shared(scope,input.folder_id);
-    for(const [key,session]of this.sessions)if(session.expires<this.now())this.sessions.delete(key);
+    const now=this.now();
+    const verifiedSender=typeof sender==='string'&&/^[a-f0-9]{64}$/.test(sender);
+    const bytes=Buffer.from(input.data,'base64');
+    if(bytes.toString('base64')!==input.data||bytes.length>128*1024)throw Error('Synchronization message exceeds limits');
+    for(const [key,session]of this.sessions)if(!session.busy&&!session.initializing&&session.expires<now)this.sessions.delete(key);
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
     if(input.replaces_session_id!==undefined){
-      if(!/^[a-f0-9]{64}$/.test(sender||'')||input.offset!==0||input.replaces_session_id!==input.session_id)throw Error('Verified synchronization session reset required');
+      if(!verifiedSender||input.offset!==0||input.replaces_session_id!==input.session_id)throw Error('Verified synchronization session reset required');
       if(session){
         if(session.sender!==sender)throw Error('Synchronization session belongs to another connection');
         if(session.busy||session.initializing)throw Error('Synchronization session is busy');
@@ -849,18 +858,28 @@ class FolderSyncCore {
       }
     }
     if(session&&session.sender&&session.sender!==sender)throw Error('Synchronization session belongs to another connection');
-    if(!session){if(this.sessions.size>=4||input.offset!==0){
-      if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
-      throw Error('Synchronization session unavailable; retry later');
-    }
-      session={sender,state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
+    if(!session){
+      if(verifiedSender&&input.offset===0&&this.sessions.size>=MAX_RECEIVER_SESSIONS){
+        let stalled;
+        for(const [key,candidate]of this.sessions){
+          const lastCompletedAt=candidate.expires-RECEIVER_SESSION_TTL_MS;
+          if(candidate.busy||candidate.initializing||now-lastCompletedAt<STALLED_RECEIVER_MS)continue;
+          if(!stalled||candidate.expires<stalled.expires)stalled={key,expires:candidate.expires};
+        }
+        if(stalled)this.sessions.delete(stalled.key);
+      }
+      if(this.sessions.size>=MAX_RECEIVER_SESSIONS||input.offset!==0){
+        if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
+        throw Error(input.offset!==0?'Synchronization resume offset has no active session; retry from zero':'Synchronization receiver is at capacity; retry later');
+      }
+      session={sender,state:null,incoming:[],size:0,outgoing:null,offset:0,expires:now+RECEIVER_SESSION_TTL_MS,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
       try{await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});}
       catch(error){this.sessions.delete(binding);throw error;}finally{session.initializing=false;}
     }
     if(session.busy||session.initializing)throw Error('Synchronization session is busy');session.busy=true;
     try{
       if(session.size!==input.offset)throw Error('Synchronization message offset changed');
-      const bytes=Buffer.from(input.data,'base64');if(bytes.toString('base64')!==input.data||bytes.length>128*1024||!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
+      if(!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
       await this.reserve(bytes.length+this.blockBytes(input.blocks),true);
       session.incoming.push(bytes);session.size+=bytes.length;
       const response=await this.locked(record,async context=>{
@@ -880,7 +899,7 @@ class FolderSyncCore {
         return {data:data.toString('base64'),complete,idle:data.length===0&&!session.size&&!session.wantBlock.length&&!blocks.length,
           want_blocks:session.wantBlock,blocks};
       });
-      session.expires=this.now()+600000;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
+      session.expires=this.now()+RECEIVER_SESSION_TTL_MS;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
     }catch(error){this.sessions.delete(binding);throw error;}finally{session.busy=false;}
   }
   async synchronize(record,peer,authentication) {
