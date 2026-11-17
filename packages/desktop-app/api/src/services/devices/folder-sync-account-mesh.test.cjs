@@ -7,6 +7,16 @@ const moduleValue={exports:{}};
 vm.runInNewContext(transformSync(syncFs.readFileSync(path.join(__dirname,'account-folder-sync.ts'),'utf8'),{loader:'ts',format:'cjs'}).code,
   {module:moduleValue,exports:moduleValue.exports,Buffer,AbortSignal,require:()=>({})});
 const {AccountFolderSync}=moduleValue.exports;
+test('full-size blocks fit the private channel alongside a sync message and requested digests',async()=>{
+  const engine=new FolderSyncCore({profile:'frame-test',authorize:async()=>{}});
+  const digests=Array.from({length:256},(_,index)=>index.toString(16).padStart(64,'0'));
+  const block=Buffer.alloc(64*1024).toString('base64');
+  engine.wireBlock=async hash=>({hash,encoding:'raw',data:block});
+  const blocks=await engine.wireBlocks({},digests);
+  assert.ok(blocks.length>1&&blocks.length<digests.length);
+  const response={data:Buffer.alloc(128*1024).toString('base64'),complete:false,idle:false,want_blocks:digests,blocks};
+  assert.ok(Buffer.byteLength(JSON.stringify(response))<=512*1024);
+});
 test('an account replica discovers and edits another replica while the original is offline',async t=>{
   const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'aglit-account-mesh-')));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));

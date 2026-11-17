@@ -623,9 +623,12 @@ class FolderSyncCore {
     const result=[];let size=0;
     // A multi-peer replica may know a manifest before it owns every block.
     // Missing blocks must not abort the metadata exchange or other available data.
+    // Leave room in the 512 KiB decoded frame for a 128 KiB sync message
+    // encoded as base64, the requested digests, and JSON framing.
+    const maxEncodedBlockBatchBytes=320*1024;
     for(const digest of wanted){const block=await this.wireBlock(context,digest);if(!block)continue;
-      const length=Buffer.from(block.data,'base64').length;
-      if(size+length>1024*1024)break;size+=length;result.push(block);
+      const length=Buffer.byteLength(JSON.stringify(block))+1;
+      if(size+length>maxEncodedBlockBatchBytes)break;size+=length;result.push(block);
     }
     return result;
   }
