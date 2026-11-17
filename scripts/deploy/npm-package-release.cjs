@@ -9,7 +9,7 @@ const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
 files.push('src/management.cjs', 'src/setup-team.cjs');
-const serverFiles = ['src/server.cjs', 'src/server-deploy.cjs', 'src/server-kubernetes.cjs', 'src/server-local-testing.cjs', 'src/server-env.cjs', 'src/server-managed.cjs'];
+const serverFiles = ['src/server.cjs', 'src/server-deploy.cjs', 'src/server-kubernetes.cjs', 'src/server-local-testing.cjs', 'src/server-env.cjs', 'src/server-managed.cjs', 'src/server-tsidp.cjs'];
 files.push(...serverFiles);
 const installers = ['bin/install.sh', 'bin/install.ps1'];
 const vendorFile = 'src/npm-vendors.json';
@@ -68,7 +68,7 @@ function stagingVersion(core, revision, platform, iteration) {
   return core + '-staging.' + revision.slice(0,12) +
     (platform ? '.' + require('./npm-runtime-contract.cjs').platformKey(platform) : iteration === undefined ? '' : '.' + iteration);
 }
-function prepare(directory, {revision, bootstrap = false} = {}) {
+function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
   const selectedFiles = sourceFiles(revision, bootstrap);
@@ -81,7 +81,7 @@ function prepare(directory, {revision, bootstrap = false} = {}) {
     const readPolicy = name => revision ? run('git', ['show', revision + ':' + name], {cwd: root}) : fs.readFileSync(path.join(root, name), 'utf8');
     const expectedValidator = require('../sync/sync-native-codex-cli.cjs').render(
       readPolicy('packages/desktop-app/api/src/services/provider/codex-memory-harness.ts'),
-      JSON.parse(readPolicy('packages/runtime-api/provider/codex-release.json')));
+      JSON.parse(readPolicy('packages/runtime-api/provider/codex-release.json')), typescript);
     need(readPolicy('packages/cli/src/native-codex-harness.cjs').replace(/\r\n/g, '\n') === expectedValidator, 'RELEASE_NATIVE_CODEX_VALIDATOR_STALE');
   }
   for (const name of selectedFiles) {
@@ -495,5 +495,5 @@ async function main() {
     throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
-module.exports = {stagingVersion, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
+module.exports = {stagingVersion, sourceFiles, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
 if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_UNEXPECTED_ERROR')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });

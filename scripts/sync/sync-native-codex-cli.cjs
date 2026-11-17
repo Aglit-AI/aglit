@@ -3,10 +3,9 @@
 // Keep the standalone CLI's accepted-artifact policy identical to the host's.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const root=path.resolve(__dirname,'../..');
-const ts=require(require.resolve('typescript',{paths:[path.join(root,'packages/cli'),root]}));
 const sourceName='packages/desktop-app/api/src/services/provider/codex-memory-harness.ts';
 const output=path.join(root,'packages/cli/src/native-codex-harness.cjs');
-function render(source,release){
+function render(source,release,ts=require(require.resolve('typescript',{paths:[path.join(root,'packages/cli'),root]}))){
 source=source.replace(/\r\n/g,'\n');
 const anchor="const release = JSON.parse(small(path.join(path.dirname(require.resolve('@aglit-ai/runtime-api/provider/codex-config')),\n    'codex-release.json')));";
 if(source.split(anchor).length!==2)throw Error('Native CLI release-policy anchor changed; review the validator before regenerating');
