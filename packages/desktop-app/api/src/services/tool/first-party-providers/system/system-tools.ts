@@ -4058,6 +4058,13 @@ export class SystemToolsProvider {
     let linkedTicketNumber: number | undefined;
     const sessionConfig = readSessionConfig(sessionPath);
     const appliedTitle = (await updateSessionTitle(sessionPath, title)) ?? title;
+    // The local title is already saved. Publish it even if task allocation fails.
+    setSessionTitle(sessionId, appliedTitle);
+    emitEventToSession(sessionId, {
+      type: 'session_title_updated',
+      title: appliedTitle,
+      timestamp: new Date().toISOString(),
+    });
     if (createTask) {
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,

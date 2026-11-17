@@ -1448,11 +1448,20 @@ export class TaskService {
     task = normalizeTask(task);
     if (existingTicketId && resolvedExistingTicketNumber) return {...task,ticketNumber:resolvedExistingTicketNumber};
 
-    const teamId = await getConfiguredTeamId(this.storageManager);
-    if (!teamId) throw Error('Current enrolled team unavailable. Reconnect this computer before creating a task.');
-    // Allocation failures must not silently change the enrolled team's namespace.
-    const reserved = await teamTaskIds(this.storageManager, teamId, { action: 'reserve', taskId: task.id });
-    return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
+    try {
+      const teamId = await getConfiguredTeamId(this.storageManager);
+      if (!teamId) throw Error('Current enrolled team unavailable');
+      const reserved = await teamTaskIds(this.storageManager, teamId, { action: 'reserve', taskId: task.id });
+      return { ...task, ticketId: reserved.ticketId!, ticketNumber: reserved.ticketNumber!, updatedAt: options?.now ?? task.updatedAt };
+    } catch {
+      // A remote ID service outage must not prevent device-owned work. Keep the
+      // original task identity and use this device's serialized local sequence.
+      console.warn('[TaskService] Team ticket allocation unavailable; using local agent ticket ID.');
+      const employeeId = getTaskDefinitionEmployeeId(task);
+      const prefix = await this.resolveAgentTicketPrefix(employeeId ?? undefined);
+      const ticketNumber = await this.getNextTicketNumber(employeeId ?? undefined, prefix);
+      return { ...task, ticketId: `${prefix}-${ticketNumber}`, ticketNumber, updatedAt: options?.now ?? task.updatedAt };
+    }
   }
 
   private async resolveEmailTriggerRuntimeKeys(taskId: string): Promise<{

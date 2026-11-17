@@ -1,6 +1,7 @@
 import { getAppBaseUrl } from '../../config/remote-config';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
+import { currentApplicationAuthorization } from '../user/account-server-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { requireConfiguredTeamId } from '../remote/configured-team';
 
@@ -10,7 +11,8 @@ export type TaskIdOperation = { action: 'read' } | { action: 'write'; prefix: st
 /** The current enrolled team and account own one server-side, idempotent sequence. */
 export async function teamTaskIds(storage: FileStorageManager, teamId: string, operation: TaskIdOperation): Promise<TeamTaskIdResult> {
   if (await requireConfiguredTeamId(storage) !== teamId) throw Error('Current enrolled team required');
-  const token = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storage);
+  const application = await currentApplicationAuthorization(storage);
+  const token = application?.token ?? await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storage);
   if (!token) throw Error('Account sign-in required for team task IDs');
   const client = createPublicApiClient({ baseUrl: getAppBaseUrl(), credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
   const result = await client.invoke('/companies/teams/:teamId/task-ids', { teamId, ...operation }, { signal: AbortSignal.timeout(10000) });
