@@ -138,6 +138,10 @@ build/*
 As with Git, an excluded directory must be re-included before a child can be
 re-included. `.gitignore` remains independent and does not control project sync.
 
+The monorepo excludes `.aglit-ai/` from both Git and Folder Sync. See
+[Git SSH for synced projects](team-git-credentials.md) for the per-device SSH
+key location.
+
 Keep OS overrides in optional JSON `.aglit-config`. They apply only on that OS
 during local capture, block requests and materialization. Excluding a local build
 does not publish a deletion to other participants. For example:
