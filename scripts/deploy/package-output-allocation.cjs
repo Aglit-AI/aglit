@@ -177,6 +177,70 @@ function allocate(a){
  }finally{previousLock?.close();}
 }
 
+// The OAuth executable is build input, not a diagnostic or a publication asset.
+// Retire only this operation's pinned temporary copy after native closure.
+function retireBuildTools(a){
+ if(a.version!==1)return 0;
+ need(a.outputs.workspace===path.join(a.capsule,'build-logs'),'Original build tool workspace required');
+ const directory=path.join(a.outputs.workspace,'oauth-proxy');
+ if(!fs.existsSync(directory))return 0;
+ unchanged(a);
+ const use=require('./package-output-use.cjs'),lock=use.lock(a.capsule);
+ try{
+  const operationFile=path.join(a.capsule,'operation.json'),operation=files.read(operationFile);
+  need(operation,'Original build tool producer required');
+  const state=JSON.parse(operation.bytes);
+  need(state.id===a.id&&state.sourceRoot===a.sourceRoot&&state.allocationSha256&&
+   ['built','build-attention'].includes(state.state)&&Number.isFinite(Date.parse(state.finishedAt)),
+   'Build tool producer remains unfinished');
+  need(JSON.stringify(original(a.capsule,state.allocationSha256))===JSON.stringify(a),'Original build tool allocation changed');
+  const lifecycle=require('./package-output-lifecycle.cjs'),context=lifecycle.frozenContext(a.capsule,a.sourceRoot);
+  const nativeFile=path.join(context.execution,'root.json'),native=files.read(nativeFile);
+  need(native,'Original build tool native close required');
+  const terminal=JSON.parse(native.bytes);
+  const assertClosed=()=>{
+   need(terminal.state==='closed'&&terminal.nativeRecordedProcessGroupsClosedVerified===true&&
+    terminal.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(context).closed,
+    'Build tool native groups remain open');
+   const readers=use.inspectUses(a.capsule);
+   need(readers.complete&&readers.active.length===0&&Array.isArray(readers.unknownReaders)&&
+    readers.unknownReaders.length===0,'Build tool has retained readers');
+   files.unchanged(operationFile,operation);files.unchanged(nativeFile,native);lock.assertHeld();
+  };
+  assertClosed();files.directory(directory,true);
+  const directoryStamp=directoryIdentity(directory);
+  need(JSON.stringify(fs.readdirSync(directory).sort())===JSON.stringify(['LICENSE','cli-proxy-api']),
+   'Unknown build tool output');
+  const vendor=require('../../packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs').oauthProxyLibraryRelease;
+  const expected={'LICENSE':vendor.licenseSha256,'cli-proxy-api':vendor.executableSha256['darwin-arm64']};
+  const held=Object.keys(expected).map(name=>{
+   const file=path.join(directory,name);files.canonical(file);const stat=fs.lstatSync(file,{bigint:true});
+   need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&stat.uid===BigInt(process.getuid())&&
+    stat.size>0n&&stat.size<=268435456n,'Original private build tool required');
+   const bytes=fs.readFileSync(file);
+   need(hashBytes(bytes)===expected[name]&&JSON.stringify(stamp(stat))===JSON.stringify(stamp(fs.lstatSync(file,{bigint:true}))),
+    'Pinned build tool changed');
+   return {file,stamp:stamp(stat),sha256:expected[name],size:Number(stat.size)};
+  });
+  assertOutputsIdle([directory]);assertClosed();
+  for(const entry of held)need(JSON.stringify(stamp(fs.lstatSync(entry.file,{bigint:true})))===JSON.stringify(entry.stamp),
+   'Build tool changed before retirement');
+  const intent={kind:'aglit-package-build-tools-retirement-intent-v1',id:a.id,
+   allocationSha256:state.allocationSha256,nativeCloseSha256:native.sha256,
+   files:held.map(({file,sha256,size})=>({name:path.basename(file),sha256,size})),
+   nativeDescendantClosureVerified:false};
+  files.exclusive(path.join(a.capsule,'build-tools-retirement.intent.json'),JSON.stringify(intent)+'\n');
+  assertClosed();
+  need(JSON.stringify(directoryIdentity(directory))===JSON.stringify(directoryStamp),'Build tool directory changed');
+  for(const entry of held)fs.unlinkSync(entry.file);
+  fs.rmdirSync(directory);
+  files.exclusive(path.join(a.capsule,'build-tools-retirement.json'),JSON.stringify({
+   ...intent,kind:'aglit-package-build-tools-retirement-v1',retiredAt:new Date().toISOString()})+'\n');
+  return held.reduce((total,entry)=>total+entry.size,0);
+ }finally{lock.close();}
+}
+function hashBytes(bytes){return crypto.createHash('sha256').update(bytes).digest('hex');}
+
 function assertReservedOutput(output,sourceRoot,field){
  const lifecycle=require('./package-output-lifecycle.cjs'),reference=lifecycle.parseReference(process.env.AGLIT_PACKAGE_BUILD_RESERVATION);
  const c=lifecycle.context(reference);need(c&&c.record.sourceRoot===sourceRoot,'Original active customer output reservation required');
@@ -204,4 +268,4 @@ function releasedDirectory(directory,sourceRoot,source){
  need(terminal.state==='closed'&&terminal.nativeRecordedProcessGroupsClosedVerified===true&&terminal.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original package native groups remain unclosed');
  return {allocation:a,original:r,originalSha256:raw.sha256};
 }
-module.exports={configuration,plan,original,unchanged,allocate,retireSuperseded,directoryIdentity,device,assertCustomerOutput,assertControllerOutput,assertTimingsFile,releasedDirectory};
+module.exports={configuration,plan,original,unchanged,allocate,retireSuperseded,retireBuildTools,directoryIdentity,device,assertCustomerOutput,assertControllerOutput,assertTimingsFile,releasedDirectory};
