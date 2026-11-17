@@ -30,6 +30,7 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
+import { HomeDevTaskDemo } from './HomeDevTaskDemo';
 import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
@@ -1863,6 +1864,8 @@ function MarketingHomePage() {
     [closeLoginDialog, handleDemoEmailVerify]
   );
 
+  const useDevHero = import.meta.env.DEV && window.location.hostname === 'dev.aglit.ai';
+
   return (
     <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
       {!isSignInPage && <HomeSectionDepth />}
@@ -1891,7 +1894,7 @@ function MarketingHomePage() {
       )}
 
       <main className={isSignInPage ? 'hidden' : 'home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28'}>
-        <section className="home-landing-hero" aria-labelledby="home-hero-title">
+        <section className={useDevHero ? 'home-landing-hero home-dev-hero' : 'home-landing-hero'} aria-labelledby="home-hero-title">
           <div className="home-hero-layout">
             <div className="home-landing-brand">
               <a href="/" aria-label="Aglit home">
@@ -1899,15 +1902,24 @@ function MarketingHomePage() {
               </a>
             </div>
             <div className="home-hero-copy">
-              <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
+              <h1 className="home-hero-title" id="home-hero-title">{useDevHero ? 'Run AI agents on your own devices.' : productIntro.marketingHeadline}</h1>
               <p className="home-hero-description">
-                <Link to="/docs" className="block underline underline-offset-4 hover:decoration-2">
-                  Connect your devices so agentic swarms can build, test, and run work where it belongs.
-                </Link>
+                {useDevHero ? (
+                  'Assign work to an enrolled Mac or PC. Follow your agents and review their results in Aglit.'
+                ) : (
+                  <Link to="/docs" className="block underline underline-offset-4 hover:decoration-2">
+                    Connect your devices so agentic swarms can build, test, and run work where it belongs.
+                  </Link>
+                )}
               </p>
-              <HomeHeroInstallCommand />
+              {useDevHero ? (
+                <a href="#example-workflow" className="mt-5 inline-flex rounded-xl bg-neutral-900 px-5 py-3 text-sm font-semibold text-white">
+                  See the workflow
+                </a>
+              ) : <HomeHeroInstallCommand />}
             </div>
             <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
+            {useDevHero && <HomeDevTaskDemo />}
             <HomeHeroTerrain />
           </div>
         </section>

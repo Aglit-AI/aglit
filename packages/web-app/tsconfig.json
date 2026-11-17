@@ -36,6 +36,7 @@
       "@aglit-ai/public-api-client/*": [
         "../public-api-client/src/*"
       ],
+      "@aglit-ai/runtime-ui/task-card-metadata": ["../runtime-ui/src/components/tasks/TaskCompactMetadata.tsx"],
       "@aglit-ai/shared-ui": [
         "../shared-ui/src/index.ts"
       ],
