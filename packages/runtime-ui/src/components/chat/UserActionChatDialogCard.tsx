@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
+import { ShieldCheck } from 'lucide-react';
 
 export type UserActionChatDialogCardProps = {
   title: string;
+  icon?: ReactNode;
   description?: string;
   onReview: () => void;
   reviewLabel?: string;
@@ -12,6 +14,7 @@ export type UserActionChatDialogCardProps = {
 /** Shared presentation for actions awaiting the chat recipient. */
 export function UserActionChatDialogCard({
   title,
+  icon,
   description,
   onReview,
   reviewLabel = 'Review',
@@ -27,7 +30,10 @@ export function UserActionChatDialogCard({
       className="chat-message-agent-bubble chat-message-font flex min-h-12 w-full max-w-[720px] items-center gap-2 rounded-xl border px-3 py-1.5 !border-black !bg-black !text-white"
     >
       <div className="min-w-0 flex-1 break-words">
-        <p className="text-[11px] leading-4 font-semibold text-white">{title}</p>
+        <p className="flex items-center gap-1.5 text-[11px] leading-4 font-semibold text-white">
+          {icon ? <span className="flex h-3 w-3 shrink-0 items-center justify-center" aria-hidden="true">{icon}</span> : null}
+          <span>{title}</span>
+        </p>
         {description ? <p className="mt-0.5 text-[10px] leading-[14px] text-neutral-300">{description}</p> : null}
       </div>
       <button
@@ -61,7 +67,7 @@ export function UserActionChatDialogArea({
       className={`mt-3 flex w-full justify-start empty:hidden ${className}`}
       data-testid="user-action-chat-area"
     >
-      {approval ? <UserActionChatDialogCard {...approval} /> : taskAction}
+      {approval ? <UserActionChatDialogCard {...approval} icon={approval.icon ?? <ShieldCheck className="h-3 w-3" />} /> : taskAction}
     </div>
   );
 }
