@@ -1388,6 +1388,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const nativeScope = customerGuestConsoleReceipt(req);
       const selectedNative = nativeHistoryRequestBinding(req, sessionId);
+      const ownsDelivery = !selectedNative || isNativeHistoryDeliveryTarget(selectedNative.scope, selectedNative.binding);
       const includeMessages = parseBooleanQuery('includeMessages', true);
       const includeToolExecutions = parseBooleanQuery('includeToolExecutions', true);
       const includeFullToolData = parseBooleanQuery('includeFullToolData', false);
@@ -1404,8 +1405,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           allowOwnedEmptySession: Boolean(selectedNative) || nativeScope?.canReadSession(
             sessionId, explicitEmployeeId ?? nativeScope.employeeId
           ) === true,
-          includeMessages: includeMessages && (!selectedNative ||
-            (!messageCursor && isNativeHistoryDeliveryTarget(selectedNative.scope, selectedNative.binding))),
+          includeMessages: includeMessages && (!selectedNative || (!messageCursor && ownsDelivery)),
           includeToolExecutions,
           includeFullToolData,
           compactHistory,
@@ -1424,6 +1424,25 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
+      const deliverySessionId = selectedNative?.scope.sourceSessionId ?? sessionId;
+      const sessionPath = selectedNative?.scope.sessionPath ?? conversation.sessionPath;
+      const taskId = conversation.taskId ?? conversation.sessionContext?.taskId;
+      const reassignment = ownsDelivery && typeof taskId === 'string'
+        ? await import('../services/devices/task-reassignment-state') : null;
+      const target = reassignment && typeof taskId === 'string'
+        ? reassignment.taskReassignmentTarget(storageManager.userDataPath, taskId, {
+          sessionId: deliverySessionId,
+          employeeId: conversation.employeeId,
+          deviceId: selectedNative?.scope.originalDeviceId ?? conversation.sessionContext?.deviceId ?? '',
+        }) : null;
+      if (target) {
+        return sendTimedChatDetailResponse(res, sessionId, startedAtMs, {
+          ...conversation,
+          messages: [],
+          toolExecutions: [],
+          sessionContext: { ...conversation.sessionContext, reassignmentTarget: target },
+        });
+      }
       conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
         includeMessages,
         compactHistory: initialCompactHistory,
@@ -1431,11 +1450,32 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         messageOffset,
         messageCursor,
       });
-      const taskId = conversation?.taskId ?? conversation?.sessionContext?.taskId;
-      if (conversation && typeof taskId === 'string') {
-        const { taskReassignmentTarget } = await import('../services/devices/task-reassignment-state');
-        const target = taskReassignmentTarget(storageManager.userDataPath, taskId);
-        if (target) conversation.sessionContext = { ...conversation.sessionContext, reassignmentTarget: target };
+      if (reassignment && typeof taskId === 'string') {
+        const { parseTaskReassignmentHistory, readTaskReassignmentConfig } = reassignment;
+        const activity = typeof sessionPath === 'string' && sessionPath
+          ? readTaskReassignmentConfig(sessionPath) : { history: [], origin: undefined };
+        const history = activity.history;
+        if (history.length === 0 && activity.origin?.requestId === deliverySessionId) {
+          // Earlier receivers saved the original scope but no handoff card.
+          // Their destination task was created after import and before activation.
+          const destinationTask = await taskService.getTaskForLifecycle(taskId);
+          if (destinationTask && destinationTask.chatSessionId === deliverySessionId && destinationTask.createdAt) {
+            history.push(...parseTaskReassignmentHistory([{
+              id: deliverySessionId,
+              at: new Date(destinationTask.createdAt).getTime(),
+              source: activity.origin,
+              destination: { deviceId: conversation.sessionContext?.deviceId,
+                employeeId: conversation.employeeId, sessionId: deliverySessionId,
+                name: conversation.agentName || undefined },
+            }]));
+          }
+        }
+        if (history.length) {
+          conversation.sessionContext = {
+            ...conversation.sessionContext,
+            taskReassignmentHistory: history,
+          };
+        }
       }
       if (initialCompactHistory && includeMessages && includeToolExecutions) {
         conversation.sessionContext = { ...conversation.sessionContext, compactHistory: true };

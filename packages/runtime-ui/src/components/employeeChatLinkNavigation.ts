@@ -9,6 +9,7 @@ import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 import type { GetChatResponse } from '../api/runtime-api';
+import type { SessionConversation } from '@aglit-ai/types';
 
 // A full-size route must switch the employee before any authenticated reads.
 // The mounted chat resolves ownership and task bindings after scope bootstrap.
@@ -77,7 +78,9 @@ const openLinkedChat = async (
   // authorization grant, and opening history must never initialize or run a chat.
   const { getRuntimeAPI } = await import('../api/runtime-api');
   const { readChatRouteTasks } = await import('../utils/readChatRouteTasks');
+  const { readChatForwardingTarget } = await import('../utils/chatRouteSessionRead');
   let result: GetChatResponse | undefined;
+  let expectedSessionForwarded = false;
   const target = await resolveChatRouteTarget(
     sessionId,
     {
@@ -96,7 +99,13 @@ const openLinkedChat = async (
           );
           if (result.success === false || !(result.conversation ?? result.chat))
             throw new Error('This chat could not be opened with the current account.');
-          const conversation = result.conversation ?? result.chat;
+          const conversation = (result.conversation ?? result.chat) as SessionConversation;
+          const forwarding = readChatForwardingTarget(conversation, identifier, scope);
+          if (forwarding) {
+            if (identifier === expectedSessionId && scope.deviceId === deviceId &&
+                scope.employeeId === (expectedEmployeeId ?? null)) expectedSessionForwarded = true;
+            return forwarding;
+          }
           return (
             conversation?.id === identifier &&
             (!scope.employeeId || conversation.employeeId === scope.employeeId)
@@ -109,7 +118,8 @@ const openLinkedChat = async (
       findTasks: readChatRouteTasks,
     }
   );
-  if (!target || !result || (expectedSessionId && target.sessionId !== expectedSessionId))
+  if (!target || !result ||
+      (expectedSessionId && target.sessionId !== expectedSessionId && !expectedSessionForwarded))
     throw new Error('No matching existing task chat is available.');
   const conversation = result.conversation ?? result.chat;
   const employeeId = conversation?.employeeId?.trim();

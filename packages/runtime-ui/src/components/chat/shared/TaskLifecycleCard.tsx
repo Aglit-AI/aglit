@@ -10,7 +10,9 @@ export function TaskLifecycleCard({ metadata, employeeName }: { metadata: unknow
       typeof event.actorLabel !== 'string' || !event.actorLabel ||
       typeof event.eventId !== 'string') return null;
   const Icon = event.action === 'created' ? GitBranch : event.action === 'paused' ? PauseCircle : CheckCircle2;
-  const actorLabel = event.action === 'completed' && event.actorLabel === 'System' && meta.reportedTaskCompletion !== true
+  const usesEmployeeName = event.action === 'created' ||
+    (event.action === 'completed' && meta.reportedTaskCompletion !== true);
+  const actorLabel = usesEmployeeName && event.actorLabel === 'System'
     ? employeeName?.trim() || event.actorLabel : event.actorLabel;
   return <TaskActivityCard icon={Icon} navigation={event.navigation}>
     <span>{actorLabel} {String(event.action)} {meta.reportedTaskCompletion === true ? event.ticketId ? `task (${String(event.ticketId)})` : 'a task' : 'this task'}</span>

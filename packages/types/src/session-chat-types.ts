@@ -271,11 +271,19 @@ export interface SessionRecording {
 /**
  * Session-level context information
  */
+export type TaskReassignmentActivity = {
+  id: string;
+  at: number;
+  source: { sessionId: string; employeeId: string; deviceId: string; name?: string };
+  destination: { sessionId: string; employeeId: string; deviceId: string; name?: string };
+};
+
 export interface SessionContext {
   /** The initial messages and latest tool preview were read together. */
   compactHistory?: boolean;
   /** Authenticated routing hint; the destination must be independently authorized. */
   reassignmentTarget?: { sessionId: string; employeeId: string; deviceId: string };
+  taskReassignmentHistory?: TaskReassignmentActivity[];
   /** Authenticated history-reader metadata; these fields grant no access or resume authority. */
   nativeHistory?: boolean;
   nativeHistoryReadOnly?: boolean;

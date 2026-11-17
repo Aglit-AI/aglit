@@ -17,7 +17,7 @@ import { TaskSchedulerService } from '../task/task-scheduler-service';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { readLocalEmployeeCapacity } from './employee-capacity';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
-import { withTaskReassignmentActivation } from './task-reassignment-state';
+import { parseTaskReassignmentHistory, withTaskReassignmentActivation } from './task-reassignment-state';
 
 type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status';
   request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string };
@@ -81,6 +81,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 96 * 1024 * 1024 }).toString('utf8')) as {
         version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
         reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
+        reassignmentHistory?: unknown;
       };
       if (snapshot.version !== 1 || snapshot.requestId !== body.request_id || snapshot.task?.id !== body.task_id ||
           snapshot.task.kind === 'project' || snapshot.task.isSystemTask || snapshot.task.status === 'completed' ||
@@ -97,12 +98,25 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       await replaceJsonFileDurably(file, JSON.stringify(saved));
       const sourceTask = snapshot.task;
       const sessionPath = getAgentSessionPath(storage, employee.id, body.request_id, { ensureDirectory: true });
+      const reassignmentHistory = parseTaskReassignmentHistory(snapshot.reassignmentHistory);
+      const activity = reassignmentHistory.at(-1);
+      const destinationDeviceId = getLocalSessionDeviceId();
+      if (activity && (activity.id !== body.request_id ||
+          activity.source.deviceId !== principal.deviceId ||
+          activity.source.employeeId !== snapshot.sourceEmployeeId ||
+          activity.source.sessionId !== snapshot.sourceSessionId ||
+          activity.destination.deviceId !== destinationDeviceId ||
+          activity.destination.employeeId !== employee.id ||
+          activity.destination.sessionId !== body.request_id)) throw fail('Reassignment activity identity mismatch');
+      if (activity) activity.destination = { ...activity.destination, name: employee.name };
       await writeSessionConfigFile(path.join(sessionPath, 'session-config.json'), {
-        employeeId: employee.id, deviceId: getLocalSessionDeviceId(), sessionId: body.request_id,
+        employeeId: employee.id, agentName: employee.name, deviceId: destinationDeviceId,
+        sessionId: body.request_id,
         taskId: body.task_id, title: sourceTask.name, titleSource: 'task',
         requestedByEmail: sourceTask.requestedByEmail, participantEmails: sourceTask.allowedNotificationRecipientEmails ?? [],
         reassignedFrom: { deviceId: principal.deviceId, employeeId: snapshot.sourceEmployeeId,
           sessionId: snapshot.sourceSessionId, requestId: body.request_id },
+        taskReassignmentHistory: reassignmentHistory,
       });
       // Only locally admitted homes can receive history. Sender paths and native
       // account bindings are deliberately excluded from the destination binding.

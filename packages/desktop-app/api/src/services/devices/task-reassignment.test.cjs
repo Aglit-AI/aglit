@@ -22,6 +22,8 @@ function fixture(t) {
     readTaskReassignment: () => journal && structuredClone(journal),
     writeTaskReassignment: async (_root, value) => { journal = structuredClone(value); writes.push(journal.status); },
     taskReassignmentPath: (_root, id) => path.join(directory, id + '.json'),
+    readTaskReassignmentConfig: () => ({ history: [] }),
+    taskReassignmentActivity: value => ({ id: value.requestId }),
   };
   loaded.require = name => {
     if (name === 'tsyringe') return { container: { resolve: ctor => {

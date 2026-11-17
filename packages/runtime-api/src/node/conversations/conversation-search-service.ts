@@ -148,7 +148,8 @@ export class ConversationSearchService {
       title: conversation.title, snippet: conversation.preview,
       lastActivity: new Date(conversation.lastActivity), score: 0,
     }));
-    const indexed = (await this.search(query, limit)).filter(result => result.employeeId === employeeId);
+    const indexed = (await this.search(query, limit)).filter(result => result.employeeId === employeeId &&
+      (this.bindings.isChatDiscoverable?.(result.sessionId, employeeId) ?? true));
     return [...new Map([...indexed, ...nativeResults].map(result => [result.sessionId, result])).values()]
       .sort((a, b) => b.lastActivity.getTime() - a.lastActivity.getTime()).slice(0, limit);
   }

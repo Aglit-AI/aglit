@@ -9,11 +9,14 @@ import { readComputerUseHistoryOwner } from './computer-use-history-owner';
 import { readInstalledDesktopOwner } from './installed-desktop-owner';
 import { acquireOwnedCodexHistoryLease, hasOwnedCodexHistoryOwner } from './codex-native-invocation';
 import { resolveCodexNativeCommand } from './codex-native-command';
+import { isReassignedSourceChat } from '../devices/task-reassignment-state';
 export { NativeHistoryAccessError } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 export type { NativeSessionHistoryScope } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 
 /** Protected native enrollment and process composition; runtime owns history policy/state. */
 const history = createNativeSessionHistoryRuntime({
+  isReassignedSourceChat: (storage, taskId, scope) =>
+    isReassignedSourceChat(storage.userDataPath, taskId, scope),
   getTaskTitle: async taskId => {
     const { TaskService } = await import('../task/task-service');
     return (await container.resolve(TaskService).getTask(taskId))?.name;

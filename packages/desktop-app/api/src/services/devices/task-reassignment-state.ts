@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
+import type { TaskReassignmentActivity } from '@aglit-ai/types';
 import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
+import { parseSessionConfigPayload } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 export type ReassignmentTarget = { employeeId: string; deviceId: string; sessionId: string };
 export type TaskReassignment = {
@@ -10,7 +12,53 @@ export type TaskReassignment = {
   destination: ReassignmentTarget; fingerprint: string; reason: string;
   status: 'pending' | 'staged' | 'committed' | 'completed';
   originalStatus: string; updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
+  sourceName?: string; destinationName?: string;
 };
+
+export function readTaskReassignmentConfig(sessionPath: string): {
+  history: TaskReassignmentActivity[];
+  origin?: ReassignmentTarget & { requestId: string };
+} {
+  try {
+    const raw = fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8');
+    const { value: config } = parseSessionConfigPayload<{
+      taskReassignmentHistory?: unknown;
+      reassignedFrom?: ReassignmentTarget & { requestId: string };
+    }>(raw);
+    return {
+      history: parseTaskReassignmentHistory(config?.taskReassignmentHistory),
+      origin: config?.reassignedFrom,
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { history: [] };
+    throw error;
+  }
+}
+
+export function parseTaskReassignmentHistory(value: unknown): TaskReassignmentActivity[] {
+  const validTarget = (target: unknown): target is TaskReassignmentActivity['source'] => {
+    if (!target || typeof target !== 'object') return false;
+    const entry = target as Record<string, unknown>;
+    return [entry.deviceId, entry.employeeId, entry.sessionId].every(id =>
+      typeof id === 'string' && id.trim().length > 0 && id.length <= 256
+    ) && (entry.name === undefined || typeof entry.name === 'string' && entry.name.length <= 256);
+  };
+  return Array.isArray(value) ? value.filter((entry): entry is TaskReassignmentActivity =>
+    entry && typeof entry.id === 'string' && entry.id.length <= 256 &&
+    Number.isFinite(entry.at) && Math.abs(entry.at) <= 8.64e15 &&
+    validTarget(entry.source) && validTarget(entry.destination)
+  ) : [];
+}
+
+export function taskReassignmentActivity(task: TaskReassignment, at: number): TaskReassignmentActivity {
+  return {
+    id: task.requestId,
+    at,
+    source: { deviceId: task.sourceDeviceId, employeeId: task.sourceEmployeeId,
+      sessionId: task.sourceSessionId, name: task.sourceName },
+    destination: { ...task.destination, name: task.destinationName },
+  };
+}
 const id = (value: string) => {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value)) throw Error('Invalid reassignment identity');
   return value;
@@ -36,9 +84,18 @@ export async function writeTaskReassignment(root: string, value: TaskReassignmen
   if (fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw Error('Canonical reassignment directory required');
   await replaceJsonFileDurably(file, JSON.stringify(value));
 }
-export function taskReassignmentTarget(root: string, taskId: string): ReassignmentTarget | null {
+export function taskReassignmentTarget(root: string, taskId: string, source?: ReassignmentTarget): ReassignmentTarget | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(taskId)) return null;
   const value = readTaskReassignment(root, taskId);
-  return value && ['committed', 'completed'].includes(value.status) ? value.destination : null;
+  if (!value || (value.status !== 'committed' && value.status !== 'completed')) return null;
+  if (source && (value.sourceSessionId !== source.sessionId ||
+      value.sourceEmployeeId !== source.employeeId || value.sourceDeviceId !== source.deviceId))
+    return null;
+  return value.destination;
+}
+
+export function isReassignedSourceChat(root: string, taskId: string, scope: ReassignmentTarget): boolean {
+  return taskReassignmentTarget(root, taskId, scope) !== null;
 }
 const activation = new AsyncLocalStorage<string>();
 export function withTaskReassignmentActivation<T>(root: string, taskId: string, sessionId: string, work: () => Promise<T>) {

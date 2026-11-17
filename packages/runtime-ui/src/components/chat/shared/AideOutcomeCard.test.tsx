@@ -51,3 +51,10 @@ test('historical automatic completion uses employee name while explicit actors r
   rerender(<TaskLifecycleCard metadata={{ ...metadata, reportedTaskCompletion: true }} employeeName="Agle" />);
   expect(screen.getByText('System completed a task')).toBeTruthy();
 });
+
+test('automatic creation displays the employee who owned that part of the chat', () => {
+  render(<TaskLifecycleCard metadata={{ source: 'task_lifecycle', taskLifecycle: {
+    action: 'created', actorLabel: 'System', eventId: 'created',
+  } }} employeeName="Agle" />);
+  expect(screen.getByText('Agle created this task')).toBeTruthy();
+});

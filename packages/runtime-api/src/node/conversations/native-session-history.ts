@@ -32,6 +32,9 @@ export type NativeSessionHistoryScope = {
 export interface NativeHistoryRuntimeBindings {
   resolveTaskCreationActor?: ChatHistoryRuntimeBindings['resolveTaskCreationActor'];
   getTaskTitle?(taskId: string): Promise<string | undefined>;
+  isReassignedSourceChat?(storage: FileStorageManager, taskId: string, scope: {
+    sessionId: string; employeeId: string; deviceId: string;
+  }): boolean;
   getUserDataPath(): string;
   getBundledPythonHomePath(): string | null | undefined;
   getHistoryConverterRoot(): string;
@@ -720,6 +723,10 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
         } };
         const metadata = readConfig(path.join(scope.sessionPath, 'session-config.json')) ?? {};
+        const moved = typeof metadata.taskId === 'string' && bindings.isReassignedSourceChat?.(
+          storage, metadata.taskId, { sessionId: scope.sourceSessionId,
+            employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
+        );
         output[index] = await readCatalogue(scope, async (history, owner) => {
           let selectedBinding: CodexHistoryBinding | undefined;
           const { summaries, exhausted } = await history.listAdmitted({
@@ -730,6 +737,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
             },
             admit: summary => {
               if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
+              if (moved && metadata.nativeCodexHistory?.threadId === summary.id) return false;
               const pointer = readConfig(storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }));
               // A global native thread can already belong to a retained employee.
               // Exclude that foreign binding; never overwrite it or fail every chat.

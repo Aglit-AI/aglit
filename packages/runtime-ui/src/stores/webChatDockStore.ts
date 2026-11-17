@@ -135,6 +135,7 @@ type WebChatDockState = {
     attention: { eventKey: string; occurredAt: number; reveal?: boolean }
   ) => MiniChatAttentionOpenOutcome;
   updateChat: (identity: string | MiniChatIdentity, patch: Partial<MiniChatDescriptor>) => void;
+  replaceChat: (identity: MiniChatIdentity, next: MiniChatDescriptor) => void;
   closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
 };
 
@@ -608,6 +609,24 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const deduplicated = uniqueDockChats(chats);
       persistChats(deduplicated, state.accountScopeKey);
       return { chats: deduplicated };
+    }),
+  replaceChat: (identity, next) =>
+    set(state => {
+      const previous = resolveChat(state.chats, identity);
+      const replacement = normalizeChat({
+        ...next, minimized: previous?.minimized, returnView: previous?.returnView,
+        openReason: 'explicit',
+      });
+      if (!previous || !replacement?.deviceId || sameChat(previous, replacement)) return state;
+      const chats = uniqueDockChats(state.chats
+        .filter(chat => sameChat(chat, previous) || !sameDockEntry(chat, replacement))
+        .map(chat => sameChat(chat, previous) ? replacement : chat));
+      clearChatDismissal(replacement, state.accountScopeKey);
+      persistChats(chats, state.accountScopeKey);
+      return { chats,
+        ...(state.chatRevealRequest?.identityKey === miniChatIdentityKey(previous)
+          ? { chatRevealRequest: { identityKey: miniChatIdentityKey(replacement) } } : {}),
+      };
     }),
   closeChat: async (sessionId, descriptor) => {
     const epoch = get().viewedUpdateEpoch;

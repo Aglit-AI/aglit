@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import { customerHostChatDeviceMatches, isCustomerHostGuestView, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { followOpenTaskReassignment } from '../utils/taskReassignmentNavigation';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
@@ -171,24 +172,38 @@ export function useRestoredDockChatState(
         return (async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
-          const includeFirstPage = initialPages.has(key) && !keys.has(key);
+          let includeFirstPage = initialPages.has(key) && !keys.has(key);
           try {
             const result = await deviceQueue.run(
               JSON.stringify([accountScopeKey, key, requestGeneration]),
-              () =>
-                !currentRequest()
-                  ? Promise.resolve(null)
-                  : getRuntimeAPI().getChat(
-                      chat.sessionId,
-                      chat.employeeId,
-                      {
-                        ...(includeFirstPage
-                          ? INITIAL_CHAT_HISTORY_READ
-                          : { includeMessages: false, includeToolExecutions: false }),
-                      },
-                      chat.deviceId,
-                      { revalidateAuthorization: true, timeoutMs: 8_000, signal: controller.signal }
-                    )
+              async () => {
+                if (!currentRequest()) return null;
+                const read = () => getRuntimeAPI().getChat(
+                  chat.sessionId,
+                  chat.employeeId,
+                  includeFirstPage
+                    ? INITIAL_CHAT_HISTORY_READ
+                    : { includeMessages: false, includeToolExecutions: false },
+                  chat.deviceId,
+                  {
+                    revalidateAuthorization: true,
+                    timeoutMs: isCustomerHostGuestView() ? 30_000 : 8_000,
+                    signal: controller.signal,
+                  }
+                );
+                try {
+                  return await read();
+                } catch (error) {
+                  const failure = error as { status?: number } | null;
+                  if (!currentRequest() || !includeFirstPage ||
+                      shouldRevokeChatRead(error) ||
+                      ![500, 502, 503, 504].includes(failure?.status ?? 0)) throw error;
+                  // A failed transcript page cannot establish whether the saved chat is
+                  // accessible. Read the same scoped conversation without history.
+                  includeFirstPage = false;
+                  return read();
+                }
+              }
             );
             if (!currentRequest()) return;
             if (!result) return;
@@ -213,16 +228,21 @@ export function useRestoredDockChatState(
               revoke(key);
               return;
             }
+            const taskId = resolveSessionTaskId(conversation);
+            const destination = conversation.sessionContext?.reassignmentTarget;
+            if (taskId && destination && await followOpenTaskReassignment(
+              chat, destination, taskId, controller.signal
+            ).catch(() => false)) return;
+            if (!currentRequest()) return;
             if (includeFirstPage) {
               useSessionConversationStore.getState().updateConversation(chat.sessionId, {
                 ...conversation,
-                sessionContext: { ...conversation.sessionContext, deviceId: chat.deviceId },
+                sessionContext: { ...conversation.sessionContext, deviceId: deviceKey },
               });
             }
             // Account layouts omit task metadata. Recover the binding from this
             // authorized read before showing the card, including minimized/offscreen
             // cards that will not hydrate a transcript to deduplicate themselves.
-            const taskId = resolveSessionTaskId(conversation);
             if (taskId && taskId !== chat.taskId) {
               useWebChatDockStore.getState().updateChat(chat, { taskId });
             }

@@ -17,10 +17,11 @@ import type {
   SessionPausedAction,
   SessionTodoItem,
   SubsessionSummary,
+  TaskReassignmentActivity,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
-import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
+import { AlertCircle, ArrowRightLeft, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -29,6 +30,7 @@ import {
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
 } from '../../../constants/sessionHistoryPagination';
 import { useAuth } from '../../../hooks/useAuth';
+import { useTaskEmployeeDirectory } from '../../../hooks/useTaskEmployeeDirectory';
 import { useTypedTranslation } from '../../../i18n';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -49,6 +51,7 @@ import { NativeUserInputCard } from '../NativeUserInputCard';
 import { clearAnsweredNativeInput, getPendingNativeInput } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { ToolIcon } from '../shared/ToolIcon';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
@@ -1668,7 +1671,7 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message' | 'task-assignment' | 'task-message' | 'agent-hint';
+  type: 'message' | 'task-assignment' | 'task-reassignment' | 'task-message' | 'agent-hint';
   timestamp: Date;
   data: any;
 }
@@ -2409,6 +2412,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (agent?.id === session.employeeId && agent.name) return agent.name;
     return null;
   }, [agent?.id, agent?.name, session.employeeId, session.agentName]);
+  const reassignmentHistory = useMemo(() => (
+    [...(session.sessionContext?.taskReassignmentHistory ?? [])].sort((a, b) => a.at - b.at)
+  ), [session.sessionContext?.taskReassignmentHistory]);
+  const { employees: reassignmentEmployees } = useTaskEmployeeDirectory(
+    { employeeId, deviceId: deviceId ?? session.sessionContext?.deviceId ?? '' },
+    reassignmentHistory.some(move => !move.source.name || !move.destination.name)
+  );
+  const reassignmentName = (target: TaskReassignmentActivity['source']) =>
+    target.name?.trim() ||
+    (target.sessionId === session.id && target.employeeId === session.employeeId ? agentName : null) ||
+    reassignmentEmployees.find(employee =>
+      employee.deviceId === target.deviceId && employee.employeeId === target.employeeId
+    )?.name;
 
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
@@ -2749,7 +2765,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const timestamp = new Date(startedAt + (tool.duration ?? 0));
       return Number.isFinite(timestamp.getTime()) ? [{ type: 'agent-hint' as const, timestamp, data: { ...tool, reminderText: text } }] : [];
     });
-    const timeline = [...baseTimeline, ...reminderItems].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    const reassignmentItems = reassignmentHistory.map(move => ({
+      type: 'task-reassignment' as const,
+      timestamp: new Date(move.at),
+      data: move,
+    }));
+    const timeline = [...baseTimeline, ...reminderItems, ...reassignmentItems]
+      .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     const collapsed = pendingNativeRequest
       ? timeline.filter(item => {
           if (item.type !== 'message' || item.data.role !== 'assistant') return true;
@@ -2780,6 +2802,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [
     items,
     stableToolExecutions,
+    reassignmentHistory,
     session?.employeeId,
     pendingNativeRequest,
     conversationOnly,
@@ -3804,6 +3827,21 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     index: number
   ): React.JSX.Element | null => {
     if (item.type === 'agent-hint') return <AgentHintCard text={item.data.reminderText} />;
+    if (item.type === 'task-reassignment') {
+      const move = item.data as TaskReassignmentActivity;
+      return (
+        <div className="px-1 sm:px-3">
+          <TaskActivityCard icon={ArrowRightLeft} navigation={null}>
+            {reassignmentName(move.source) || 'The previous agent'} re-assigned this task to{' '}
+            {reassignmentName(move.destination) || 'the receiving agent'}
+          </TaskActivityCard>
+        </div>
+      );
+    }
+    const nextReassignment = reassignmentHistory.find(move => item.timestamp.getTime() <= move.at);
+    const itemAgentName = nextReassignment
+      ? reassignmentName(nextReassignment.source) || 'Previous agent'
+      : agentName;
     if (item.type === 'task-message') {
       const tool = item.data as ToolExecutionRecord;
       return (
@@ -3824,7 +3862,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           <TaskAssignmentPreview
             args={tool.arguments}
             result={tool.result}
-            managerName={session.agentName}
+            managerName={itemAgentName ?? undefined}
             _meta={resolveToolPreviewMetadata(tool)}
             isError={tool.isError}
             response={tool.result != null}
@@ -3874,7 +3912,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           wasSessionManuallyStopped={wasSessionManuallyStopped}
           truncateToOneLine={shouldTruncate}
           compactReasoningDurationMs={compactReasoningDurationMs}
-          agentName={agentName}
+          agentName={itemAgentName}
           pendingToolApproval={pendingToolApproval}
           approvingToolId={approvingToolId}
           compactSpacing={compactSizing}

@@ -2,6 +2,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { container, inject, singleton } from 'tsyringe';
 import { ConversationSearchService as RuntimeSearchService } from '@aglit-ai/runtime-api/node/conversations/conversation-search-service';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { readSessionConfig } from '@aglit-ai/runtime-api/node/conversations/chat-history-service';
+import { isReassignedSourceChat } from '../devices/task-reassignment-state';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { resolveBetterSqlitePath, resolveBetterSqliteNativePath } from '../core/sqlite-storage-backend';
 export type { SearchResult } from '@aglit-ai/runtime-api/node/conversations/conversation-search-service';
@@ -50,6 +53,17 @@ export class ConversationSearchService extends RuntimeSearchService {
         return { modulePath, nativePath: resolveBetterSqliteNativePath(modulePath) };
       },
       getAgent: employeeId => container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<{ name: string } | null> }>('EmployeeManagementService').getAgent(employeeId, { skipProviderHydration: true }),
+      isChatDiscoverable: (sessionId, employeeId) => {
+        const config = readSessionConfig(resolveSessionPath(storage, { sessionId, employeeId }));
+        if (!config || config.employeeId !== employeeId ||
+            typeof config.taskId !== 'string' || typeof config.deviceId !== 'string') return true;
+        const sourceId = config.nativeHistorySourceSessionId;
+        return !isReassignedSourceChat(storage.userDataPath, config.taskId, {
+          sessionId: typeof sourceId === 'string' ? sourceId : sessionId,
+          employeeId,
+          deviceId: config.deviceId,
+        });
+      },
       nativeSearch: async (employeeId, query, limit) => {
         const { listNativeEmployeeConversations } = await import('../provider/codex-session-history');
         return (await listNativeEmployeeConversations(storage, employeeId, { limit, offset: 0, searchTerm: query })).conversations;

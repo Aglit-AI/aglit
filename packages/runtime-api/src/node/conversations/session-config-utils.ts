@@ -36,6 +36,8 @@ const DURABLE_SESSION_LINK_FIELDS = [
   'ticketId',
   'ticketNumber',
   'defaultStarred',
+  'reassignedFrom',
+  'taskReassignmentHistory',
 ] as const;
 const DURABLE_SESSION_TITLE_FIELDS = ['title', 'titleSource'] as const;
 

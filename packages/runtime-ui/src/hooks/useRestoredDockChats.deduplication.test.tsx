@@ -1,11 +1,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useRestoredDockChatState } from './useRestoredDockChats';
-import { type MiniChatDescriptor, useWebChatDockStore } from '../stores/webChatDockStore';
+import { type MiniChatDescriptor, miniChatIdentityKey, useWebChatDockStore } from '../stores/webChatDockStore';
 
 const mockGetChat = jest.fn();
+const mockReplaceRoute = jest.fn();
 jest.mock('../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: mockGetChat }) }));
+jest.mock('../stores/remoteRouteStore', () => ({
+  useRemoteRouteStore: { getState: () => ({ view: 'tasks', replaceRoute: mockReplaceRoute }) },
+}));
 jest.mock('../api/customer-host-transport', () => ({
   customerHostChatDeviceMatches: (expected: string, actual: string) => expected === actual,
+  isCustomerHostGuestView: () => false,
   subscribeCustomerHostTransport: () => () => {},
 }));
 jest.mock('../api/private-native-runtime', () => ({
@@ -53,6 +58,48 @@ it('does not merge restored cards using metadata from a mismatched owner', async
   expect(useWebChatDockStore.getState().chats).toHaveLength(2);
   expect(result.current.authorizedChatKeys).toEqual([]);
   unmount();
+});
+
+it('restores access independently when loading the first transcript page fails', async () => {
+  const chat: MiniChatDescriptor = {
+    sessionId: 'saved', employeeId: 'employee', deviceId: 'device',
+    title: 'Saved chat', participants: [], openReason: 'restored',
+  };
+  mockGetChat.mockRejectedValueOnce({ status: 500 }).mockResolvedValueOnce({
+    success: true, conversation: {
+      id: 'saved', employeeId: 'employee', messages: [], sessionContext: { deviceId: 'device' },
+    },
+  });
+  const { result } = renderHook(() => useRestoredDockChatState([chat], 'email:allen@aglit.ai'));
+  await waitFor(() => expect(result.current.authorizedChatKeys).toEqual([miniChatIdentityKey(chat)]));
+  expect(mockGetChat.mock.calls.map(call => [call[0], call[1], call[2].includeMessages, call[3]]))
+    .toEqual([['saved', 'employee', true, 'device'], ['saved', 'employee', false, 'device']]);
+});
+
+it('replaces a saved slot with the verified receiving chat at the same position', async () => {
+  const source: MiniChatDescriptor = {
+    sessionId: 'source', employeeId: 'employee', deviceId: 'device',
+    title: 'Saved task', participants: [], openReason: 'restored', minimized: true,
+    returnView: 'tasks',
+  };
+  const other = { ...source, sessionId: 'other' };
+  const target = { sessionId: 'handoff', employeeId: 'receiver', deviceId: 'receiver-computer' };
+  useWebChatDockStore.getState().replaceSavedChats([source, other]);
+  mockGetChat.mockImplementation(async (sessionId: string, employeeId: string, _options, deviceId: string) =>
+    ({ success: true, conversation: {
+      id: sessionId, employeeId, agentName: employeeId,
+      taskId: sessionId === 'other' ? undefined : 'task',
+      sessionContext: { deviceId, ...(sessionId === 'source' ? { reassignmentTarget: target } : {}) },
+    } }));
+  renderHook(() =>
+    useRestoredDockChatState(useWebChatDockStore(state => state.chats), 'email:allen@aglit.ai')
+  );
+  await waitFor(() => expect(useWebChatDockStore.getState().chats.map(chat => chat.sessionId))
+    .toEqual(['handoff', 'other']));
+  expect(useWebChatDockStore.getState().chats[0]).toMatchObject({
+    ...target, minimized: true, returnView: 'tasks', taskId: 'task',
+  });
+  expect(mockReplaceRoute).not.toHaveBeenCalled();
 });
 
 it('restores a healthy chat without waiting for a slow chat on the same device', async () => {

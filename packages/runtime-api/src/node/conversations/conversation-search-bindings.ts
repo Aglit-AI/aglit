@@ -14,6 +14,7 @@ export interface ConversationSearchBindings {
   resolveWorkerPath(): string;
   resolveSqlite(): { modulePath: string; nativePath?: string | null };
   getAgent(employeeId: string): Promise<{ name: string } | null>;
+  isChatDiscoverable?(sessionId: string, employeeId: string): boolean;
   nativeSearch(employeeId: string, query: string, limit: number): Promise<Array<{
     id: string; title: string; preview: string; lastActivity: string | Date;
   }>>;

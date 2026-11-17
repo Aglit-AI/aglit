@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
+import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
+import { followOpenTaskReassignment } from '../../utils/taskReassignmentNavigation';
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 import {
@@ -81,7 +82,10 @@ export function TaskAdmissionBanner({
     enabled: Boolean(taskId) && identity.ready,
     staleTime: 15_000,
     retry: 1,
-    refetchInterval: false,
+    refetchInterval: current => {
+      const status = record(current.state.data?.task?.reassignment).status;
+      return status === 'pending' || status === 'staged' ? 2_500 : false;
+    },
     queryFn: async () => {
       if (!taskId) return null;
       const scope = {
@@ -113,10 +117,14 @@ export function TaskAdmissionBanner({
           x_aglit_ai_risk_score: 10,
         }),
       ]);
-      for (const result of [taskResult, runsResult, capacityResult]) {
-        if (!result.success) throw new Error(result.error || 'Unable to read task admission');
-      }
+      if (!taskResult.success) throw new Error(taskResult.error || 'Unable to read task admission');
       const task = record(record(taskResult.data).task);
+      const moved = ['committed', 'completed'].includes(record(task.reassignment).status);
+      if (!moved) {
+        for (const result of [runsResult, capacityResult]) {
+          if (!result.success) throw new Error(result.error || 'Unable to read task admission');
+        }
+      }
       const runs = Array.isArray(record(runsResult.data).runs)
         ? (record(runsResult.data).runs as Array<Record<string, any>>)
         : [];
@@ -128,7 +136,7 @@ export function TaskAdmissionBanner({
         sortedRuns[0];
       let durableState: Record<string, any> = {};
       let activity: Record<string, unknown> = {};
-      if (latestRun?.id) {
+      if (!moved && latestRun?.id) {
         const detail = await executeTool({
           toolName: 'p1_task',
           args: { action: 'get_run', taskId, runId: String(latestRun.id) },
@@ -162,17 +170,30 @@ export function TaskAdmissionBanner({
   });
 
   const task = query.data?.task ?? {};
-  const reassignmentStatus = record(task.reassignment).status;
+  const reassignment = record(task.reassignment);
+  const { status: reassignmentStatus } = reassignment;
   const reassignedAway = reassignmentStatus === 'committed' || reassignmentStatus === 'completed';
-  const reassignmentPill = reassignedAway || typeof record(task.reassignmentOrigin).deviceId === 'string' ? (
-    <span
-      role="status"
-      className="inline-flex items-center gap-1.5 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-    >
-      <ArrowRightLeft className="h-3 w-3" aria-hidden />
-      Task reassigned
-    </span>
-  ) : null;
+  const {
+    deviceId: destinationDeviceId,
+    employeeId: destinationEmployeeId,
+    sessionId: destinationSessionId,
+  } = record(reassignment.destination);
+  useEffect(() => {
+    if (!reassignedAway || !taskId || !sessionId || !deviceId ||
+        typeof destinationDeviceId !== 'string' || typeof destinationEmployeeId !== 'string' ||
+        typeof destinationSessionId !== 'string') return;
+    const controller = new AbortController();
+    void followOpenTaskReassignment(
+      { deviceId, employeeId, sessionId },
+      { deviceId: destinationDeviceId, employeeId: destinationEmployeeId, sessionId: destinationSessionId },
+      taskId,
+      controller.signal
+    ).catch(() => {
+      // Keep the original slot if the receiving computer cannot be read yet.
+    });
+    return () => controller.abort();
+  }, [reassignmentStatus, reassignedAway, taskId, sessionId, deviceId, employeeId,
+    destinationDeviceId, destinationEmployeeId, destinationSessionId]);
   const taskStatus = String(task.status ?? '')
     .trim()
     .toLowerCase();
@@ -305,7 +326,7 @@ export function TaskAdmissionBanner({
     !bannerState.visible ||
     query.isLoading ||
     (bannerState.kind === 'scheduled' && hasScheduledTriggerCard)
-  ) return reassignmentPill;
+  ) return null;
   const canPrioritize =
     queued &&
     task.priority !== 'p0' &&
@@ -428,12 +449,7 @@ export function TaskAdmissionBanner({
   );
   return (
     <>
-      {reassignmentPill ? (
-        <div className="flex w-full flex-col items-start gap-2">
-          {reassignmentPill}
-          {admissionCard}
-        </div>
-      ) : admissionCard}
+      {admissionCard}
       {detailDialog}
     </>
   );

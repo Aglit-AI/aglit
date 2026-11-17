@@ -17,7 +17,7 @@ export interface NativeUserHistory {
   ): Promise<{ data: Array<{ item: unknown }>; nextCursor: string | null }>;
 }
 
-const verifyThread = (fd: number, threadId: string): void => {
+const verifyThread = (fd: number, threadId: string): boolean => {
   const stat = fs.fstatSync(fd);
   if (!stat.isFile()) throw new Error('Native rollout is not a regular file');
   const head = Buffer.alloc(Math.min(stat.size, 1024 * 1024));
@@ -30,6 +30,8 @@ const verifyThread = (fd: number, threadId: string): void => {
     (record.payload?.id ?? record.payload?.session_id) !== threadId
   )
     throw new Error('Native rollout thread identity mismatch');
+  const parent = record.payload?.forked_from_id;
+  return typeof parent === 'string' && parent.length > 0 && parent !== threadId;
 };
 
 /** Read only the rollout returned by the native thread RPC, never discover other chats. */
@@ -85,7 +87,7 @@ export const nativeUserHistory: NativeUserHistory = {
       throw new Error('Invalid native rollout cursor');
     const handle = await fs.promises.open(rolloutPath, 'r');
     try {
-      verifyThread(handle.fd, threadId);
+      const isFork = verifyThread(handle.fd, threadId);
       const stat = await handle.stat({ bigint: true });
       if (stat.size > BigInt(Number.MAX_SAFE_INTEGER))
         throw new Error('Native rollout exceeds the supported cursor range');
@@ -125,15 +127,19 @@ export const nativeUserHistory: NativeUserHistory = {
               event?.type === 'item_completed' &&
               event.item?.type === 'UserMessage'
             ) {
-              if (event.thread_id !== threadId)
+              if (event.thread_id === threadId) {
+                data.push({
+                  item: {
+                    type: 'userMessage',
+                    clientId: event.item.client_id,
+                    content: event.item.content,
+                  },
+                });
+              } else if (!isFork || boundary || typeof event.thread_id !== 'string' || !event.thread_id) {
                 throw new Error('Native rollout user identity mismatch');
-              data.push({
-                item: {
-                  type: 'userMessage',
-                  clientId: event.item.client_id,
-                  content: event.item.content,
-                },
-              });
+              }
+              // A legacy full scan of a fork can encounter copied parent events.
+              // Only this thread's events can confirm a submission to this chat.
             }
           }
           begin = index + 1;

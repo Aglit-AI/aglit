@@ -5524,6 +5524,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }
             })
             .catch(err => {
+              if (err?.code === 'task_reassigned') {
+                // The handoff owns the source run's transition. A fenced launch
+                // leaves undelivered input pending without recording a model failure.
+                safeWrite({
+                  type: 'session_stop',
+                  status: 'stopped',
+                  reason: 'task_reassigned',
+                  sessionId: actualSessionId,
+                  employeeId,
+                });
+                void finalizeQueuedMessage('failed').finally(() => {
+                  unregisterProviderInvocation(registryStreamId, { persist: false });
+                  if (!res.writableEnded) res.end();
+                  resolve();
+                });
+                return;
+              }
               console.error(
                 'âŒ [ProviderInvocationRouter] Failed to create provider invocation spec:',
                 err

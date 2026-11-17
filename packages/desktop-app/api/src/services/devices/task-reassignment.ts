@@ -20,7 +20,7 @@ import { requestPrivateDevice } from '../provider/remote-model-connection-client
 import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { privateEmployeeRoster } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, type TaskReassignment } from './task-reassignment-state';
+import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, type TaskReassignment } from './task-reassignment-state';
 
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function saveState(storage: FileStorageManager, value: TaskReassignment) {
@@ -115,6 +115,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       sourceEmployeeId: context.employeeId, sourceDeviceId: getLocalSessionDeviceId(), sourceSessionId,
       ownerId: owner.ownerId, ownerSessionId: owner.sessionId,
       destination: { employeeId: matches[0].employeeId, deviceId: matches[0].deviceId, sessionId: args.request_id as string },
+      sourceName: roster.employees.find(entry => entry.local)?.name,
+      destinationName: matches[0].name,
       fingerprint: matches[0].fingerprint, reason: args.reason as string, status: 'pending',
       originalStatus: task.status, updatedAt: Date.now() };
     // Unsupported/old/offline destinations fail before touching the source.
@@ -184,7 +186,9 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
         bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
           task: { ...task, status: current.originalStatus }, sourceEmployeeId: current.sourceEmployeeId,
-          sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos })));
+          sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
+          reassignmentHistory: [...readTaskReassignmentConfig(source).history, taskReassignmentActivity(current, Date.now())],
+        })));
         if (bytes.length > 16 * 1024 * 1024) throw Error('Full task history exceeds the bounded transfer size; source remains fenced and preserved');
         const descriptor = fs.openSync(snapshotFile, 'wx', 0o600);
         try { fs.writeFileSync(descriptor, bytes); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }

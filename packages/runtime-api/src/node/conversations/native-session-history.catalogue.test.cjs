@@ -46,8 +46,11 @@ test('employee pages merge original SQL homes, apply authorization before offset
   vm.runInNewContext(transformSync(fs.readFileSync(file, 'utf8'), { loader: 'ts', format: 'cjs' }).code,
     { module, exports: module.exports, require: id => id in imports ? imports[id] : nativeRequire(id), process, Buffer, console, setTimeout, clearTimeout });
   let taskTitle = 'Canonical task title';
+  let sourceReassigned = false;
   const runtime = module.exports.createNativeSessionHistoryRuntime({ getUserDataPath: () => profile,
     getTaskTitle: async id => id === 'task-a' ? taskTitle : undefined,
+    isReassignedSourceChat: (_storage, id, scope) => sourceReassigned && id === 'task-a' &&
+      scope.sessionId === 'a' && scope.deviceId === 'device' && scope.employeeId === 'employee',
     isSourceRuntime: () => false, readLocalInstallationOwner: async () => ({ namespace: 'owner', evidence: 'admitted' }),
     hasLiveHistoryOwner: () => false, resolveNativeCommand() { throw Error('No native process needed'); } });
   const storage = { userDataPath: profile, getFullFilePath: parts => path.join(profile, ...parts) };
@@ -67,6 +70,13 @@ test('employee pages merge original SQL homes, apply authorization before offset
   assert.equal(last.conversations[0].title, taskTitle);
   assert.equal(last.hasMore, false); assert.equal(last.totalCountExact, true);
   assert.equal(fs.existsSync(path.join(profile, 'sessions', 'b3')), false);
+  const config = path.join(sourcePath('a'), 'session-config.json');
+  write(config, { ...read(config), nativeCodexHistory: { threadId: 'a4' } });
+  sourceReassigned = true;
+  const afterHandoff = await runtime.listNativeEmployeeConversations(storage, 'employee', { ...options, offset: 3 });
+  assert.deepEqual(Array.from(afterHandoff.conversations, row => row.id), ['a3', 'a2', 'a1']);
+  assert.equal(afterHandoff.totalCount, 6);
+  assert.equal(afterHandoff.hasMore, false);
 });
 
 /** Ordinary delivery aliases retain the provider of their original native thread. */
