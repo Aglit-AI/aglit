@@ -1528,6 +1528,9 @@ importers:
       jose:
         specifier: 6.2.3
         version: 6.2.3
+      unique-names-generator:
+        specifier: 4.7.1
+        version: 4.7.1
     devDependencies:
       '@aglit-ai/runtime-ui':
         specifier: workspace:*

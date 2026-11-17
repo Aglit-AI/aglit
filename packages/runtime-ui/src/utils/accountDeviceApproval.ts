@@ -6,7 +6,7 @@ import { commitNativeRemoteBootstrap, getNativeRemoteBootstrapKeys, getNativeRem
 import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse, readPublicApiSecurityBootstrapPayload } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
 import { MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE } from '@aglit-ai/types';
-import { getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
+import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
@@ -318,7 +318,19 @@ export async function commitAccountTeamApproval(approval: AcceptedDeviceApproval
     enrolledDeviceIds: new Set([deviceId, ...(certificate?.computers ?? [])
       .map(computer => computer.deviceId)]),
     activate: nativeKeys && getNativeRemoteDeviceId() === deviceId ? () =>
-      commitNativeRemoteBootstrap(bootstrap, encryption.publicKeyBase64, { deviceId, accountId: account }) : undefined };
+      commitNativeRemoteBootstrap(bootstrap, encryption.publicKeyBase64, { deviceId, accountId: account })
+      : browserKeys && getRemoteDeviceId() === deviceId ? async () => {
+        assertCurrent();
+        if (getRemoteDeviceId() !== deviceId) throw Error('Approval device changed.');
+        const { runtimeAPI } = await import('../api/runtime-api');
+        // Publish the exact PAKE-verified session through the normal security manager.
+        // Detached team connections alone do not install the selected page's keys.
+        await runtimeAPI.commitAuthenticatedSecurityBootstrap(payload, {
+          authenticatedEmail: account, encryptionKeyPair: browserKeys.encryption,
+          signingKeyPair: browserKeys.signing, clientSigningPublicKey: signing.publicKeyBase64,
+        });
+        assertCurrent();
+      } : undefined };
 }
 
 /** Only a successful code proof can choose the destination of this sign-in. */

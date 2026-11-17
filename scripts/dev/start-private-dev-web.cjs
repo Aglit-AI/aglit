@@ -109,8 +109,8 @@ async function start() {
   };
   try {
     for (const [surface, filename, port, hostname] of [
-      ['app', 'vite.config.app.ts', 58888, origins.appHost],
-      ['website', 'vite.config.ts', 58889, origins.webHost],
+      ['app', 'vite.config.app.private-dev.cts', 58888, origins.appHost],
+      ['website', 'vite.config.private-dev.cts', 58889, origins.webHost],
       ['desktop', '../desktop-app/vite.config.ts', 58884, origins.appHost],
     ]) {
       const listener = await listenLazyVite({port, onColdStartStalled: () => {

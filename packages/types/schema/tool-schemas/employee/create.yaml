@@ -21,12 +21,12 @@ $defs:
         description: 'Task name. For agent-generated names, use 3-7 concise words, start with an imperative verb, and name one observable outcome.'
       description:
         type: string
-        description: Task description and acceptance criteria.
+        description: Task description and acceptance criteria. Write in complete sentences with normal spacing. This text also supplies the opening request when delegation_message is omitted.
       delegation_message:
         type: string
         minLength: 1
         maxLength: 20000
-        description: Caller-written handoff shown verbatim with the employee task and used when its run starts.
+        description: Caller-written handoff shown verbatim with the employee task and used when its run starts. Write it as a readable message with normal spaces, punctuation, and paragraph breaks where helpful.
       estimated_duration_minutes:
         type: number
         minimum: 1

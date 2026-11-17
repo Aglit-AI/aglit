@@ -4807,7 +4807,7 @@ export class TaskSchedulerService {
 
   public async stopTaskForTerminalStatus(
     task: Task,
-    options: { callerSessionId?: string } = {}
+    options: { callerSessionId?: string; fromProvider?: boolean } = {}
   ): Promise<{
     cancelRequested: boolean;
     providerTerminated: boolean;
@@ -4856,6 +4856,25 @@ export class TaskSchedulerService {
     // not turn an explicit pause into the self-completion exception above. Persist the
     // entire task's queue pause before stopping providers, even without a legacy run row.
     if (task.status === 'paused') {
+      if (
+        options.fromProvider &&
+        callerSessionId &&
+        (await this.durableRuntime.getActiveByTaskId(task.id))?.sessionId === callerSessionId
+      ) {
+        // Use the same graceful provider release as pause_until. A hard stop here
+        // aborts the pause tool itself and can cut off its native history.
+        const { releaseProviderInvocationsForSession } =
+          await import('../chat/chat-orchestrator-service');
+        const release = await releaseProviderInvocationsForSession(callerSessionId, {
+          reason: 'Task paused',
+        });
+        if (!release.success) {
+          throw new Error(
+            `Task pause recorded, but provider release is incomplete: ${release.errors.join('; ')}`
+          );
+        }
+        return { cancelRequested: false, providerTerminated: false, runReconciled: false };
+      }
       await this.durableRuntime.pauseTask(task.id);
     }
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
@@ -4902,7 +4921,7 @@ export class TaskSchedulerService {
       cancelledToolExecutions +=
         employeeManagementService?.cancelActiveToolExecutions(
           sessionId,
-          `Tool execution cancelled because task ${task.id} became terminal`
+          task.status === 'paused' ? 'Task was paused' : 'Task was closed'
         ) ?? 0;
       providerTerminated =
         killProcessBySessionId(sessionId, 'SIGTERM', {

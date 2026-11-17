@@ -64,6 +64,7 @@
     "fflate": "^0.8.3",
     "hono": "^4.13.14",
     "jose": "6.2.3",
+    "unique-names-generator": "4.7.1",
     "@aglit-ai/pipeline-app": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*"
   },

@@ -273,10 +273,13 @@ export class ChatAideAdmissionService {
   async reconcile(): Promise<void> {
     // This index contains unfinished admissions only, including a crash before task linking.
     for (const pointer of await this.storage.taskRuntime<Array<{ key: string }>>('chat-aide.pending')) {
-      await this.locked(pointer.key, async () => {
-        const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key: pointer.key });
-        if (AIDE_ADMISSION_ENABLED && admission) await this.advance(pointer.key, admission);
-      });
+      if (AIDE_ADMISSION_ENABLED) {
+        await this.locked(pointer.key, async () => {
+          const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key: pointer.key });
+          if (admission) await this.advance(pointer.key, admission);
+        });
+      }
+      // Previously accepted results can still need delivery after admission is disabled.
       const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key: pointer.key });
       for (const runId of admission?.pendingResultRunIds ?? []) {
         const journal = await new AideControllerService(this.storage).read(runId, admission!.taskId);

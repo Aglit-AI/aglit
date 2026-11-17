@@ -14,6 +14,17 @@ function decode(value) {
   if(typeof result.path!=='string'||typeof result.deleted!=='boolean'||typeof result.executable!=='boolean'||!Number.isSafeInteger(result.size)||result.size<0||typeof result.hash!=='string'||!Array.isArray(result.blocks)||result.blocks.length!==Math.ceil(result.size/65536)||result.blocks.some(block=>!/^[a-f0-9]{64}$/.test(block))||!result.deleted&&!/^[a-f0-9]{64}$/.test(result.hash)||result.deleted&&(result.size!==0||result.hash!==''))throw Error('Invalid synchronized file version');
   return result;
 }
+function decodeEntry(files,name,value) {
+  const entry=decode(value);
+  if(key(entry.path)!==name)throw Error('Synchronized path binding changed');
+  // Independent registers with the same complete manifest are one semantic version.
+  const conflicts=Object.values(A.getConflicts(files,name)||{}).map(decode);
+  const versions=[...new Map(conflicts.map(version=>[
+    JSON.stringify(Object.keys(version).sort().map(field=>[field,version[field]])),version,
+  ])).values()];
+  if(versions.some(version=>version.path!==entry.path))throw Error('Conflicting path binding');
+  return {entry,versions:versions.length>1?versions:[]};
+}
 // Every replica starts with exactly the same root object identities. Separately
 // creating root maps would itself be an Automerge conflict.
 const seed=A.change(A.init({actor:'00000000000000000000000000000001'}),{time:0},doc=>{doc.files={};doc.blocks={};doc.members={};});
@@ -25,16 +36,13 @@ class FolderDocument {
     if(!(value instanceof Uint8Array)||value.length>4096)throw Error('Invalid synchronized member');
     return JSON.parse(Buffer.from(value).toString('utf8'));
   });}
+  entry(filePath){
+    const files=this.doc.files,name=key(filePath),value=files[name];
+    return value===undefined?undefined:decodeEntry(files,name,value);
+  }
   entries(){
-    const entries=Object.entries(this.doc.files);
-    return entries.map(([name,value])=>{const entry=decode(value);if(key(entry.path)!==name)throw Error('Synchronized path binding changed');
-      // Independent registers with the same complete manifest are one semantic version.
-      const conflicts=Object.values(A.getConflicts(this.doc.files,name)||{}).map(decode);
-      const versions=[...new Map(conflicts.map(version=>[
-        JSON.stringify(Object.keys(version).sort().map(field=>[field,version[field]])),version,
-      ])).values()];
-      if(versions.some(version=>version.path!==entry.path))throw Error('Conflicting path binding');
-      return {entry,versions:versions.length>1?versions:[]};});
+    const files=this.doc.files;
+    return Object.entries(files).map(([name,value])=>decodeEntry(files,name,value));
   }
   block(id){
     const value=this.doc.blocks[id];if(value===undefined)return null;

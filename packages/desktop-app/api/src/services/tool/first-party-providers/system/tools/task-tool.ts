@@ -588,6 +588,9 @@ const getTaskRecordString = (task: Task, key: string): string | undefined =>
 const getTaskTicketIdForOutput = (task: Task): string | undefined =>
   getTaskRecordString(task, 'ticketId');
 
+// Keep the immutable ID in structured results; use the team ticket in model-facing text.
+const getTaskReferenceForOutput = (task: Task): string => getTaskTicketIdForOutput(task) ?? task.id;
+
 const getTaskChatSessionIdForOutput = (task: Task): string | undefined =>
   getTaskRecordString(task, 'chatSessionId');
 
@@ -860,7 +863,7 @@ export class TaskTool extends BaseTool {
         case 'create_ephemeral_play_video_task':
           return await this.createEphemeralPlayVideoTask(scopedArgs);
         case 'update':
-          return await this.updateTask(scopedArgs);
+          return await this.updateTask(scopedArgs, context);
         case 'delete':
           return await this.deleteTask(scopedArgs);
         case 'clone':
@@ -1254,7 +1257,7 @@ this.notifyTaskCreated(
         ...(relatedCompletedTasks.length > 0 ? { relatedCompletedTasks } : {}),
         ...(scopeGuidance ? { scopeGuidance } : {}),
       },
-      `Task created (${task.status}): ${task.name} [${task.id}]${
+      `Task created (${task.status}): ${task.name} [${getTaskReferenceForOutput(task)}]${
         continuationGuidance ? `\n${continuationGuidance}` : ''
       }${scopeGuidance ? `\n${scopeGuidance}` : ''}`
     );
@@ -1459,7 +1462,7 @@ this.notifyTaskCreated(
         expiresAt,
         ...(runId ? { runId } : {}),
       },
-      `Ephemeral link task created: ${task.name} [${task.id}]`
+      `Ephemeral link task created: ${task.name} [${getTaskReferenceForOutput(task)}]`
     );
   }
 
@@ -1636,7 +1639,7 @@ this.notifyTaskCreated(
         expiresAt,
         ...(runId ? { runId } : {}),
       },
-      `Ephemeral playback task created: ${task.name} [${task.id}]`
+      `Ephemeral playback task created: ${task.name} [${getTaskReferenceForOutput(task)}]`
     );
   }
 
@@ -1644,7 +1647,7 @@ this.notifyTaskCreated(
   // UPDATE
   // ─────────────────────────────────────────────────────────────
 
-  private async updateTask(args: TaskToolArgs): Promise<CallToolResult> {
+  private async updateTask(args: TaskToolArgs, context?: ToolExecutionContext): Promise<CallToolResult> {
     const { taskId, ...updates } = args;
 
     if (!taskId) {
@@ -1821,12 +1824,13 @@ this.notifyTaskCreated(
       const scheduler = container.resolve(TaskSchedulerService);
       await scheduler.stopTaskForTerminalStatus(task, {
         callerSessionId: args._contextSessionId,
+        fromProvider: context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio',
       });
     }
     this.notifyTaskUpdated(task, args._publicApiAccessToken);
     return this.createSuccessResult(
       { success: true, action: 'update', task },
-      `Task updated (${task.status}): ${task.name} [${task.id}]`
+      `Task updated (${task.status}): ${task.name} [${getTaskReferenceForOutput(task)}]`
     );
   }
 
@@ -1911,7 +1915,7 @@ this.notifyTaskCreated(
     const task = materializeTaskForOutput(await this.taskService.createTask(payload));
     return this.createSuccessResult(
       { success: true, action: 'clone', task, clonedFrom: cloneFrom },
-      `Task cloned (${task.status}): ${task.name} [${task.id}]\nCloned from: ${sourceTask.name} [${cloneFrom}]`
+      `Task cloned (${task.status}): ${task.name} [${getTaskReferenceForOutput(task)}]\nCloned from: ${sourceTask.name} [${getTaskReferenceForOutput(sourceTask)}]`
     );
   }
 
@@ -2096,7 +2100,7 @@ this.notifyTaskCreated(
       },
       `${this.formatContinuationSummary(decision, candidates, rationale)}${
         decision === 'continued' && top
-          ? `\nMatched task: ${top.name}\nTask ID: ${top.taskId}${
+          ? `\nMatched task: ${top.name}\nTask ID: ${top.ticketId ?? top.taskId}${
               followUpQueued ? `\nFollow-up sent: ${JSON.stringify(userSummary)}` : ''
             }`
           : ''
@@ -3183,7 +3187,7 @@ this.notifyTaskCreated(
 
     const lines = tasks.map(task => {
       const schedule = describeSchedule(task.trigger as Record<string, any>[]);
-      return `- ${task.name || 'Untitled task'} (${task.status}) - ${schedule} [${task.id}]`;
+      return `- ${task.name || 'Untitled task'} (${task.status}) - ${schedule} [${getTaskReferenceForOutput(task)}]`;
     });
 
     const pageSummary = page
@@ -3202,6 +3206,7 @@ this.notifyTaskCreated(
 
     return [
       `Task: ${task.name || task.id} (${task.status})`,
+      `Task ID: ${getTaskReferenceForOutput(task)}`,
       task.description ? `Description: ${task.description}` : undefined,
       `Schedule: ${schedule}`,
       `Next run: ${task.nextRunAt || 'unscheduled'}`,

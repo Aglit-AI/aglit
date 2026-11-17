@@ -5171,6 +5171,13 @@ export const runtimeAPI = {
     return requireRuntimePublicApiSecurity().applyBootstrapPayload(payload, options);
   },
 
+  commitAuthenticatedSecurityBootstrap(
+    payload: publicApiClient.PublicApiSecurityBootstrapPayload,
+    options: publicApiClient.CommitPublicApiSecurityBootstrapOptions
+  ): Promise<publicApiClient.PublicApiSecurityBootstrapResult> {
+    return requireRuntimePublicApiSecurity().commitAuthenticatedBootstrap(payload, options);
+  },
+
   readVerifiedEstablishedAuthPayload(response: Response): publicApiClient.PublicApiSecurityBootstrapPayload {
     const payload = verifiedEstablishedAuthPayloadByResponse.get(response);
     if (!payload) throw new Error('Verified established remote auth response required.');

@@ -57,6 +57,13 @@ process.stdin.on('end',async()=>{try{
   fs.writeFileSync(path.join(env.CODEX_HOME!, CODEX_LIFECYCLE_HOOK_FILENAME), script, { mode: 0o600 });
 }
 
+export function writeCodexConnectorDecision(receiptPath: string,
+  decision: { allow: boolean; toolUseId: unknown; threadId: string; turnId: string }): void {
+  const temporary = receiptPath + '.decision.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(decision), { flag: 'wx', mode: 0o600 });
+  fs.renameSync(temporary, receiptPath + '.decision');
+}
+
 const MAX_FOREIGN_HOOKS = 64;
 const MAX_FOREIGN_HOOK_BYTES = 32 * 1024 * 1024;
 /** Preserve unrelated-thread telemetry without attributing it to the user's turn.
@@ -68,7 +75,8 @@ function quarantineForeignHook(directory:string,file:string,name:string,input:Re
   const directoryStat=fs.lstatSync(directory);
   if(!directoryStat.isDirectory()||directoryStat.isSymbolicLink()||!owned(directoryStat)||
     !/^[a-f0-9-]{36}$/.test(path.basename(directory))||path.basename(path.dirname(directory))!=='native-hooks'||
-    stat.nlink!==1||!owned(stat)||Object.keys(input).some(key=>!['hook_event_name','session_id','turn_id','tool_use_id','tool_name','tool_input','tool_response'].includes(key))||input.hook_event_name!=='PostToolUse'||
+    stat.nlink!==1||!owned(stat)||Object.keys(input).some(key=>!['hook_event_name','session_id','turn_id','tool_use_id','tool_name','tool_input','tool_response'].includes(key))||
+    (input.hook_event_name!=='PreToolUse'&&input.hook_event_name!=='PostToolUse')||
     typeof input.session_id!=='string'||!/^[a-f0-9-]{36}$/.test(input.session_id)||
     typeof input.turn_id!=='string'||!/^[a-f0-9-]{36}$/.test(input.turn_id)||
     typeof input.tool_use_id!=='string'||input.tool_use_id.length>256||!input.tool_use_id||
@@ -95,6 +103,15 @@ function quarantineForeignHook(directory:string,file:string,name:string,input:Re
   const target=path.join(quarantine,name);
   if(fs.existsSync(target))throw Error('Preserve existing native lifecycle quarantine evidence');
   fs.renameSync(file,target);
+  if (input.hook_event_name === 'PreToolUse' && input.tool_name.startsWith('mcp__codex_apps__')) {
+    // The foreign connector is waiting on its own receipt. Unblock it with a deny.
+    writeCodexConnectorDecision(file, {
+      allow: false,
+      toolUseId: input.tool_use_id,
+      threadId: input.session_id,
+      turnId: input.turn_id,
+    });
+  }
 }
 
 /** Drain only this owned invocation's atomic receipts. Never scan session assets. */
