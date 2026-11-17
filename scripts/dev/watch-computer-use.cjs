@@ -79,8 +79,9 @@ function startWatcher(){
 const {readDevelopmentInputs}=require(path.join(source,'scripts/dev/development-source-inputs.cjs'));
 let pending=true,running=false,closing=false,timer,launcher;
 let lastVerifiedWindowMode=null;
-// Normal Dev follows source changes; --once remains one bounded native update.
-const followNativeChanges = !values.once;
+// Normal Dev follows source changes unless this profile explicitly disables native reloads.
+// An explicit --reload-native still admits one update; --once bounds its lifetime.
+const followNativeChanges = !values.once && process.env.AGLIT_DEV_RELOAD_NATIVE !== '0';
 let nativeReloadRequested = values['reload-native'] || followNativeChanges;
 let servingInputs=null,buildingInputs=null,adoptedHashes=null;
 const pendingFiles=new Set();
