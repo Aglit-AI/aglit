@@ -60,8 +60,7 @@ export function useRemoteAuthRecoveryAction(options: {
 
 export function useRemoteAuthBootstrapEffect(options: {
   deviceId: string | null | undefined;
-  requestedSessionId: string | null | undefined;
-  routeView: string;
+  routeKey: string;
   isOAuthCallbackPending: boolean;
   hasOAuthCallbackFailed: boolean;
   isMobileEmbed: boolean;
@@ -70,8 +69,7 @@ export function useRemoteAuthBootstrapEffect(options: {
 }): void {
   const {
     deviceId,
-    requestedSessionId,
-    routeView,
+    routeKey,
     isOAuthCallbackPending,
     hasOAuthCallbackFailed,
     isMobileEmbed,
@@ -116,8 +114,7 @@ export function useRemoteAuthBootstrapEffect(options: {
     hasOAuthCallbackFailed,
     isMobileEmbed,
     mobileBridgeReady,
-    requestedSessionId,
-    routeView,
+    routeKey,
     runAuthCheckRef,
   ]);
 }

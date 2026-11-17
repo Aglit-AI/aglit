@@ -52,7 +52,6 @@ interface RemoteEmployeeSelectorProps {
   refreshing?: boolean;
   devicePreviewSrcs?: Record<string, string>;
   deferOpenUntilOptionsReady?: boolean;
-  selectionPending?: boolean;
   onOpenAgentSettings?: (target: {
     employeeId: string;
     agentName: string;
@@ -60,14 +59,9 @@ interface RemoteEmployeeSelectorProps {
   }) => void;
 }
 
-type PendingEmployeeSelection = {
-  deviceId: string;
-  label: string;
-};
 
 export { toEmployeeNameFromDevice } from './RemoteEmployeeSelector.model';
 
-const EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS = 6000;
 
 const DevicePlatformBrandIcon = ({
   platform,
@@ -125,7 +119,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   onRefresh,
   devicePreviewSrcs,
   deferOpenUntilOptionsReady = false,
-  selectionPending = false,
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
   const [removing, setRemoving] = useState(false);
@@ -137,8 +130,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
-  const [pendingEmployeeSelection, setPendingEmployeeSelection] =
-    useState<PendingEmployeeSelection | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuListRef = useRef<HTMLDivElement | null>(null);
@@ -149,7 +140,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     maxHeight: number;
   }>();
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
-  const pendingEmployeeSelectionTimerRef = useRef<number | null>(null);
   const selectorRefreshInFlightRef = useRef(false);
   const selectorRefreshQueuedRef = useRef(false);
   const [selectorRefreshing, setSelectorRefreshing] = useState(false);
@@ -231,9 +221,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       if (pendingOpenFallbackTimerRef.current !== null) {
         window.clearTimeout(pendingOpenFallbackTimerRef.current);
       }
-      if (pendingEmployeeSelectionTimerRef.current !== null) {
-        window.clearTimeout(pendingEmployeeSelectionTimerRef.current);
-      }
     };
   }, []);
 
@@ -307,31 +294,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     (selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : null) ||
     (selectedDeviceNameLoading ? 'Loading employee' : null) ||
     selectedDeviceLabel;
-  const pendingEmployeeSelectionLabel = pendingEmployeeSelection?.label.trim() || null;
-  const visibleEmployeeSelectionLabel = pendingEmployeeSelectionLabel
-    ? `Contacting ${pendingEmployeeSelectionLabel}...`
-    : selectionPending
-      ? `Contacting ${selectedLabel}...`
-      : selectedLabel;
-  const employeeSelectionLoading = selectionPending || Boolean(pendingEmployeeSelection);
-
-  const beginPendingEmployeeSelection = (nextSelection: PendingEmployeeSelection | null): void => {
-    if (pendingEmployeeSelectionTimerRef.current !== null) {
-      window.clearTimeout(pendingEmployeeSelectionTimerRef.current);
-      pendingEmployeeSelectionTimerRef.current = null;
-    }
-    setPendingEmployeeSelection(nextSelection);
-    if (!nextSelection || typeof window === 'undefined') {
-      return;
-    }
-    pendingEmployeeSelectionTimerRef.current = window.setTimeout(() => {
-      pendingEmployeeSelectionTimerRef.current = null;
-      setPendingEmployeeSelection(current =>
-        current?.deviceId === nextSelection.deviceId ? null : current
-      );
-    }, EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS);
-  };
-
   const refreshSelectorOptions = async () => {
     await Promise.all([Promise.resolve(onRefreshDevices?.()), Promise.resolve(onRefresh?.())]);
   };
@@ -375,23 +337,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     setIsOpen(true);
   }, [deferOpenUntilOptionsReady, pendingOpen]);
 
-  useEffect(() => {
-    if (
-      selectionPending ||
-      !pendingEmployeeSelection ||
-      selectedDevice?.deviceId !== pendingEmployeeSelection.deviceId
-    ) {
-      return;
-    }
-    beginPendingEmployeeSelection(null);
-  }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectionPending]);
-
   if (!selectedDevice && visibleEmployeeOptions.length === 0) {
     return null;
   }
 
   {
-    const visibleSelectedLabel = openingSelectedLabel ?? visibleEmployeeSelectionLabel;
+    const visibleSelectedLabel = openingSelectedLabel ?? selectedLabel;
     const selectedTooltip = flattenedSelectedOption?.device
       ? getDeviceTooltip(
           flattenedSelectedOption.device,
@@ -451,27 +402,19 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             setIsOpen(true);
             refreshSelectorOptionsInBackground();
           }}
-          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-white px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-50 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-            employeeSelectionLoading ? 'border-neutral-400 shadow-md' : ''
-          }`}
+          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-white px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-50 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20 `}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           aria-label="Select employee"
-          aria-busy={employeeSelectionLoading}
           title={selectedTooltip}
         >
-          {employeeSelectionLoading ? (
-            <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-neutral-200">
-              <span className="block h-full w-1/2 animate-[employee-selector-progress_1.1s_ease-in-out_infinite] bg-neutral-900" />
-            </span>
-          ) : null}
           <Bot className="h-3.5 w-3.5 shrink-0 text-neutral-700" aria-hidden="true" />
           <span className="min-w-0 flex-1" aria-live="polite">
             <span className="block text-[10px] font-medium leading-none text-neutral-500">
               Employee
             </span>
             <span className="flex min-w-0 items-center gap-1.5">
-              {selectedDeviceNameLoading || openingSelectorRefresh || employeeSelectionLoading ? (
+              {selectedDeviceNameLoading || openingSelectorRefresh ? (
                 <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-500" />
               ) : null}
               <span className="relative mt-1 block h-4 min-w-0 flex-1 overflow-hidden">
@@ -530,8 +473,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                   {section.options.map(option => {
                     const device = option.device;
                     const isSelected = device.deviceId === selectedDevice?.deviceId;
-                    const isPendingSelection =
-                      pendingEmployeeSelection?.deviceId === device.deviceId;
                     const metaLine = option.description.trim();
                     const devicePreviewSrc = resolveEmployeeDesktopPreview({
                       ...device,
@@ -551,19 +492,13 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               return;
                             }
                             event.preventDefault();
-                            beginPendingEmployeeSelection({
-                              deviceId: device.deviceId,
-                              label: option.label,
-                            });
                             onSelectDevice(device.deviceId);
                             setIsOpen(false);
                           }}
                           className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
                             isSelected
                               ? 'border-neutral-300 bg-neutral-100'
-                              : isPendingSelection
-                                ? 'border-neutral-300 bg-neutral-50'
-                                : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
+                              : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
                           } pr-20`}
                         >
                           <EmployeeStreamThumbnail
@@ -574,13 +509,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                           <span className="min-w-0 flex-1">
                             <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-neutral-950">
                               {warning && <EmployeeConnectionWarning message={warning} />}
-                              <span className="truncate">{isPendingSelection ? (
-                                `Contacting ${option.label}...`
-                              ) : (
-                                <>
-                                  {option.label}
-                                </>
-                              )}</span>
+                              <span className="truncate">{option.label}</span>
                             </span>
                             {metaLine ? (
                               <span className="mt-0.5 block truncate text-[11px] text-neutral-500">

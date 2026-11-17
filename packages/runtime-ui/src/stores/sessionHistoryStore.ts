@@ -173,7 +173,7 @@ const hasUsableRemoteWorkspaceAuth = (): boolean => {
     return true;
   }
   const remoteScopeAuthReady = useRemoteScopeStore.getState().authReady;
-  return remoteScopeAuthReady || isRemoteAccessAuthReady();
+  return isGlobalRecentChats() || remoteScopeAuthReady || isRemoteAccessAuthReady();
 };
 
 const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
@@ -386,7 +386,7 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
 
 const isGlobalRecentChats = () => {
   const bootstrap = useRemoteBootstrapStore.getState();
-  return isRemoteChatMode() && bootstrap.remoteAuthenticated && bootstrap.remoteAuthResolved;
+  return isRemoteChatMode() && Boolean(bootstrap.remoteAccountLabel);
 };
 
 // Query the full account inventory; the header intentionally narrows its selector to the

@@ -38,6 +38,7 @@ jest.mock('../stores/settingsStore', () => ({
   useSettingsStore: (select: any) =>
     select({ isOpen: false, openSettings: jest.fn(), closeSettings: jest.fn() }),
 }));
+jest.mock('../components/aglit/aglit-wordmark.svg?inline', () => '', { virtual: true });
 jest.mock('../components/aglit/UpgradeToProButton', () => ({ UpgradeToProButton: () => null }));
 jest.mock('../components/settings/SettingsDialog', () => ({ SettingsDialog: () => null }));
 jest.mock('../components/chat/dialog/AgentMemoryDialog', () => ({ AgentMemoryDialog: () => null }));
@@ -78,8 +79,6 @@ describe('background Recent Chats preload', () => {
     load.mockResolvedValue({ success: true });
     bootstrap = {
       remoteAccountLabel: 'allen@aglit.ai',
-      remoteAuthenticated: true,
-      remoteAuthResolved: true,
       remoteRuntimeAuthReady: false,
       remoteHeaderDevices: [{ deviceId: 'mike' }, { deviceId: 'miki' }],
     };
@@ -94,10 +93,7 @@ describe('background Recent Chats preload', () => {
   const render = (props: React.ComponentProps<typeof Header> = {}) =>
     act(() => root.render(<Header {...props} />));
 
-  it('waits for authentication then warms while the dialog is absent', () => {
-    render({ device: 'mike' });
-    expect(load).not.toHaveBeenCalled();
-    scope.authReady = true;
+  it('warms without the selected device connection while the dialog is absent', () => {
     render({ device: 'mike' });
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(load).toHaveBeenCalledWith(50, undefined, 0, { employeeScope: { deviceId: 'mike' } });
@@ -116,14 +112,10 @@ describe('background Recent Chats preload', () => {
 
   it('does not prefetch authenticated inventory before account authentication resolves', () => {
     scope.authReady = true;
-    bootstrap.remoteAuthenticated = false;
+    bootstrap.remoteAccountLabel = null;
     render({ device: 'mike' });
     expect(load).not.toHaveBeenCalled();
-    bootstrap.remoteAuthenticated = true;
-    bootstrap.remoteAuthResolved = false;
-    render({ device: 'mike' });
-    expect(load).not.toHaveBeenCalled();
-    bootstrap.remoteAuthResolved = true;
+    bootstrap.remoteAccountLabel = 'allen@aglit.ai';
     render({ device: 'mike' });
     expect(load).toHaveBeenCalledTimes(1);
   });
@@ -151,6 +143,8 @@ describe('background Recent Chats preload', () => {
     expect(load).not.toHaveBeenCalled();
     render();
     expect(load).toHaveBeenCalledWith(50, undefined, 0, {});
+    render({ device: 'miki' });
+    expect(load).toHaveBeenCalledTimes(1);
     employee = 'selected';
     render({ device: 'mike' });
     expect(load).toHaveBeenLastCalledWith(50, undefined, 0, {

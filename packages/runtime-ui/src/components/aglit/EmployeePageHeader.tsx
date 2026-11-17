@@ -64,7 +64,7 @@ export function EmployeePageHeader({
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
   const accountWarning = connectionWarnings.size ? 'Some computers need attention in Teams.' : undefined;
-  const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
+  const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const isConsoleWeb = typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)
     && !isElectronDesktopContext() && !detectMobileEmbed();
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
@@ -78,7 +78,7 @@ export function EmployeePageHeader({
 
   return (
     <>
-      {showChatToggle && previewAuthReady ? (
+      {showChatToggle && account ? (
         <EmployeeDesktopPreviewPrefetch devices={previewDevices} />
       ) : null}
       <header
