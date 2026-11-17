@@ -110,6 +110,10 @@ const loadSessionTimelineManifest = (sessionPath: string): SessionTimelineManife
   }
 };
 
+/** Callback-maintained input anchor; never reconstruct it by reading transcript chunks. */
+export const readLatestSessionUserSequence = (sessionPath: string): number | null =>
+  loadSessionTimelineManifest(sessionPath).latestUserSequence ?? null;
+
 const writeSessionTimelineManifest = (
   sessionPath: string,
   manifest: SessionTimelineManifest
@@ -323,6 +327,7 @@ export const appendSessionTimelineEntry = (
     nextSequence: sequence + 1,
     activeChunkId: updatedChunk.chunkId,
     chunks: updatedChunks,
+    ...(normalizedEntry.role === 'user' ? { latestUserSequence: sequence } : {}),
     ...(userTurnTimestamps.length > 0 ? { userTurnTimestamps } : {}),
   });
 
