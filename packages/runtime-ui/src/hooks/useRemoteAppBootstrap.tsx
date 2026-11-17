@@ -1,3 +1,4 @@
+import { isStandaloneServer } from '../config/standaloneServer';
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { executeTool } from './useToolsAPI';
 import { resolveEmployeeSettingsTarget } from '../components/aglit/employee-settings-target';
@@ -1167,6 +1168,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     localVanityRemoteHost && !routeDeviceId
   );
   const canPromptForRemoteLogin = Boolean(
+    isStandaloneServer() ||
     effectiveRouteDeviceId ||
     localVanityRemoteHost ||
     localRemoteDevHost ||

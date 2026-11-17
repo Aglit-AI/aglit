@@ -1,3 +1,4 @@
+import { isStandaloneServer } from './config/standaloneServer';
 import { remoteSecurityBridge } from './utils/remoteSecurityBridge';
 import { installMobileDevRefresh } from './config/mobile-dev-refresh';
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
@@ -82,6 +83,7 @@ const isDedicatedLocalRemoteDesktopHostPath =
 const isInjectedRemoteSurface =
   typeof window !== 'undefined' && readMetaContent('aglit-app-surface') === 'remote';
 const isRemotePageMode =
+  isStandaloneServer() ||
   isInjectedRemoteSurface ||
   (!isElectronDesktopContext() && isBrowserHostedAppHostname(window.location.hostname)) ||
   isLegacyLocalRemoteDesktopHostPath ||
