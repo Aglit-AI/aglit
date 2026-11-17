@@ -127,6 +127,7 @@ export class EmployeeManagementService {
       resolveToolContextOverrides: (...args) => management.policy.resolveToolContextOverrides(...args),
       resolveToolReasonRequirement: (...args) => management.policy.resolveToolReasonRequirement(...args),
       sendToolApprovalPushNotification: (...args) => management.notifications.sendToolApprovalPushNotification(...args),
+      publishSessionStartedAttention: (...args) => management.notifications.publishSessionStartedAttention(...args),
       shouldAutoApproveSessionScopedFileRead: (...args) => management.policy.shouldAutoApproveSessionScopedFileRead(...args),
       shouldHideToolExecutionFromConversation: (...args) => management.history.shouldHideToolExecutionFromConversation(...args),
       get storageManager() { return management.storageManager; },

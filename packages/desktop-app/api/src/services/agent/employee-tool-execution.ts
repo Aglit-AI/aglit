@@ -275,6 +275,7 @@ interface EmployeeToolExecutionPorts {
   resolveToolContextOverrides: EmployeeToolApprovalPolicy['resolveToolContextOverrides'];
   resolveToolReasonRequirement: EmployeeToolApprovalPolicy['resolveToolReasonRequirement'];
   sendToolApprovalPushNotification: EmployeeNotifications['sendToolApprovalPushNotification'];
+  publishSessionStartedAttention: EmployeeNotifications['publishSessionStartedAttention'];
   shouldAutoApproveSessionScopedFileRead: EmployeeToolApprovalPolicy['shouldAutoApproveSessionScopedFileRead'];
   shouldHideToolExecutionFromConversation: EmployeeToolHistory['shouldHideToolExecutionFromConversation'];
   storageManager: FileStorageManager;
@@ -1982,6 +1983,15 @@ export class EmployeeToolExecution {
           requestSessionId,
           'Tool execution cancelled due to session stop'
         );
+      }
+      if (persistToolExecution && !hideToolExecutionFromConversation && requestSessionId &&
+          requestSessionId !== 'hidden') {
+        void this.ports.publishSessionStartedAttention({
+          employeeId, sessionId: requestSessionId,
+          eventId: `tool-start:${toolExecutionId}`, createdAt: toolStartIso,
+        }).catch(error => {
+          console.warn('[EmployeeToolExecution] Failed to publish tool activity attention:', error);
+        });
       }
       const cancellationController = this.registerActiveToolExecution(
         requestSessionId,

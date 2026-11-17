@@ -45,6 +45,19 @@ it('opens work-start attention without waiting for an assistant reply', () => {
   unmount();
 });
 
+it('opens tool activity as a header only and keeps existing expanded chats expanded', () => {
+  const { unmount } = renderHook(() => useWebChatAttentionNotifications({ enabled: true }));
+  notify({ eventId: 'tool-start:execution-1', attentionKind: 'open_window' });
+  expect(useWebChatDockStore.getState().chats[0].minimized).toBe(true);
+  notify({ eventId: 'tool-start:execution-1', attentionKind: 'open_window' });
+  expect(useWebChatDockStore.getState().chats).toHaveLength(1);
+  useWebChatDockStore.getState().openChat({ sessionId: 'chat', employeeId: 'employee',
+    deviceId: 'device', title: 'Mobile conversation', participants: [] });
+  notify({ eventId: 'tool-start:execution-2', attentionKind: 'open_window' });
+  expect(useWebChatDockStore.getState().chats[0].minimized).toBe(false);
+  unmount();
+});
+
 it('ignores historical replies and notifications without an explicit identity', () => {
   const { unmount } = renderHook(() => useWebChatAttentionNotifications({ enabled: true }));
   notify({ createdAt: '2026-11-17T00:59:59Z' });
