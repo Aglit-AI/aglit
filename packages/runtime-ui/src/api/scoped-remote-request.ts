@@ -3,7 +3,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { bindScopedRemoteDevicePath, createScopedRemoteTransport } from './scoped-remote-transport';
+import { bindScopedRemoteDevicePath, createScopedRemoteTransport, waitForScopedRequest } from './scoped-remote-transport';
 
 const transport = createScopedRemoteTransport({
   getRemotePublicApiAuthHeaders, getRemoteUserEmail,
@@ -38,13 +38,16 @@ export const requestScopedRemoteJson: typeof transport.requestScopedRemoteJson =
   path = bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers);
   const { runtimeAPI } = await import('./runtime-api');
   assertCurrent();
-  const { protectedChatRead, ...requestOptions } = options ?? {};
-  const result = await runtimeAPI.fetchJson(method, path, body, {
+  const { protectedChatRead, signal: callerSignal, timeoutMs, ...requestOptions } = options ?? {};
+  const timeout = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = callerSignal && timeout ? AbortSignal.any([callerSignal, timeout]) : callerSignal ?? timeout;
+  const result = await waitForScopedRequest(runtimeAPI.fetchJson(method, path, body, {
     ...requestOptions,
+    signal,
     ...(protectedChatRead ? {
       protectedChatRead: { ...protectedChatRead, deviceId: scope.deviceId },
     } : {}),
-  });
+  }), signal);
   assertCurrent();
   return result;
 };

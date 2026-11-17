@@ -67,13 +67,14 @@ export function useChatRouteTarget(
     // adds native context; it does not require unmounting and rereading that chat.
     if (completedRevision.current === revision) return;
     let cancelled = false;
-    // Also bound missing bootstrap context: it must not leave a bare loader forever.
+    // A ready route can spend up to 30 seconds on each protected read attempt.
+    // Missing bootstrap context has the shorter deadline.
     const deadline = setTimeout(() => {
       // The UI deadline is not an authorization expiry. A bounded protected read
       // can still finish after slow credential repair; effect cleanup continues
       // to discard results after navigation, auth loss, or a foreground retry.
       if (generation.current.revision === revision) setResult({ revision, available: false });
-    }, 20_000);
+    }, ready ? 65_000 : 20_000);
     if (!ready) return () => clearTimeout(deadline);
     void callbacks.current.resolve()
       .then(target => {

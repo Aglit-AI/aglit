@@ -56,45 +56,41 @@ export async function readChatRouteSession(
     // Native guest reads share the bridge's bounded 30s request budget. The dock
     // disables transient retries, so an 8s deadline discarded healthy late history.
     const readTimeoutMs = isCustomerHostGuestView() ? 30_000 : 8_000;
-    const read = (employeeId: string | null = scope.employeeId, timeoutMs = readTimeoutMs) =>
+    const read = (employeeId: string | null, timeoutMs = readTimeoutMs) =>
       api.getChat(
         sessionId,
         employeeId,
         includeHistory
-          ? {
-              ...INITIAL_CHAT_HISTORY_READ,
-            }
+          ? INITIAL_CHAT_HISTORY_READ
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,
         { revalidateAuthorization: true, timeoutMs }
       );
+    let retried = false;
+    const readWithRetry = async (employeeId: string | null) => {
+      try {
+        return await read(employeeId);
+      } catch (error) {
+        const failure = error as { status?: number; name?: string; message?: string };
+        const networkFailure = failure.name === 'NetworkError' ||
+          (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));
+        const timedOut = failure.name === 'TimeoutError';
+        const transient = failure.status == null
+          ? timedOut || networkFailure
+          : [500, 502, 503, 504].includes(failure.status);
+        if (retried || history?.retryTransient === false || !transient) throw error;
+        retried = true;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return read(employeeId, timedOut ? 30_000 : readTimeoutMs);
+      }
+    };
     let result;
     try {
-      result = await read();
+      result = await readWithRetry(scope.employeeId);
     } catch (error) {
-      // Start with the known owner so migrated copies cannot make the first read
-      // ambiguous. A stale owner hint may still use canonical discovery after 404;
-      // permission denials never fall through to another lookup.
-      if (
-        scope.employeeId &&
-        (error as { status?: number }).status === 404
-      ) {
-        result = await read(null);
-      } else {
-        // A transient device/proxy failure must not strand navigation. Retry one fresh
-        // authorized read; permission denials and missing conversations stay terminal.
-        if (history?.retryTransient === false) throw error;
-        const failure = error as { status?: number; name?: string };
-        if (
-          ![500, 502, 503, 504].includes(failure.status ?? 0) &&
-          failure.name !== 'TimeoutError'
-        ) throw error;
-        await new Promise(resolve => setTimeout(resolve, 250));
-        // A short read can expire while the independent shared handshake is still
-        // repairing credentials. Let this one retry wait within that budget and
-        // perform a fresh protected read; repeated failure remains terminal.
-        result = await read(scope.employeeId, failure.name === 'TimeoutError' ? 30_000 : 8_000);
-      }
+      // Only a missing owner hint may fall back to canonical discovery.
+      if (!scope.employeeId || (error as { status?: number }).status !== 404) throw error;
+      result = await readWithRetry(null);
     }
     if (result.success === false || !(result.chat || result.conversation)) {
       throw new Error('Chat unavailable');
@@ -127,7 +123,7 @@ export async function readChatRouteSession(
         const actualOwner = conversation.employeeId;
         cached = null;
         includeHistory = true;
-        result = await read(actualOwner);
+        result = await readWithRetry(actualOwner);
         conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
         if (
           result.success === false ||
