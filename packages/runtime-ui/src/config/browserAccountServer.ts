@@ -1,3 +1,4 @@
+import {isStandaloneServer} from './standaloneServer';
 import {getLocalPublicApiOrigin} from '@aglit-ai/types';
 import {accountServerOrigin,createAccountServerController,type AccountServerSelection,type NativeAccountSession} from '../../../host-setup-shared/src/account-server/controller';
 const SELECTION='aglit.account-server.v1',SESSION='aglit.account-server-session.v1';
@@ -5,7 +6,7 @@ let hasAccount=()=>false;let controller:ReturnType<typeof createAccountServerCon
 export function browserAccountServerSelection():AccountServerSelection{
  if(typeof window==='undefined')return {origin:null,revision:'hosted'};
  const raw=localStorage.getItem(SELECTION);if(!raw)return {origin:null,revision:'hosted'};
- const state=JSON.parse(raw);if(!state||typeof state.revision!=='string'||state.origin!==null&&accountServerOrigin(state.origin,import.meta.env.DEV)!==state.origin)throw Error('Invalid saved account server.');return state;
+ const state=JSON.parse(raw);if(!state||typeof state.revision!=='string'||state.origin!==null&&accountServerOrigin(state.origin,import.meta.env.DEV||isStandaloneServer())!==state.origin)throw Error('Invalid saved account server.');return state;
 }
 export function browserAccountServerOrigin(){if(typeof window==='undefined'||(window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__)return null;return browserAccountServerSelection().origin;}
 function session(origin:string):NativeAccountSession|null{
@@ -19,7 +20,7 @@ export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SES
 export function browserAccountServerController(isAuthenticated?:()=>boolean){
  if(isAuthenticated)hasAccount=isAuthenticated;
  if(!controller)controller=createAccountServerController({
-  defaultOrigin:typeof window==='undefined'?'https://console.aglit.ai':['localhost','127.0.0.1'].includes(window.location.hostname)?getLocalPublicApiOrigin(window.location.hostname):window.location.origin,allowLoopback:import.meta.env.DEV,read:async()=>browserAccountServerSelection(),
+  defaultOrigin:isStandaloneServer()?window.location.origin:typeof window==='undefined'?'https://console.aglit.ai':['localhost','127.0.0.1'].includes(window.location.hostname)?getLocalPublicApiOrigin(window.location.hostname):window.location.origin,allowLoopback:import.meta.env.DEV||isStandaloneServer(),read:async()=>browserAccountServerSelection(),
   save:async value=>{clearBrowserAccountServerSession();localStorage.setItem(SELECTION,JSON.stringify(value));dispatchEvent(new Event('aglit-account-server-changed'));},
   hasAccount:async()=>hasAccount(),user:async()=>{const origin=browserAccountServerOrigin();const value=origin?session(origin):null;return value?{email:String(value.user.email)}:null;},
   random:()=>{const bytes=crypto.getRandomValues(new Uint8Array(32));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
