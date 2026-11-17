@@ -836,6 +836,11 @@ export interface ConversationLogEntry {
     providerTurnId?: string;
     providerItemId?: string;
     clientMessageId?: string;
+    /** Original native input receipt identity; exact joins only, never authorization. */
+    messageId?: string;
+    nativeThreadId?: string;
+    nativeTurnId?: string;
+    nativeUserInputItemId?: string;
     isExecuting?: boolean;
     approvalStatus?: string;
     proof?: SessionTodoProof;
