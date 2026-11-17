@@ -38,7 +38,7 @@ import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButto
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
-import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
+import { TaskBoardPanel, buildTaskIssueKeyMap, summaryMatchesTaskSearch } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
 import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
@@ -626,29 +626,6 @@ const taskToSummary = (
       updatedAt: task.updatedAt,
     } as P1ChatConversationSummary['sessionContext'],
   };
-};
-
-const summaryMatchesSearch = (summary: P1ChatConversationSummary, query: string): boolean => {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (!normalizedQuery) {
-    return true;
-  }
-  const context = getSummaryContext(summary);
-  const searchable = [
-    summary.id,
-    summary.title,
-    summary.employeeId,
-    summary.agentName,
-    summary.preview,
-    typeof context?.recentPreviewFirstMessage === 'string' ? context.recentPreviewFirstMessage : '',
-    typeof context?.recentPreviewLatestMessage === 'string'
-      ? context.recentPreviewLatestMessage
-      : '',
-  ]
-    .filter((value): value is string => typeof value === 'string')
-    .join(' ')
-    .toLowerCase();
-  return searchable.includes(normalizedQuery);
 };
 
 const parseSummaryTimeMs = (value: unknown): number => {
@@ -3272,7 +3249,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         (selectedTeamId === 'all' || taskTeamId(summary) === selectedTeamId) &&
         (isMobileNativeRuntimeView() || creatorScope === 'all' ||
           taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
-        summaryMatchesSearch(summary, taskSearch) &&
+        summaryMatchesTaskSearch(summary, taskSearch, issueKeyBySummaryId.get(summary.id)) &&
         (selectedTaskTag === 'all' ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
@@ -3287,6 +3264,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     cycleFilter,
     creatorScope,
     currentUserEmail,
+    issueKeyBySummaryId,
     selectedProjectId,
     selectedTeamId,
     taskTeamId,
