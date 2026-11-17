@@ -24,9 +24,6 @@ export const assessTerminalCommandResourceRisk = (
     return { blocked: false };
   }
 
-  const lower = normalized.toLowerCase();
-  const runtimeTreePattern =
-    /(?:~\/\.aglit-ai|\/users\/[^'"`\s]+\/\.aglit-ai|~\/library\/application support\/aglit ai(?: \(dev\))?|\/users\/[^'"`\n]+\/library\/application support\/aglit ai(?: \(dev\))?|\/applications\/\.aglit-deploys)/i;
 
   if (
     process.env.AGLIT_ALLOW_TERMINAL_BROWSER_LAUNCH !== '1' &&
@@ -44,19 +41,6 @@ export const assessTerminalCommandResourceRisk = (
       blocked: true,
       reason:
         `Blocked terminal-driven browser launch because it can select the wrong Chrome profile/window. Use the browser tool to claim or navigate the existing session, or set ${UNSAFE_BROWSER_LAUNCH_OVERRIDE} when intentionally debugging OS-level browser launch behavior.`,
-    };
-  }
-
-  if (
-    /\bdu\b/.test(lower) &&
-    (runtimeTreePattern.test(normalized) ||
-      /(?:^|\s)\/users(?:\s|$|\/)/i.test(normalized) ||
-      /library\/application support/i.test(normalized))
-  ) {
-    return {
-      blocked: true,
-      reason:
-        `Blocked broad disk-usage scan over Aglit/runtime state. Use a tightly scoped path, bounded output, or set ${EXPENSIVE_TERMINAL_COMMAND_OVERRIDE} for intentional maintenance.`,
     };
   }
 
