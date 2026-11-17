@@ -61,10 +61,30 @@ export class PipelineTool extends BaseTool {
         case 'release_admission_hold': result = await service.releaseAdmissionHold(args.repositoryId,
           { expectedRevision: args.expectedRevision, expectedHold: args.expectedHold }); break;
         case 'set_gate': result = await service.setGate(args.pipelineId, args.commandId, args.enabled, args.expectedRevision); break;
-        case 'promote':
+        case 'promote': {
           if (!owner.email) throw Error('Pipeline management requires the authenticated account owner.');
-          result = await service.promoteRun(args.pipeline_id, {runId:args.run_id,sourceCommit:args.source_commit,
-            environment:args.environment,expectedRevision:args.expected_revision,requestId:args.request_id,requestedBy:owner.email}); break;
+          const releases = args.releases ?? [{pipeline_id:args.pipeline_id,run_id:args.run_id,
+            source_commit:args.source_commit,expected_revision:args.expected_revision}];
+          if (new Set(releases.map((release: {pipeline_id: string}) => release.pipeline_id)).size !== releases.length)
+            throw Error('Invalid duplicate pipeline in promotion request');
+          const outcomes = [];
+          for (const release of releases) {
+            await assertCurrent();
+            try {
+              const promoted = await service.promoteRun(release.pipeline_id, {runId:release.run_id,sourceCommit:release.source_commit,
+                environment:args.environment,expectedRevision:release.expected_revision,requestId:args.request_id,requestedBy:owner.email});
+              if (!args.releases) result = promoted;
+              else outcomes.push({...release,status:'approved'});
+            } catch (error: any) {
+              if (!args.releases) throw error;
+              outcomes.push({...release,status:error?.code === 'PIPELINE_CONFLICT' ? 'blocked' : 'unknown',
+                error:error?.code === 'PIPELINE_CONFLICT' ? error.message : 'Promotion outcome is unconfirmed; inspect the original run before retrying.'});
+            }
+          }
+          if (args.releases) result = {request_id:args.request_id,environment:args.environment,
+            approved:outcomes.every(outcome => outcome.status === 'approved'),releases:outcomes};
+          break;
+        }
         case 'retry_command': result = await service.retryCommand(args.pipelineId, args.runId, args.commandId, args.attemptId); break;
         case 'cancel_run': result = await service.cancelRun(args.pipelineId, args.runId); break;
         case 'cancel_command': result = await service.cancelCommand(args.pipelineId, args.runId, args.commandId, args.expectedAttemptId); break;
