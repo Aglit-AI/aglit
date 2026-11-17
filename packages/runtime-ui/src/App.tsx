@@ -226,7 +226,7 @@ export default function App(props: AppProps = {}) {
     window.history.replaceState(window.history.state, '', url.href);
     setContinueInBrowser(true);
   }} />;
-  if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
+  if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser || isStandaloneServer()) {
     return <><RemoteScopedApp /><RemoteAccountSettings /></>;
   }
   return <AppShell {...props} />;
