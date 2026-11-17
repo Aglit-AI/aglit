@@ -39,7 +39,6 @@ export type NativeUserDelivery =
   | { state: 'unsubmitted' }
   | { state: 'submitted'; boundary: NativeUserSubmissionBoundary };
 
-const DURABLE_POLL_INTERVAL_MS = 100;
 const NATIVE_INPUT_NOTICE = 'A user message is awaiting native conversation delivery.';
 const nativeInputNoticeEntry = (): PendingUserMessageEntry => ({
   message: NATIVE_INPUT_NOTICE,
@@ -141,6 +140,19 @@ export class PendingUserMessageService {
   private lastDeliveredDisplayMessage = hmrState.lastDeliveredDisplayMessage;
   private deliveredIdempotencyKeys = hmrState.deliveredIdempotencyKeys;
   private readonly durableStore = new DurablePendingUserMessageStore();
+  private readonly nativeQueueListeners = new Map<string, Set<() => void>>();
+
+  subscribeNativeUserEntries(sessionId: string, changed: () => void, failed: (error: Error) => void): () => void {
+    if (this.durableStore.enabled)
+      return this.durableStore.subscribeNativeUserEntries(sessionId, changed, failed);
+    const listeners = this.nativeQueueListeners.get(sessionId) ?? new Set<() => void>();
+    this.nativeQueueListeners.set(sessionId, listeners);
+    listeners.add(changed);
+    return () => {
+      listeners.delete(changed);
+      if (!listeners.size) this.nativeQueueListeners.delete(sessionId);
+    };
+  }
 
   setNativeUserInput(sessionId: string, enabled: boolean): void {
     this.durableStore.setNativeUserInput(sessionId, enabled);
@@ -306,6 +318,7 @@ export class PendingUserMessageService {
     } else {
       queued.push(entry);
       this.pendingMessages.set(sessionId, queued);
+      this.nativeQueueListeners.get(sessionId)?.forEach(changed => changed());
     }
     if (this.usesNativeUserInput(sessionId) && waiters?.size) {
       this.pendingWaiters.delete(sessionId);
@@ -663,7 +676,7 @@ export class PendingUserMessageService {
 
     return await new Promise<string | null>(resolve => {
       let timeoutHandle: NodeJS.Timeout | null = null;
-      let pollHandle: NodeJS.Timeout | null = null;
+      let unsubscribe: (() => void) | null = null;
       let settled = false;
       const waiters =
         this.pendingWaiters.get(sessionId) ??
@@ -677,9 +690,8 @@ export class PendingUserMessageService {
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
         }
-        if (pollHandle) {
-          clearInterval(pollHandle);
-        }
+        unsubscribe?.();
+        unsubscribe = null;
         const activeWaiters = this.pendingWaiters.get(sessionId);
         if (activeWaiters) {
           activeWaiters.delete(resolver);
@@ -706,19 +718,21 @@ export class PendingUserMessageService {
       }
       options?.signal?.addEventListener('abort', handleAbort, { once: true });
 
+      timeoutHandle = setTimeout(() => finalize(null), Math.max(0, timeoutMs));
       if (this.durableStore.enabled) {
-        pollHandle = setInterval(() => {
+        const checkPending = () => {
+          if (settled) return;
           if (this.usesNativeUserInput(sessionId) && this.peekNativeUserEntries(sessionId).length) {
             resolver(nativeNotice, nativeInputNoticeEntry());
             return;
           }
           const pending = this.consumePendingEntry(sessionId);
           if (pending) resolver(pending.message, pending);
-        }, DURABLE_POLL_INTERVAL_MS);
-        pollHandle.unref?.();
+        };
+        unsubscribe = this.subscribeNativeUserEntries(sessionId, checkPending, () => finalize(null));
+        // Reconcile after subscribing so an enqueue between the first read and watch is seen.
+        checkPending();
       }
-
-      timeoutHandle = setTimeout(() => finalize(null), Math.max(0, timeoutMs));
     });
   }
 }

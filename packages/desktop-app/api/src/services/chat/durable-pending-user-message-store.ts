@@ -126,6 +126,28 @@ export class DurablePendingUserMessageStore {
     return Boolean(this.rootDir);
   }
 
+  /** Cross-generation enqueue notification; no recurring directory reconciliation. */
+  subscribeNativeUserEntries(sessionId: string, changed: () => void, failed: (error: Error) => void): () => void {
+    if (!this.enabled) return () => {};
+    this.ensureDirs(sessionId);
+    const directories = [this.queueDir(sessionId), this.nativeQueueDir(sessionId)];
+    const watchers: fs.FSWatcher[] = [];
+    try {
+      for (const directory of directories) {
+        fs.mkdirSync(directory, { recursive: true });
+        watchers.push(fs.watch(directory, { persistent: false }, (_event, name) => {
+          if (name === null || String(name).endsWith('.json')) {
+            try { changed(); } catch (error) { failed(error instanceof Error ? error : new Error(String(error))); }
+          }
+        }).on('error', failed));
+      }
+    } catch (error) {
+      watchers.forEach(watcher => watcher.close());
+      throw error;
+    }
+    return () => watchers.forEach(watcher => watcher.close());
+  }
+
   private sessionDir(sessionId: string): string {
     const sessionKey = crypto.createHash('sha256').update(sessionId).digest('hex');
     return path.join(this.rootDir!, sessionKey);

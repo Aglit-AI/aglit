@@ -799,7 +799,10 @@ const finishRuntimeRun = runTransaction(
   }
 );
 
+const executeSessionLifecycle = require('./sqlite-session-lifecycle.cjs')(database, runTransaction);
+
 function executeTaskRuntime(action, payload) {
+  if (action.startsWith('session.lifecycle.')) return executeSessionLifecycle(action, payload);
   const now = Number(payload.now || Date.now());
   if (action === 'follow-up.prepare') {
     database.prepare(`INSERT INTO chat_follow_up_dispatch

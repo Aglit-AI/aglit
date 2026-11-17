@@ -3,12 +3,13 @@ import fs from 'fs';
 import path from 'path';
 import { container } from 'tsyringe';
 import { codexUserInputHistory, validateCodexUserInputRequest, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
-import { appendSessionTimelineEntry, readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { appendSessionTimelineEntry } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { taskSessionLifecycle } from '../task/task-session-lifecycle';
 
 /** Present the original native question; only its live RPC owns the answer waiter. */
 export async function requestCodexUserInput(options: {
@@ -23,8 +24,6 @@ export async function requestCodexUserInput(options: {
   const sessionPath = resolveSessionPath(storage, { employeeId: options.employeeId, sessionId: options.sessionId });
   const recordHistory = (answers?: CodexUserInputResponse['answers']) => {
     const history = codexUserInputHistory(options.request, answers);
-    const previous = readRecentSessionTimelineEntries(sessionPath, { limit: 100 });
-    if (previous.some(message => message.metadata?.messageId === history.metadata.messageId)) return;
     const entry = appendSessionTimelineEntry(sessionPath, { ...history, timestamp: new Date().toISOString() });
     // Deliver the persisted question/answer to mounted timelines immediately. A
     // history refresh alone can leave the resolved input card without its reply.
@@ -59,6 +58,10 @@ export async function requestCodexUserInput(options: {
   });
   let registered = false;
   try {
+    await taskSessionLifecycle('input', {
+      employeeId: options.employeeId, sessionId: options.sessionId,
+      turnId: options.request.turnId, requestId: options.request.itemId, pending: true,
+    });
     // The original pausedAction is the waiting authority; task catalogue reads
     // must not delay presenting or answering the native RPC.
     if (options.signal.aborted) throw new Error('Native question cancelled');
@@ -89,5 +92,9 @@ export async function requestCodexUserInput(options: {
     if (approvals.getPendingApproval(entry.id)?.status === 'pending') {
       approvals.consumePendingApproval(entry.id, { status: 'rejected', message: 'Original native question closed' });
     }
+    await taskSessionLifecycle('input', {
+      employeeId: options.employeeId, sessionId: options.sessionId,
+      turnId: options.request.turnId, requestId: options.request.itemId, pending: false,
+    });
   }
 }
