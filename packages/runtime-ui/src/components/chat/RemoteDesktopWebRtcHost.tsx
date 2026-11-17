@@ -41,6 +41,7 @@ import {
   isIsolatedRemoteDesktopHostRenderer,
 } from './remoteDesktopSessionIds';
 import { buildWebRtcCaptureTargetKey } from './remoteDesktopWebRtcCaptureKey';
+import { StreamCollaborationRoom } from '../../../../desktop-app/shared/remote-media/streamCollaboration';
 import {
   resolveRemoteDesktopPeerPinReleaseState,
   resolveWebRtcDiscoveryPollDelayMs,
@@ -51,6 +52,7 @@ import { WEB_AUTHN_CHANNEL_LABEL } from '../../../../desktop-app/shared/auth/des
 import { attachDesktopWebAuthnHost } from './desktopWebAuthnHost';
 
 type RemoteDesktopWebRtcRequest = {
+  viewerEmail?: string;
   registeredDeviceId?: string;
   primaryLaptopDeviceId?: string;
   streamId: string;
@@ -75,6 +77,7 @@ type RemoteDesktopWebRtcRequest = {
 type LocalWebRtcPendingSessionsResult = {
   success?: boolean;
   sessions?: Array<{
+    viewerEmail?: string;
     sessionId?: string;
     chatSessionId?: string;
     employeeId?: string;
@@ -1582,6 +1585,15 @@ export function RemoteDesktopWebRtcHostProvider({
 }) {
   const sessionIdRef = useRef<string | null>(sessionId);
   const activeHostsRef = useRef<Map<string, ActiveWebRtcHostConnection>>(new Map());
+  const collaborationRoomsRef = useRef(new Map<string, StreamCollaborationRoom>());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      for (const room of collaborationRoomsRef.current.values()) room.expireCursors();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const collaborationTargetKey = (request: RemoteDesktopWebRtcRequest) =>
+    buildWebRtcCaptureTargetKey({ ...request, captureSpeakerAudio: false, sendViewerMicrophoneAudio: false });
   const captureRegistryRef = useRef(new DesktopCaptureRegistry());
   const sharedCapturesRef = useRef(captureRegistryRef.current.entries);
   const sharedCaptureIdleTimersRef = useRef<Map<string, number>>(new Map());
@@ -1616,6 +1628,10 @@ export function RemoteDesktopWebRtcHostProvider({
       return;
     }
     activeHostsRef.current.delete(webrtcSessionId);
+    const roomKey = collaborationTargetKey(connection.request);
+    const room = collaborationRoomsRef.current.get(roomKey);
+    room?.leave(webrtcSessionId);
+    if (room?.empty) collaborationRoomsRef.current.delete(roomKey);
     connection.webAuthnCleanup?.();
     connection.webAuthnCleanup = null;
     if (connection.pollTimer != null) {
@@ -2137,7 +2153,7 @@ export function RemoteDesktopWebRtcHostProvider({
           // Keep the queue alive after a prior failure.
         })
         .then(async () => {
-          if (connection.inputQueueClosed) {
+          if (connection.inputQueueClosed || !collaborationRoomsRef.current.get(collaborationTargetKey(connection.request))?.hasControl(connection.request.webrtcSessionId)) {
             return;
           }
           const dispatchStartedAt = Date.now();
@@ -2344,7 +2360,7 @@ export function RemoteDesktopWebRtcHostProvider({
       return;
     }
     connection.pendingMoveMessage = null;
-    if (!pending) {
+    if (!pending || !collaborationRoomsRef.current.get(collaborationTargetKey(connection.request))?.hasControl(connection.request.webrtcSessionId)) {
       return;
     }
     const dispatchStartedAt = Date.now();
@@ -3661,6 +3677,18 @@ export function RemoteDesktopWebRtcHostProvider({
           const markChannelOpen = () => {
             if (isCurrentHost()) {
               openInputChannels.add(channel);
+              if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL) {
+                const key = collaborationTargetKey(request);
+                let room = collaborationRoomsRef.current.get(key);
+                if (!room) {
+                  room = new StreamCollaborationRoom();
+                  collaborationRoomsRef.current.set(key, room);
+                }
+                room.join(request.webrtcSessionId, request.viewerEmail, state => {
+                  if (isCurrentHost() && channel.readyState === 'open' && channel.bufferedAmount < 128 * 1024)
+                    channel.send(JSON.stringify(state));
+                });
+              }
               logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Input data channel opened', {
                 label: channel.label,
                 webrtcSessionId: request.webrtcSessionId,
@@ -3677,6 +3705,8 @@ export function RemoteDesktopWebRtcHostProvider({
           channel.onopen = markChannelOpen;
           channel.onclose = () => {
             openInputChannels.delete(channel);
+            if (channel.label === WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL)
+              collaborationRoomsRef.current.get(collaborationTargetKey(request))?.leave(request.webrtcSessionId);
             console.warn('[RemoteDesktopWebRtcHost] Input data channel closed', {
               label: channel.label,
               webrtcSessionId: request.webrtcSessionId,
@@ -3712,6 +3742,9 @@ export function RemoteDesktopWebRtcHostProvider({
               });
               return;
             }
+            const collaborationRoom = collaborationRoomsRef.current.get(collaborationTargetKey(request));
+            if (parsed && typeof parsed === 'object' && collaborationRoom?.receive(
+              request.webrtcSessionId, parsed as Record<string, unknown>)) return;
             if (!isWebRtcInputMessage(parsed)) {
               console.warn(
                 '[RemoteDesktopWebRtcHost] Ignoring invalid input data channel message',
@@ -3739,6 +3772,7 @@ export function RemoteDesktopWebRtcHostProvider({
               });
               return;
             }
+            if (!collaborationRoom?.hasControl(request.webrtcSessionId)) return;
             // Hot path: do not log every input message (keys, moves, clicks). Logging
             // (incl. object serialization) adds latency and makes mouse/typing feel laggy.
             // Re-enable only behind a debug flag for diagnostics.
@@ -4430,6 +4464,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           }
           const request: RemoteDesktopWebRtcRequest = {
+            viewerEmail: sessionRecord.viewerEmail,
             registeredDeviceId: sessionRecord.target?.registeredDeviceId,
             primaryLaptopDeviceId: sessionRecord.target?.primaryLaptopDeviceId,
             streamId: String(sessionRecord?.streamId ?? ''),

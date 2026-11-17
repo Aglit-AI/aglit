@@ -37,6 +37,7 @@ import {
 } from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
+import { StreamCollaborationOverlay, useStreamCollaboration } from './StreamCollaborationOverlay';
 import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
@@ -662,6 +663,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     ownerEmail: null,
   });
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
+  const collaboration = useStreamCollaboration(webRtcInputReliableChannelRef.current, webRtcConnected, setDesktopInputControl);
   const handleToggleSpeakerAudio = useCallback(() => {
     const nextValue = !speakerAudioEnabled;
     setWebRtcAudioWarnings(previous => ({ ...previous, speaker: undefined }));
@@ -731,7 +733,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     assignedDevices.selected?.capabilities.includes('text_input') === true;
   const pointerInputSupported = !registeredDeviceId ||
     assignedDevices.selected?.capabilities.includes('pointer_input') === true;
-  const canDispatchDesktopInput = canDispatchRemoteDesktopInput({
+  const canDispatchDesktopInput = collaboration.state ? desktopInputControl.hasControl : canDispatchRemoteDesktopInput({
     streamType,
     control: desktopInputControl,
     isRegisteredPeripheral: selectedPeripheral,
@@ -1543,6 +1545,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
+        collaborationOverlay={<StreamCollaborationOverlay state={collaboration.state} send={collaboration.send}
+          surface={interactiveContainerRef} video={webRtcVideoRef} />}
         variant={variant}
         showControls={showControls || selectedPeripheral}
         stream={selectedMediaEvent}
@@ -1560,11 +1564,12 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         isInteractive={isRtcInteractive && !appControlPickerOpen}
         onNativeFullscreenChange={setIsNativePlayerFullscreen}
         desktopInputControl={
-          streamType === 'desktop' && !selectedPeripheral ? desktopInputControl : undefined
+          collaboration.state || (streamType === 'desktop' && !selectedPeripheral) ? desktopInputControl : undefined
         }
         onTakeDesktopControl={
-          streamType === 'desktop' && !selectedPeripheral
+          collaboration.state || (streamType === 'desktop' && !selectedPeripheral)
             ? () => {
+                if (collaboration.state) { collaboration.send({ type: 'takeControl' }); return; }
                 const requestTakeControl = takeDesktopInputControlRef.current;
                 if (requestTakeControl) {
                   requestTakeControl();
