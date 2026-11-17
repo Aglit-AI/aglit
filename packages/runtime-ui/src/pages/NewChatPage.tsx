@@ -677,6 +677,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
       return null;
     }
     const needsSessionOverride = Boolean(
+      !isTerminalLikeLiveStream(primaryStream) &&
       normalizedStreamControlSessionId &&
       primaryStream.sessionId !== normalizedStreamControlSessionId
     );
@@ -753,7 +754,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             showFooter={!avatarMonitorActive}
             showDeviceSelector={!avatarMonitorActive}
             lockStreamTarget={avatarMonitorActive}
-            borderless={true}
+            borderless={!isTerminalLikeLiveStream(interactivePrimaryStream)}
             interactionBlocked={connectionPending}
             suppressInteractionBlockedNotice={false}
             onToggleFullscreen={() => {
@@ -2427,10 +2428,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setFullscreenLiveStreamId(null);
     liveStreamHydrationStateRef.current = {};
   }, [effectiveRemoteDeviceId, selectedAssistantId]);
-  const expandedLiveStream = React.useMemo(
-    () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
-    [fullscreenLiveStreamId, liveStreams]
-  );
+  const expandedLiveStream = React.useMemo(() => {
+    const displayed = liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId);
+    if (displayed) return displayed;
+    // A terminal is owned by the open chat, rather than the device desktop session.
+    const terminal = concreteRouteSessionId && fullscreenLiveStreamId
+      ? allLiveStreamMaps[concreteRouteSessionId]?.[fullscreenLiveStreamId] : null;
+    return isTerminalLikeLiveStream(terminal) &&
+      terminal?.sessionId === concreteRouteSessionId &&
+      terminal.employeeId === stableSessionLaunchEmployeeId ? terminal : null;
+  }, [fullscreenLiveStreamId, liveStreams, allLiveStreamMaps, concreteRouteSessionId,
+    stableSessionLaunchEmployeeId]);
   const streamStageElementRef = React.useRef<HTMLDivElement | null>(null);
   const [avatarMonitorTarget, setAvatarMonitorTarget] = React.useState<HTMLElement | null>(null);
   useAvatarMonitorPlacement(streamStageElementRef, avatarMonitorTarget);
@@ -4562,8 +4570,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const revealLinkedDesktop = (event: Event) => {
       const { type, streamId } = (event as CustomEvent<{ type?: string; streamId?: string }>).detail ?? {};
       if (type !== 'live_stream_expand' && type !== 'live_stream_focus') return;
-      const terminal = currentLiveStreams.find(stream =>
-        stream.streamId === streamId && stream.appId === WELL_KNOWN_APP_IDS.TERMINAL);
+      const terminal = Object.values(allLiveStreamMaps[activeChatSessionId] ?? {}).find(stream =>
+        stream.streamId === streamId && isTerminalLikeLiveStream(stream) &&
+        stream.sessionId === activeChatSessionId &&
+        stream.employeeId === activeChatEmployeeId);
       if (terminal) {
         setParticipantDesktopOpenScope(null);
         setFocusedLiveStreamId(terminal.streamId);
@@ -4583,7 +4593,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return () => window.removeEventListener(eventName, revealLinkedDesktop);
   }, [
     activeChatSessionId,
-    currentLiveStreams,
+    activeChatEmployeeId,
+    allLiveStreamMaps,
     participantDesktopScope,
     compactDesktopStream?.streamId,
     isCompactStreamViewport,
