@@ -5,6 +5,7 @@ import type { MobileSharedCodexModels, SharedCodexTokens } from './mobileSharedC
 import { getRemoteSurfaceHostUrl, REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
 import { describeMobileSshAccess } from './mobileSsh';
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
+import { projectModelFacingToolSchema } from '@aglit-ai/runtime-api/provider/tool-schema';
 import { buildEmployeeSystemPrompt, visibleUserMessage, formatTeamDeviceContext } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn, createCodexTurnEventBroker } from '@aglit-ai/runtime-api/provider/codex-turn';
 import { CodexAdapter, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
@@ -769,13 +770,13 @@ export class MobileCodexAdapter {
         } };
       const titleTool = this.session?.setChatTitle || this.session?.projectTool ? [{ type: 'function', name: 'p1_system',
         description: 'Read private SSH conventions with get_ssh_access, set this chat title with set_chat_title, or list/register/rename this employee\'s shared projects with get_team_projects/initialize_project/rename_project/remove_project. Initialize with name or path; rename with existing path and name; remove with stable project_id or existing path. Removal stops account syncing and retains local files. Registered projects sync across devices by default. These project actions do not grant filesystem or shell access.',
-        inputSchema: { oneOf: [
+        inputSchema: projectModelFacingToolSchema({ inputSchema: { oneOf: [
           ...(this.session?.setChatTitle ? [{ type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
             action: { type: 'string', const: 'set_chat_title' }, title: { type: 'string', minLength: 1, maxLength: 100 },
           } }] : []),
           { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'string', const: 'get_ssh_access' } } },
           ...(this.session?.projectTool ? MOBILE_PROJECT_SCHEMAS : []),
-        ] },
+        ] }, frameworkParams: { requiredParams: ['x_aglit_ai_tool_reason'], includeApprovalRequest: false } }),
       }] : [];
       const todoTools = this.session?.todoTool ? [{ type: 'function', name: 'p1_todo', description: 'Manage this chat’s saved todos. request_json: {action:"add",items:["Outcome"]}, {action:"view",statusFilter?:"pending"|"in_progress"|"completed"|"not_possible"|"unresolved"|"resolved"}, or {action:"mark_done",todoId,completionSummary,proof:{toolExecutionId,caption?}}. Completion requires an earlier successful source tool in this chat. Cancel with cancelledType (not_possible/no_longer_needed/error/other) and cancelledReason instead of summary/proof. Keep blocked work open.', inputSchema: toolInputSchema }] : [];
       const currentManagerContract = visible && this.session?.employeeTool
