@@ -9,11 +9,21 @@ import { customerProviderLabels } from '../../../../host-setup-shared/src/ui/Cus
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { useAuth } from '../../hooks/useAuth';
+import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { AccountApiKeySettings } from '../setup/AdvancedApiKeySettings';
 import { ProviderIcon } from './ProviderIcon';
 
 type Catalog = { models: { id: string; name: string; provider: string }[]; defaultModel: string | null };
 type Account = RuntimeApi.ModelConnectionSnapshot['connections'][number];
+
+const isAccountPool = (account: Account): boolean =>
+  (account.source_connection_id ?? account.id).startsWith('local:pool:');
+
+function defaultAccountPool(accounts: Account[], provider: string | null): Account | undefined {
+  const pools = accounts.filter(account => isAccountPool(account) &&
+    (!provider || account.models.some(model => model.provider === provider)));
+  return pools.find(account => account.kind === 'local') ?? pools[0];
+}
 interface Props {
   employeeId: string; provider: Provider | null; model: string; onChange(provider: Provider, model: string): void;
   connectionId?: string | null; onConnectionChange?(id: string | null): void;
@@ -24,6 +34,7 @@ interface Props {
 export function ProviderModelSelector({ employeeId, provider, model, onChange, connectionId = null, onConnectionChange,
   disabled = false, appearance = 'dark', onValidityChange, useModelProxy = true, onModelProxyChange, showAccountControls = true, apiKeyControls, apiKeyDisabled = false }: Props) {
   const { user } = useAuth();
+  const visible = useDocumentVisibility();
   const settingsDeviceId = useAgentSettingsDeviceId();
   const modelProxyAction = (args: Parameters<typeof executeModelProxyAction>[0]) => executeModelProxyAction(args,settingsDeviceId,employeeId);
   const [addingApiKey, setAddingApiKey] = useState(false);
@@ -38,28 +49,51 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; selectionUsesModelProxy: boolean; localProxyId?: string } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => { setFailure(scope); controller.abort(); }, 20000);
+    if (!visible) return;
+    let refresh: ReturnType<typeof setTimeout>;
+    let deadline: ReturnType<typeof setTimeout>;
+    let current: AbortController;
+    let disposed = false;
+    const load = async () => {
+      const controller = new AbortController();
+      current = controller;
+      deadline = setTimeout(() => { setFailure(scope); controller.abort(); }, 20_000);
+      try {
+        const response = await modelProxyAction({model_action:'catalog',employee_id:employeeId});
+        const value = response.catalog_result;
+        if (!value?.success || value.catalog && !Array.isArray(value.catalog.models)) throw Error('Invalid catalog');
+        if (!controller.signal.aborted) {
+          setFailure(null);
+          setResult({ scope, catalog: value.catalog, accounts: value.accounts,
+            localProxyId: value.settings?.connectionId ?? undefined,
+            selectionUsesModelProxy: value.settings?.useModelProxy === true,
+            proxyingEnabled: value.proxyingEnabled === true });
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailure(scope);
+      } finally {
+        clearTimeout(deadline);
+        if (!disposed) refresh = setTimeout(load, 60_000);
+      }
+    };
     setFailure(null);
-    void modelProxyAction({model_action:'catalog',employee_id:employeeId}).then(response => {
-      const value = response.catalog_result;
-      if (!value?.success || value.catalog && (!Array.isArray(value.catalog.models))) throw Error('Invalid catalog');
-      if (!controller.signal.aborted) setResult({ scope, catalog: value.catalog,
-        accounts: value.accounts,
-        localProxyId: value.settings?.connectionId ?? undefined,
-        selectionUsesModelProxy: value.settings?.useModelProxy === true,
-        proxyingEnabled: value.proxyingEnabled === true });
-    }).catch(() => { if (!controller.signal.aborted) setFailure(scope); }).finally(() => clearTimeout(timeout));
-    return () => { controller.abort(); clearTimeout(timeout); };
-  }, [employeeId, scope]);
+    void load();
+    return () => {
+      disposed = true;
+      current?.abort();
+      clearTimeout(deadline);
+      clearTimeout(refresh);
+    };
+  }, [employeeId, scope, visible]);
   const accounts = loaded ? result.accounts : undefined;
   const directModels = accounts ? accounts.filter(account => account.available).flatMap(account => account.models) : catalog?.models;
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length);
-  const sourceAccounts = accountOptions;
-  const account = sourceAccounts.find(value => value.id === connectionId || value.connection_ids?.includes(connectionId ?? '')) ?? (!connectionId
-    ? sourceAccounts.find(value => value.id === result?.localProxyId) ??
-      sourceAccounts.find(value => value.models.some(candidate => candidate.provider === provider && candidate.id === model)) ??
-      sourceAccounts.find(value => value.models.some(model => model.provider === provider)) ?? sourceAccounts[0]
+  const providerPools = accountOptions.filter(value => isAccountPool(value) && value.models.some(model => model.provider === provider));
+  const account = accountOptions.find(value => value.id === connectionId || value.connection_ids?.includes(connectionId ?? '')) ?? (!connectionId
+    ? accountOptions.find(value => value.id === result?.localProxyId) ??
+      defaultAccountPool(accountOptions, provider) ??
+      accountOptions.find(value => value.models.some(candidate => candidate.provider === provider && candidate.id === model)) ??
+      accountOptions.find(value => value.models.some(model => model.provider === provider)) ?? accountOptions[0]
     : undefined);
   const proxies = accountOptions;
   const providerModels = (directModels ?? []).filter(value => !customerOAuthUnsupportedProviders.some(provider => provider === value.provider));
@@ -72,8 +106,9 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   useEffect(() => {
     if (!loaded || disabled || failure === scope) return;
     if (account && account.id !== connectionId) onConnectionChange?.(account.id);
-    if (account && result && useModelProxy !== result.selectionUsesModelProxy)
-      onModelProxyChange?.(result.selectionUsesModelProxy);
+    const useBroker = account && isAccountPool(account)
+      ? true : result?.selectionUsesModelProxy;
+    if (account && useBroker !== undefined && useModelProxy !== useBroker) onModelProxyChange?.(useBroker);
     const sourceModels = (account?.models ?? (!accounts ? catalog?.models : []) ?? []).filter(value =>
       useModelProxy || !customerOAuthUnsupportedProviders.some(provider => provider === value.provider));
     if (sourceModels.some(value => value.provider === provider && value.id === model)) return;
@@ -98,7 +133,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         const proxy = proxies.find(value => value.id === connectionId && value.models.some(model => model.provider === id)) ??
           proxies.find(value => value.models.some(model => model.provider === id));
         const current = accountOptions.find(value => value.id === connectionId && value.models.some(model => model.provider === id));
-        const selected = current ?? (useModelProxy ? proxy ?? local : local ?? proxy);
+        const selected = current ?? defaultAccountPool(accountOptions, id) ?? (useModelProxy ? proxy ?? local : local ?? proxy);
         if (!selected && accounts) return;
         onModelProxyChange?.(Boolean(selected));
         onConnectionChange?.(selected?.id ?? null);
@@ -125,7 +160,9 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         <option value="" disabled>Select an account</option>
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
           .filter(value => value.models.some(model => model.provider === provider))
-          .map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
+          .map(value => <option key={value.id} value={value.id}>{isAccountPool(value)
+            ? `Pool (Rotate across accounts)${providerPools.length > 1 ? ` · ${value.name}` : ''}`
+            : value.name}</option>)}
       </select>
     </label>
     {!addingApiKey && account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&

@@ -34,10 +34,17 @@ function fixture(voicePreference) {
   const state = { revision: 1, preferred_connection_id: 'local:pool:test', endpoints: [],
     published_models: [], proxying_enabled: true, serving_enabled: false,
     pools: [{ id: 'local:pool:test', name: 'Pool', connection_ids: ['local:free', 'local:paid'] }] };
+  const pinned = new Map();
   const service = new ModelConnectionService({ ownerId: 'owner', scopeId: 'session',
     async nativeVoiceConnection() { return voicePreference ?? null; },
     async assertOwner() { if (!authorized) throw Error('Owner changed'); },
-    async state(action) { assert.equal(action, 'read'); return structuredClone(state); },
+    async state(action, input) {
+      if (action === 'read') return structuredClone(state);
+      assert.equal(action, 'pin-pool-account');
+      const key = JSON.stringify([input.poolId, input.sessionId]);
+      if (!pinned.has(key)) pinned.set(key, input.accountId);
+      return { ...state, pool_account_id: pinned.get(key) };
+    },
     async local() { return accounts; },
     async remote() { throw Error('No remote credential transfer expected'); },
     async dispatchCredential() { throw Error('No text inference expected'); },
@@ -121,4 +128,19 @@ test('an explicit model account is never replaced by a global voice preference',
  const f=fixture('local:other-paid');const voice=await f.service.acquireNativeVoiceAccount('local:paid');
  assert.equal(voice.connectionId,'local:paid');assert.equal((await voice.headers())['chatgpt-account-id'],'local:paid');
  assert.ok(f.reads.every(id=>id==='local:paid'));
+});
+
+test('a saved pool skips expired accounts and pins the eligible account to the chat', async () => {
+  const f = fixture();
+  const poolId = 'local:pool:test';
+  const session = '403dffa3-0353-4d2f-a214-d0870b9b519d';
+  f.accounts[0].expiresAt = Date.now() - 1;
+  const first = await f.service.credential('gpt-test', session, poolId);
+  assert.equal(first.accountId, 'local:paid');
+  f.accounts[0].expiresAt = Date.now() + 60000;
+  const repeated = await Promise.all(Array.from({ length: 4 }, () => f.service.credential('gpt-test', session, poolId)));
+  assert.ok(repeated.every(value => value.accountId === first.accountId));
+  f.accounts[1].expiresAt = Date.now() - 1;
+  await assert.rejects(f.service.credential('gpt-test', session, poolId), /unavailable/);
+  assert.equal((await f.service.credential('gpt-test', '062812dd-67d2-4b03-8603-227ffa3a88c5', poolId)).accountId, 'local:free');
 });
