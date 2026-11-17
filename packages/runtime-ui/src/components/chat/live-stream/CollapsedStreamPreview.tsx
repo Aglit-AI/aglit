@@ -34,7 +34,7 @@ import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
-import { resolveStreamToolPresentation } from '../shared/streamToolPresentation';
+import { resolveStreamTerminalCommand, resolveStreamToolPresentation } from '../shared/streamToolPresentation';
 import { StreamPreviewThumbnailFrame } from './StreamPreviewThumbnailFrame';
 import { TerminalStreamView } from './LazyTerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
@@ -480,7 +480,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
   const shouldRenderTerminalPreview = Boolean(displayTerminalEntry);
-  const displayTerminalContent = terminalContent || '';
+  const terminalCommand = resolveStreamTerminalCommand(
+    displayEntry?.streamId ?? streamId, toolExecutions ?? []
+  );
+  const displayTerminalContent = terminalCommand ?? terminalContent ?? '';
   // Keep native/RTC capture and frame hydration mounted without reserving an
   // empty card. A later stream frame or terminal receipt reveals the same card.
   const hideEmptyPreview = shouldRenderTerminalPreview
@@ -623,8 +626,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           {shouldRenderTerminalPreview ? (
             <TerminalStreamView
               content={displayTerminalContent}
-              className="h-full w-full"
+              className="h-full w-full [&_pre]:text-[8px] [&_pre]:leading-[10px]"
               variant="compact"
+              thumbnailCommand={terminalCommand}
               title={previewDisplayName ?? 'Terminal'}
               showHeader={false}
               autoScroll
