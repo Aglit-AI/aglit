@@ -842,6 +842,10 @@ export interface GeneratedPublicApiRoutes {
     input: Record<string, unknown>;
     output: components['schemas']['GenericObject'];
   };
+  '/me/push/attention': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
   '/me/push/devices': {
     input: {
   "recipientEmail"?: string;
@@ -2091,6 +2095,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: [],
+  },
+  '/me/push/attention': {
+    pathTemplate: '/me/push/attention',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/me/push/devices': {
     pathTemplate: '/me/push/devices',

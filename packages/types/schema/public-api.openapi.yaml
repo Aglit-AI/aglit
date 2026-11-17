@@ -4062,6 +4062,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiPushNotificationPreferencesResponse'
+  /me/push/attention:
+    post:
+      operationId: post_me_push_attention
+      summary: Publish participant chat activity
+      description: Root alias for signed routing-only in-app attention.
+      security: [{ managedDeviceSignature: [] }]
+      responses:
+        '200':
+          description: Participant event retained
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
   /me/push/send:
     post:
       operationId: post_me_push_send
