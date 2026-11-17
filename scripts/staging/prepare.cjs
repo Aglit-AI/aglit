@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {ORIGIN,digest,manifestAt,privateJson}=require('./runtime.cjs');
+const {verifyWebsiteEnvironment}=require('./website-environment.cjs');
 async function prepare({reuseOnly=false}={}){
  const root=path.resolve(__dirname,'../..');
  const source=await require('./source.cjs').verifyStagingSource(root);
@@ -29,6 +30,7 @@ async function prepare({reuseOnly=false}={}){
    let cached;
    try{cached=manifestAt(artifact);}catch{/* An incomplete or changed output is rebuilt. */}
    if(cached?.cacheKey===cacheKey&&cached.sourceSha===sourceSha){
+    verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
     console.log('Reused verified staging candidate '+sourceSha+' at '+artifact);return artifact;
    }
    if(!reuseOnly)fs.rmSync(artifact,{recursive:true});
@@ -62,9 +64,11 @@ async function prepare({reuseOnly=false}={}){
    'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':JSON.stringify(ORIGIN),'import.meta.env.VITE_APP_HOST':JSON.stringify(ORIGIN),'import.meta.env.VITE_DOMAIN_NAME':JSON.stringify('staging.aglit.ai'),'import.meta.env.VITE_APP_SCHEME':JSON.stringify('aglit-ai-staging'),'import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID':JSON.stringify(registration.googleLoginWebClientId),'import.meta.env.VITE_APPLE_CLIENT_ID':JSON.stringify(registration.appleClientId)}}));
   const copy=spawnSync(process.execPath,[path.join(root,'packages/public-api/scripts/copy-chat-dist.cjs')],{cwd:root,stdio:'inherit',env:{...process.env,AGLIT_SKIP_DESKTOP_CHAT_BUILD:'1',AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR:renderer,AGLIT_REMOTE_ACCESS_DIST_DIR:path.join(artifact,'assets')}});
   if(copy.status!==0)throw Error('Staging renderer asset preparation failed');
-  // Serve the shared website at / and retain the trusted Console at /remote-access/.
+  // Browser sessions return to the Console alias after OAuth on the registered account origin.
   const website=path.join(root,'packages/web-app');
-  const websiteEnv={...process.env,VITE_APP_HOST:ORIGIN+'/remote-access',VITE_PUBLIC_CHAT_BASE_URL:ORIGIN+'/remote-access',VITE_OAUTH_CALLBACK_ORIGIN:ORIGIN,VITE_CLI_INSTALL_COMMAND:''};
+  const consoleOrigin='https://console.'+new URL(registration.origin).hostname;
+  const websiteEnv={...process.env,VITE_APP_HOST:consoleOrigin,VITE_PUBLIC_CHAT_BASE_URL:consoleOrigin,
+   VITE_PUBLIC_API_BASE_URL:'/api',VITE_OAUTH_CALLBACK_ORIGIN:registration.origin,VITE_CLI_INSTALL_COMMAND:''};
   const previousEnv=process.env;
   try{
    process.env=websiteEnv;
@@ -72,6 +76,7 @@ async function prepare({reuseOnly=false}={}){
    if(!websiteConfig)throw Error('Canonical website build configuration required');
    await build(mergeConfig(websiteConfig.config,{root:website,configFile:false,envDir:false,build:{outDir:path.join(artifact,'website'),emptyOutDir:true,watch:null}}));
   }finally{process.env=previousEnv;}
+  verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
   for(const name of ['runtime.cjs','install.cjs','transfer-custody.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   const files={};
   function inventory(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){

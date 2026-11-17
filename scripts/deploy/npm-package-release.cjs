@@ -336,8 +336,8 @@ async function main() {
   if(supervised){
     const live=authority.supervisedStaging({root,packageName:'cli',platform:'mac',source:revision});
     pairedDesktopPipeline = !live.branch && live.pairedDesktop === true;
-    const macBranch = live.branch === 'staging-mac' || live.pairedDesktop && live.branch === 'mac';
-    const windowsBranch = live.branch === 'staging-windows' || live.pairedDesktop && live.branch === 'windows';
+    const macBranch = live.branch === 'staging-mac' || live.branch === 'mac';
+    const windowsBranch = live.branch === 'staging-windows' || live.branch === 'windows';
     if (macBranch || windowsBranch) {
       need(advancePlatform === undefined && stagingIteration === undefined, 'RELEASE_STAGING_PLATFORM');
       stagingPlatform = macBranch ? 'mac' : 'win';
