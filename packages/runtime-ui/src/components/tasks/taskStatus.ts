@@ -48,6 +48,14 @@ const hasCompletedTodos = (
   summary: P1ChatConversationSummary,
   supplementalContext?: Record<string, unknown> | null
 ): boolean => {
+  const task = getTaskRecord(summary);
+  const progress = task?.progress as Record<string, unknown> | undefined;
+  // The paginated board returns canonical current checklist progress, rather
+  // than the legacy session todoSummary. Use that same evidence for Done.
+  if (progress?.basis === 'current_todos' && progress.reason === null) {
+    const total = toCount(progress.total);
+    return total > 0 && toCount(progress.completed) === total;
+  }
   const todos = getTodoSummary(summary, supplementalContext);
   const total = toCount(todos?.total);
   return total > 0 && toCount(todos?.completed) === total;
