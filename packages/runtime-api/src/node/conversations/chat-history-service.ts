@@ -3870,7 +3870,7 @@ ${toolsList}
                 sanitizedToolData?.approvalRequired === true ||
                 sanitizedToolData?.response?.approvalRequired === true ||
                 sanitizedToolData?.response?.status === 'pending_approval' ||
-                sanitizedToolData?.metadata?.status === 'pending';
+                sanitizedToolData?.metadata?.approvalStatus === 'pending';
               if (approvalRequired) {
                 toolRecord.requiresApproval = true;
                 if (!toolRecord.approvalStatus) {
