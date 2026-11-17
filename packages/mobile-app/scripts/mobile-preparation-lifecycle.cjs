@@ -282,10 +282,11 @@ function createLifecycle(options={}) {
   }return result;
  }
  function begin(output,kind){destination(output);return locked(kind,dir=>{retire(dir,kind);const rows=records(dir,kind),materialized=rows.filter(({r})=>{
-  if(r.status==='consumer-trimmed')return false;
-  // A closed failed build may still need its files for diagnosis. Count its
-  // bytes against the disk budget, rather than reserving a build slot.
-  if(['consumer-failed','preparation-failed'].includes(r.status)&&closedPid(r.ownerPid))return false;
+  // Trimming dependencies can leave the entire frozen source behind. Keep that
+  // payload in the capacity count until its original owner actually retires it.
+  if(r.status==='consumer-trimmed')return fs.existsSync(path.join(r.output,'source'));
+  // Failed inputs that could not be retired still consume a preparation slot.
+  // A closed PID alone must not admit unbounded replacement source copies.
   // A legacy export may have written its signed build receipt before recording
   // completion in the preparation catalog. Preserve the archive and upload journal.
   if(sealedStagingPreparation(r))return false;
