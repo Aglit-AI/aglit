@@ -114,6 +114,23 @@ platform/stage, with existing operator, CSRF and revision checks. Missing gates
 remain unavailable; a command already running finishes normally.
 No retired controller dispatch or device-service control request runs.
 
+Use one canonical `p1_pipeline` `promote` action to approve selected release
+candidates. Supply `environment: "production"`, one `request_id`, and a `releases`
+array containing each candidate's `pipeline_id`, `run_id`, `source_commit` and
+`expected_revision` from fresh controller readback. The legacy single-candidate
+form remains supported. Production selects both Mobile branches and Host's
+configured manual Mac review/Windows publication boundaries. An exact stage path
+still selects only that boundary.
+
+Promotion saves intent for those exact runs and sources even while QA is running.
+The existing scheduler waits for successful prerequisites and native admission,
+then proceeds without another promotion. Restart preserves the approval; a new
+run/source does not inherit it. Explicit later pauses revoke the affected grant.
+A batch returns each candidate as approved, blocked or unknown. Retain its request
+and exact bindings after an uncertain reply, inspect the original runs, and reuse
+that same request for recovery; completed per-run receipts prevent duplicate
+approval. A blocked candidate does not replay another candidate's release.
+
 The overview and selected page read once on entry and again only with Refresh.
 Package reports load alongside employee-device discovery, and each available result
 renders immediately. A selected employee device is checked first, with at most three

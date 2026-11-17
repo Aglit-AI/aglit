@@ -1,7 +1,7 @@
 'use strict';
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
-const {promotionNodes,isRunPromoted,assertPromotionReady}=require('./pipeline-promotion.cjs');
+const {promotionNodes,isRunPromoted,assertPromotionEligible}=require('./pipeline-promotion.cjs');
 
 function isClosedStagingReadiness(run, node, command) {
   const platform = node.key === 'staging-mac/ready' ? 'mac' : node.key === 'staging-windows/ready' ? 'win' : null;
@@ -202,7 +202,7 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(revision!==input.expectedRevision || revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline progression changed; refresh before promoting');
       await reconcile(run);
       const nodes=promotionNodes(run,input.environment);
-      assertPromotionReady(run,nodes);
+      assertPromotionEligible(run,nodes);
       if(nodes.some(node=>isRunPromoted(run,node.key)))throw conflict('This candidate already has a one-time promotion');
       const approvedAt=now();
       run.promotions??={};

@@ -6,7 +6,8 @@ function promotionNodes(run, environment) {
   const target = environment === 'prod' ? 'production' : environment;
   const stages = run.nodes.filter(node => !node.workflow);
   const exact = stages.filter(node => node.key === target);
-  const nodes = exact.length ? exact : stages.filter(node => node.stageId === target || node.name?.toLowerCase() === target.toLowerCase());
+  const matched = exact.length ? exact : stages.filter(node => node.stageId === target || node.name?.toLowerCase() === target.toLowerCase());
+  const nodes = matched.length || target !== 'production' ? matched : stages.filter(node => node.manualApproval === true);
   if (!nodes.length) throw conflict('Promotion stage not found; use its exact stage ID or branch/stage path');
   return nodes;
 }
@@ -14,25 +15,29 @@ function isRunPromoted(run, key) {
   const grant = run.promotions?.[key];
   return Boolean(grant && grant.runId === run.id && grant.sourceCommit === run.sourceCommit && grant.configRevision === run.configRevision);
 }
-function assertPromotionReady(run, nodes) {
+function assertPromotionEligible(run, nodes) {
   const commands = new Map(run.commands.map(command => [command.id,command]));
-  const plan = new Map(run.nodes.map(node => [node.key,node]));
-  const checked = new Set();
-  function dependency(key) {
-    if (checked.has(key)) return;
-    checked.add(key);
-    const command = commands.get(key), node = plan.get(key);
-    if (!node || command?.status !== 'succeeded' || command.cancelRequestedAt ||
-        command.attempts.some(attempt => attempt.closureConfirmed !== true))
-      throw conflict('Promotion prerequisites have not completed successfully: '+key);
-    for (const parent of node.needs) dependency(parent);
-  }
+  // Approval records intent for this exact candidate. The scheduler retains
+  // dependency, pause, native-closure and execution admission checks at launch.
   for (const node of nodes) {
     const command = commands.get(node.key);
     if (command?.status !== 'pending' || command.cancelRequestedAt || command.retryAt || command.capacityRetryAt ||
         command.resourceRepair || command.repair || command.attempts.length)
       throw conflict('Promotion requires an unstarted pending stage: '+node.key);
-    for (const parent of node.needs) dependency(parent);
   }
 }
-module.exports = {promotionNodes,isRunPromoted,assertPromotionReady};
+function promotionPrerequisitesComplete(run, node) {
+  const commands = new Map(run.commands.map(command => [command.id,command]));
+  const plan = new Map(run.nodes.map(item => [item.key,item]));
+  const checked = new Set();
+  function complete(key) {
+    if (checked.has(key)) return true;
+    const command = commands.get(key), parent = plan.get(key);
+    if (!parent || command?.status !== 'succeeded' || command.cancelRequestedAt ||
+        command.attempts.some(attempt => attempt.closureConfirmed !== true)) return false;
+    checked.add(key);
+    return parent.needs.every(complete);
+  }
+  return node.needs.every(complete);
+}
+module.exports = {promotionNodes,isRunPromoted,assertPromotionEligible,promotionPrerequisitesComplete};
