@@ -110,6 +110,14 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  const custody=async()=>{held.assertUnchanged();await metadataCustody();};
  const verify=async()=>{await custody();artifact.verifyApplication(saved.app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(saved.candidate.file,artifact.admitInstallerIdentity(value.installerIdentity));};
  if(buildOnly){await verify();console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,uploaded:false,submittedForReview:false,released:false}));return;}
+
+ // Prepare only the exact missing MANUAL version through the normal authorized
+ // producer. Keep signing/artifact custody and all review/publication gates.
+ await uploader.prepareStoreVersion({candidate:saved.candidate,directory:work,
+  account:{issuerId:value.appStoreConnect.issuerId,keyId:value.appStoreConnect.keyId},
+  verify,request:require('./mac-store-review.cjs').appleRequest(value.appStoreConnect,key.bytes),
+  authorize:async()=>{need(process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION);const permission=await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();need(permission?.authorized===true);return permission;}});
+
  const request=async route=>{await custody();const result=await appleRequest(route);await custody();return result;};
  const command=async validate=>{await verify();await uploader.runAltool(saved.candidate,value.appStoreConnect,validate);await verify();};
  uploadedBuild=await uploader.upload({candidate:saved.candidate,directory:work,verify,request,command,onObservation:value=>console.log(JSON.stringify(value))});
