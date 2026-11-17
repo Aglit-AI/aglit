@@ -11,8 +11,9 @@ export function CustomerProviderModelSelection({ providers, provider, onProvider
   disabled?: boolean; showModels?: boolean; optionalModel?: boolean; appearance?: 'light' | 'dark';
   children?: ReactNode; icon?(id: string): ReactNode; layout?: 'row' | 'grid';
 }) {
-  const choices = availableProviderChoices(providers);
-  const modelSelect = <CustomerSetupModelSelect fullWidth mobile appearance={appearance} value={model}
+  const choices = availableProviderChoices(providers)
+    .sort((first, second) => Number(second.id === 'codex') - Number(first.id === 'codex'));
+  const modelSelect = <CustomerSetupModelSelect fullWidth appearance={appearance} value={model}
     disabled={disabled || !models.length} onChange={onModelChange}>
     <option value="">Choose a model</option>
     {models.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}

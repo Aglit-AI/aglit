@@ -13,6 +13,9 @@ export async function saveModelSelection(employeeId: string, selection: {
       ...(selection.useModelProxy === undefined ? {} : {use_model_proxy:selection.useModelProxy}),
       ...(selection.connectionId === undefined ? {} : {connection_id:selection.connectionId})},deviceId);
     if (!result.success) throw new Error('Couldn’t save model settings.');
+    // Current runtimes reread the exact resolved account and transport before acknowledging.
+    if (result.saved_selection?.provider === selection.provider && result.saved_selection.model === selection.model)
+      return;
   } catch (failure) { writeFailure = failure; }
   const {agent} = await agentSettingsAction('overview',employeeId,undefined,deviceId);
   const settings = agent.providerSettings;

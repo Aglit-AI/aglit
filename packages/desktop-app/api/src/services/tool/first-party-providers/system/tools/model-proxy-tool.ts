@@ -12,7 +12,7 @@ import { prepareSelectedUserModelConnection } from '../../../../provider/model-c
 
 const fields: Record<string, string[]> = {
   voice_profiles: [], connect_voice: ['provider','browser_profile'], disconnect_voice: ['connection_id'], select_voice: ['connection_id'],
-  catalog: ['employee_id','use_model_proxy','connection_id'],
+  catalog: ['employee_id','use_model_proxy','connection_id','local_only'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
   list: [], credentials: [], discover: ['endpoint_url'], save: ['endpoint_url','model_id','endpoint_id','name','select_model'],
   delete: ['connection_id','model_id','expected_revision'],
@@ -80,11 +80,10 @@ async function performModelProxy(args: Record<string, any>) {
   if (operation === 'catalog' || operation === 'select') {
     if (typeof args.employee_id !== 'string' || !args.employee_id) throw Error('Agent required');
     if (operation === 'catalog') return {action:'model_proxy',catalog_result:await readAgentModelCatalog(storage,args.employee_id,{
-      useModelProxy:args.use_model_proxy,connectionId:args.connection_id,
+      useModelProxy:args.use_model_proxy,connectionId:args.connection_id,localOnly:args.local_only === true,
     },assertOwner)};
     const input = {provider:args.provider,model:args.model_id,useModelProxy:args.use_model_proxy,connectionId:args.connection_id};
-    await saveAgentModelSelection(storage,args.employee_id,input,assertOwner,true);
-    return {action:'model_proxy',success:true};
+    return {action:'model_proxy',...await saveAgentModelSelection(storage,args.employee_id,input,assertOwner,true)};
   }
   if (operation === 'discover') {
     const catalog = await discover(endpointUrl(args.endpoint_url));

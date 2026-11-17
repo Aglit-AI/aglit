@@ -125,7 +125,7 @@ async function createUi(interactive, prompts) {
         return await answer(p.confirm({message:'Install unsigned Aglit Desktop '+clean(version)+'? Windows security settings still apply.',initialValue:false}));
       } finally { activeSpinner?.start('Verify and install Desktop'); }
     },
-    async modelConnection(connections, preferred, allowDeferred = false) {
+    async modelConnection(connections, preferred, allowDeferred = false, discoveryPending = false) {
       const accounts = connections;
       const providers = [...new Set(accounts.flatMap(value => value.models.map(model => model.provider)))];
       const isOpenAI = provider => provider === 'codex' || provider === 'openai';
@@ -133,10 +133,12 @@ async function createUi(interactive, prompts) {
       const labels = { codex: 'OpenAI (ChatGPT / Codex)', openai: 'OpenAI', claude: 'Anthropic (Claude)', gemini: 'Google (Gemini)', grok: 'xAI (Grok)', copilot: 'GitHub Copilot' };
       const provider = await answer(p.select({ message: 'Choose your AI provider', options: [
         ...providers.map(value => ({ value, label: labels[value] || clean(value) })),
+        ...(discoveryPending ? [{value:'__show_all_accounts__',label:'Show accounts on other computers'}] : []),
         {value:'__refresh_accounts__',label:'Refresh available accounts'},
         {value:'__add_account__',label:'Add an account or API key…'},
         ...(allowDeferred ? [{ value: '__defer_model__', label: 'Choose a model later' }] : []),
       ] }));
+      if (provider === '__show_all_accounts__') return {showAll:true};
       if (provider === '__refresh_accounts__') return {refresh:true};
       if (provider === '__add_account__') return {addLocal:true};
       if (provider === '__defer_model__') return {deferred:true};

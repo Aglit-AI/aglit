@@ -46,7 +46,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   // The catalog includes every account. Choosing one is local selection, not
   // another discovery request (which can wait for offline peer computers).
   const scope = JSON.stringify([employeeId, deviceId, epoch, attempt, settingsOpen, user?.id ?? user?.email ?? null]);
-  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; selectionUsesModelProxy: boolean; localProxyId?: string } | null>(null);
+  const [result, setResult] = useState<{ scope: string; catalog: Catalog | null; accounts?: Account[]; proxyingEnabled: boolean; selectionUsesModelProxy: boolean; localProxyId?: string; complete: boolean } | null>(null);
   const loaded = result?.scope === scope, catalog = loaded ? result.catalog : null;
   useEffect(() => {
     if (!visible) return;
@@ -58,17 +58,24 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
       const controller = new AbortController();
       current = controller;
       deadline = setTimeout(() => { setFailure(scope); controller.abort(); }, 20_000);
-      try {
-        const response = await modelProxyAction({model_action:'catalog',employee_id:employeeId});
+      const read = async (localOnly: boolean) => {
+        const response = await modelProxyAction({
+          model_action: 'catalog', employee_id: employeeId, ...(localOnly ? { local_only: true } : {}),
+        });
         const value = response.catalog_result;
         if (!value?.success || value.catalog && !Array.isArray(value.catalog.models)) throw Error('Invalid catalog');
-        if (!controller.signal.aborted) {
-          setFailure(null);
-          setResult({ scope, catalog: value.catalog, accounts: value.accounts,
-            localProxyId: value.settings?.connectionId ?? undefined,
-            selectionUsesModelProxy: value.settings?.useModelProxy === true,
-            proxyingEnabled: value.proxyingEnabled === true });
-        }
+        if (controller.signal.aborted || disposed) return;
+        const next = { scope, catalog: value.catalog, accounts: value.accounts,
+          localProxyId: value.settings?.connectionId ?? undefined,
+          selectionUsesModelProxy: value.settings?.useModelProxy === true,
+          proxyingEnabled: value.proxyingEnabled === true, complete: !localOnly };
+        setResult(previous => localOnly && previous?.scope === scope && previous.complete ? previous : next);
+      };
+      // Older runtimes can reject the optional local catalog. Their full read still works.
+      if (!isMobileNativeRuntimeView()) void read(true).catch(() => {});
+      try {
+        await read(false);
+        if (!controller.signal.aborted) setFailure(null);
       } catch {
         if (!controller.signal.aborted) setFailure(scope);
       } finally {
@@ -104,7 +111,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const availableModels = !loaded ? [] : account ? account.models.filter(value => value.provider === provider)
     : accounts ? [] : catalog ? catalog.models.filter(value => value.provider === provider) : [];
   useEffect(() => {
-    if (!loaded || disabled || failure === scope) return;
+    if (!loaded || disabled) return;
     if (account && account.id !== connectionId) onConnectionChange?.(account.id);
     const useBroker = account && isAccountPool(account)
       ? true : result?.selectionUsesModelProxy;
@@ -119,7 +126,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
     if (recommended) onChange(recommended.provider as Provider, recommended.id);
   }, [loaded, disabled, failure, scope, account, accounts, catalog, provider, model, useModelProxy, connectionId, onConnectionChange, onChange, onModelProxyChange]);
   const modelOptions = availableModels.map(value => ({ value: value.id, label: value.name ?? value.id }));
-  const valid = Boolean(!addingApiKey && loaded && failure !== scope && providerOptions.some(value => value.id === provider) && Boolean(result?.proxyingEnabled) &&
+  const valid = Boolean(!addingApiKey && loaded && providerOptions.some(value => value.id === provider) && Boolean(result?.proxyingEnabled) &&
     (!accounts || account) && modelOptions.some(value => value.value === model));
   useEffect(() => { onValidityChange?.(valid); }, [valid, onValidityChange]);
   const labelClassName = `text-xs font-medium ${appearance === 'light' ? 'text-neutral-600' : 'text-slate-300'}`;
@@ -173,7 +180,8 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
     </div>
     </CustomerProviderModelSelection>
     {!loaded && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking available models…</p>}
-    {failure === scope && <p role="alert" className="text-xs text-red-700">Couldn’t load models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
-    {loaded && !modelOptions.length && <p role="status" className="text-xs text-neutral-500">Choose a connected provider account to see its models.</p>}
+    {loaded && !result.complete && failure !== scope && <p role="status" className="text-xs text-neutral-500">Checking other computers for models…</p>}
+    {failure === scope && <p role="alert" className="text-xs text-red-700">{loaded ? 'Couldn’t finish model discovery.' : 'Couldn’t load models.'} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
+    {loaded && result.complete && !modelOptions.length && <p role="status" className="text-xs text-neutral-500">Choose a connected provider account to see its models.</p>}
   </div>;
 }
