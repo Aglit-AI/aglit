@@ -26,9 +26,9 @@ async function buildUi(root,out){
  aliases['@']=path.join(packages,'runtime-ui/src');
  const inputs=new Set();
  const define={
-  __AGLIT_HOSTED_LOCAL_APP__:'true',__AGLIT_SUBDOMAIN_PROXY_PORT__:'""',
-  'import.meta.env.VITE_PUBLIC_API_BASE_URL':'(window.location.origin+"/api")',
-  'import.meta.env.VITE_API_BASE_URL':'(window.location.origin+"/api")',
+  __AGLIT_HOSTED_LOCAL_APP__:'true',__AGLIT_SUBDOMAIN_PROXY_PORT__:'window.location.port',
+  'import.meta.env.VITE_PUBLIC_API_BASE_URL':'window.location.origin',
+  'import.meta.env.VITE_API_BASE_URL':'window.location.origin',
   'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL':'window.location.origin',
   'import.meta.env.VITE_APP_HOST':'window.location.origin',
   'import.meta.env.VITE_DOMAIN_NAME':'window.location.hostname',
