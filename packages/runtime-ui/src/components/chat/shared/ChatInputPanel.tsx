@@ -385,13 +385,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const hasAttachment = pendingAttachments.length > 0;
   const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
   const shouldShowSpeakAction = !composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
-  const keepVoiceAction = isVoiceActive && shouldShowSpeakAction;
+  // An existing call must stay cancellable even if the account catalog refreshes,
+  // a model turn starts, or a draft changes while Voice is connecting.
+  const keepVoiceAction = isVoiceActive && !composerRunActive && !hasContent && !hasAttachment;
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton && composerRunActive,
     hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
-    keepVoiceAction: voiceAvailable && keepVoiceAction,
+    keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout
@@ -712,7 +714,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
-            {shouldShowSpeakAction && voiceModeButton}
+            {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}
 
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (

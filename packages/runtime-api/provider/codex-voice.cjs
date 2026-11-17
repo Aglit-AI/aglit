@@ -72,7 +72,12 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
               if (!Array.isArray(result?.data)) throw new Error('Invalid native voice history.');
               return result.data.slice().reverse();
             }).catch(async error => {
-              if (error?.code !== -32601 || !current()) throw error;
+              if (!current()) throw error;
+              // Codex does not materialize a fresh thread until its first user message.
+              if (error?.code === -32600 &&
+                  error.message === `thread ${call.threadId} is not materialized yet; thread/turns/list is unavailable before first user message`)
+                return [];
+              if (error?.code !== -32601) throw error;
               const result = await rpc.request('thread/read', { threadId: call.threadId, includeTurns: true });
               if (result?.thread?.id !== call.threadId || !Array.isArray(result.thread.turns))
                 throw new Error('Native conversation history is unavailable for Voice.');

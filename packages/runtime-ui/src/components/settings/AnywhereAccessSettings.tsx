@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { typedApi } from '../../api/desktop-api';
 import { useAuth } from '../../hooks/useAuth';
 import { executeTool } from '../../hooks/useToolsAPI';
+import { getRemoteRuntime } from '../../config/remote-runtime';
 
 /** Uses the existing device setting and OAuth boundary; agent IDs grant no access. */
 export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnly = false }: {
@@ -16,6 +17,9 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [fingerprint, setFingerprint] = useState('');
+  const [fingerprintError, setFingerprintError] = useState(false);
+  const canShowFingerprint = !securityOnly && !getRemoteRuntime().enabled && !!user && enabled === true;
   useEffect(() => {
     let current = true;
     setEnabled(null);
@@ -64,6 +68,17 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
     }
     finally { setBusy(false); }
   }
+  async function showFingerprint() {
+    setFingerprintError(false);
+    try {
+      const result = await typedApi.call<{ success?: boolean; status?: { deviceIdentityFingerprint?: string } }>({
+        method: 'GET', path: '/system/remote-user-access', skipCache: true,
+      });
+      const value = result?.status?.deviceIdentityFingerprint;
+      if (!result?.success || !value || !/^[a-f0-9]{64}$/.test(value)) throw new Error('Computer fingerprint unavailable');
+      setFingerprint(value);
+    } catch { setFingerprintError(true); }
+  }
   const pending = busy || isSigningIn;
   return <section aria-labelledby={titleId} className="rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950">
     <div className="flex items-center justify-between gap-5">
@@ -90,6 +105,13 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
       ))}
     </div>
     {!securityOnly && <p className="mt-4 border-t border-neutral-100 pt-3 text-xs leading-5 text-neutral-500">New devices need a one-time code from this computer.</p>}
+    {canShowFingerprint && <div className="mt-3 text-xs">
+      {fingerprint ? <>
+        <span className="font-medium">Computer fingerprint</span>
+        <code className="mt-1 block select-all break-all text-neutral-600">{fingerprint}</code>
+      </> : <button type="button" className="underline" onClick={() => void showFingerprint()}>Show computer fingerprint</button>}
+      {fingerprintError && <p role="alert" className="mt-1 text-red-600">Unable to load the computer fingerprint.</p>}
+    </div>}
     {error && <p role="alert" className="mt-3 text-xs leading-5 text-red-600">{error}</p>}
   </section>;
 }

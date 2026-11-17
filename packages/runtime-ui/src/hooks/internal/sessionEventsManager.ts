@@ -216,6 +216,7 @@ const isBenignSessionStreamError = (error: unknown): boolean => {
     return false;
   }
   return (
+    message === 'native_crypto_stale_key_handle' ||
     message === 'failed to fetch' ||
     message === 'load failed' ||
     message.includes('networkerror') ||

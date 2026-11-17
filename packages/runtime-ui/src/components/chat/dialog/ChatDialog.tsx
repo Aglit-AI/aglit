@@ -3107,8 +3107,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [confirmedNativeVoiceScope, setConfirmedNativeVoiceScope] = useState<string | null>(null);
   // A successful native negotiation is evidence for this exact chat while
   // its account catalog refreshes. Each new call still requires server admission.
-  const voiceAvailable = catalogVoiceAvailable || Boolean(mobileVoiceLaunch) ||
-    Boolean(nativeVoiceScope && confirmedNativeVoiceScope === nativeVoiceScope);
+  // A hosted iPhone chat can mount before its protected read binds the device.
+  // Starting with a null device would be cancelled by that binding, after the
+  // dialog had already consumed its Voice transition.
+  const waitingForMobileVoiceDevice = isMobileEmbeddedPublicChat && routeHasExistingChatSession &&
+    Boolean(remoteRouteDeviceId) && !isPrivateNativeRuntimeView() && !effectiveRemoteDeviceId;
+  const voiceAvailable = !waitingForMobileVoiceDevice && (catalogVoiceAvailable || Boolean(mobileVoiceLaunch) ||
+    Boolean(nativeVoiceScope && confirmedNativeVoiceScope === nativeVoiceScope));
   // Capability discovery starts unavailable and can fail transiently. Keep the
   // selected scene mounted; the existing voice hook remains disabled until the
   // account advertises voice capability. A loading check must not erase mode.
@@ -5353,6 +5358,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setIsVoiceMode(false);
   }, [isVoiceMode, recordingState, voiceError, showError, setIsVoiceMode]);
 
+  useEffect(() => {
+    if (!isMobileEmbeddedPublicChat || !isVoiceMode ||
+        (voiceAvailable && sessionIdForStreams && employeeId)) return;
+    // This only bounds the wait to find the chat and its model account. The
+    // native bridge owns the separate microphone and connection deadlines.
+    const timer = window.setTimeout(() => {
+      showError('Couldn’t connect Voice to this chat. Wait for the computer to connect, then try Voice again.');
+      setIsVoiceMode(false);
+    }, 25_000);
+    return () => window.clearTimeout(timer);
+  }, [isMobileEmbeddedPublicChat, isVoiceMode, voiceAvailable, sessionIdForStreams, employeeId, showError, setIsVoiceMode]);
+
   const prevIsAvatarModeRef = useRef(false);
   useEffect(() => {
     // Capability discovery is asynchronous. Do not consume the mode transition
@@ -7195,6 +7212,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
         } ${windowed && !isMiniChatDialog ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
+        {isMobileEmbeddedPublicChat && isVoiceMode &&
+          (recordingState === 'idle' || recordingState === 'connecting') && (
+          <p role="status" className="mb-2 text-center text-xs text-neutral-600">Connecting Voice…</p>
+        )}
         {isVoiceMode && recordingState === 'recording' && !voiceInputDetected && (
           <p role="status" aria-live="polite" className={isPublicLayout ? 'mb-2 text-center text-xs text-neutral-600' : 'mb-2 text-center text-xs text-slate-300'}>
             You can speak now

@@ -91,6 +91,33 @@ test('valid PAKE cannot silently replace an existing device pin', async context 
   assert.equal(pins.get(browser.pinKey(f.binding.deviceId, scope.identityScope)), 'a'.repeat(64));
 });
 
+test('replacing a pinned computer requires its exact fingerprint and a fresh code', async context => {
+  const pins = installBrowserStorage(context);
+  for (const approve of [false, true]) {
+    const f = fixture(context);
+    await f.init();
+    const payload = await pairedPayload(f);
+    const scope = expected(f, payload);
+    const pin = browser.pinKey(f.binding.deviceId, scope.identityScope);
+    const oldFingerprint = 'a'.repeat(64);
+    const publicKey = Buffer.from(payload.deviceIdentityProof.identityPublicKey, 'base64');
+    const newFingerprint = require('node:crypto').createHash('sha256').update(publicKey).digest('hex');
+    pins.set(pin, oldFingerprint);
+
+    if (!approve) {
+      await assert.rejects(browser.verifyRemoteBootstrapIdentity(payload, scope, undefined, 'b'.repeat(64)), /fingerprint does not match/);
+      await assert.rejects(browser.verifyRemoteBootstrapIdentity(payload, scope, undefined, newFingerprint), /fresh approval code/);
+      assert.equal(pins.get(pin), oldFingerprint);
+      continue;
+    }
+    const verified = await browser.verifyRemoteBootstrapIdentity(payload, scope, undefined, newFingerprint);
+    assert.equal(verified.identityVerifiedByUser, true);
+    assert.equal(pins.get(pin), oldFingerprint);
+    verified.commitReplacement();
+    assert.equal(pins.get(pin), newFingerprint);
+  }
+});
+
 test('actual auth handler denies forged principals, unknown inputs and wrong targets before side effects; pairs and signs the accepted session', async context => {
   const { authFixture, browser } = require('./remote-device-pairing.fixture.cjs');
   installBrowserStorage(context);

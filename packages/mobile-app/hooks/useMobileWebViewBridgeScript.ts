@@ -12,6 +12,10 @@ import { inferSigningAlgorithm } from '../config/mobileAppConstants';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
 import { guardMobileWebViewScript, publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 
+// Native may repair the device session before its bounded 60-second peer startup.
+// Let it return the original failure before the WebView abandons the request.
+const MOBILE_VOICE_BRIDGE_START_TIMEOUT_MS = 90_000;
+
 export function buildMobileWebViewBridgeScript(params: any): string {
   const {
     currentAccessToken,
@@ -226,7 +230,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                 delete realtimePending[id];
                 window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
                 reject(new Error('Native Voice connection timed out.'));
-              }, 25000);
+              }, ${MOBILE_VOICE_BRIDGE_START_TIMEOUT_MS});
               realtimePending[id] = {resolve:resolve,reject:reject,timeout:timeout};
               window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStart',id:id,ownerId:ownerId,scope:scope}));
             });

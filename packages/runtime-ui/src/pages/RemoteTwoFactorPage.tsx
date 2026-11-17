@@ -29,6 +29,8 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   const [stage, setStage] = useState<'loading' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
   const [challenges, setChallenges] = useState<DeviceApprovalChallenge[]>([]);
   const [code, setCode] = useState('');
+  const [replacementScope, setReplacementScope] = useState<string | null>(null);
+  const [fingerprint, setFingerprint] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -40,10 +42,14 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   const initializedScope = useRef<string | null>(null);
   const destination = getRemoteDeviceId();
   const scope = JSON.stringify([destination, getRemoteUserEmail(), (window as any).__AGLIT_NATIVE_SESSION_SCOPE__]);
+  const replacingIdentity = replacementScope === scope;
+  const replacementFingerprint = fingerprint.toLowerCase().replace(/\s/g, '');
+  const fingerprintReady = /^[a-f0-9]{64}$/.test(replacementFingerprint);
 
   const cancel = useCallback(() => {
     generation.current++; clearPendingDeviceApproval(); account.current = null;
     setCode(''); setChallenges([]); setError(''); setStage('cancelled');
+    setReplacementScope(null); setFingerprint('');
     setBusy(false);
     // An explicit settings overlay owns its dismissal. Standalone and normal
     // bootstrap pages retain their existing route/native-back behavior below.
@@ -62,7 +68,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
     window.location.replace('/');
   }, []);
 
-  const finish = useCallback(async (approval: AcceptedDeviceApproval, current: () => boolean) => {
+  const finish = useCallback(async (approval: AcceptedDeviceApproval, current: () => boolean, replacementFingerprint?: string) => {
     await waitForAcceptedNativeScope(approval.deviceId, current);
     if (!current()) return;
     const nativeKeys = isNativeRemoteSessionContext() ? await getNativeRemoteBootstrapKeys() : null;
@@ -70,7 +76,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
     if (getRemoteSessionClientId() !== approval.clientInstanceId)
       throw Error('The client identity changed. Request a new code.');
     const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
-      clientInstanceId: approval.clientInstanceId, authenticatedEmail: approval.account,
+      clientInstanceId: approval.clientInstanceId, authenticatedEmail: approval.account, replacementFingerprint,
       useSharedClientIdentity: !isNativeRemoteSessionContext(),
       externalSigningPublicKey: nativeKeys?.signingKeyInfo.publicKeyBase64 ?? externalPublicKey ?? null,
       externalSigningKeyAlgorithm: nativeKeys?.signingKeyInfo.algorithm,
@@ -110,6 +116,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
     const controller = new AbortController();
     const current = () => generation.current === epoch && !controller.signal.aborted;
     setStage('loading'); setChallenges([]); setError('');
+    setReplacementScope(null); setFingerprint('');
     void (async () => {
       const email = await fetchRemoteAuthenticatedAccountEmail({ isCurrent: current });
       if (!current()) return;
@@ -128,17 +135,27 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
   }, [scope, destination, finish, retry]);
 
   const submit = async () => {
-    if (busy || code.length !== 6 || !account.current) return;
+    if (busy || code.length !== 6 || !account.current || (replacingIdentity && !fingerprintReady)) return;
     const epoch = generation.current; const current = () => generation.current === epoch;
     setBusy(true); setError('');
     try {
-      const accepted = await findAcceptedDevice(account.current, challenges, code, current);
+      const candidates = replacingIdentity ? challenges.filter(challenge => challenge.deviceId === destination) : challenges;
+      const accepted = await findAcceptedDevice(account.current, candidates, code, current);
       if (!current()) return;
       setStage('connecting');
       if (accepted.deviceId !== destination) { routeToAcceptedDevice(accepted); return; }
-      await finish(accepted, current);
+      await finish(accepted, current, replacingIdentity ? replacementFingerprint : undefined);
     } catch (failure) {
-      if (current()) { setStage('entry'); setError(failure instanceof Error ? failure.message : 'Unable to verify the code.'); }
+      if (current()) {
+        setStage('entry');
+        if ((failure as { code?: string } | null)?.code === 'device_identity_replacement_required') {
+          setReplacementScope(scope); setCode('');
+          setError('The saved computer identity changed. Check the original computer and request a new code.');
+        } else {
+          if (replacingIdentity) setCode('');
+          setError(failure instanceof Error ? failure.message : 'Unable to verify the code.');
+        }
+      }
     } finally { if (current()) setBusy(false); }
   };
 
@@ -166,13 +183,21 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
           if (!account.current || busy) return;
           const epoch = generation.current; const current = () => generation.current === epoch;
           setBusy(true); setCode('');
-          void requestAccountDeviceApprovals(account.current, destination, current, true)
+          void requestAccountDeviceApprovals(account.current, destination, current, true,
+            replacingIdentity && destination ? [destination] : undefined)
             .then(value => { if (current()) { setChallenges(value); setError(''); } })
             .catch(failure => { if (current()) setError(failure instanceof Error ? failure.message : 'Unable to request a new code.'); })
             .finally(() => { if (current()) setBusy(false); });
         }}
         labelClassName="text-neutral-500" resendClassName="text-neutral-600"
         inputClassName="border-neutral-200 bg-neutral-50 text-neutral-950" />}
+      {stage === 'entry' && replacingIdentity && <label className="block space-y-2 text-sm text-neutral-700">
+        <span className="font-medium">Computer fingerprint</span>
+        <span className="block text-xs text-neutral-600">Copy the fingerprint from Anywhere Access on the original computer.</span>
+        <input type="text" aria-label="Computer fingerprint" value={fingerprint} onChange={event => setFingerprint(event.target.value)}
+          disabled={busy} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={100}
+          className="w-full rounded-lg border border-neutral-200 p-2 font-mono text-sm" />
+      </label>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {stage === 'cancelled' && <p role="status">Sign-in canceled.</p>}
       {stage === 'complete' && <CheckCircle2 className="mx-auto text-emerald-600" />}
@@ -182,8 +207,8 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
       <div className="flex justify-end gap-3">
         {stage !== 'complete' && stage !== 'cancelled' && <button type="button" disabled={busy || stage === 'connecting'} onClick={cancel}
           className="rounded-full border border-neutral-200 px-5 py-3 text-sm disabled:opacity-50">Cancel</button>}
-        {stage === 'entry' && <button type="submit" disabled={busy || code.length !== 6}
-          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white disabled:opacity-50">{busy ? 'Verifying…' : 'Verify and connect'}</button>}
+        {stage === 'entry' && <button type="submit" disabled={busy || code.length !== 6 || (replacingIdentity && !fingerprintReady)}
+          className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white disabled:opacity-50">{busy ? 'Verifying…' : replacingIdentity ? 'Verify replacement' : 'Verify and connect'}</button>}
         {stage === 'error' && <button type="button" onClick={() => setRetry(value => value + 1)}
           className="rounded-full bg-neutral-950 px-5 py-3 text-sm text-white">Try again</button>}
       </div>

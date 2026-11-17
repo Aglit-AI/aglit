@@ -378,6 +378,7 @@ class SSESubscriptionManager {
       return true;
     }
     return (
+      message === 'native_crypto_stale_key_handle' ||
       message.includes('load failed') ||
       message.includes('failed to fetch') ||
       message.includes('network request failed') ||

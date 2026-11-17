@@ -34,6 +34,35 @@ test('builtin voice starts and stops on the original native thread without a sec
   assert.equal(requests[2].params.threadId, 'original');
 });
 
+test('voice can be the first interaction on a new native thread', async () => {
+  const requests = [];
+  let receive;
+  const voice = createCodexVoiceGateway({
+    generation: 1,
+    provider: 'codex',
+    subscribe: listener => { receive = listener; return () => {}; },
+    request: async (method, params) => {
+      requests.push({ method, params });
+      if (method === 'thread/turns/list') {
+        throw Object.assign(
+          new Error('thread fresh is not materialized yet; thread/turns/list is unavailable before first user message'),
+          { code: -32600 },
+        );
+      }
+      if (method === 'thread/realtime/start') {
+        receive({ method: 'thread/realtime/sdp', params: { threadId: 'fresh', sdp: 'v=0 answer' } });
+      }
+      return {};
+    },
+  }, () => true, ['juniper'], { getThreadId: async () => 'fresh' });
+
+  assert.deepEqual(await voice.gateway.answerOffer(offer), { sdp: 'v=0 answer' });
+  assert.deepEqual(requests.map(({ method }) => method), ['thread/turns/list', 'thread/realtime/start']);
+  assert.equal(requests[1].params.threadId, 'fresh');
+  assert.deepEqual(requests[1].params.initialItems.map(({ role }) => role), ['developer']);
+  await voice.gateway.stop(offer.callId);
+});
+
 test('voice startup diagnostics identify native failure stage without logging credentials, SDP or account details', async context => {
   const diagnostics = [];
   context.mock.method(console, 'warn', (...values) => diagnostics.push(values));

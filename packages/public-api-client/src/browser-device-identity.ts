@@ -250,8 +250,9 @@ async function rememberClientEnrollment(value: unknown, expected: ExpectedDevice
 export async function verifyRemoteBootstrapIdentity(
   payload: { deviceIdentityProof?: unknown; devicePairingProof?: unknown; clientEnrollment?: unknown },
   expected: ExpectedDeviceIdentity,
-  registeredFingerprint?: string | null
-): Promise<{ verifiedIdentityFingerprint: string; identityVerifiedByUser: boolean }> {
+  registeredFingerprint?: string | null,
+  replacementFingerprint?: string
+): Promise<{ verifiedIdentityFingerprint: string; identityVerifiedByUser: boolean; commitReplacement?: () => void }> {
   const proof = payload.deviceIdentityProof as DeviceIdentityProof;
   if (!proof)
     throw new Error(
@@ -265,6 +266,8 @@ export async function verifyRemoteBootstrapIdentity(
     throw new Error('Registered computer identity is invalid.');
   const enrolledFingerprint = registeredFingerprint || null;
   const pairing = pairedBootstraps.get(payload);
+  if (replacementFingerprint !== undefined && (!pairing || !/^[a-f0-9]{64}$/.test(replacementFingerprint)))
+    throw new Error('Replacing a computer identity requires a fresh approval code and its fingerprint.');
   if (pairing) {
     pairedBootstraps.delete(payload);
     const confirmation = payload.devicePairingProof as { version?: unknown; exchangeId?: unknown; confirmation?: unknown } | undefined;
@@ -276,10 +279,27 @@ export async function verifyRemoteBootstrapIdentity(
     }
     verifyDevicePairingConfirmation(pairing.sessionKey, pairing.exchangeId, proof, confirmation.confirmation);
     const fingerprint = await deviceIdentityFingerprint(proof.identityPublicKey);
-    if (stored && stored !== fingerprint || enrolledFingerprint && enrolledFingerprint !== fingerprint) {
-      throw new Error('Computer identity changed. Connection refused; verify the replacement on the original computer.');
-    }
+    if (enrolledFingerprint && enrolledFingerprint !== fingerprint)
+      throw new Error('Registered computer identity changed. Connection refused.');
+    if (replacementFingerprint !== undefined && replacementFingerprint !== fingerprint)
+      throw new Error('The fingerprint does not match the approving computer. Request a new code and check its fingerprint.');
     await verifyDeviceIdentityProof(proof, expected, fingerprint);
+    if (stored && stored !== fingerprint) {
+      if (!replacementFingerprint) {
+        throw Object.assign(new Error('Computer identity changed. Connection refused; verify the replacement on the original computer.'),
+          { code: 'device_identity_replacement_required' });
+      }
+      return {
+        verifiedIdentityFingerprint: fingerprint,
+        identityVerifiedByUser: true,
+        commitReplacement: () => {
+          const current = readVerifiedDeviceFingerprint(expected.deviceId, expected.identityScope ?? '');
+          if (current !== stored && current !== fingerprint) throw new Error('Computer verification changed. Try again.');
+          localStorage.setItem(scopeKey, fingerprint);
+          void rememberClientEnrollment(payload.clientEnrollment, expected, fingerprint, pairing.binding.clientInstanceId);
+        },
+      };
+    }
     // Store only after PAKE, the session/key binding and identity signature pass.
     if (!stored) localStorage.setItem(scopeKey, fingerprint);
     await rememberClientEnrollment(payload.clientEnrollment, expected, fingerprint, pairing.binding.clientInstanceId);
