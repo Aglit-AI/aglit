@@ -148,7 +148,7 @@ const conversationAttentionLabel = (
       (activeEntry?.awaitingUserMessage ?? summary.awaitingUserMessage ?? summary.sessionContext?.awaitingUserMessage === true)) {
     return 'Needs input';
   }
-  return ((activeEntry?.hasPendingApproval ?? summary.hasPendingApproval) || pausedAction?.status === 'pending') ? 'Approval needed' : null;
+  return ((activeEntry?.hasPendingApproval ?? summary.hasPendingApproval ?? summary.sessionContext?.hasPendingApproval === true) || pausedAction?.status === 'pending') ? 'Approval needed' : null;
 };
 
 export type CustomConversationTag =
@@ -1523,16 +1523,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       : [];
 
     for (const summary of sourceSummaries) {
+      const sourceSessionId = summary.sessionContext?.nativeSelected === true && typeof summary.sessionContext?.nativeSourceSessionId === 'string'
+        ? summary.sessionContext.nativeSourceSessionId : summary.id;
+      const cached = conversations[sourceSessionId] ?? conversations[summary.id];
+      const liveConversation = cached?.employeeId === summary.employeeId &&
+        cached.sessionContext?.deviceId === summary.sessionContext?.deviceId ? cached : undefined;
+      const activeEntry = activeSessionsMap[sourceSessionId] ?? activeSessionsMap[summary.id];
       const taskPresentation = taskPresentationBySessionId[summary.id];
       const taskTitle = taskPresentation?.title?.trim() || '';
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
+        ...(liveConversation ? {
+          pausedAction: liveConversation.pausedAction,
+          hasPendingApproval: liveConversation.sessionContext?.hasPendingApproval === true,
+        } : {}),
         title: taskTitle || resolveRowTitle(summary, summary.title),
       };
       // History supplies a display fallback only before the shared lifecycle store has a record.
       const isActiveFromSummary = isSummaryActive(summary);
       entries.set(summary.id, {
         summary: normalizedSummary,
+        activeEntry,
         isActive:
           activeSessionsMap[summary.id] || endedSessionsMap[summary.id]
             ? getStoreActivityState(summary.id).isRunActive
@@ -2942,12 +2953,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             targets={displaySummaries
               .filter(
                 entry =>
-                  conversationAttentionLabel(entry.summary, entry.activeEntry) &&
                   matchesRecentChatScope(entry.summary, employeeScope) &&
                   matchesParticipants(entry.summary)
               )
               .map(({ summary }) => ({
-                sessionId: summary.id,
+                sessionId: summary.sessionContext?.nativeSelected === true && typeof summary.sessionContext?.nativeSourceSessionId === 'string'
+                  ? summary.sessionContext.nativeSourceSessionId : summary.id,
                 employeeId: summary.employeeId,
                 deviceId: (summary.sessionContext?.deviceId || selectedEmployeeScope.deviceId) as string | undefined,
                 title: summary.title,
