@@ -4,6 +4,8 @@ import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 
 let mockTaskMetadata: unknown;
 let mockDocumentVisible = true;
+let mockWarmHistory = false;
+let mockWarmInvalidation = 0;
 const mockRead = jest.fn();
 const mockRemove = jest.fn();
 const mockUpdate = jest.fn();
@@ -27,11 +29,11 @@ jest.mock('../../../generated/tool-client', () => ({ p1_systemTools: {} }));
 jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: mockRead }) }));
 jest.mock('../../../api/customer-host-transport', () => ({ customerHostChatDeviceMatches: () => true }));
 jest.mock('../../../utils/chatRouteSessionRead', () => ({
-  warmChatHistorySnapshot: () => null,
+  warmChatHistorySnapshot: () => mockWarmHistory ? {} : null,
 }));
 jest.mock('../../../utils/warmChatRead', () => ({
   subscribeWarmChatReads: () => () => {}, warmChatReadRevision: () => 0,
-  warmChatReadInvalidation: () => 0, revokeWarmChatRead: jest.fn(),
+  warmChatReadInvalidation: () => mockWarmInvalidation, revokeWarmChatRead: jest.fn(),
 }));
 jest.mock('../../../stores/remoteScopeStore', () => ({
   useRemoteScopeStore: (select: any) => select({ cacheEpoch: 0 }),
@@ -112,6 +114,8 @@ const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibility
 beforeEach(() => {
   jest.clearAllMocks();
   mockTaskMetadata = undefined;
+  mockWarmHistory = false;
+  mockWarmInvalidation = 0;
   mockDocumentVisible = true;
   observers.length = 0;
   window.IntersectionObserver = class {
@@ -224,30 +228,49 @@ it('preserves the dock position when a saved chat arrives or reorders without an
   view.unmount();
 });
 
+it('retains a loaded transcript while its previously warm transport is revalidated', async () => {
+  mockWarmHistory = true;
+  mockRead.mockImplementation(() => new Promise(() => {}));
+  const item = { ...chat, openReason: 'explicit' as const };
+  const props = { onClose: jest.fn(), onExpand: jest.fn() };
+  const view = render(<WebChatDock {...props} chats={[item]} />);
+  act(() => observers.filter(observer => !observer.disconnected && observer.targets.length).forEach(observer =>
+    observer.callback(
+      [{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
+      {} as IntersectionObserver
+    )));
+  const transcript = screen.getByText('Loaded conversation');
+  expect(mockRead).not.toHaveBeenCalled();
+  mockWarmHistory = false;
+  view.rerender(<WebChatDock {...props} chats={[{ ...item }]} />);
+  await waitFor(() => expect(mockRead).toHaveBeenCalledTimes(1));
+  expect(screen.getByText('Loaded conversation')).toBe(transcript);
 
+  mockWarmInvalidation++;
+  view.rerender(<WebChatDock {...props} chats={[{ ...item }]} />);
+  expect(screen.queryByText('Loaded conversation')).toBeNull();
+});
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+it('keeps a visible chat mounted when the tab goes to the background', async () => {
+  const item = { ...chat, openReason: 'explicit' as const };
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => mockDocumentVisible ? 'visible' : 'hidden' });
+  const view = render(<WebChatDock chats={[item]} onClose={jest.fn()} onExpand={jest.fn()} />);
+  act(() => observers.filter(observer => !observer.disconnected && observer.targets.length).forEach(observer =>
+    observer.callback(
+      [{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
+      {} as IntersectionObserver
+    )));
+  const transcript = await screen.findByText('Loaded conversation');
+  act(() => {
+    mockDocumentVisible = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(transcript.isConnected).toBe(true);
+  act(() => {
+    mockDocumentVisible = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(screen.getByText('Loaded conversation')).toBe(transcript);
+  expect(mockRead).toHaveBeenCalledTimes(1);
+  view.unmount();
+});

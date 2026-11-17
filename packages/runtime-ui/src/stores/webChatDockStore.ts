@@ -8,12 +8,6 @@ import { create } from 'zustand';
 
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
-import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
-import {
-  type AuthorizedRemoteScope,
-  isAuthorizedRemoteScope,
-} from '../utils/remoteBootstrapFailurePolicy';
-
 const STORAGE_KEY_PREFIX = 'aglit:web-chat-dock:v2:';
 const ATTENTION_STATE_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-attention:v2:';
 const MAX_ATTENTION_RECEIPTS = 128;
@@ -149,10 +143,6 @@ type PersistedAttentionState = {
   handledAtByEventKey: Record<string, number>;
 };
 
-export const buildMiniChatDockScopeKey = (options: {
-  deviceId?: string | null;
-}): string | null => buildRemoteEmployeeSelectionScopeKey(options);
-
 export const buildWebChatDockAccountScopeKey = (
   email: string | null | undefined,
   userId?: string | null
@@ -163,57 +153,20 @@ export const buildWebChatDockAccountScopeKey = (
   return normalizedUserId ? `user:${normalizedUserId}` : null;
 };
 
-export const filterDockChatsForEmployee = (
-  chats: MiniChatDescriptor[],
-  options: {
-    deviceId?: string | null;
-    excludeSessionId?: string | null;
-    excludeIdentity?: MiniChatIdentity | null;
-  }
-): MiniChatDescriptor[] => {
-  const scopeKey = buildMiniChatDockScopeKey(options);
-  const excludeSessionId = options.excludeSessionId?.trim() || null;
-  return chats.filter(chat => {
-    if (
-      options.excludeIdentity
-        ? sameDockEntry(chat, options.excludeIdentity)
-        : excludeSessionId &&
-          chat.sessionId === excludeSessionId &&
-          scopeKey &&
-          buildMiniChatDockScopeKey(chat) === scopeKey
-    ) {
-      return false;
-    }
-    if (!scopeKey) {
-      return true;
-    }
-    const chatScope = buildMiniChatDockScopeKey({
-      deviceId: chat.deviceId,
-    });
-    return chatScope === scopeKey;
-  });
-};
+export const requiresDockChatRead = (chat: MiniChatDescriptor): boolean =>
+  chat.openReason === 'restored' || chat.openReason === 'attention';
 
 export const filterUniversalDockChats = (
   chats: MiniChatDescriptor[],
   options?: {
-    excludeSessionId?: string | null;
     excludeIdentity?: MiniChatIdentity | null;
-    authorizedScopes?: AuthorizedRemoteScope[];
     authorizedChatKeys?: string[];
   }
 ): MiniChatDescriptor[] => {
   return chats.filter(
     chat =>
       (!options?.excludeIdentity || !sameDockEntry(chat, options.excludeIdentity)) &&
-      (chat.openReason !== 'restored' || Boolean(options?.authorizedChatKeys?.includes(miniChatIdentityKey(chat)))) &&
-      (!options?.authorizedScopes ||
-        options.authorizedChatKeys?.includes(miniChatIdentityKey(chat)) ||
-        options.authorizedScopes.some(scope =>
-          isAuthorizedRemoteScope(scope, {
-            deviceId: chat.deviceId ?? null,
-          })
-        ))
+      (!requiresDockChatRead(chat) || Boolean(options?.authorizedChatKeys?.includes(miniChatIdentityKey(chat))))
   );
 };
 

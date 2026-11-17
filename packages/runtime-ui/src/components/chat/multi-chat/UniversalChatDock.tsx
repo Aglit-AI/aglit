@@ -12,7 +12,6 @@ import {
   miniChatIdentityKey,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
-import type { AuthorizedRemoteScope } from '../../../utils/remoteBootstrapFailurePolicy';
 import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
 
 const loadWebChatDock = () =>
@@ -51,10 +50,8 @@ class ChatDockErrorBoundary extends Component<
 }
 
 export function UniversalChatDock({
-  authorizedScopes,
   accountScopeKey,
 }: {
-  authorizedScopes?: AuthorizedRemoteScope[];
   accountScopeKey: string | null;
 }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -81,16 +78,14 @@ export function UniversalChatDock({
   const { authorizedChatKeys, restoring, retry } = useRestoredDockChatState(
     dockChats,
     activeAccountScopeKey === accountScopeKey ? accountScopeKey : null,
-    authorizedScopes,
     layoutRestoring
   );
   const visibleDockChats = useMemo(
     () => filterUniversalDockChats(dockChats, {
       excludeIdentity: excludedIdentity,
-      authorizedScopes,
       authorizedChatKeys,
     }),
-    [authorizedScopes, authorizedChatKeys, dockChats, excludedIdentity]
+    [authorizedChatKeys, dockChats, excludedIdentity]
   );
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useRestoredDockChatState } from './useRestoredDockChats';
-import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { type MiniChatDescriptor, useWebChatDockStore } from '../stores/webChatDockStore';
 
 const mockGetChat = jest.fn();
 jest.mock('../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: mockGetChat }) }));
@@ -33,7 +33,7 @@ it('deduplicates minimized restored task sessions using authenticated metadata b
   } }));
   const { unmount } = renderHook(() => {
     const chats = useWebChatDockStore(state => state.chats);
-    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai');
   });
   await waitFor(() => expect(useWebChatDockStore.getState().chats).toHaveLength(1));
   expect(useWebChatDockStore.getState().chats[0]).toMatchObject({ taskId: 'task', minimized: true });
@@ -47,7 +47,7 @@ it('does not merge restored cards using metadata from a mismatched owner', async
   } }));
   const { result, unmount } = renderHook(() => {
     const chats = useWebChatDockStore(state => state.chats);
-    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai');
   });
   await waitFor(() => expect(result.current.restoring).toBe(false));
   expect(useWebChatDockStore.getState().chats).toHaveLength(2);
@@ -67,7 +67,7 @@ it('restores a healthy chat without waiting for a slow chat on the same device',
   });
   const { result, unmount } = renderHook(() => {
     const chats = useWebChatDockStore(state => state.chats);
-    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai');
   });
   try {
     await waitFor(() => expect(result.current.authorizedChatKeys).toEqual([
@@ -99,7 +99,7 @@ it('bounds reads per device and drops queued reads when the restore is unmounted
   );
   const { unmount } = renderHook(() => {
     const chats = useWebChatDockStore(state => state.chats);
-    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai');
   });
   await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(3));
   expect(mockGetChat.mock.calls.filter(call => call[3] === 'device')).toHaveLength(2);
@@ -117,7 +117,7 @@ it('retries a failed restore without authorizing the cached chat before a succes
   mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Timed out'), { name: 'TimeoutError' }));
   const { result, unmount } = renderHook(() => {
     const chats = useWebChatDockStore(state => state.chats);
-    return useRestoredDockChatState(chats, 'email:allen@aglit.ai', []);
+    return useRestoredDockChatState(chats, 'email:allen@aglit.ai');
   });
   await waitFor(() => expect(result.current.restoring).toBe(false));
   expect(result.current.authorizedChatKeys).toEqual([]);
@@ -135,4 +135,28 @@ it('retries a failed restore without authorizing the cached chat before a succes
   ]));
   expect(mockGetChat).toHaveBeenCalledTimes(2);
   unmount();
+});
+
+it('keeps saved checks in flight when an explicitly opened chat joins the dock', async () => {
+  let finish!: (value: unknown) => void;
+  const account = 'email:allen@aglit.ai';
+  const saved = {
+    sessionId: 'saved', employeeId: 'employee', deviceId: 'device', title: 'Saved',
+    participants: [], openReason: 'restored' as const,
+  };
+  mockGetChat.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const { result, rerender } = renderHook(({ chats }: { chats: MiniChatDescriptor[] }) => useRestoredDockChatState(chats, account), {
+    initialProps: { chats: [saved] },
+  });
+  await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+  const signal = mockGetChat.mock.calls[0][4].signal as AbortSignal;
+  const explicit = { ...saved, sessionId: 'new', openReason: 'explicit' } as const;
+  rerender({ chats: [saved, explicit] });
+  expect(signal.aborted).toBe(false);
+  expect(mockGetChat).toHaveBeenCalledTimes(1);
+  await act(async () => finish({ success: true, conversation: {
+    id: 'saved', employeeId: 'employee', sessionContext: { deviceId: 'device' },
+  } }));
+  expect(result.current.authorizedChatKeys).toEqual([JSON.stringify(['device', 'employee', 'saved'])]);
+  expect(result.current.restoring).toBe(false);
 });

@@ -36,7 +36,7 @@ for (const state of [
   { status: 'needs_2fa', remoteAuthenticated: false },
 ]) {
   test(`open chats retain their public account while selected employee is ${state.status}`, () => {
-    const result = render({ ...state, accountScopeEmail: account, remoteAccountLabel: null, authorizedDockScopes: [] });
+    const result = render({ ...state, accountScopeEmail: account, remoteAccountLabel: null });
     assert.equal(result.dockAccountScopeKey, 'email:' + account);
     assert.equal(result.retainedChatDock?.type, 'account-dock');
     assert.equal(result.retainedChatDock?.props.accountScopeKey, 'email:' + account);
@@ -84,10 +84,9 @@ findVisible(dockTree);
 test('a Recents selected-employee filter does not hide already-open account chats', () => {
   const chats = [{ deviceId: 'agle', sessionId: 'open-agle' }, { deviceId: 'mike', sessionId: 'open-mike' }];
   const context = {
-    dockChats: chats, authorizedScopes: [], authorizedChatKeys: ['open-agle', 'open-mike'], excludedIdentity: null,
+    dockChats: chats, authorizedChatKeys: ['open-agle', 'open-mike'], excludedIdentity: null,
     filters: { employee: 'selected' }, routeDeviceId: 'brian',
     useMemo: fn => fn(), filterUniversalDockChats: () => chats,
-    filterDockChatsForEmployee: (values, scope) => values.filter(chat => chat.deviceId === scope.deviceId),
   };
   vm.runInNewContext(ts.transpileModule(visibleChats.getText(dockTree) + '\nglobalThis.visible = visibleDockChats;', {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
@@ -104,42 +103,34 @@ function findBootstrapBoundaries(node) {
   ts.forEachChild(node, findBootstrapBoundaries);
 }
 findBootstrapBoundaries(bootstrapTree);
-test('rechecking the same account retains grants; switching account and logout clear them', () => {
+test('the account scope uses the normalized public identity and clears on logout', () => {
   const context = {
-    dockAccountEmailRef: { current: null }, grants: [], email: null,
+    dockAccountEmailRef: { current: null }, email: null,
     useCallback: fn => fn,
   };
-  context.setAuthorizedDockScopes = scopes => { context.grants = scopes; };
   context.setAccountScopeEmailState = email => { context.email = email; };
   vm.runInNewContext(ts.transpileModule('const admit = ' + accountSetter.getText(bootstrapTree) + '; globalThis.admit = admit;', {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText, context);
-  context.admit(account);
-  const grants = [{ deviceId: 'agle' }];
-  context.grants = grants;
-  context.admit(account);
-  assert.equal(context.grants, grants);
-  context.admit('another@example.com');
-  assert.equal(context.grants.length, 0);
-  context.grants = grants;
+  context.admit(' Allen@Aglit.ai ');
+  assert.equal(context.dockAccountEmailRef.current, account);
+  assert.equal(context.email, account);
   context.admit(null);
-  assert.equal(context.grants.length, 0);
+  assert.equal(context.dockAccountEmailRef.current, null);
   assert.equal(context.email, null);
 });
-test('a selected employee 401 cannot revoke another employee dock grant', async () => {
-  const grants = [{ deviceId: 'agle' }];
+test('a selected employee 401 keeps the separately verified public account', async () => {
   const context = {
-    grants, rootPublicDevicesAuthMissingRef: {}, lastAuthenticatedScopeRef: {},
+    email: account, rootPublicDevicesAuthMissingRef: {}, lastAuthenticatedScopeRef: {},
     isCurrentAuthCheck: () => true,
     verifyAccount: async () => account,
-    setAccountScopeEmail: () => {},
+    setAccountScopeEmail: email => { context.email = email; },
     canPromptForRemoteLogin: true, effectiveDeviceId: 'brian', requiresTwoFactor: false, requiresEmail: false,
   };
-  for (const name of ['setHasAuthorizedDeviceShell','setAuthorizedRemoteScope','clearStaleRemoteSessionState','setAuthenticatedAccountLabel','setAuthenticatedAccountUsesUserOauth','setError','setShowLoginDialog','setShowTwoFactorPage','setIsAuthenticated','setRemoteRuntimeAuthReady','setIsInitializing']) context[name] = () => {};
-  context.setAuthorizedDockScopes = scopes => { context.grants = scopes; };
+  for (const name of ['clearStaleRemoteSessionState','setAuthenticatedAccountUsesUserOauth','setError','setShowLoginDialog','setShowTwoFactorPage','setIsAuthenticated','setRemoteRuntimeAuthReady','setIsInitializing']) context[name] = () => {};
   vm.runInNewContext(ts.transpileModule('globalThis.denial = (async function() ' + selectedDenial.getText(bootstrapTree) + ')()', {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText, context);
   await context.denial;
-  assert.equal(context.grants, grants);
+  assert.equal(context.email, account);
 });

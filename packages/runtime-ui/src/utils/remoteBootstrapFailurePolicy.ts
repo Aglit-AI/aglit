@@ -23,23 +23,7 @@ export const isRemoteDeviceEnrollmentRequired = (
   ));
 };
 
-export type AuthorizedRemoteScope = {
-  deviceId: string | null;
-};
-
-// A retained shell is only safe for the exact scope that passed remote auth.
-// A listed device, route id, or previous employee's authorization is insufficient.
-export const isAuthorizedRemoteScope = (
-  authorized: AuthorizedRemoteScope | null,
-  selected: AuthorizedRemoteScope
-): boolean =>
-  Boolean(
-    authorized?.deviceId &&
-    selected.deviceId &&
-    authorized.deviceId === selected.deviceId
-  );
-
-type BootstrapScope = AuthorizedRemoteScope;
+type BootstrapScope = { deviceId: string | null };
 
 /** Preserve UI readiness during revalidation, never across an employee/workspace change.
  * Requests remain authorized by the backend; failed auth still clears readiness.

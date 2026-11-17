@@ -376,17 +376,13 @@ const MiniChat = memo(function MiniChat({
   ]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
   const hasWarmHistory = warmHistoryScope.endsWith('/1');
-  // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
-  // shell alive across that handoff: the authoritative conversation/live echo can arrive on a
-  // later render, especially through a remote runtime.
-  const launchInitiatedRef = useRef<string | null>(pendingLaunch ? hydrationScopeKey : null);
-  if (launchInitiatedRef.current !== hydrationScopeKey) {
-    launchInitiatedRef.current = null;
-  }
-  if (pendingLaunch) {
-    launchInitiatedRef.current = hydrationScopeKey;
-  }
   const hasPendingLaunch = Boolean(pendingLaunch);
+  const presentedScopeRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // Keep a displayed transcript while its transport renews or its optimistic
+    // launch hands off to history. Account or chat revocation changes this key.
+    if (hasWarmHistory || hasPendingLaunch) presentedScopeRef.current = hydrationScopeKey;
+  }, [hasWarmHistory, hasPendingLaunch, hydrationScopeKey]);
   const needsHistoryNow = isRuntimeInRange || hasPendingLaunch || hasPendingApproval;
   const canReadHistory = isDocumentVisible && (
     hasPendingLaunch || !minimized && (needsHistoryNow || shouldPrefetch)
@@ -403,7 +399,7 @@ const MiniChat = memo(function MiniChat({
     hasAuthoritativeConversation ||
     hasWarmHistory ||
     hasPendingLaunch ||
-    launchInitiatedRef.current === hydrationScopeKey
+    presentedScopeRef.current === hydrationScopeKey
   );
 
   useEffect(() => {
@@ -683,10 +679,9 @@ const MiniChat = memo(function MiniChat({
   const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
       (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
-  // React can prepare nearby dialogs without starting their live effects.
-  // Once a card leaves this range, the ordinary timeline and draft stores own restoration.
+  // Suspend live effects in a background tab while retaining visible dialog state.
   const shouldMountRuntimeSurface = shouldActivateRuntimeSurface ||
-    (isDocumentVisible && shouldPrefetch && !minimized);
+    (!minimized && (runtimeOpenedInViewport || (isDocumentVisible && shouldPrefetch)));
   const desktopPreviewParticipants = !isViewportRuntimeActive && !hasActiveVoice && !hasPendingApproval && !hasPendingLaunch
     ? []
     : participantInventory.participants.length > 0

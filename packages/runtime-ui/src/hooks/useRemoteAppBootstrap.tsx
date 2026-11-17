@@ -78,9 +78,7 @@ import {
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
 import {
-  type AuthorizedRemoteScope,
   classifyRemoteBootstrapFailure,
-  isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
   isRemoteDeviceEnrollmentRequired,
   REMOTE_DEVICE_ENROLLMENT_REQUIRED,
@@ -1004,7 +1002,6 @@ export type RemoteBootstrapStatus =
 
 export interface RemoteAppBootstrapState {
   status: RemoteBootstrapStatus;
-  authorizedDockScopes: AuthorizedRemoteScope[];
   accountScopeEmail: string | null;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
@@ -1198,7 +1195,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState(hasHostedOAuthCallback);
   const [hasOAuthCallbackFailed, setHasOAuthCallbackFailed] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [authorizedDockScopes, setAuthorizedDockScopes] = useState<AuthorizedRemoteScope[]>([]);
   const [remoteRuntimeAuthReady, setRemoteRuntimeAuthReady] = useState(false);
   const [isRemoteScopeSwitching, setIsRemoteScopeSwitching] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
@@ -1207,10 +1203,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const dockAccountEmailRef = useRef<string | null>(null);
   const setAccountScopeEmail = useCallback((email: string | null) => {
     email = email?.trim().toLowerCase() || null;
-    if (dockAccountEmailRef.current !== email) {
-      dockAccountEmailRef.current = email;
-      setAuthorizedDockScopes([]);
-    }
+    dockAccountEmailRef.current = email;
     setAccountScopeEmailState(email);
   }, []);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
@@ -1926,17 +1919,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           });
           return;
         }
-        const validatedScope = {
-          deviceId: payloadDeviceId || effectiveDeviceId || null,
-        };
-        if (validatedScope.deviceId) {
-          setAuthorizedDockScopes(current =>
-            current.some(scope => isAuthorizedRemoteScope(scope, validatedScope))
-              ? current
-              : [...current, validatedScope]
-          );
-        }
-
         // The global device list is a cookie-authenticated KV-backed read. Start it as soon as
         // public auth succeeds so the selector is not limited to the scoped bootstrap device
         // while runtime key binding and account-label hydration finish.
@@ -2742,7 +2724,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     });
     setAccountScopeEmail(null);
     setAuthenticatedAccountUsesUserOauth(false);
-    setAuthorizedDockScopes([]);
     setIsAuthenticated(false);
     setRemoteRuntimeAuthReady(false);
     setError(null);
@@ -2955,7 +2936,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   return {
     status,
     accountScopeEmail,
-    authorizedDockScopes,
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
     showLoginDialog: !routePending && showLoginDialog,

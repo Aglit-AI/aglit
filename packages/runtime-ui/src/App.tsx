@@ -265,10 +265,7 @@ function RemoteScopedApp() {
   }, [dockAccountScopeKey]);
   const retainedChatDock =
     dockAccountScopeKey ? (
-      <UniversalChatDock
-        authorizedScopes={remote.authorizedDockScopes}
-        accountScopeKey={dockAccountScopeKey}
-      />
+      <UniversalChatDock accountScopeKey={dockAccountScopeKey} />
     ) : null;
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&

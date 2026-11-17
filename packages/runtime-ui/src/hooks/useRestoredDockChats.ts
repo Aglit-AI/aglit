@@ -16,24 +16,17 @@ import {
   REMOTE_SESSION_ID_STORAGE_KEY,
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
 } from '../config/api-auth-storage';
-import { type MiniChatDescriptor, miniChatIdentityKey, useWebChatDockStore } from '../stores/webChatDockStore';
-import {
-  type AuthorizedRemoteScope,
-  isAuthorizedRemoteScope,
-} from '../utils/remoteBootstrapFailurePolicy';
-
+import { type MiniChatDescriptor, miniChatIdentityKey, requiresDockChatRead, useWebChatDockStore } from '../stores/webChatDockStore';
 /** Restoring a saved layout requires a fresh read of each otherwise-unverified chat. */
 export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
   accountScopeKey: string | null,
-  authorizedScopes?: AuthorizedRemoteScope[],
   layoutRestoring = false
 ): { authorizedChatKeys: string[]; restoring: boolean; retry: () => void } {
   const [verified, setVerified] = useState<{ account: string | null; keys: string[] }>({
     account: null,
     keys: [],
   });
-  const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
   const generation = useRef(0);
@@ -42,14 +35,11 @@ export function useRestoredDockChatState(
   const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
   const chatsRef = useRef(chats);
-  const scopesRef = useRef(authorizedScopes);
   const verifiedRef = useRef(verified);
   accountRef.current = accountScopeKey;
   chatsRef.current = chats;
-  scopesRef.current = authorizedScopes;
   verifiedRef.current = verified;
-  const identityKey = JSON.stringify(chats.map(miniChatIdentityKey));
-  const scopeKey = JSON.stringify(authorizedScopes);
+  const savedIdentityKey = JSON.stringify(chats.filter(requiresDockChatRead).map(miniChatIdentityKey));
 
   useEffect(() => {
     const refresh = () => {
@@ -79,7 +69,6 @@ export function useRestoredDockChatState(
       const empty = { account: accountRef.current, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
-      setRestoredAccount(null);
       // Principal changes must interrupt the old batch even when focus refreshes coalesce.
       setRefreshEpoch(epoch => epoch + 1);
     };
@@ -107,14 +96,13 @@ export function useRestoredDockChatState(
       const empty = { account: accountScopeKey, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
-      setRestoredAccount(null);
     }
     // A selected employee's runtime is not the account's authorization boundary.
     // Even with no ready page scope, independently authenticate each saved chat.
     // Descriptors remain hidden until that exact read succeeds.
     // Resolve the account layout before reading individual saved chats. Otherwise
     // the cached layout starts a batch that the server snapshot immediately aborts.
-    if (!accountScopeKey || !scopesRef.current || layoutRestoring) return;
+    if (!accountScopeKey || layoutRestoring) return;
     let cancelled = false;
     const controller = new AbortController();
     const requestGeneration = ++generation.current;
@@ -125,7 +113,8 @@ export function useRestoredDockChatState(
       privateNativeRuntimeBridge() === nativeBridge;
     restorationInFlight.current = true;
     const current = verifiedRef.current;
-    const identities = new Set(chatsRef.current.map(miniChatIdentityKey));
+    const savedChats = chatsRef.current.filter(requiresDockChatRead);
+    const identities = new Set(savedChats.map(miniChatIdentityKey));
     const keys = new Set(
       current.account === accountScopeKey ? current.keys.filter(key => identities.has(key)) : []
     );
@@ -147,23 +136,14 @@ export function useRestoredDockChatState(
         setVerified(next);
       }
     };
-    const missing = chatsRef.current.filter(
-      chat =>
-        chat.deviceId &&
-        !checkedKeys.has(miniChatIdentityKey(chat)) &&
-        (chat.openReason === 'restored' || !scopesRef.current?.some(scope =>
-          isAuthorizedRemoteScope(scope, {
-            deviceId: chat.deviceId ?? null,
-          })
-        ))
-    );
-    const publish = () => {
+    const missing = savedChats.filter(chat => chat.deviceId && !checkedKeys.has(miniChatIdentityKey(chat)));
+    const publish = (batchComplete = false) => {
       const next = {
         account: accountScopeKey,
         keys: [...identities].filter(key => keys.has(key)),
       };
       const previous = verifiedRef.current;
-      if (previous.account === next.account && previous.keys.length === next.keys.length &&
+      if (!batchComplete && previous.account === next.account && previous.keys.length === next.keys.length &&
           previous.keys.every((key, index) => key === next.keys[index])) return;
       verifiedRef.current = next;
       setVerified(next);
@@ -212,12 +192,8 @@ export function useRestoredDockChatState(
                     )
             );
             if (!currentRequest()) return;
-            if (!result || result.success === false) {
-              checkedKeys.add(key);
-              // An unavailable response grants nothing, but does not invalidate a
-              // successful read for this same account/device/chat generation.
-              return;
-            }
+            if (!result) return;
+            if (result.success === false) throw result;
             const conversation = (result.conversation ?? result.chat) as
               | SessionConversation
               | undefined;
@@ -271,16 +247,16 @@ export function useRestoredDockChatState(
       if (currentRequest()) {
         // These grants remain in memory and are reset on credential changes.
         keys.forEach(key => checkedKeys.add(key));
-        publish();
-        setRestoredAccount(accountScopeKey);
+        publish(true);
       }
     })().catch(() => {
-      // Scope switches intentionally abort old reads. Consume that cancellation
+      // Account and saved-layout changes abort obsolete reads. Consume cancellation
       // instead of forwarding an unhandled rejection to the native WebView.
       if (!currentRequest()) return;
       // Unexpected batch failures grant nothing and do not revoke earlier reads.
       // Principal changes are still handled by the generation guard above.
-      setRestoredAccount(accountScopeKey);
+      missing.forEach(chat => checkedKeys.add(miniChatIdentityKey(chat)));
+      publish(true);
       console.warn('[ChatDock] Restored chat verification did not complete.');
     }).finally(() => {
       if (generation.current === requestGeneration) restorationInFlight.current = false;
@@ -290,41 +266,23 @@ export function useRestoredDockChatState(
       if (generation.current === requestGeneration) restorationInFlight.current = false;
       controller.abort();
     };
-  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, deviceQueues, layoutRestoring]);
+  }, [accountScopeKey, savedIdentityKey, refreshEpoch, deviceQueues, layoutRestoring]);
 
   return {
     // Retry the authenticated reads; cached layout never grants access to content.
     retry: () => {
       if (restorationInFlight.current) return;
-      setRestoredAccount(null);
+      checked.current.keys.clear();
       setRefreshEpoch(epoch => epoch + 1);
     },
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],
     restoring: Boolean(
-      authorizedScopes &&
-      accountScopeKey &&
-      (restoredAccount !== accountScopeKey ||
-        chats.some(
-          chat =>
-            chat.deviceId &&
-            (chat.openReason === 'restored' || !authorizedScopes.some(scope =>
-              isAuthorizedRemoteScope(scope, {
-                deviceId: chat.deviceId ?? null,
-              })
-            )) &&
-            !(
-              checked.current.account === accountScopeKey &&
-              checked.current.keys.has(miniChatIdentityKey(chat))
-            )
-        ))
+      accountScopeKey && chats.some(chat =>
+        chat.deviceId && requiresDockChatRead(chat) &&
+        (checked.current.account !== accountScopeKey ||
+          !checked.current.keys.has(miniChatIdentityKey(chat))
+        )
+      )
     ),
   };
-}
-
-export function useRestoredDockChats(
-  chats: MiniChatDescriptor[],
-  accountScopeKey: string | null,
-  authorizedScopes?: AuthorizedRemoteScope[]
-): string[] {
-  return useRestoredDockChatState(chats, accountScopeKey, authorizedScopes).authorizedChatKeys;
 }
