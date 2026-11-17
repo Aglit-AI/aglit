@@ -21,6 +21,11 @@ test('remote model shares access tokens without sending input, tools or inferenc
  assert.equal(r.response.status,200);await r.release();assert.ok(f.calls.some(v=>v.route==='credentials'));assert.ok(!f.calls.some(v=>v.route==='responses'));
  assert.ok(f.calls.every(v=>!JSON.stringify(v.body).includes('private history')));
 });
+test('native chat credential requests carry the existing chat ID for pool affinity',async()=>{
+ const f=fixture(), sessionId='403dffa3-0353-4d2f-a214-d0870b9b519d';
+ await f.service.accessCredential('gpt-test','remote:peer',sessionId,true);
+ assert.equal(f.calls.find(v=>v.route==='credentials').body.request_id,sessionId);
+});
 test('revoked or removed account endpoints cannot transfer credentials',async()=>{
  const f=fixture();f.revoke();await assert.rejects(f.service.accessCredential('gpt-test','remote:peer','a'.repeat(36)),/Owner denied/);
  const g=fixture();g.remove();await assert.rejects(g.service.accessCredential('gpt-test','remote:peer','a'.repeat(36)),/unavailable/);

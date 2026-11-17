@@ -18,8 +18,8 @@ test('a single account skips the account prompt and adding remains available wit
  assert.deepEqual(await empty.modelConnection([]),{addLocal:true});
 });
 
-test('CLI defaults the Account step to the automatic pool and preserves a saved account',async()=>{
- const pool={...account('local:pool:auto:codex','local'),name:'Pool (Rotate across accounts)'};
+test('CLI defaults the Account step to the shared pool and preserves a saved account',async()=>{
+ const pool={...account('remote:agle:pool','remote'),source_connection_id:'local:pool:codex',name:'Codex accounts'};
  const individual=account('local:b','local');
  for (const [preferred,expected] of [[null,pool.id],[individual.id,individual.id]]) {
   const p=prompts(['codex',expected,'model']); const ui=await createUi(true,p);

@@ -141,11 +141,13 @@ async function createUi(interactive, prompts) {
       if (provider === '__add_account__') return {addLocal:true};
       if (provider === '__defer_model__') return {deferred:true};
       const eligible = accounts.filter(value => value.models.some(model => model.provider === provider));
-      const isAutomaticPool = value => (value.source_connection_id ?? value.id).startsWith('local:pool:auto:');
-      const defaultPool = eligible.find(value => value.kind === 'local' && isAutomaticPool(value)) ?? eligible.find(isAutomaticPool);
+      const isAccountPool = value => (value.source_connection_id ?? value.id).startsWith('local:pool:');
+      const defaultPool = eligible.find(value => value.kind === 'local' && isAccountPool(value)) ?? eligible.find(isAccountPool);
       const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose your account',
         initialValue: eligible.some(value => value.id === preferred) ? preferred : defaultPool?.id ?? eligible[0].id,
-        options: eligible.map(value => ({ value: value.id, label: clean(value.name) })) }));
+        options: eligible.map(value => ({ value: value.id, label: isAccountPool(value)
+          ? 'Pool (Rotate across accounts)' + (eligible.filter(isAccountPool).length > 1 ? ' · ' + clean(value.name) : '')
+          : clean(value.name) })) }));
       const connection = eligible.find(value => value.id === connectionId);
       const models = connection.models.filter(model => model.provider === provider);
       const modelId = await answer(p.select({ message: 'Choose your model', options: models.map(model => ({ value: model.id, label: clean(model.name || model.id), hint: model.name && model.name !== model.id ? clean(model.id) : undefined })) }));

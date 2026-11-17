@@ -8,7 +8,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 export function useTaskQueryIdentity(targetDeviceId?: string | null) {
   const email = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const accountEmail = useRemoteBootstrapStore(state =>
-    state.remoteAuthenticated ? state.remoteAccountLabel : null);
+    state.remoteAccountLabel);
   const chatAccount = useWebChatDockStore(state => targetDeviceId ? state.accountScopeKey : null);
   const chatAccountEmail = chatAccount?.startsWith('email:') ? chatAccount.slice(6) : null;
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
@@ -18,9 +18,6 @@ export function useTaskQueryIdentity(targetDeviceId?: string | null) {
   const runtime = getRemoteRuntime();
   const mobile = isMobileNativeRuntimeView();
   const remote = !mobile && hasRemoteWorkspaceContext(runtime);
-  // An unavailable selected employee clears its presentation label/context.
-  // Explicit chat reads retain the dock's account partition; their own device
-  // transport still authorizes every operation.
   const principal = chatAccountEmail?.trim().toLowerCase() || email?.trim().toLowerCase() || accountEmail?.trim().toLowerCase() || null;
   return {
     key: JSON.stringify([remote ? principal : mobile ? mobileNativeRuntimeDeviceId() : 'local-device', epoch ?? 0]),

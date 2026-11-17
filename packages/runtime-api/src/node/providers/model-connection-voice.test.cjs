@@ -34,10 +34,17 @@ function fixture(voicePreference) {
   const state = { revision: 1, preferred_connection_id: 'local:pool:test', endpoints: [],
     published_models: [], proxying_enabled: true, serving_enabled: false,
     pools: [{ id: 'local:pool:test', name: 'Pool', connection_ids: ['local:free', 'local:paid'] }] };
+  const pinned = new Map();
   const service = new ModelConnectionService({ ownerId: 'owner', scopeId: 'session',
     async nativeVoiceConnection() { return voicePreference ?? null; },
     async assertOwner() { if (!authorized) throw Error('Owner changed'); },
-    async state(action) { assert.equal(action, 'read'); return structuredClone(state); },
+    async state(action, input) {
+      if (action === 'read') return structuredClone(state);
+      assert.equal(action, 'pin-pool-account');
+      const key = JSON.stringify([input.poolId, input.sessionId]);
+      if (!pinned.has(key)) pinned.set(key, input.accountId);
+      return { ...state, pool_account_id: pinned.get(key) };
+    },
     async local() { return accounts; },
     async remote() { throw Error('No remote credential transfer expected'); },
     async dispatchCredential() { throw Error('No text inference expected'); },
@@ -123,30 +130,17 @@ test('an explicit model account is never replaced by a global voice preference',
  assert.ok(f.reads.every(id=>id==='local:paid'));
 });
 
-test('automatic account pool rotates distinct local credentials and skips unavailable members', async () => {
+test('a saved pool skips expired accounts and pins the eligible account to the chat', async () => {
   const f = fixture();
-  const poolId = 'local:pool:auto:codex';
-  const sharedAccountKey = 'a'.repeat(64);
-  f.accounts[1].account_key = sharedAccountKey;
-  f.accounts[2].account_key = sharedAccountKey;
-  const snapshot = await f.service.snapshot();
-  const pool = snapshot.connections.find(connection => connection.id === poolId);
-  assert.equal(pool.name, 'Pool (Rotate across accounts)');
-  assert.equal(snapshot.selection.connection_id, 'local:pool:test');
-
-  const first = await f.service.credential('gpt-test', undefined, poolId);
-  const second = await f.service.credential('gpt-test', undefined, poolId);
-  assert.notEqual(first.accountId, second.accountId);
-  assert.ok([first.accountId, second.accountId].includes('local:free'));
-  f.accounts[0].available = false;
-  const remaining = await f.service.credential('gpt-test', undefined, poolId);
-  assert.notEqual(remaining.accountId, 'local:free');
-
-  // Both copies of the second identity expire. Discovery must not put
-  // either copy back into rotation, even if a cached availability flag is true.
-  f.accounts[0].available = true;
+  const poolId = 'local:pool:test';
+  const session = '403dffa3-0353-4d2f-a214-d0870b9b519d';
+  f.accounts[0].expiresAt = Date.now() - 1;
+  const first = await f.service.credential('gpt-test', session, poolId);
+  assert.equal(first.accountId, 'local:paid');
+  f.accounts[0].expiresAt = Date.now() + 60000;
+  const repeated = await Promise.all(Array.from({ length: 4 }, () => f.service.credential('gpt-test', session, poolId)));
+  assert.ok(repeated.every(value => value.accountId === first.accountId));
   f.accounts[1].expiresAt = Date.now() - 1;
-  f.accounts[2].expiresAt = Date.now() - 1;
-  const current = await f.service.credential('gpt-test', undefined, poolId);
-  assert.equal(current.accountId, 'local:free');
+  await assert.rejects(f.service.credential('gpt-test', session, poolId), /unavailable/);
+  assert.equal((await f.service.credential('gpt-test', '062812dd-67d2-4b03-8603-227ffa3a88c5', poolId)).accountId, 'local:free');
 });

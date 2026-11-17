@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { selectAccountIndex } from '../../../provider/account-pool.cjs';
+import { randomInt } from 'node:crypto';
 import { createModelAccountPool, createModelAccountPoolPolicyState, type ModelAccountPoolPolicyState } from './model-account-pool';
 import type { LocalModelConnection } from './model-connection-service';
 import type { ModelAccountPool } from './model-connection-store';
@@ -14,6 +13,7 @@ export function localModelPools(deps: {
   assertOwner(): Promise<unknown>;
   readPool(id: string): Promise<ModelAccountPool | undefined>;
   readAccounts(): Promise<LocalModelConnection[]>;
+  pinAccount(poolId: string, sessionId: string, candidate?: string): Promise<string | undefined>;
 }): LocalModelConnection[] {
   return deps.pools.map(config => {
     const signature = JSON.stringify(config);
@@ -30,18 +30,18 @@ export function localModelPools(deps: {
     };
     return { id: config.id, name: config.name, kind: 'local', available: models.size > 0, models: [...models.values()],
       native_voice: members.some(nativeVoiceAccountAvailable),
-      async readCredential(model, requestId) {
+      async readCredential(model, sessionId) {
         await assertPool();
-        const accounts = (await deps.readAccounts()).filter(value => config.connection_ids.includes(value.id));
-        const key = requestId ? createHash('sha256').update(config.id+'\n'+requestId).digest('hex') : undefined;
-        const pinned = key ? policy.sticky.get(key) : undefined;
-        const index = selectAccountIndex({ count: accounts.length, hash: key ? Number.parseInt(key.slice(0,8),16) : policy.cursor++ >>> 0,
-          sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
-          available: index => { const value = accounts[index]; return value.available && Boolean(value.readCredential) &&
-            (value.expiresAt ?? Infinity) > Date.now() && value.models.some(item => item.id === model); } });
-        if (index < 0) throw Error('Model account pool unavailable');
-        const credential = await accounts[index].readCredential!(model, requestId); await assertPool();
-        if (key) { if (policy.sticky.size >= 4096 && !policy.sticky.has(key)) policy.sticky.delete(policy.sticky.keys().next().value!); policy.sticky.set(key, accounts[index].id); }
+        const eligible = (await deps.readAccounts()).filter(value =>
+          config.connection_ids.includes(value.id) && value.available && value.readCredential &&
+          (value.expiresAt ?? Infinity) > Date.now() && value.models.some(item => item.id === model));
+        if (!eligible.length) throw Error('Model account pool unavailable');
+        const candidate = eligible[randomInt(eligible.length)];
+        const id = sessionId ? await deps.pinAccount(config.id, sessionId, candidate.id) : candidate.id;
+        const account = eligible.find(value => value.id === id);
+        if (!account?.readCredential) throw Error('This chat’s model account is unavailable');
+        const credential = await account.readCredential(model, sessionId);
+        await assertPool();
         return credential;
       },
       async dispatch(request, signal) {

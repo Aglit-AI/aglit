@@ -62,7 +62,6 @@ export function useChatStars(
   hydrateMissing = true
 ) {
   const { user } = useAuth();
-  const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   // Hosted web/mobile deliberately has no desktop useAuth user. This key only
   // isolates client state; the preference API authenticates the actual user.
@@ -72,7 +71,7 @@ export function useChatStars(
   const localDeviceId = nativeDeviceId && (!scope.deviceId || scope.deviceId === nativeDeviceId)
     ? nativeDeviceId : null;
   const accountKey = localDeviceId ? `native:${localDeviceId}` : isRemoteBrowserContext()
-    ? remoteAuthenticated && remoteEmail.includes('@')
+    ? remoteEmail.includes('@')
       ? `remote:${remoteEmail}`
       : ''
     : user?.id || '';

@@ -16,8 +16,11 @@ import { ProviderIcon } from './ProviderIcon';
 type Catalog = { models: { id: string; name: string; provider: string }[]; defaultModel: string | null };
 type Account = RuntimeApi.ModelConnectionSnapshot['connections'][number];
 
+const isAccountPool = (account: Account): boolean =>
+  (account.source_connection_id ?? account.id).startsWith('local:pool:');
+
 function defaultAccountPool(accounts: Account[], provider: string | null): Account | undefined {
-  const pools = accounts.filter(account => (account.source_connection_id ?? account.id).startsWith('local:pool:auto:') &&
+  const pools = accounts.filter(account => isAccountPool(account) &&
     (!provider || account.models.some(model => model.provider === provider)));
   return pools.find(account => account.kind === 'local') ?? pools[0];
 }
@@ -85,12 +88,12 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const accounts = loaded ? result.accounts : undefined;
   const directModels = accounts ? accounts.filter(account => account.available).flatMap(account => account.models) : catalog?.models;
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length);
-  const sourceAccounts = accountOptions;
-  const account = sourceAccounts.find(value => value.id === connectionId || value.connection_ids?.includes(connectionId ?? '')) ?? (!connectionId
-    ? defaultAccountPool(sourceAccounts, provider) ??
-      sourceAccounts.find(value => value.id === result?.localProxyId) ??
-      sourceAccounts.find(value => value.models.some(candidate => candidate.provider === provider && candidate.id === model)) ??
-      sourceAccounts.find(value => value.models.some(model => model.provider === provider)) ?? sourceAccounts[0]
+  const providerPools = accountOptions.filter(value => isAccountPool(value) && value.models.some(model => model.provider === provider));
+  const account = accountOptions.find(value => value.id === connectionId || value.connection_ids?.includes(connectionId ?? '')) ?? (!connectionId
+    ? accountOptions.find(value => value.id === result?.localProxyId) ??
+      defaultAccountPool(accountOptions, provider) ??
+      accountOptions.find(value => value.models.some(candidate => candidate.provider === provider && candidate.id === model)) ??
+      accountOptions.find(value => value.models.some(model => model.provider === provider)) ?? accountOptions[0]
     : undefined);
   const proxies = accountOptions;
   const providerModels = (directModels ?? []).filter(value => !customerOAuthUnsupportedProviders.some(provider => provider === value.provider));
@@ -103,7 +106,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   useEffect(() => {
     if (!loaded || disabled || failure === scope) return;
     if (account && account.id !== connectionId) onConnectionChange?.(account.id);
-    const useBroker = account && (account.source_connection_id ?? account.id).startsWith('local:pool:auto:')
+    const useBroker = account && isAccountPool(account)
       ? true : result?.selectionUsesModelProxy;
     if (account && useBroker !== undefined && useModelProxy !== useBroker) onModelProxyChange?.(useBroker);
     const sourceModels = (account?.models ?? (!accounts ? catalog?.models : []) ?? []).filter(value =>
@@ -157,7 +160,9 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         <option value="" disabled>Select an account</option>
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
           .filter(value => value.models.some(model => model.provider === provider))
-          .map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
+          .map(value => <option key={value.id} value={value.id}>{isAccountPool(value)
+            ? `Pool (Rotate across accounts)${providerPools.length > 1 ? ` · ${value.name}` : ''}`
+            : value.name}</option>)}
       </select>
     </label>
     {!addingApiKey && account?.available && account.native_voice === true && account.models.some(value => value.provider === provider) &&

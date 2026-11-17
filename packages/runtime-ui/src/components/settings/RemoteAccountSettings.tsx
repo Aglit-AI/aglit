@@ -33,7 +33,6 @@ export function RemoteAccountSettings() {
   const isOpen = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
   const isAccountTab = useSettingsStore(state => state.defaultTab === 'account');
   const onClose = useSettingsStore(state => state.closeSettings);
-  const pairingRequired = useRemoteBootstrapStore(state => state.status === 'needs_2fa');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
   const [verificationScope, setVerificationScope] = useState<string | null>(null);
@@ -59,9 +58,8 @@ export function RemoteAccountSettings() {
   } : undefined;
   const settings = <DeferredSettingsDialog title="Settings" onClose={onClose} load={loadSettings}
     dialogProps={{ isOpen, onClose, remoteAccountLabel, onRemoteAccountLogout, onVerifyConnection: verifyConnection }} />;
-  // Preserve the requested section, but keep its modal off the pairing form.
   return <>
-    {isOpen && !pairingRequired && !verificationScope
+    {isOpen && !verificationScope
       ? import.meta.env.DEV && isAccountTab && isElectronDesktopContext() && !remoteAccountLabel
         ? <LocalAccountSettings onClose={onClose}>{settings}</LocalAccountSettings>
         : settings

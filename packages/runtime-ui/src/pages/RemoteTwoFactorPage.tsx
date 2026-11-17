@@ -15,7 +15,7 @@ import { requestAccountDeviceApprovals, findAcceptedDevice, routeToAcceptedDevic
   type AccountApprovalTeam, type DeviceApprovalChallenge, type AcceptedDeviceApproval } from '../utils/accountDeviceApproval';
 
 interface RemoteTwoFactorPageProps {
-  targetDeviceName?: string; externalPublicKey?: string;
+  embedded?: boolean; externalPublicKey?: string;
   onComplete?(result?: { sessionToken: string; sessionId: string; publicKeyBase64?: string }): void;
   onCancel?(): void;
 }
@@ -25,7 +25,7 @@ const postToMobile = (message: Record<string, unknown>) => {
 };
 
 /** The entered code identifies the accepting device; the old route cannot choose its issuer. */
-function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey }: RemoteTwoFactorPageProps) {
+function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, embedded }: RemoteTwoFactorPageProps) {
   const [stage, setStage] = useState<'loading' | 'entry' | 'connecting' | 'complete' | 'error' | 'cancelled'>('loading');
   const [challenges, setChallenges] = useState<DeviceApprovalChallenge[]>([]);
   const [code, setCode] = useState('');
@@ -145,7 +145,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey }: R
   const teams = [...new Set(challenges.flatMap(challenge => challenge.teamLabel ? [challenge.teamLabel] : []))];
   const hasUnlabeledDevices = challenges.some(challenge => !challenge.teamLabel);
 
-  return <div className="safe-area-container flex min-h-screen items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
       className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8"
       onSubmit={event => { event.preventDefault(); void submit(); }}>
@@ -195,7 +195,7 @@ type PendingTeam = AccountApprovalTeam & { pendingDevices: string[] };
 type SavedApproval = Awaited<ReturnType<typeof commitAccountTeamApproval>>;
 type TeamPrompt = { team: PendingTeam; challenges: DeviceApprovalChallenge[] };
 
-function AccountTeamVerification({ onComplete, onCancel }: RemoteTwoFactorPageProps) {
+function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFactorPageProps) {
   const [prompt, setPrompt] = useState<TeamPrompt | null>(null);
   const [stage, setStage] = useState<'loading' | 'requesting' | 'entry' | 'opening' | 'error' | 'cancelled'>('loading');
   const [code, setCode] = useState('');
@@ -313,7 +313,7 @@ function AccountTeamVerification({ onComplete, onCancel }: RemoteTwoFactorPagePr
   };
 
   const waiting = stage === 'loading' || stage === 'requesting' || stage === 'opening';
-  return <div className="safe-area-container flex min-h-screen items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+  return <div className={`safe-area-container flex ${embedded ? 'm-auto w-full' : 'min-h-screen'} items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950`}>
     <form data-aglit-auth-challenge={stage === 'entry' ? 'true' : undefined}
       className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8"
       onSubmit={event => { event.preventDefault(); void verify(); }}>

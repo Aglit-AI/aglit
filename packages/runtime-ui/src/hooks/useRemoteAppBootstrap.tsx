@@ -50,7 +50,6 @@ import {
   getRemoteUserEmail,
   getRemoteSessionId,
   getRemoteSessionToken,
-  isRemoteAccessAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
   setPublicChatAuthSessionId,
 } from '../config/api';
@@ -80,7 +79,6 @@ import {
 } from '../utils/remoteAuthenticatedAccount';
 import {
   type AuthorizedRemoteScope,
-  canRenderRemoteAuthenticatedScope,
   classifyRemoteBootstrapFailure,
   isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
@@ -1007,18 +1005,7 @@ export type RemoteBootstrapStatus =
 export interface RemoteAppBootstrapState {
   status: RemoteBootstrapStatus;
   authorizedDockScopes: AuthorizedRemoteScope[];
-  initialView: View;
-  remoteAuthenticated: boolean;
-  remoteAuthResolved: boolean;
-  remoteRuntimeAuthReady: boolean;
   accountScopeEmail: string | null;
-  remoteAccountLabel: string | null;
-  onRemoteAccountLogout: (() => void | Promise<void>) | null;
-  remoteHeaderDevices: RemoteHeaderDeviceOption[];
-  remoteHeaderSelectedDeviceId: string | null;
-  onRefreshRemoteHeaderDevices: () => void | Promise<void>;
-  onSelectRemoteHeaderDevice: (deviceId: string) => void;
-  onDeleteRemoteHeaderDevice: (deviceId: string) => void | Promise<void>;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
   showLoginDialog: boolean;
@@ -1026,7 +1013,6 @@ export interface RemoteAppBootstrapState {
   onTwoFactorComplete: () => void;
   onRetry: () => void;
   retryLabel: string;
-  oauthError?: string | null;
   error: string | null;
 }
 
@@ -1212,20 +1198,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState(hasHostedOAuthCallback);
   const [hasOAuthCallbackFailed, setHasOAuthCallbackFailed] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  // Account authorization and selected-device runtime readiness are separate.
-  // Preserve the authorized shell while runtime keys or a device recover.
-  const [hasAuthorizedDeviceShell, setHasAuthorizedDeviceShell] = useState(false);
-  const [authorizedRemoteScope, setAuthorizedRemoteScope] = useState<AuthorizedRemoteScope | null>(
-    null
-  );
   const [authorizedDockScopes, setAuthorizedDockScopes] = useState<AuthorizedRemoteScope[]>([]);
   const [remoteRuntimeAuthReady, setRemoteRuntimeAuthReady] = useState(false);
   const [isRemoteScopeSwitching, setIsRemoteScopeSwitching] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [showTwoFactorPage, setShowTwoFactorPage] = useState(false);
-  const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
-  // Public account identity owns the open-chat dock. Device bootstrap may clear
-  // its presentation label without logging this account out.
   const [accountScopeEmail, setAccountScopeEmailState] = useState<string | null>(null);
   const dockAccountEmailRef = useRef<string | null>(null);
   const setAccountScopeEmail = useCallback((email: string | null) => {
@@ -1467,6 +1444,29 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     const effectiveDeviceId = currentEffectiveDeviceId;
+    const authScopeKey = [
+      effectiveDeviceId ?? '',
+      routeEmployeeId ?? '',
+      requestedSessionId ?? '',
+      routeView,
+    ].join(':');
+    if (authCheckInFlightScopeRef.current === authScopeKey) {
+      logHydrationPhase('auth-check-skipped-in-flight', { authScopeKey });
+      return;
+    }
+    const authCheckId = latestAuthCheckIdRef.current + 1;
+    latestAuthCheckIdRef.current = authCheckId;
+    const isCurrentAuthCheck = () => {
+      const currentRoute = useRemoteRouteStore.getState();
+      return (
+        authCheckId === latestAuthCheckIdRef.current &&
+        currentRoute.deviceId === routeDeviceId &&
+        currentRoute.employeeId === routeEmployeeId &&
+        currentRoute.view === routeView &&
+        currentRoute.sessionId === requestedSessionId
+      );
+    };
+
     const routeToFirstAvailableUserDevice = async (): Promise<
       'routed' | 'no-devices' | 'no-employee'
     > => {
@@ -1477,6 +1477,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         throw new Error('Failed to load remote devices');
       }
 
+      if (!isCurrentAuthCheck()) return 'routed';
       const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
       if (userDevices.length === 0) {
         return 'no-devices';
@@ -1627,16 +1628,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return true;
     };
 
+    const verifyAccount = async () => {
+      const email = await fetchRemoteAuthenticatedAccountEmail({
+        isCurrent: isCurrentAuthCheck,
+        onUnauthenticated: () => setAccountScopeEmail(null),
+      });
+      if (email && isCurrentAuthCheck()) setAccountScopeEmail(email);
+      return email;
+    };
+
     const renderShellForUnavailableSelectedDevice = async (
       payload: RemoteSurfaceAuthPayload | null | undefined,
       preferredDeviceId: string | null | undefined
     ): Promise<void> => {
-      const accountEmail = await fetchRemoteAuthenticatedAccountEmail({
-        isCurrent: isCurrentAuthCheck,
-        onUnauthenticated: () => setAccountScopeEmail(null),
-      });
+      await verifyAccount();
       if (!isCurrentAuthCheck()) return;
-      if (accountEmail) setAccountScopeEmail(accountEmail);
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
       if (!isCurrentAuthCheck()) return;
       const unavailableMessage = isRemoteDeviceEnrollmentRequired(payload)
@@ -1654,11 +1660,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         deviceId: readTrimmedString(preferredDeviceId) ?? effectiveDeviceId ?? null,
       };
       if (!hasRetainedRuntimeAuth) {
-        setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
       }
       setIsAuthenticated(true);
-      setHasAuthorizedDeviceShell(current => current || hasRetainedRuntimeAuth);
       setRemoteRuntimeAuthReady(false);
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
@@ -1669,7 +1673,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
       setIsInitializing(false);
       setAccountScopeEmail(null);
-      setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
@@ -1702,7 +1705,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           return;
         }
 
-        setAuthenticatedAccountLabel(null);
+        await verifyAccount();
+        if (!isCurrentAuthCheck()) return;
         setAuthenticatedAccountUsesUserOauth(false);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
@@ -1728,13 +1732,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
       }
 
-      showUnauthenticatedRemoteLogin();
+      if (isCurrentAuthCheck()) showUnauthenticatedRemoteLogin();
       return;
     }
 
     if (!effectiveDeviceId && localRemoteDevHost) {
       setIsInitializing(false);
-      setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
@@ -1765,30 +1768,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
     }
 
-    const authScopeKey = [
-      effectiveDeviceId ?? '',
-      routeEmployeeId ?? '',
-      requestedSessionId ?? '',
-      routeView,
-    ].join(':');
-    if (authCheckInFlightScopeRef.current === authScopeKey) {
-      logHydrationPhase('auth-check-skipped-in-flight', { authScopeKey });
-      return;
-    }
     authCheckInFlightScopeRef.current = authScopeKey;
-    const authCheckId = latestAuthCheckIdRef.current + 1;
-    latestAuthCheckIdRef.current = authCheckId;
-    const isCurrentAuthCheck = () => {
-      const currentRoute = useRemoteRouteStore.getState();
-      return (
-        authCheckId === latestAuthCheckIdRef.current &&
-        currentRoute.deviceId === routeDeviceId &&
-        currentRoute.employeeId === routeEmployeeId &&
-        currentRoute.view === routeView &&
-        currentRoute.sessionId === requestedSessionId
-      );
-    };
-
     try {
       // Canonical Chats/Tasks URLs use device scope. Revalidating the
       // same backend-resolved scope must not tear down its chat or roster.
@@ -1888,11 +1868,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       // public email/session is valid, but it is not a remote runtime session yet.
       // Route it to the 2FA UI before attempting key/bootstrap material repair.
       if (ok && payload?.requiresTwoFactor === true) {
+        if (!dockAccountEmailRef.current) await verifyAccount();
+        if (!isCurrentAuthCheck()) return;
         const requiresEmail = payload?.requiresEmail === true;
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteSessionState();
-        setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
@@ -1945,11 +1926,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           });
           return;
         }
-        setHasAuthorizedDeviceShell(true);
         const validatedScope = {
           deviceId: payloadDeviceId || effectiveDeviceId || null,
         };
-        setAuthorizedRemoteScope(validatedScope);
         if (validatedScope.deviceId) {
           setAuthorizedDockScopes(current =>
             current.some(scope => isAuthorizedRemoteScope(scope, validatedScope))
@@ -2134,7 +2113,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             return;
           }
           if (canPromptForRemoteLogin && requiresTwoFactor) {
-            setAuthenticatedAccountLabel(null);
             setAuthenticatedAccountUsesUserOauth(false);
             setIsAuthenticated(false);
             setRemoteRuntimeAuthReady(false);
@@ -2145,7 +2123,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           }
           lastAuthenticatedScopeRef.current = null;
           clearStaleRemoteSessionState();
-          setAuthenticatedAccountLabel(null);
           setAuthenticatedAccountUsesUserOauth(false);
           setIsAuthenticated(false);
           setRemoteRuntimeAuthReady(false);
@@ -2171,7 +2148,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           fetchedUserEmail: publicAccountEmail,
         });
         setAuthenticatedAccountUsesUserOauth(initialAccountState.includeUserOauth);
-        setAuthenticatedAccountLabel(initialAccountState.label);
         setError(null);
         setTransientBootstrapError(null);
         setShowLoginDialog(false);
@@ -2196,7 +2172,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               fetchedUserEmail: publicAccountEmail,
             });
             setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
-            setAuthenticatedAccountLabel(accountState.label);
             if (devicesResponse) {
               const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
               if (userDevices.length > 0) {
@@ -2285,26 +2260,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       if (status === 401) {
-        const accountEmail = await fetchRemoteAuthenticatedAccountEmail({
-          isCurrent: isCurrentAuthCheck,
-          onUnauthenticated: () => setAccountScopeEmail(null),
-        });
+        const accountEmail = await verifyAccount();
         if (!isCurrentAuthCheck()) return;
-        if (accountEmail) setAccountScopeEmail(accountEmail);
-        setHasAuthorizedDeviceShell(false);
-        setAuthorizedRemoteScope(null);
         // This denial belongs to the selected connection. Retain other devices'
         // dock scopes until the public account changes or a chat read revokes access.
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteSessionState();
-        setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         // An employee URL is a concrete destination. Leaving initialization set
         // keeps the shell on the loading mark after auth is missing.
         const canShowLogin = canPromptForRemoteLogin || Boolean(effectiveDeviceId);
-        setShowLoginDialog(canShowLogin && !requiresTwoFactor);
+        setShowLoginDialog(canShowLogin && !requiresTwoFactor && !accountEmail);
+        if (accountEmail && !requiresTwoFactor) setError('This computer did not authorize the connection.');
         setShowTwoFactorPage(canShowLogin && requiresTwoFactor && !requiresEmail);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
@@ -2328,7 +2297,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       lastAuthenticatedScopeRef.current = null;
-      setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       clearStaleRemoteSessionState();
       setIsAuthenticated(false);
@@ -2347,25 +2315,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       console.error('[RemoteSurface] Auth check failed:', authError);
       if (isAuthenticationRequiredError(authError)) {
         // A selected device's denial is not a public account logout.
-        const accountEmail = await fetchRemoteAuthenticatedAccountEmail({
-          isCurrent: isCurrentAuthCheck,
-          onUnauthenticated: () => setAccountScopeEmail(null),
-        });
+        const accountEmail = await verifyAccount();
         if (!isCurrentAuthCheck()) return;
-        if (accountEmail) setAccountScopeEmail(accountEmail);
-        setHasAuthorizedDeviceShell(false);
-        setAuthorizedRemoteScope(null);
         // This denial belongs to the selected connection. Retain other devices'
         // dock scopes until the public account changes or a chat read revokes access.
         lastAuthenticatedScopeRef.current = null;
         clearStaleRemoteSessionState();
-        setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
-        setShowLoginDialog(canPromptForRemoteLogin);
+        setShowLoginDialog(canPromptForRemoteLogin && !accountEmail);
         setShowTwoFactorPage(false);
-        setError(null);
+        setError(accountEmail ? 'This computer did not authorize the connection.' : null);
         return;
       }
       if (isRemoteClientUpdateRequired(authError)) {
@@ -2382,7 +2343,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
       lastAuthenticatedScopeRef.current = null;
       clearStaleRemoteSessionState();
-      setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
@@ -2449,7 +2409,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       invalidateRemoteUserDeviceListCache();
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
-      setAuthenticatedAccountLabel(null);
       setRemoteHeaderDevices([]);
       setIsInitializing(true);
     };
@@ -2679,91 +2638,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
   const effectiveRemoteHeaderSelectedDeviceId =
     deviceId || remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
-  const hasOptimisticRemoteShellContext = Boolean(
-    isCanonicalDeviceSurface &&
-    (isRemoteAccessAuthReady() || (getRemoteSessionToken() && getRemoteSessionId()))
-  );
-  // A previous connection failure is not the result of an in-progress bootstrap.
-  // Share the same pending/error distinction with the shell and its child pages.
   const bootstrapError = isRemoteScopeSwitching || isInitializing ? null : error;
-  const canRenderShellForSelectedDeviceError = Boolean(
-    !isRemoteScopeSwitching &&
-    isSelectedDeviceUnavailableError(bootstrapError) &&
-    isAuthorizedRemoteScope(authorizedRemoteScope, {
-      deviceId: effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId || null,
-    }) &&
-    isCanonicalDeviceSurface &&
-    (effectiveRemoteHeaderDevices.length > 0 ||
-      effectiveRemoteHeaderSelectedDeviceId ||
-      routeDeviceId ||
-      deviceId)
-  );
-  const remoteViewRequiresDevice =
-    routeView === 'new-chat' || routeView === 'home' || routeView === 'chat';
-  const requiresDeviceBootstrap =
-    !isCanonicalDeviceSurface &&
-    remoteViewRequiresDevice &&
-    !(routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId);
   const acceptedDeviceApprovalPending = Boolean(pendingDeviceApprovalId &&
     pendingDeviceApprovalId === (routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId));
-  const status: RemoteBootstrapStatus = acceptedDeviceApprovalPending
+  const status: RemoteBootstrapStatus = acceptedDeviceApprovalPending || (!routePending && showTwoFactorPage)
     ? 'needs_2fa'
-    : routePending
+    : routePending || isInitializing || isRemoteScopeSwitching
       ? 'booting'
-      : showTwoFactorPage
-        ? 'needs_2fa'
-      : showLoginDialog
-        ? 'needs_email'
-      : bootstrapError && !canRenderShellForSelectedDeviceError
-        ? 'error'
-        : canRenderShellForSelectedDeviceError
-          ? 'authenticated'
-          : requiresDeviceBootstrap
-            ? 'booting'
-            : canRenderRemoteAuthenticatedScope({
-                  isSwitching: isRemoteScopeSwitching,
-                  authorizedShell: hasAuthorizedDeviceShell,
-                  runtimeReady: remoteRuntimeAuthReady,
-                  authenticated: isAuthenticated,
-                  optimisticContext: hasOptimisticRemoteShellContext,
-                  authorizedUnavailableScope: canRenderShellForSelectedDeviceError,
-                })
-              ? 'authenticated'
-              : isRemoteScopeSwitching || isInitializing
-                ? 'booting'
-                : 'needs_email';
-
-  useEffect(() => {
-    console.info('[RemoteSurface] bootstrapStatus', {
-      status,
-      isInitializing,
-      isRemoteScopeSwitching,
-      isAuthenticated,
-      remoteRuntimeAuthReady,
-      showLoginDialog,
-      showTwoFactorPage,
-      error,
-      deviceId,
-      routeDeviceId,
-      effectiveRemoteHeaderSelectedDeviceId,
-      requiresDeviceBootstrap,
-      remoteHeaderDeviceCount: effectiveRemoteHeaderDevices.length,
-    });
-  }, [
-    deviceId,
-    effectiveRemoteHeaderDevices.length,
-    effectiveRemoteHeaderSelectedDeviceId,
-    error,
-    isAuthenticated,
-    isInitializing,
-    isRemoteScopeSwitching,
-    remoteRuntimeAuthReady,
-    requiresDeviceBootstrap,
-    routeDeviceId,
-    showLoginDialog,
-    showTwoFactorPage,
-    status,
-  ]);
+      : showLoginDialog ? 'needs_email'
+        : bootstrapError ? 'error' : isAuthenticated ? 'authenticated' : 'needs_email';
 
   useEffect(() => {
     const hasResolvedDeviceContext = Boolean(
@@ -2858,10 +2741,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       includeUserOauth: authenticatedAccountUsesUserOauth,
     });
     setAccountScopeEmail(null);
-    setAuthenticatedAccountLabel(null);
     setAuthenticatedAccountUsesUserOauth(false);
-    setHasAuthorizedDeviceShell(false);
-    setAuthorizedRemoteScope(null);
     setAuthorizedDockScopes([]);
     setIsAuthenticated(false);
     setRemoteRuntimeAuthReady(false);
@@ -2935,7 +2815,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   useEffect(() => {
-    if (!isAuthenticated || showLoginDialog) return;
+    if (!accountScopeEmail) return;
     const refresher = createDeviceMetadataRefresher(refreshRemoteHeaderDevices);
     const updateVisibility = () => refresher.setActive(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', updateVisibility);
@@ -2944,7 +2824,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       document.removeEventListener('visibilitychange', updateVisibility);
       refresher.stop();
     };
-  }, [isAuthenticated, showLoginDialog, refreshRemoteHeaderDevices]);
+  }, [accountScopeEmail, refreshRemoteHeaderDevices]);
 
   const handleRemoteHeaderDeviceDelete = useCallback(
     async (targetDeviceId: string) => {
@@ -3039,15 +2919,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setRemoteBootstrapState({
       status,
       initialView,
-      remoteAuthenticated:
-        hasAuthorizedDeviceShell ||
-        (!isRemoteScopeSwitching &&
-          (isAuthenticated ||
-            hasOptimisticRemoteShellContext ||
-            canRenderShellForSelectedDeviceError)),
-      remoteAuthResolved: status === 'authenticated',
-      remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && remoteRuntimeAuthReady,
-      remoteAccountLabel: authenticatedAccountLabel,
+      remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && status !== 'needs_2fa' && remoteRuntimeAuthReady,
+      remoteAccountLabel: accountScopeEmail,
       onRemoteAccountLogout: handleAccountLogout,
       remoteHeaderDevices: effectiveRemoteHeaderDevices,
       remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
@@ -3056,39 +2929,26 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       retryLabel,
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
-      shouldShowMobileAppHint,
-      onDownloadClick: handleDownloadClick,
-      showLoginDialog: !routePending && showLoginDialog,
-      onLoginSuccess: handleLoginSuccess,
       onTwoFactorComplete: handleTwoFactorComplete,
       error: bootstrapError,
     });
   }, [
-    authenticatedAccountLabel,
+    accountScopeEmail,
     bootstrapError,
-    canRenderShellForSelectedDeviceError,
     effectiveRemoteHeaderDevices,
     effectiveRemoteHeaderSelectedDeviceId,
     handleAccountLogout,
-    handleDownloadClick,
-    handleLoginSuccess,
     handleRemoteHeaderDeviceDelete,
     handleRemoteHeaderDeviceSelect,
     refreshRemoteHeaderDevices,
     handleRetry,
     retryLabel,
     handleTwoFactorComplete,
-    hasAuthorizedDeviceShell,
-    hasOptimisticRemoteShellContext,
     initialView,
-    isInitializing,
-    isAuthenticated,
     isRemoteScopeSwitching,
     remoteRuntimeAuthReady,
     routePending,
     setRemoteBootstrapState,
-    shouldShowMobileAppHint,
-    showLoginDialog,
     status,
   ]);
 
@@ -3096,22 +2956,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     status,
     accountScopeEmail,
     authorizedDockScopes,
-    initialView,
-    remoteAuthenticated:
-      hasAuthorizedDeviceShell ||
-      (!isRemoteScopeSwitching &&
-        (isAuthenticated ||
-          hasOptimisticRemoteShellContext ||
-          canRenderShellForSelectedDeviceError)),
-    remoteAuthResolved: status === 'authenticated',
-    remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && remoteRuntimeAuthReady,
-    remoteAccountLabel: authenticatedAccountLabel,
-    onRemoteAccountLogout: handleAccountLogout,
-    remoteHeaderDevices: effectiveRemoteHeaderDevices,
-    remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
-    onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
-    onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
-    onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
     showLoginDialog: !routePending && showLoginDialog,
@@ -3119,7 +2963,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onTwoFactorComplete: handleTwoFactorComplete,
     onRetry: handleRetry,
     retryLabel,
-    oauthError: hasOAuthCallbackFailed ? error : null,
     error: bootstrapError,
   };
 }

@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 
-import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import type { View } from './pageStore';
 
@@ -15,8 +14,6 @@ type RemoteBootstrapStoreState = {
   status: RemoteBootstrapStatus;
   pendingDeviceApprovalId: string | null;
   initialView: View;
-  remoteAuthenticated: boolean;
-  remoteAuthResolved: boolean;
   remoteRuntimeAuthReady: boolean;
   remoteAccountLabel: string | null;
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
@@ -27,10 +24,6 @@ type RemoteBootstrapStoreState = {
   retryLabel: string;
   onSelectRemoteHeaderDevice: ((deviceId: string) => void) | null;
   onDeleteRemoteHeaderDevice: ((deviceId: string) => void | Promise<void>) | null;
-  shouldShowMobileAppHint: boolean;
-  onDownloadClick: ((platform: 'ios' | 'android') => void) | null;
-  showLoginDialog: boolean;
-  onLoginSuccess: ((payload?: CompanyEmailLoginSuccessPayload) => void) | null;
   onTwoFactorComplete: (() => void) | null;
   error: string | null;
   setBootstrapState: (
@@ -46,8 +39,6 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   status: 'booting',
   pendingDeviceApprovalId: null,
   initialView: 'new-chat',
-  remoteAuthenticated: false,
-  remoteAuthResolved: false,
   remoteRuntimeAuthReady: false,
   remoteAccountLabel: null,
   onRemoteAccountLogout: null,
@@ -58,10 +49,6 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   retryLabel: 'Retry connection',
   onSelectRemoteHeaderDevice: null,
   onDeleteRemoteHeaderDevice: null,
-  shouldShowMobileAppHint: false,
-  onDownloadClick: null,
-  showLoginDialog: false,
-  onLoginSuccess: null,
   onTwoFactorComplete: null,
   error: null,
 };

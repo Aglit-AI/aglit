@@ -601,7 +601,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId)
   );
   const effectiveRemoteDesktopPreviewSrc = useRemoteBootstrapStore(state => {
-    if (!state.remoteAuthenticated || !effectiveRemoteDeviceId) return null;
+    if (!state.remoteAccountLabel || !effectiveRemoteDeviceId) return null;
     const device = state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId);
     return device ? resolveEmployeeDesktopPreview(device).src : null;
   });

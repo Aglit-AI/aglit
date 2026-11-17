@@ -100,7 +100,7 @@ const bootstrapTree = ts.createSourceFile('bootstrap.tsx', bootstrapSource, ts.S
 let accountSetter, selectedDenial;
 function findBootstrapBoundaries(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(bootstrapTree) === 'setAccountScopeEmail') accountSetter = node.initializer;
-  if (ts.isIfStatement(node) && node.expression.getText(bootstrapTree) === 'status === 401' && node.thenStatement.getText(bootstrapTree).includes('setHasAuthorizedDeviceShell')) selectedDenial = node.thenStatement;
+  if (ts.isIfStatement(node) && node.expression.getText(bootstrapTree) === 'status === 401' && node.thenStatement.getText(bootstrapTree).includes('await verifyAccount()')) selectedDenial = node.thenStatement;
   ts.forEachChild(node, findBootstrapBoundaries);
 }
 findBootstrapBoundaries(bootstrapTree);
@@ -131,7 +131,7 @@ test('a selected employee 401 cannot revoke another employee dock grant', async 
   const context = {
     grants, rootPublicDevicesAuthMissingRef: {}, lastAuthenticatedScopeRef: {},
     isCurrentAuthCheck: () => true,
-    fetchRemoteAuthenticatedAccountEmail: async () => account,
+    verifyAccount: async () => account,
     setAccountScopeEmail: () => {},
     canPromptForRemoteLogin: true, effectiveDeviceId: 'brian', requiresTwoFactor: false, requiresEmail: false,
   };

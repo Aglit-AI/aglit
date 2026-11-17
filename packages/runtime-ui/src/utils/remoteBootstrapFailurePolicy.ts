@@ -39,20 +39,6 @@ export const isAuthorizedRemoteScope = (
     authorized.deviceId === selected.deviceId
   );
 
-export const canRenderRemoteAuthenticatedScope = (options: {
-  isSwitching: boolean;
-  authorizedShell: boolean;
-  runtimeReady: boolean;
-  authenticated: boolean;
-  optimisticContext: boolean;
-  authorizedUnavailableScope: boolean;
-}): boolean =>
-  !options.isSwitching &&
-  ((options.authorizedShell && options.runtimeReady) ||
-    (options.authenticated && options.runtimeReady) ||
-    options.optimisticContext ||
-    options.authorizedUnavailableScope);
-
 type BootstrapScope = AuthorizedRemoteScope;
 
 /** Preserve UI readiness during revalidation, never across an employee/workspace change.

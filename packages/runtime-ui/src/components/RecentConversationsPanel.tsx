@@ -28,7 +28,6 @@ import {
   X,
 } from 'lucide-react';
 
-import { isRemoteAccessAuthReady } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import {
   chatStarIdentity,
@@ -940,6 +939,7 @@ type ConversationSearchDeepLinkEventDetail = {
   employeeId?: string;
 };
 
+const allEmployeesScope: RecentChatScope = {};
 const NO_CUSTOM_ENTRIES: CustomConversationEntry[] = [];
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
@@ -996,10 +996,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { filters, updateFilters } = useRecentChatFilters(remoteAccountLabel);
-  const employeeScope = React.useMemo<RecentChatScope>(
-    () => (filters.employee === 'selected' ? selectedEmployeeScope : {}),
-    [filters.employee, selectedEmployeeScope]
-  );
+  const employeeScope = filters.employee === 'selected' ? selectedEmployeeScope : allEmployeesScope;
   const matchesParticipants = React.useCallback(
     (summary: P1ChatConversationSummary) =>
       !isRemoteWorkspaceContext ||
@@ -1020,9 +1017,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const taskFilterMetadata = taskFilterState.scope === taskFilterScope ? taskFilterState.value : {};
   const currentCycleStartDate = planningCycleDate(new Date());
   const isSharedRemoteWorkspaceContext = isRemoteWorkspaceContext;
-  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const remoteWorkspaceAuthReady =
-    !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
+  const remoteWorkspaceAuthReady = !isRemoteWorkspaceContext || Boolean(remoteAccountLabel);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const selectedConversationId = React.useMemo(
     () => remoteRouteSessionId || resolveSelectedConversationIdFromPath(pathname),
@@ -1052,9 +1047,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (isRemoteWorkspaceContext) {
       return JSON.stringify({
         remote: true,
-        accountDevices,
-        deviceId: effectiveRemoteDeviceId?.trim() || null,
-        employeeId: normalizedEmployeeId,
+        account: remoteAccountLabel,
+        devices: accountDevices.map(device => device.deviceId).sort(),
         employeeScope,
       });
     }
@@ -1065,8 +1059,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
   }, [
     employeeId,
-    effectiveRemoteDeviceId,
     isRemoteWorkspaceContext,
+    remoteAccountLabel,
     accountDevices,
     employeeScope,
   ]);
