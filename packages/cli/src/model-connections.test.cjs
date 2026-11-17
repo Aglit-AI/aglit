@@ -54,9 +54,31 @@ test('invalid login providers, attempts and credential overrides fail before nat
 test('interactive setup preselects the saved provider and lets the user change it',async()=>{
  const connections=[{id:'local:codex',name:'Codex',kind:'local',available:true,models:[{id:'model',provider:'codex'}]},{id:'local:other',name:'Other account',kind:'local',available:true,models:[{id:'other',provider:'codex'}]}];const calls=[];
  const result=await chooseModelConnection(async(action,input)=>{calls.push([action,input]);return{connections,preferred_connection_id:'local:codex',selection:{status:'selected',connection_id:input?.connection_id||'local:codex'}};},{selectChoice:async(values,preferred)=>{assert.equal(preferred,'local:codex');assert.equal(values.length,2);return 'local:other'}});
- assert.equal(result.connectionId,'local:other');assert.deepEqual(calls,[['models-list',undefined]]);
+ assert.equal(result.connectionId,'local:other');assert.deepEqual(calls,[['models-list',undefined],['models-list',{local_only:'true'}]]);
 });
 
+test('interactive model selection can show local accounts while peer discovery is pending', async () => {
+  const local = { id: 'local:codex', kind: 'local', available: true, models: [{ provider: 'codex', id: 'model' }] };
+  const pool = { ...local, id: 'remote:peer:pool', kind: 'remote', source_connection_id: 'local:pool:codex' };
+  const view = connections => ({ connections, selection: { status: 'choice-required' } });
+  let finishDiscovery;
+  const discovery = new Promise(resolve => { finishDiscovery = resolve; });
+  let promptCount = 0;
+  const result = await chooseModelConnection((_action, fields) => fields?.local_only ? view([local]) : discovery, {
+    async selectChoice(choices, _preferred, _allowDeferred, discoveryPending) {
+      if (++promptCount === 1) {
+        assert.equal(discoveryPending, true);
+        assert.deepEqual(choices, [local]);
+        finishDiscovery(view([local, pool]));
+        return { showAll: true };
+      }
+      assert.deepEqual(choices, [local, pool]);
+      return { connectionId: pool.id, provider: 'codex', modelId: 'model' };
+    },
+  });
+  assert.equal(result.connectionId, pool.id);
+  assert.equal(promptCount, 2);
+});
 test('Codex import and proxying use explicit native actions without credential inputs',async()=>{
  const calls=[];const control=async(...args)=>{calls.push(args);return{}};
  await modelCommand(control,'import','codex',{home:'/private/codex-brian',name:'Brian'});

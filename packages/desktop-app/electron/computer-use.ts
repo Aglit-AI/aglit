@@ -427,7 +427,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       case 'models-setup': return setupModel(input.connection_id, input.provider, input.model_id);
       case 'models-import': return importComputerUseCodexAccount(storage,input.home,input.name);
       case 'models-proxying': { const service=await modelService(),view=await service.snapshot();return service.setProxying(input.enabled==='true',view.revision); }
-      case 'models-list': return (await modelService()).snapshot();
+      case 'models-list': return (await modelService()).snapshot(undefined, undefined, { localOnly: input.local_only === 'true' });
       case 'models-test': {
         if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id ?? '') ||
             input.connection_id && !/^[A-Za-z0-9._:-]{1,200}$/.test(input.connection_id)) throw Error('Model and optional connection required');
