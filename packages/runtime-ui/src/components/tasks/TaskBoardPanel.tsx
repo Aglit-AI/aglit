@@ -208,13 +208,6 @@ const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, u
 
 const getSummaryTicketId = (summary: P1ChatConversationSummary): string | null => {
   const context = getSummaryContext(summary);
-  const directTicketId =
-    typeof context?.ticketId === 'string' && context.ticketId.trim()
-      ? context.ticketId.trim()
-      : null;
-  if (directTicketId) {
-    return directTicketId;
-  }
   const task = context?.task;
   if (task && typeof task === 'object') {
     const taskTicketId = (task as Record<string, unknown>).ticketId;
@@ -222,7 +215,35 @@ const getSummaryTicketId = (summary: P1ChatConversationSummary): string | null =
       return taskTicketId.trim();
     }
   }
-  return null;
+  return typeof context?.ticketId === 'string' ? context.ticketId.trim() || null : null;
+};
+
+export const summaryMatchesTaskSearch = (
+  summary: P1ChatConversationSummary,
+  query: string,
+  displayedTicket?: string
+): boolean => {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (!normalizedQuery) return true;
+  const context = getSummaryContext(summary);
+  const task = asRecord(context?.task);
+  const delegation = asRecord(task?.delegatedExecution);
+  return [
+    summary.id,
+    context?.taskId,
+    task?.id,
+    displayedTicket,
+    getSummaryTicketId(summary),
+    ...(Array.isArray(task?.previousTicketIds) ? task.previousTicketIds : []),
+    ...(Array.isArray(context?.previousTicketIds) ? context.previousTicketIds : []),
+    delegation?.legacyTicketId,
+    summary.title,
+    summary.employeeId,
+    summary.agentName,
+    summary.preview,
+    context?.recentPreviewFirstMessage,
+    context?.recentPreviewLatestMessage,
+  ].some(value => typeof value === 'string' && value.toLowerCase().includes(normalizedQuery));
 };
 
 const getRequesterEmail = (summary: P1ChatConversationSummary): string | null => {
@@ -786,38 +807,19 @@ export function TaskBoardPanel({
     columnId: TaskBoardColumnId;
     action: 'approve' | 'stop' | 'delete';
   } | null>(null);
-  const summaries = React.useMemo(() => {
-    const source = summariesOverride ?? storeSummaries;
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) {
-      return source;
-    }
-    return source.filter(summary => {
-      const context = getSummaryContext(summary);
-      const searchable = [
-        summary.id,
-        summary.title,
-        summary.employeeId,
-        summary.agentName,
-        summary.preview,
-        typeof context?.recentPreviewFirstMessage === 'string'
-          ? context.recentPreviewFirstMessage
-          : '',
-        typeof context?.recentPreviewLatestMessage === 'string'
-          ? context.recentPreviewLatestMessage
-          : '',
-      ]
-        .filter((value): value is string => typeof value === 'string')
-        .join(' ')
-        .toLowerCase();
-      return searchable.includes(query);
-    });
-  }, [searchQuery, storeSummaries, summariesOverride]);
-  const fallbackIssueKeyBySummaryId = React.useMemo(
-    () => buildTaskIssueKeyMap(summaries, issuePrefix),
-    [issuePrefix, summaries]
+  const sourceSummaries = summariesOverride ?? storeSummaries;
+  const issueKeyBySummaryId = React.useMemo(
+    () => providedIssueKeyBySummaryId ?? buildTaskIssueKeyMap(sourceSummaries, issuePrefix),
+    [issuePrefix, providedIssueKeyBySummaryId, sourceSummaries]
   );
-  const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
+  const summaries = React.useMemo(
+    () => searchQuery.trim()
+      ? sourceSummaries.filter(summary =>
+          summaryMatchesTaskSearch(summary, searchQuery, issueKeyBySummaryId.get(summary.id))
+        )
+      : sourceSummaries,
+    [issueKeyBySummaryId, searchQuery, sourceSummaries]
+  );
   const dependencySummaries = dependencySummariesOverride ?? summaries;
   const columns = buildColumns(
     summaries,

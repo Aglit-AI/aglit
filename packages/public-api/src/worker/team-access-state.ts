@@ -1,14 +1,25 @@
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
+import { uniqueNamesGenerator } from 'unique-names-generator';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
 import { accountTeamDirectory } from './team-access-catalog';
 import {
+  GENERATED_EMPLOYEE_NAMES,
   OPENAI_CODEX_REALTIME_VOICES,
   type OpenAiCodexRealtimeVoice,
 } from '@aglit-ai/types';
 
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
 export type TeamTaskIdSettings = { prefix: string; nextNumber: number; revision: number };
+
+function generateTeamTaskPrefix(): string {
+  const names = [...GENERATED_EMPLOYEE_NAMES.masculine, ...GENERATED_EMPLOYEE_NAMES.feminine];
+  return uniqueNamesGenerator({ dictionaries: [names, names, names, names], separator: '-', length: 4 })
+    .split('-')
+    .map(name => name.charAt(0).toUpperCase())
+    .join('');
+}
+
 export type TeamTaskIdOperation = { email: string } & (
   | { action: 'read' }
   | { action: 'write'; prefix: string; expectedRevision: number }
@@ -588,7 +599,11 @@ export class TeamAccessState {
       if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
       const access = applyTeamOperation(policy, team, { action: 'view', email: operation.email }) as TeamPolicyView;
       const key = 'task-ids:v1';
-      const settings = await transaction.get<TeamTaskIdSettings>(key) ?? { prefix: 'TASK', nextNumber: 1, revision: 0 };
+      let settings = await transaction.get<TeamTaskIdSettings>(key);
+      if (!settings) {
+        settings = { prefix: generateTeamTaskPrefix(), nextNumber: 1, revision: 0 };
+        await transaction.put(key, settings);
+      }
       if (operation.action === 'write') {
         if (!access.canManage) throw new TeamPolicyError('Accepted team administrator required');
         if (settings.revision !== operation.expectedRevision) throw new TeamPolicyError('Task ID settings changed. Refresh before saving.', 409);
