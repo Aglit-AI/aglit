@@ -345,7 +345,7 @@ if (workerData.readOnly === true) {
   parentPort.on('message', message => {
     const { id, operation, namespace } = message;
     try {
-      if (!['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation))
+      if (!['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests', 'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation))
         throw new Error('Unsupported read-only storage operation');
       if (operation === 'health') {
         parentPort.postMessage({ id, result: database.prepare('SELECT 1 AS ok').get().ok === 1 });
@@ -383,6 +383,7 @@ if (workerData.readOnly === true) {
       let result;
       if (operation === 'task-board') result = require('./sqlite-task-list-index.cjs').queryCatalogue(database, message);
       else if (operation === 'task-discovery') result = taskDiscovery(message);
+      else if (operation === 'pending-requests') result = require('./sqlite-pending-requests.cjs').query(database, message);
       else if (operation === 'get') {
         const row = entry.get(namespace, message.key);
         result = !row || row.deleted ? null : row.value;
@@ -1955,6 +1956,7 @@ function executeTaskRuntime(action, payload) {
 
 const queryEmailRouting = require('./sqlite-email-routing-index.cjs')(database, runSqliteStartup);
 runSqliteStartup(() => require('./sqlite-task-list-index.cjs').installCatalogue(database));
+runSqliteStartup(() => require('./sqlite-pending-requests.cjs').install(database));
 const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
 const queryTaskDiscovery = runSqliteStartup(() =>
   require('./sqlite-task-discovery-index.cjs')(database)
@@ -1997,6 +1999,7 @@ function execute(message) {
       .all(namespace, `${escapeLike(selector)}%`).map(row => [row.key, row.value]);
   }
   ensureLegacyImported(namespace, legacyPath, message);
+  if (operation === 'pending-requests') return require('./sqlite-pending-requests.cjs').query(database, message);
   if (operation === 'task-board') return require('./sqlite-task-list-index.cjs').queryCatalogue(database, message);
   if (operation === 'email-routing')
     return queryEmailRouting(message.action, message.payload || {});

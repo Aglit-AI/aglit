@@ -19,6 +19,7 @@ type StorageOperation =
   | 'task-board'
   | 'email-routing'
   | 'task-discovery'
+  | 'pending-requests'
   | 'task-capacity'
   | 'get-readonly'
   | 'entries-readonly';
@@ -341,6 +342,11 @@ export class SqliteStorageBackend {
     return (await this.request('task-list', '', { snapshot, tasks, query })) as TaskListPage<T>;
   }
 
+  async readPendingRequests<T>(targets: Array<{ employeeId: string; sessionId: string }>): Promise<T[]> {
+    const rows = await this.request('pending-requests', 'tool-approvals', { targets }) as string[];
+    return rows.map(row => JSON.parse(row) as T);
+  }
+
   async health(): Promise<boolean> {
     return (await this.request('health', '', {})) === true;
   }
@@ -412,7 +418,7 @@ export class SqliteStorageBackend {
       return Promise.reject(new Error('SQLite storage backend is closed'));
     }
     const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
-    const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery',
+    const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'pending-requests',
       'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation);
     const storageWrite = operation === 'put' || operation === 'delete' ||
       (operation === 'task-runtime' && ['task.advance-next-run', 'task.accept-aide'].includes(String(payload.action)));

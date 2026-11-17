@@ -46,6 +46,7 @@ async function buildIsolatedLocalHostShell({ portable = false } = {}) {
     for (const name of [
       'sqlite-storage-worker.cjs',
       'sqlite-task-list-index.cjs',
+      'sqlite-pending-requests.cjs',
       'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',
       'sqlite-session-lifecycle.cjs',

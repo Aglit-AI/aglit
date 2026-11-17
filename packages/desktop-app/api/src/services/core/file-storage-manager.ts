@@ -338,6 +338,11 @@ export class FileStorageManager implements StorageInterface {
     return (await this.entries<T>('tasks', 'task:')).map(([, task]) => task);
   }
 
+  async readPendingRequests<T>(targets: Array<{ employeeId: string; sessionId: string }>): Promise<T[]> {
+    if (!this.usesSqlite('tool-approvals')) throw new Error('Pending request SQL storage unavailable');
+    return this.getSqliteBackend().readPendingRequests<T>(targets);
+  }
+
   async queryTaskList<T>(tasks: T[], query: TaskListQuery): Promise<TaskListPage<T>> {
     return this.getSqliteBackend().queryTaskList(tasks, query);
   }
