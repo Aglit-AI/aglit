@@ -370,6 +370,11 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    throw cause;
   }
  });
- return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,inspect:()=>({ready:Boolean(active)&&!active.hasExited()&&!stopped&&phase==='active',phase:active?.hasExited()&&phase==='active'?'interrupted':phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
+ function hasActiveCustodyFor(candidate){
+  if(stopped||phase!=='active'||!active?.custody||active.hasExited()||
+   active.verified.root!==candidate.root||JSON.stringify(active.verified.manifest)!==JSON.stringify(candidate.manifest))return false;
+  try{active.custody.assertCurrent();return true;}catch{return false;}
+ }
+ return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,hasActiveCustodyFor,inspect:()=>({ready:Boolean(active)&&!active.hasExited()&&!stopped&&phase==='active',phase:active?.hasExited()&&phase==='active'?'interrupted':phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
 }
 module.exports={createControllerSupervisor};
