@@ -7,6 +7,7 @@ import {
   LiveStream,
   ToolExecutionRecord,
   TypedToolId,
+  ToolInput,
   VisualFrame,
   deriveStreamTitle,
 } from '@aglit-ai/types';
@@ -289,12 +290,46 @@ const extractScreenshotUrl = (
   return toolResultImage(result);
 };
 
+function InspectTaskRunsRequestFromResult({ args, result, _meta }: ToolResponseProps) {
+  const taskRunOutput = extractTypedOutput<{
+    task?: { name?: string; description?: string; status?: string };
+    run?: { status?: string; summary?: string };
+    durable_state?: { status?: string; condition_label?: string | null };
+  }>(result, _meta);
+  return (
+    <InspectTaskRunsRequest
+      args={{
+        ...args,
+        taskName: taskRunOutput?.task?.name,
+        taskDescription: taskRunOutput?.task?.description,
+        taskStatus:
+          taskRunOutput?.durable_state?.status ??
+          taskRunOutput?.run?.status ??
+          taskRunOutput?.task?.status,
+        runSummary: taskRunOutput?.run?.summary,
+        waitingFor: taskRunOutput?.durable_state?.condition_label,
+      }}
+    />
+  );
+}
+
 // Uniform actions share one request/response mapping in every presentation surface.
 type ActionPresentation = {
   request: React.ComponentType<ToolResponseProps>;
   response: React.ComponentType<ToolResponseProps & { proofPreview?: React.ReactNode }>;
 };
-const ACTION_PRESENTATIONS: Record<string, Record<string, ActionPresentation>> = {
+type InputAction<Input> = Input extends { action?: infer Action } ? Extract<Action, string> : never;
+// Retired invocations remain renderable in saved histories; they are not callable actions.
+type HistoricalPresentationActions = {
+  p1_file: 'image_analyze' | 'image_to_text' | 'search';
+  p1_system: 'create_api_key' | 'list_tools' | 'preview_agent' | 'respond_to_user' | 'speak';
+};
+type PresentationAction<Tool extends TypedToolId> = InputAction<ToolInput<Tool>> |
+  (Tool extends keyof HistoricalPresentationActions ? HistoricalPresentationActions[Tool] : never);
+type ActionPresentationRegistry = {
+  [Tool in TypedToolId]?: Partial<Record<PresentationAction<Tool>, ActionPresentation>>;
+};
+const ACTION_PRESENTATIONS: ActionPresentationRegistry = {
   p1_browser: {
     close_tab: { request: BrowserCloseTabRequest, response: BrowserCloseTabResponse },
     list: { request: BrowserListBrowsersRequest, response: BrowserListBrowsersResponse },
@@ -303,6 +338,10 @@ const ACTION_PRESENTATIONS: Record<string, Record<string, ActionPresentation>> =
     open_tab: { request: BrowserOpenTabRequest, response: BrowserOpenTabResponse },
     switch_tab: { request: BrowserSwitchTabRequest, response: BrowserSwitchTabResponse },
     view_logs: { request: BrowserViewLogsRequest, response: BrowserViewLogsResponse },
+  },
+  p1_chat: {
+    publish: { request: PublishPublicChatRequest, response: PublishPublicChatResponse },
+    unpublish: { request: UnpublishPublicChatRequest, response: UnpublishPublicChatResponse },
   },
   p1_desktop: {
     focus: { request: DesktopWindowRequest, response: DesktopFocusWindowResponse },
@@ -324,6 +363,16 @@ const ACTION_PRESENTATIONS: Record<string, Record<string, ActionPresentation>> =
     speak: { request: SpeakRequest, response: SpeakResponse },
     update: { request: UpdateSystemRequest, response: UpdateSystemResponse },
     wait: { request: WaitRequest, response: WaitResponse },
+  },
+  p1_task: {
+    create: { request: CreateOrUpdateTaskRequest, response: CreateOrUpdateTaskResponse },
+    update: { request: CreateOrUpdateTaskRequest, response: CreateOrUpdateTaskResponse },
+    clone: { request: CreateOrUpdateTaskRequest, response: CreateOrUpdateTaskResponse },
+    delete: { request: DeleteTaskRequest, response: DeleteTaskResponse },
+    get: { request: ViewTaskRequest, response: ViewTaskResponse },
+    list: { request: ListTasksRequest, response: ListTasksResponse },
+    get_run: { request: InspectTaskRunsRequestFromResult, response: InspectTaskRunsResponse },
+    list_runs: { request: InspectTaskRunsRequestFromResult, response: InspectTaskRunsResponse },
   },
   p1_todo: {
     add: { request: AddTodosRequest, response: AddTodosResponse },
@@ -1071,10 +1120,50 @@ function FormattedToolRequestAndResponseComponent({
     return <TaskMessagePreview args={args} result={result}
       _meta={componentPreviewMeta} isError={execution.isError} />;
   }
+  if (typedToolId === 'p1_task' && argsRecord.action === 'list_employees') {
+    if (showResponse && execution.isError) return fallbackResponse;
+    return (
+      <EmployeeRosterPreview
+        result={result}
+        metadata={componentPreviewMeta}
+        response={showResponse}
+      />
+    );
+  }
+  if ((typedToolId === 'p1_task' || typedToolId === 'p1_employee') && isTaskAssignment(execution)) {
+    return (
+      <TaskAssignmentPreview
+        args={args}
+        result={result}
+        _meta={componentPreviewMeta}
+        isError={execution.isError}
+        response={showResponse}
+      />
+    );
+  }
+  if (typedToolId === 'p1_task' && argsRecord.action === 'pause_until') {
+    return (
+      <PauseUntilTaskPreview
+        args={args}
+        result={result}
+        isError={execution.isError}
+        _meta={componentPreviewMeta}
+        response={showResponse}
+        employeeId={executionEmployeeId}
+        sessionId={executionSessionId}
+        deviceId={
+          typeof execution.metadata?.deviceId === 'string'
+            ? execution.metadata.deviceId
+            : undefined
+        }
+      />
+    );
+  }
   const mappedAction = typedToolId === 'p1_file' ? fileAction
     : typedToolId === 'p1_todo' ? resolveTodoAction(args, rawNormalizedToolId)
     : toTrimmedString(argsRecord.action);
-  const actionPresentations = ACTION_PRESENTATIONS[typedToolId];
+  const actionPresentations = ACTION_PRESENTATIONS[typedToolId] as
+    Readonly<Record<string, ActionPresentation | undefined>> | undefined;
   const mappedPresentation = mappedAction && actionPresentations &&
     Object.prototype.hasOwnProperty.call(actionPresentations, mappedAction)
     ? actionPresentations[mappedAction] : undefined;
@@ -1577,34 +1666,6 @@ function FormattedToolRequestAndResponseComponent({
         }
         return chatAction === 'view' ? <ViewSessionRequest args={args} /> : fallbackRequest;
       }
-      // For 'publish' action
-      if (chatAction === 'publish') {
-        if (showResponse) {
-          return (
-            <PublishPublicChatResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <PublishPublicChatRequest args={args} />;
-      }
-      // For 'unpublish' action
-      if (chatAction === 'unpublish') {
-        if (showResponse) {
-          return (
-            <UnpublishPublicChatResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <UnpublishPublicChatRequest args={args} />;
-      }
       // Keep the timeline card non-empty for actions without a specialized renderer.
       return showResponse ? fallbackResponse : fallbackRequest;
     }
@@ -1617,17 +1678,6 @@ function FormattedToolRequestAndResponseComponent({
           <EmployeeRosterPreview
             result={result}
             metadata={componentPreviewMeta}
-            response={showResponse}
-          />
-        );
-      }
-      if (isTaskAssignment(execution)) {
-        return (
-          <TaskAssignmentPreview
-            args={args}
-            result={result}
-            _meta={componentPreviewMeta}
-            isError={execution.isError}
             response={showResponse}
           />
         );
@@ -1659,140 +1709,6 @@ function FormattedToolRequestAndResponseComponent({
           response={showResponse}
         />
       );
-    }
-
-    // System - Task (unified: create, update, delete, clone, list, get)
-    case 'p1_task': {
-      const taskAction = (args as { action?: string }).action;
-      if (taskAction === 'list_employees') {
-        if (showResponse && execution.isError) return fallbackResponse;
-        return (
-          <EmployeeRosterPreview
-            result={result}
-            metadata={componentPreviewMeta}
-            response={showResponse}
-          />
-        );
-      }
-      if (isTaskAssignment(execution)) {
-        return (
-          <TaskAssignmentPreview
-            args={args}
-            result={result}
-            _meta={componentPreviewMeta}
-            isError={execution.isError}
-            response={showResponse}
-          />
-        );
-      }
-
-      if (taskAction === 'pause_until') {
-        return (
-          <PauseUntilTaskPreview
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={componentPreviewMeta}
-            response={showResponse}
-            employeeId={executionEmployeeId}
-            sessionId={executionSessionId}
-            deviceId={
-              typeof execution.metadata?.deviceId === 'string'
-                ? execution.metadata.deviceId
-                : undefined
-            }
-          />
-        );
-      }
-      if (taskAction === 'list_runs' || taskAction === 'get_run') {
-        if (showResponse) {
-          return (
-            <InspectTaskRunsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        const taskRunOutput = extractTypedOutput<{
-          task?: { name?: string; description?: string; status?: string };
-          run?: { status?: string; summary?: string };
-          durable_state?: { status?: string; condition_label?: string | null };
-        }>(result, componentPreviewMeta);
-        return (
-          <InspectTaskRunsRequest
-            args={{
-              ...args,
-              taskName: taskRunOutput?.task?.name,
-              taskDescription: taskRunOutput?.task?.description,
-              taskStatus:
-                taskRunOutput?.durable_state?.status ??
-                taskRunOutput?.run?.status ??
-                taskRunOutput?.task?.status,
-              runSummary: taskRunOutput?.run?.summary,
-              waitingFor: taskRunOutput?.durable_state?.condition_label,
-            }}
-          />
-        );
-      }
-      // For list action
-      if (taskAction === 'list') {
-        if (showResponse) {
-          return (
-            <ListTasksResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <ListTasksRequest args={args} />;
-      }
-      // For get action
-      if (taskAction === 'get') {
-        if (showResponse) {
-          return (
-            <ViewTaskResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <ViewTaskRequest args={args} />;
-      }
-      // For delete action
-      if (taskAction === 'delete') {
-        if (showResponse) {
-          return (
-            <DeleteTaskResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <DeleteTaskRequest args={args} />;
-      }
-      // For create/update/clone, use CreateOrUpdateTask components
-      if (!['create', 'update', 'clone'].includes(taskAction ?? '')) {
-        return showResponse ? fallbackResponse : fallbackRequest;
-      }
-      if (showResponse) {
-        return (
-          <CreateOrUpdateTaskResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={componentPreviewMeta}
-          />
-        );
-      }
-      return <CreateOrUpdateTaskRequest args={args} />;
     }
 
     case 'p1_photos':
