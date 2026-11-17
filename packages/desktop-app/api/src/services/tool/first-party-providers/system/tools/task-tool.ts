@@ -70,6 +70,7 @@ import {
   getConfiguredTaskEmployeeId,
 } from '../../../../task/task-scheduler-service';
 import { TaskService } from '../../../../task/task-service';
+import type { TaskCreationAudience } from '../../../../task/task-creation-audience';
 import { handleTaskApprovalAction } from '../../../../task/task-approval-runtime';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
@@ -844,7 +845,9 @@ export class TaskTool extends BaseTool {
             'Project progress must pass the authenticated manager boundary'
           );
         case 'create':
-          return await this.createTask(scopedArgs, context?.metadata?.enrolledEmployeeTaskCreate === true);
+          return await this.createTask(scopedArgs, context?.metadata?.enrolledEmployeeTaskCreate === true,
+            context?.metadata?.enrolledEmployeeTaskCreate === true
+              ? context.metadata.enrolledEmployeeTaskAudience as TaskCreationAudience | undefined : undefined);
         case 'create_ephemeral_browser_link_task':
           return await this.createEphemeralBrowserLinkTask(scopedArgs);
         case 'create_ephemeral_native_link_task':
@@ -1045,7 +1048,7 @@ export class TaskTool extends BaseTool {
   // CREATE
   // ─────────────────────────────────────────────────────────────
 
-  private async createTask(args: TaskToolArgs, delegatedCreate: boolean): Promise<CallToolResult> {
+  private async createTask(args: TaskToolArgs, delegatedCreate: boolean, sourceAudience?: TaskCreationAudience): Promise<CallToolResult> {
     const { name, description, categories, status, trigger, sequence } = args;
 
     if (!name) {
@@ -1144,6 +1147,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Parent task not found or inaccessible: ${requestedParentId}`);
     }
     const inheritedRequester =
+      sourceAudience?.requesterEmail ??
       parseOptionalNonEmptyString(callerConfig?.requestedByEmail) ??
       parseOptionalNonEmptyString(callerConfig?.remoteAuth?.userEmail) ??
       parseOptionalNonEmptyString((callerTask as Record<string, unknown> | null)?.requestedByEmail);
@@ -1198,7 +1202,7 @@ export class TaskTool extends BaseTool {
 
     const task = materializeTaskForOutput(
       await this.taskService.createTask(payload, undefined,
-        callerTask
+        sourceAudience ?? (callerTask
           ? await this.taskService.resolveTaskAudience(callerTask)
           : callerConfig ? {
               requesterEmail: inheritedRequester,
@@ -1206,7 +1210,7 @@ export class TaskTool extends BaseTool {
                 ...(inheritedRequester ? [inheritedRequester.toLowerCase()] : []),
                 ...(readStringList(callerConfig.participantEmails) ?? []).map(value => value.toLowerCase()),
               ])],
-            } : undefined)
+            } : undefined))
     );
 
 this.notifyTaskCreated(

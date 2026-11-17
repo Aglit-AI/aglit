@@ -227,6 +227,30 @@ export class EmployeeNotifications {
   }
 
 
+  /** Surface admitted work immediately, even before its first assistant reply. */
+  public async publishSessionStartedAttention(input: {
+    employeeId: string; sessionId: string; eventId: string; createdAt: string;
+  }): Promise<void> {
+    if (!this.pushNotificationService) return;
+    const scope = this.resolveNotificationSessionScope(input.employeeId, input.sessionId);
+    // Starting work is only announced to persisted human participants.
+    const recipients = scope.allowedNotificationRecipientEmails ?? [];
+    if (!scope.deviceId || recipients.length === 0) return;
+    const [agentName, task] = await Promise.all([
+      this.resolveNotificationAgentName(input.employeeId),
+      this.resolveNotificationTaskContext(input.sessionId),
+    ]);
+    await this.pushNotificationService.publishInAppAttention({
+      type: 'task_updated',
+      title: task.taskName || agentName,
+      body: 'Work started',
+      data: {
+        ...input, deviceId: scope.deviceId, attentionKind: 'open_window',
+        agentName, taskId: task.taskId, taskName: task.taskName, ticketId: task.taskTicketId,
+      },
+    }, recipients);
+  }
+
   /** A persisted reply is activity even when the chat's task is still unfinished. */
   public async publishSessionReplyAttention(input: {
     employeeId: string; sessionId: string; eventId: string; createdAt: string; text: string;

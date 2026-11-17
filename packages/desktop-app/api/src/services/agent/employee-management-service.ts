@@ -1044,6 +1044,12 @@ export class EmployeeManagementService {
   }
 
 
+  public async publishSessionStartedAttention(input: {
+    employeeId: string; sessionId: string; eventId: string; createdAt: string;
+  }): Promise<void> {
+    return this.notifications.publishSessionStartedAttention(input);
+  }
+
   public async publishSessionReplyAttention(input: {
     employeeId: string; sessionId: string; eventId: string; createdAt: string; text: string;
   }): Promise<void> {

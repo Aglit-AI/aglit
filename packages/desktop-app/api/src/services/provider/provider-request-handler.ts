@@ -4518,6 +4518,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           );
         }
 
+        // Announce visible admitted work before waiting for provider startup or a reply.
+        // The stable turn identity deduplicates retries across notification transports.
+        if (!hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation &&
+            !isRecoverySession && trimmedIncomingQuery) {
+          void employeeManagementService.publishSessionStartedAttention({
+            employeeId, sessionId: actualSessionId,
+            eventId: `session-start:${actualSessionId}:${userTurnId}`,
+            createdAt: new Date(userMessageTimestamp).toISOString(),
+          }).catch(error => {
+            console.warn('[ProviderInvocationRouter] Failed to publish session start attention:', error);
+          });
+        }
+
         // Only the registered launch owner may drain the mailbox. A recovered native thread
         // can answer without calling any tools, so tool-result delivery alone can strand input.
         pendingUserMessageService.setNativeUserInput(

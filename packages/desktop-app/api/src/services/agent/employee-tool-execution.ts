@@ -38,6 +38,7 @@ import { buildApprovalRejectionFollowUpResult } from './tool-rejection-followup'
 import { toolInputDeclaresProperty } from '../tool/tool-input-schema-property';
 import type { EmployeeToolApprovalPolicy } from './employee-tool-approval-policy';
 import type { EmployeeToolApprovals } from './employee-tool-approvals';
+import { parseTaskCreationAudience } from '../task/task-creation-audience';
 import type { EmployeeToolHistory } from './employee-tool-history';
 import type { EmployeeNotifications } from './employee-notifications';
 import { SystemSettingsServiceLike, verboseLog, customToolPreviewDebugLog, normalizeToolIdentifier, normalizeOptionalString, resolveWebsiteFaviconUrl, splitToolPreviewPayloadMeta, sanitizeToolReasonText, normalizeApprovalPrompt, buildApprovalRequest } from './employee-tool-support';
@@ -2088,6 +2089,8 @@ export class EmployeeToolExecution {
             // client-supplied metadata so callers cannot impersonate another participant.
             nativeConsoleAuthority: customerGuestConsoleReceipt(req),
             enrolledEmployeeTaskCreate: delegatedCreate,
+            enrolledEmployeeTaskAudience: delegatedCreate
+              ? parseTaskCreationAudience(_meta.privateEmployeeTaskAudience) : undefined,
             localSdkOperator: isAuthenticatedLocalSdkRequest(req),
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
