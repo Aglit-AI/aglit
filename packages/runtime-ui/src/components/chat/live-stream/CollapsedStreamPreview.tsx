@@ -27,7 +27,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { selectScopedConversation, useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
@@ -257,6 +257,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const [localAuditOpen, setLocalAuditOpen] = useState(false);
   const stablePreviewFrameSrcRef = useRef<string | null>(null);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+  const remoteDeviceId = useRemoteScopeStore(state => state.deviceId);
   const liveVideoScope = JSON.stringify([sessionId, streamId, deviceId, liveEntry?.employeeId]);
   const [readyLiveVideoScope, setReadyLiveVideoScope] = useState<string | null>(null);
   const onPreviewFrameReady = useCallback(() => setReadyLiveVideoScope(liveVideoScope), [liveVideoScope]);
@@ -419,7 +420,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   );
   const devicePlatform = desktopComputer?.platform;
   const toolExecutions = useSessionConversationStore(
-    useCallback(state => state.conversations[sessionId]?.toolExecutions, [sessionId])
+    useCallback(state => selectScopedConversation(state.conversations, sessionId, {
+      deviceId: desktopDeviceId ?? remoteDeviceId,
+      employeeId: displayEntry?.employeeId,
+    })?.toolExecutions, [sessionId, desktopDeviceId, remoteDeviceId, displayEntry?.employeeId])
   );
   const previewPresentation = useMemo(
     () => resolveStreamToolPresentation(displayEntry?.streamId ?? streamId, toolExecutions ?? []),
