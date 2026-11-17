@@ -36,6 +36,7 @@ import { nativeUserHistory, NativeUserHistory } from './codex-native-user-histor
 import { requestCodexUserInput } from './codex-native-user-input';
 import { taskSessionLifecycle } from '../task/task-session-lifecycle';
 import { admitCodexConnectorCall, validateMcpConfirmation } from './codex-connector-admission';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { codexRuntimeApprovalConfig } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
@@ -649,10 +650,19 @@ export class CodexNativeConversation {
   }
 
   private async installAccountTokens(): Promise<void> {
-    const tokens = await (this.options.nativeAccount ? this.options.nativeAccount.tokens()
-      : readCustomerDevelopmentCodexAuthTokens(this.options.sessionId)).catch(() => {
-      throw new Error('Could not read the selected Codex account token');
-    });
+    const readTokens = () => this.options.nativeAccount
+      ? this.options.nativeAccount.tokens()
+      : readCustomerDevelopmentCodexAuthTokens(this.options.sessionId);
+    let tokens: NativeCodexTokens;
+    try {
+      tokens = await readTokens();
+    } catch {
+      await delay(500);
+      if (this.stopped) throw new Error('Native conversation closed');
+      tokens = await readTokens().catch(() => {
+        throw new Error('The selected Codex account is unavailable. Reconnect it in AI Models, then retry.');
+      });
+    }
     if (this.developmentAccountId && this.developmentAccountId !== tokens.chatgptAccountId)
       throw new Error('Selected Codex account changed');
     // Authentication payloads and raw RPC errors can contain credentials.
@@ -1753,8 +1763,14 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   fs.writeFileSync(options.guard.manifestPath, boundManifest);
   let accountReader: ReturnType<typeof createNativeCodexAccount> | undefined;
   const nativeAccount = options.env.AGLIT_NATIVE_CODEX_OAUTH === '1'
-    ? { tokens: async () => (await (accountReader ??= createNativeCodexAccount(options.sessionId,
-        options.env.AGLIT_MODEL_CONNECTION_ID!, options.env.AGLIT_NATIVE_CODEX_MODEL!))).tokens() } : undefined;
+    ? { tokens: async () => {
+      const reader = await (accountReader ??= createNativeCodexAccount(options.sessionId,
+        options.env.AGLIT_MODEL_CONNECTION_ID!, options.env.AGLIT_NATIVE_CODEX_MODEL!).catch(error => {
+        accountReader = undefined;
+        throw error;
+      }));
+      return reader.tokens();
+    } } : undefined;
   if (nativeAccount) {
     // Native ChatGPT authentication owns inference. No proxy key or endpoint is inherited.
     for (const key of ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
