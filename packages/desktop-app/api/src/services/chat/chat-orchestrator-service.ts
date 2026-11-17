@@ -232,6 +232,8 @@ export interface ProviderInvocationRequest {
    */
   isSubInvocation?: boolean;
   codexResumeSessionId?: string | null;
+  /** Set only after the internal provider route verifies durable launch ownership. */
+  taskRunId?: string;
 }
 
 export interface ProviderInvocationHandle {
@@ -5402,20 +5404,19 @@ configEnv.OPENAI_MODEL = requestedModel;
                 if (!entry || entry.status !== 'active' || entry.pausedByUser || entry.awaitingUserMessage || entry.hasPendingApproval ||
                     wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId))
                   throw new Error('Fresh registered native turn authority required');
-                const config = readSessionConfig(sessionPath);
-                const runId = typeof config?.taskRunId === 'string' ? config.taskRunId : null;
+                const runId = request.taskRunId;
                 const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
                 // The task lookup yields. Recheck the same registered owner and
                 // current dispatch scope immediately before granting submission.
                 const currentEntry = Array.from(activeProviderInvocations.values()).find(value =>
                   value.sessionId === sessionId && value.employeeId === employeeId && value.pid === handle.pid);
                 const currentConfig = readSessionConfig(sessionPath);
-                const currentRunId = typeof currentConfig?.taskRunId === 'string' ? currentConfig.taskRunId : null;
                 if (!currentEntry || currentEntry !== entry || currentEntry.status !== 'active' || currentEntry.pausedByUser ||
                     currentEntry.awaitingUserMessage || currentEntry.hasPendingApproval ||
                     wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId) ||
-                    listPendingNativeApprovalSessionIds().has(sessionId) || currentConfig?.pausedByUser === true ||
-                    currentRunId !== runId || runId && (!run || run.sessionId !== sessionId ||
+                    listPendingNativeApprovalSessionIds().has(sessionId) || currentConfig?.pausedByUser === true)
+                  throw new Error('Fresh registered native turn authority required');
+                if (runId && (!run || run.sessionId !== sessionId ||
                     run.state !== 'running' || run.providerPid !== handle.pid ||
                     run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))
                   throw new Error('Current native task owner required before turn submission');
