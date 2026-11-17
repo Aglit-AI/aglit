@@ -2333,6 +2333,62 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const notificationDeviceId =
         typeof notificationData.deviceId === 'string' ? notificationData.deviceId.trim() : '';
 
+      const openNotificationChat = (action?: string, openOnly = false) => {
+        const deepLink = buildMobileNotificationResponseDeepLink(
+          notificationData,
+          action
+        );
+        const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
+        if (!parsedTarget || parsedTarget.type !== 'session') {
+          return null;
+        }
+        const target = parsedTarget;
+        const followUp = openOnly ? null : target.followUp;
+
+        const targetDeviceId = notificationDeviceId;
+        if (!targetDeviceId) {
+          console.warn('[Notifications] Cannot open session notification without a device', {
+            sessionId: target.sessionId,
+          });
+          return null;
+        }
+        activeRemoteDeviceIdRef.current = targetDeviceId;
+        setActiveRemoteDeviceId(targetDeviceId);
+
+        // Save the verified destination before the selected device's session is
+        // restored. On a cold start or device switch, repair still sees the old
+        // native scope and can return false; consuming the tap there loses the chat.
+        // The shared chat bootstrap restores auth for this explicit target.
+        setExternalLaunchRevision(value => value + 1);
+        setNotificationChatTarget({
+          employeeId: target.employeeId,
+          title: 'Session',
+          deviceId: targetDeviceId,
+          sessionId: target.sessionId,
+          mode: target.mode,
+          audit: target.audit === true,
+          loginToken: target.loginToken,
+          initialSessionSnapshot:
+            buildMobileNotificationSessionSnapshot(notificationData, target, {
+              title:
+                typeof notificationData.title === 'string'
+                  ? notificationData.title.trim() || 'Session'
+                  : 'Session',
+            }) ?? undefined,
+          pendingSessionReply: followUp
+            ? {
+                id:
+                  responseKey ?? `notification-reply:${target.sessionId}:${Date.now().toString(36)}`,
+                responseKey,
+                message: followUp,
+              }
+            : null,
+          surface: 'chat',
+          openLoadingImmediately: true,
+        });
+        return target;
+      };
+
       const prepareActionRequest = async (body: unknown, path: string) => {
         if (!notificationDeviceId) {
           throw new Error('Notification action is missing its device scope');
@@ -2529,6 +2585,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           });
           return false;
         }
+        // The OS foregrounds the app for Reply as well as a tap. Select the
+        // reply's chat before restoring credentials or waiting for the send.
+        openNotificationChat(actionIdentifier, true);
         try {
           const replyPayload = {
             employeeId: notificationEmployeeId,
@@ -2591,69 +2650,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         return false;
       }
 
-      const deepLink = buildMobileNotificationResponseDeepLink(
-        notificationData,
-        isDefaultTap ? undefined : actionIdentifier
-      );
-      const parsedTarget = deepLink ? parseDeepLink(deepLink) : null;
-      if (!parsedTarget || parsedTarget.type !== 'session') {
-        return false;
-      }
-      const payloadEmployeeId =
-        typeof notificationData.employeeId === 'string' ? notificationData.employeeId.trim() : '';
-      const target = payloadEmployeeId ? { ...parsedTarget, employeeId: payloadEmployeeId } : parsedTarget;
-
-      const targetDeviceId =
-        target.deviceId?.trim() ||
-        activeRemoteDeviceIdRef.current?.trim() ||
-        pickStoredDeviceId(null, activeRemoteDeviceIdRef, remoteSessionByDeviceRef.current);
-      if (!targetDeviceId) {
-        console.warn('[Notifications] Cannot open session notification without a device', {
-          sessionId: target.sessionId,
-        });
-        return false;
-      }
-      activeRemoteDeviceIdRef.current = targetDeviceId;
-      setActiveRemoteDeviceId(targetDeviceId);
-
-      // Save the verified destination before the selected device's session is
-      // restored. On a cold start or device switch, repair still sees the old
-      // native scope and can return false; consuming the tap there loses the chat.
-      // The shared chat bootstrap restores auth for this explicit target.
-      setExternalLaunchRevision(value => value + 1);
-      setNotificationChatTarget({
-        employeeId: target.employeeId,
-        title: 'Session',
-        deviceId: targetDeviceId,
-        sessionId: target.sessionId,
-        mode: target.mode,
-        audit: target.audit === true,
-        loginToken: target.loginToken,
-        initialSessionSnapshot:
-          buildMobileNotificationSessionSnapshot(notificationData, target, {
-            title:
-              typeof notificationData.title === 'string'
-                ? notificationData.title.trim() || 'Session'
-                : 'Session',
-          }) ?? undefined,
-        pendingSessionReply: target.followUp
-          ? {
-              id:
-                responseKey ?? `notification-reply:${target.sessionId}:${Date.now().toString(36)}`,
-              responseKey,
-              message: target.followUp,
-            }
-          : null,
-        surface: 'chat',
-        openLoadingImmediately: true,
-      });
-      if (responseKey && !target.followUp) {
+      const target = openNotificationChat(isDefaultTap ? undefined : actionIdentifier);
+      if (responseKey && target && !target.followUp) {
         void SecureStore.setItemAsync(
           'aglit_last_handled_notification_response',
           JSON.stringify({ key: responseKey, handledAt: Date.now() })
         ).catch(() => {});
       }
-      return Boolean(target.followUp);
+      return Boolean(target?.followUp);
     };
 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
@@ -3422,9 +3426,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               `Document loaded; waiting for chat UI ${loadedUrl ?? 'unknown-url'}`
             );
           }
-          setNotificationChatTarget(currentTarget =>
-            reconcileNotificationChatTargetForUrl(currentTarget, loadedUrl)
-          );
+          // A retained document can finish an earlier navigation before the
+          // bridge commits the notification's new chat route.
+          if (webViewSourceCacheRef.current?.launchRevision === externalLaunchRevision) {
+            setNotificationChatTarget(currentTarget =>
+              reconcileNotificationChatTargetForUrl(currentTarget, loadedUrl)
+            );
+          }
         }}
         onError={event => {
           const nativeEvent = event?.nativeEvent;

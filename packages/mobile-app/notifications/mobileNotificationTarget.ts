@@ -1,3 +1,4 @@
+import { parseDeepLink } from '../links/mobileDeepLinks';
 import { buildNativeEmployeeChatLink, type SessionConversation, type SessionMessageAttachment } from '@aglit-ai/types';
 
 export type NotificationTargetData = Record<string, unknown>;
@@ -113,61 +114,32 @@ const buildNotificationProofAttachment = (
   return attachment;
 };
 
-const appendNotificationContext = (deepLink: string, data: NotificationTargetData): string => {
-  try {
-    const url = new URL(deepLink);
-    if (url.protocol !== 'aglit-ai:') {
-      return deepLink;
-    }
-    const supportedParams = new Set(['employeeId', 'deviceId', 'taskId', 'sessionId', 'mode', 'audit', 'loginToken', 'followup']);
-    for (const key of [...url.searchParams.keys()]) {
-      if (!supportedParams.has(key)) url.searchParams.delete(key);
-    }
-    const deviceId = readNonEmptyString(data, 'deviceId');
-    if (deviceId && !url.searchParams.has('deviceId')) {
-      url.searchParams.set('deviceId', deviceId);
-    }
-    if (shouldOpenProofAudit(data) && !url.searchParams.has('audit')) {
-      url.searchParams.set('audit', '1');
-    }
-    return url.toString();
-  } catch {
-    return deepLink;
-  }
-};
-
 export function buildMobileNotificationDeepLink(
   notificationData: NotificationTargetData
 ): string | undefined {
-  const explicitDeepLink = readNonEmptyString(notificationData, 'deepLink');
-  if (explicitDeepLink) {
-    return appendNotificationContext(explicitDeepLink, notificationData);
-  }
+  const explicitLink = readNonEmptyString(notificationData, 'deepLink');
+  const parsed = explicitLink ? parseDeepLink(explicitLink) : null;
+  const linkedChat = parsed?.type === 'session' ? parsed : null;
+  const sessionId = readNonEmptyString(notificationData, 'sessionId') ?? linkedChat?.sessionId;
+  if (!sessionId) return undefined;
 
-  const sessionId = readNonEmptyString(notificationData, 'sessionId');
-  if (!sessionId) {
-    return undefined;
+  const employeeId = readNotificationEmployeeId(notificationData, sessionId) ??
+    linkedChat?.employeeId ?? 'root-agent';
+  // Native callers supply the device from the verified notification signature.
+  // A saved URL can refer to a retired route or carry old ownership metadata.
+  const deviceId = readNonEmptyString(notificationData, 'deviceId') ?? linkedChat?.deviceId;
+  const sameChat = linkedChat?.sessionId === sessionId && linkedChat.employeeId === employeeId &&
+    (!linkedChat.deviceId || linkedChat.deviceId === deviceId);
+  const url = new URL(buildNativeEmployeeChatLink(employeeId, { deviceId, sessionId }));
+  if (shouldOpenProofAudit(notificationData) || (sameChat && linkedChat.audit)) {
+    url.searchParams.set('audit', '1');
   }
-
-  const employeeId = readNotificationEmployeeId(notificationData, sessionId) ?? 'root-agent';
-  const deviceId = readNonEmptyString(notificationData, 'deviceId');
-  if (deviceId) {
-    const url = new URL(buildNativeEmployeeChatLink(employeeId, { deviceId, sessionId }));
-    if (shouldOpenProofAudit(notificationData)) url.searchParams.set('audit', '1');
-    return url.toString();
+  if (sameChat) {
+    if (linkedChat.mode) url.searchParams.set('mode', linkedChat.mode);
+    if (linkedChat.loginToken) url.searchParams.set('loginToken', linkedChat.loginToken);
+    if (linkedChat.followUp) url.searchParams.set('followup', linkedChat.followUp);
   }
-
-  const params = new URLSearchParams();
-  if (deviceId) {
-    params.set('deviceId', deviceId);
-  }
-  if (hasProofImage(notificationData)) {
-    params.set('audit', '1');
-  }
-  const query = params.toString();
-  return `aglit-ai://session/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}${
-    query ? `?${query}` : ''
-  }`;
+  return url.toString();
 }
 
 export function buildMobileNotificationSessionSnapshot(
