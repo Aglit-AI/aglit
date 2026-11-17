@@ -642,7 +642,7 @@ async function publishOriginal(context, channel) {
     need(existing.sourceCommit === context.built.source && existing.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_EXISTING_QUALIFICATION_DIFFERS');
     const result = channel === 'staging' ? {...existing, channel} : await promote(context, channel, version);
     recordPublished(context, channel, result, false);
-    const closed = channel === 'staging' ? false : await finalizePublished(context, version, undefined, undefined, true);
+    const closed = await finalizePublished(context, version, undefined, undefined, true);
     if (closed) recordPublished(context, channel, result);
     return result;
   }
@@ -751,7 +751,9 @@ async function finalizePublished(context, version, prepared, qpackage, retained)
     need(publicQualification, 'NPM_RUNTIME_CLEANUP_QUALIFICATION_UNAVAILABLE');
     const proof = contract.qualification(publicQualification.aglitRuntimeQualification);
     need(proof.runtimeVersion === version && proof.sourceCommit === context.built.source && same(proof.archive,plan.runtime.archive) && same(proof.inspection,plan.inspection), 'NPM_RUNTIME_CLEANUP_PUBLIC_SOURCE_DIFFERS');
-    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, 'Native-inspected Aglit Desktop npm release', 'runtime/release-inspection.json', {aglitRuntimeQualification:proof});
+    const description = contract.isStagingBuildCustody(proof.inspection.kind) ?
+      'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
+    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, description, 'runtime/release-inspection.json', {aglitRuntimeQualification:proof});
     files.directory(qdir,true); files.directory(path.join(qdir,'runtime'),true);
     if (!qpackage) qpackage = {directory:qdir,manifest:expectedManifest,payloads:[{path:'runtime/release-inspection.json',size:Buffer.byteLength(json(proof)),sha256:sha(Buffer.from(json(proof)))}],inputs:Object.fromEntries(['package.json','runtime/release-inspection.json'].map(name=>[name,stamp(fs.lstatSync(path.join(qdir,name),{bigint:true}))]))};
     need(qpackage.directory === qdir && same(qpackage.manifest,expectedManifest), 'NPM_RUNTIME_CLEANUP_QUALIFICATION_CHANGED');
@@ -780,7 +782,11 @@ async function finalizePublished(context, version, prepared, qpackage, retained)
     if (retained || process.platform === 'darwin') assertNoStagingReaders(directory);
     for (const entry of snapshots) need(stamp(fs.lstatSync(entry.file,{bigint:true})) === entry.stamp, 'NPM_RUNTIME_CLEANUP_CHANGED');
     assertPublisher(); cleanup(packages,directory); return closed;
-  } catch { console.warn('NPM runtime verified; redundant staging retained because its exact cleanup scope or native closure could not be confirmed.'); return closed; }
+  } catch (error) {
+    const reason = /^NPM_RUNTIME_[A-Z0-9_]+$/.test(error?.message) ? error.message : 'NPM_RUNTIME_CLEANUP_UNCONFIRMED';
+    console.warn(JSON.stringify({phase: 'npm-runtime-cleanup-deferred', reason}));
+    return closed;
+  }
 }
 function runPromotion(args, options, diagnosticFile) {
   const fd = fs.openSync(diagnosticFile,'wx',0o600);
