@@ -40,6 +40,7 @@ test('employee pages merge original SQL homes, apply authorization before offset
     './session-path-resolver': { resolveSessionPath: (_storage, input) => sourcePath(input.sessionId) },
     '../../../provider/history-import/import-provider-codex.cjs': { createNativeImportReader() { throw Error('Indexed listing must not spawn Codex'); } },
     './native-task-lifecycle': { readNativeTaskCreationMessage() { throw Error('Indexed listing must not read transcript lifecycle'); } },
+    './session-timeline-log': {},
   };
   const module = { exports: {} };
   vm.runInNewContext(transformSync(fs.readFileSync(file, 'utf8'), { loader: 'ts', format: 'cjs' }).code,
@@ -96,6 +97,7 @@ async function nativeResumeFixture(t, options = {}) {
     './canonical-chat-scope': { assertCanonicalChatScope(input) { assert.equal(input.authorizedEmployeeId, employeeId); } },
     './session-path-resolver': { resolveSessionPath: () => sessionPath },
     './native-task-lifecycle': {}, '../../../provider/codex-history-index.cjs': {},
+    './session-timeline-log': {},
     '../../../provider/codex-history-custody.cjs': { withColdCodexHistoryHome: async (_home, fn) => fn(),
       registerColdCodexHistoryCloser: () => () => {} },
     '../../../provider/history-import/import-provider-codex.cjs': {

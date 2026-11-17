@@ -39,7 +39,7 @@ export class CodexHistory {
     admit(summary: CodexHistorySummary): boolean | Promise<boolean>;
     onPage(count: number): void | Promise<void>;
   }): Promise<{ summaries: CodexHistorySummary[]; exhausted: boolean }>;
-  read(threadId: string, options?: CodexHistoryPage): Promise<{
+  read(threadId: string, options?: CodexHistoryPage, deliveryMessages?: readonly Record<string, any>[]): Promise<{
     conversation: Record<string, unknown>;
     nextCursor: string | null;
     hasMore: boolean;
