@@ -19,7 +19,6 @@ import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig, updateSessionProfiles, updateSessionTitle } from '../chat/chat-history-service';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { getSessionAgentFilePath } from '../chat/session-agent-snapshot';
-import { readRecentSessionTimelineEntriesAsync } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { emitEventToSession, getSessionAutoApproveTools, getSessionPauseState, setSessionPendingApproval, setSessionTitle, wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-routing';
@@ -2468,20 +2467,6 @@ export class EmployeeToolExecution {
   }
 
 
-  async hasToolExecutionIdInSessionHistory(
-    sessionPath: string | undefined,
-    toolExecutionId: string
-  ): Promise<boolean> {
-    if (!sessionPath || !toolExecutionId) {
-      return false;
-    }
-    const matches = await readRecentSessionTimelineEntriesAsync(sessionPath, {
-      limit: 1, roles: ['tool'], predicate: entry => entry.tool_use_id === toolExecutionId,
-    });
-    return matches.length > 0;
-  }
-
-
   async resolveRequestedToolExecutionId(params: {
     requestedToolExecutionId: string | null;
     sessionPath?: string;
@@ -2500,11 +2485,14 @@ export class EmployeeToolExecution {
     }
     const inActiveExecutionMap = this.isToolExecutionActive(requestedId);
     const inPendingApprovals = Boolean(this.ports.toolApprovalService.getPendingApproval(requestedId));
-    const inSessionHistory = await this.hasToolExecutionIdInSessionHistory(
-      params.sessionPath,
-      requestedId
-    );
-    if (!inActiveExecutionMap && !inPendingApprovals && !inSessionHistory) {
+    // Claim before yielding to approval/execution so concurrent requests cannot reuse an ID.
+    // Older transcript-only IDs are not backfilled by a history scan.
+    const inExecutionIndex = params.sessionPath
+      ? !await this.ports.storageManager.taskRuntime<boolean>('tool-execution.claim', {
+          sessionPath: params.sessionPath, toolExecutionId: requestedId,
+        })
+      : false;
+    if (!inActiveExecutionMap && !inPendingApprovals && !inExecutionIndex) {
       return requestedId;
     }
 
@@ -2526,7 +2514,7 @@ export class EmployeeToolExecution {
       reason: {
         inActiveExecutionMap,
         inPendingApprovals,
-        inSessionHistory,
+        inExecutionIndex,
       },
     });
     return remappedId;
