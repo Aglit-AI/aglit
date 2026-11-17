@@ -143,7 +143,13 @@ function prepareMiniComputerCliWithReader(runtimeDirectory, options, selected, u
   fs.mkdirSync(target,{recursive:true,mode:0o755});
   // Share the closed public npm source inventory; tests and development-only
   // modules never become an unscanned second publication inside the Host.
-  require('./npm-package-release.cjs').prepare(target,{bootstrap:true});
+  const compilerManifest=bootstrapPackageManifest('typescript',dependencies);
+  if(!fs.realpathSync(compilerManifest).startsWith(dependencyRoot+path.sep)||
+    JSON.parse(fs.readFileSync(compilerManifest,'utf8')).version!==manifest.devDependencies?.typescript)
+    throw Error('Exact admitted CLI TypeScript compiler required');
+  const typescript=createRequire(path.join(dependencies,'package.json'))('typescript');
+  const publication=require('./npm-package-release.cjs');
+  publication.prepare(target,{bootstrap:true,typescript});
   const pins=require('./customer-cli-bootstrap-vendors.json');
   if(pins.kind!=='aglit-cli-bootstrap-vendors-v1')throw Error('Reviewed public bootstrap vendor pins required');
   function dependency(name,parent,to,ancestors=new Set()) {
@@ -172,7 +178,7 @@ function prepareMiniComputerCliWithReader(runtimeDirectory, options, selected, u
   const packed=JSON.parse(execFileSync(process.execPath,[path.join(runtimeDirectory,'node_modules/npm/bin/npm-cli.js'),'pack',target,'--pack-destination',qualification,'--ignore-scripts','--json'],{encoding:'utf8',windowsHide:true,timeout:60000,stdio:['ignore','pipe','pipe']}));
   if(packed.length!==1||path.basename(packed[0].filename)!==packed[0].filename)throw Error('Closed public CLI package required');
   execFileSync(options.python??process.env.PYTHON??'python3',[path.join(__dirname,'scan-npm-release.py'),path.join(qualification,packed[0].filename)],{
-    input:JSON.stringify(require('./release-privacy-policy.cjs').readPolicy()),encoding:'utf8',windowsHide:true,timeout:60000,stdio:['pipe','pipe','pipe'],
+    input:JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:require('./release-privacy-policy.cjs').readPolicy(),cliMembers:publication.sourceFiles(undefined,true).map(name=>'package/'+name).sort()}),encoding:'utf8',windowsHide:true,timeout:60000,stdio:['pipe','pipe','pipe'],
   });
   selected.verify();
   return {kind:'aglit-mini-computer-cli-bootstrap-v1',entry:'mini-computer-cli/bin/aglit-mini-computer.cjs',files:count,bytes};
