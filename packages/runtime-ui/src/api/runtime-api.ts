@@ -4162,10 +4162,10 @@ export class RuntimeAPI {
    * Get the URL for the active sessions SSE stream.
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
-  getActiveSessionsStreamUrl(_employeeId?: string | null): string {
+  getActiveSessionsStreamUrl(_employeeId?: string | null, scope?: { deviceId: string }): string {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM);
-    const path = basePath;
-    return buildUrlForContext(this.context, path);
+    const path = scope ? withRemoteDeviceContext(basePath, scope) : basePath;
+    return buildUrlForContext(this.context, path, { skipRemoteContext: Boolean(scope) });
   }
 
   getTaskChangesStreamUrl(scope?: { deviceId: string }): string {

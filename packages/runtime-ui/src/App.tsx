@@ -62,6 +62,7 @@ import {
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
+import { useWorkingParticipantChats } from './hooks/useWorkingParticipantChats';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { NewChatPage } from './pages/NewChatPage';
@@ -260,6 +261,7 @@ function RemoteScopedApp() {
   // employee is reconnecting and its AppShell has not mounted yet.
   useWebChatAttentionNotifications({ enabled: attentionEnabled });
   useUserNotificationAttention(attentionEnabled, dockAccountScopeKey);
+  useWorkingParticipantChats(attentionEnabled, dockAccountScopeKey);
   useLayoutEffect(() => {
     useWebChatDockStore.getState().setAccountScope(dockAccountScopeKey);
   }, [dockAccountScopeKey]);

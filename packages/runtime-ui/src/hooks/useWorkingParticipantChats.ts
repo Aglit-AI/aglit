@@ -1,0 +1,72 @@
+import { useEffect } from 'react';
+import { runtimeAPI } from '../api/runtime-api';
+import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
+import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
+
+/** Reconcile current participant work once per account/page, independently of notification age. */
+export function useWorkingParticipantChats(enabled: boolean, accountScopeKey: string | null): void {
+  useEffect(() => {
+    if (!enabled || !accountScopeKey) return;
+    const controller = new AbortController();
+    const bootId = crypto.randomUUID();
+    const checked = new Set<string>();
+    let running = false;
+    const current = () => !controller.signal.aborted &&
+      useWebChatDockStore.getState().accountScopeKey === accountScopeKey;
+    const reconcile = async () => {
+      if (running || !current()) return;
+      running = true;
+      try {
+        const inventory = await loadRemoteDeviceInventory();
+        if (!current()) return;
+        const devices = [...new Set(inventory.devices.map(device => device.deviceId))];
+        let cursor = 0;
+        // Bound both simultaneous authorization work and each device read. Offline
+        // devices can retry on focus/online without re-opening already checked chats.
+        await Promise.all(Array.from({ length: Math.min(2, devices.length) }, async () => {
+          while (current() && cursor < devices.length) {
+            const deviceId = devices[cursor++];
+            if (checked.has(deviceId)) continue;
+            try {
+              const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]);
+              const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
+              const response = await requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
+                method: 'GET', signal, headers: { Accept: 'text/event-stream' },
+              });
+              // fetchRaw decodes each frame with the captured request's scoped key.
+              // Never borrow the selected page's mutable key for another device.
+              const sessions = await readActiveChatSnapshot(response, async event => event);
+              if (!current()) return;
+              checked.add(deviceId);
+              for (const session of sessions) {
+                // The source endpoint applies fresh canonical participant authorization.
+                // A new page's reconciliation intentionally supersedes an older dismissal.
+                useWebChatDockStore.getState().openAttentionChat({
+                  sessionId: session.sessionId!, employeeId: session.employeeId, deviceId,
+                  title: session.title || session.agentName || 'Assistant',
+                  participants: [{ id: session.employeeId, name: session.agentName || 'Assistant', imageUrl: null }],
+                  minimized: true, hasExplicitTitle: false, returnView: 'new-chat',
+                }, { eventKey: `active-page:${bootId}:${deviceId}:${session.sessionId}`, occurredAt: Date.now(), reveal: true });
+              }
+            } catch (error) {
+              if (!controller.signal.aborted) console.debug('[WorkingParticipantChats] Device snapshot unavailable', deviceId, error);
+            }
+          }
+        }));
+      } catch (error) {
+        if (!controller.signal.aborted) console.debug('[WorkingParticipantChats] Inventory unavailable', error);
+      } finally { running = false; }
+    };
+    const retry = () => { void reconcile(); };
+    void reconcile();
+    window.addEventListener('focus', retry);
+    window.addEventListener('online', retry);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', retry);
+      window.removeEventListener('online', retry);
+    };
+  }, [enabled, accountScopeKey]);
+}
