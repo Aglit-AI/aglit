@@ -301,15 +301,21 @@ final class ProtectedSystemPrompt {
         }
         if command.action == "focus" {
             _ = try identity()
-            guard windowMatches(try exactWindow(app)),
-                  AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success else { throw failure }
-            guard running.activate(options: []) else { throw failure }
+            guard windowMatches(try exactWindow(app)), running.activate(options: []) else { throw failure }
+            // Passwords can reject AXRaise while inactive. Activation and the
+            // observed exact-window focus are authoritative, not AXRaise support.
+            _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             let end = min(deadline, ProcessInfo.processInfo.systemUptime + 0.75)
+            var focused = false
             while ProcessInfo.processInfo.systemUptime < end {
                 let state = try readiness(app)
-                if state.frontmostProcessMatches && state.focusedWindowMatches == true { break }
+                if state.frontmostProcessMatches && state.focusedWindowMatches == true {
+                    focused = true
+                    break
+                }
                 Thread.sleep(forTimeInterval: 0.025)
             }
+            guard focused else { throw failure }
         }
         _ = try identity()
         guard windowMatches(try exactWindow(app)) else { throw failure }
