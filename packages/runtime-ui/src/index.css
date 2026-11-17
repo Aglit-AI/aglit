@@ -2821,7 +2821,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open
     border-radius: 24px;
   }
 
-html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-stage {
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded) .aglit-new-chat-stream-stage {
     position: relative;
     inset: auto;
     flex: 0 0 clamp(260px, 48vh, 420px);
