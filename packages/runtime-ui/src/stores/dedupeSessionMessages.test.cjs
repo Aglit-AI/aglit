@@ -74,11 +74,12 @@ test('identity aliases still reconcile transitive optimistic and persisted recei
 test('provider identity reconciles live and saved receipts with different timestamps', () => {
   const metadata = { providerThreadId: 'thread', providerTurnId: 'turn', providerItemId: 'item' };
   const live = message({ id: 'live-receipt', metadata });
-  const saved = message({ id: 'saved-receipt', timestamp: new Date('2026-11-10T15:32:53Z'), metadata });
+  const saved = message({ id: 'item', timestamp: new Date('2026-11-10T15:32:53Z'),
+    metadata: { nativeThreadId: 'thread', nativeTurnId: 'turn', nativeItemId: 'item' } });
   assert.equal(isSameSessionMessage(live, saved), true);
   const rows = dedupeSessionMessages([live, saved], merge);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, 'saved-receipt');
+  assert.equal(rows[0].id, 'item');
   assert.equal(dedupeSessionMessages([
     live,
     message({ id: 'later', metadata: { ...metadata, providerTurnId: 'later-turn' } }),
