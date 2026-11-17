@@ -42,7 +42,9 @@ export function waitForVoiceAudioCompletion(
       try {
         const text = Array.isArray(data) ? Buffer.concat(data).toString('utf8')
           : Buffer.from(data as ArrayBuffer).toString('utf8');
-        message = JSON.parse(text);
+        const value = JSON.parse(text);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        message = value;
       } catch { return; }
       if (message.type === 'error' || message.error) {
         finish(new Error('Voice pipeline reported an error before response completion.'));
