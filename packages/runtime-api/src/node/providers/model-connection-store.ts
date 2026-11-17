@@ -4,6 +4,9 @@ export type PublishedModel = { connection_id: string; model_id: string };
 export type ModelAccountPool = { id: string; name: string; connection_ids: string[] };
 export type ModelConnectionState = { proxying_enabled: boolean; revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools: ModelAccountPool[]; pool_account_id?: string };
 export const emptyModelConnectionState = (): ModelConnectionState => ({ revision: 0, proxying_enabled: false, serving_enabled: false, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] });
+const taskRunPart = '[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}';
+const modelPoolSessionId = new RegExp('^(?:[a-f0-9-]{36}|task-' + taskRunPart + '-' + taskRunPart + ')$');
+
 export function modelConnectionStore(database: any, action: string, payload: any, runTransaction: (fn: () => ModelConnectionState) => () => ModelConnectionState): ModelConnectionState {
   if (!payload || typeof payload.ownerId !== 'string' || !payload.ownerId || payload.ownerId.length > 256) throw Error('Model connection owner required');
   database.exec('CREATE TABLE IF NOT EXISTS model_connection_settings (owner_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)');
@@ -18,7 +21,7 @@ export function modelConnectionStore(database: any, action: string, payload: any
   };
   if (action === 'pin-pool-account') {
     const { ownerId, poolId, sessionId, accountId } = payload;
-    if (typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionId)) throw Error('Invalid pool session');
+    if (typeof sessionId !== 'string' || !modelPoolSessionId.test(sessionId)) throw Error('Invalid pool session');
     database.exec('CREATE TABLE IF NOT EXISTS model_pool_sessions (owner_id TEXT, pool_id TEXT, session_id TEXT, account_id TEXT NOT NULL, PRIMARY KEY (owner_id, pool_id, session_id))');
     return runTransaction(() => {
       const state = read();
