@@ -7,6 +7,8 @@ let mockDocumentVisible = true;
 const mockRead = jest.fn();
 const mockRemove = jest.fn();
 const mockUpdate = jest.fn();
+const mockViewedUpdate = jest.fn((_chat: unknown, enabled: boolean) =>
+  enabled ? { viewed: false } : null);
 const mockDockState = {
   accountScopeKey: 'email:allen@aglit.ai',
   updateChat: jest.fn(), removeAutomaticChat: mockRemove,
@@ -61,7 +63,9 @@ jest.mock('../../../stores/remoteNewChatLaunchStore', () => ({
   ),
   matchesRemoteNewChatLaunchScope: () => false, getRetryableLaunchDraft: () => '',
 }));
-jest.mock('../../../hooks/useChatViewedUpdate', () => ({ useChatViewedUpdate: () => null }));
+jest.mock('../../../hooks/useChatViewedUpdate', () => ({
+  useChatViewedUpdate: (chat: unknown, enabled: boolean) => mockViewedUpdate(chat, enabled),
+}));
 
 jest.mock('../../../constants/responsiveLayout', () => ({ isFloatingChatViewport: () => true }));
 jest.mock('../live-stream/useAssignedStreamDevices', () => ({
@@ -69,13 +73,24 @@ jest.mock('../live-stream/useAssignedStreamDevices', () => ({
 }));
 jest.mock('../dialog/ChatDialog', () => ({ ChatDialog: () => <div>Loaded conversation</div> }));
 jest.mock('../live-stream/CollapsedStreamPreview', () => ({ CollapsedStreamPreview: () => null }));
-jest.mock('./CompactChatHeader', () => ({ CompactChatHeader: () => <header>Task chat</header> }));
+jest.mock('./CompactChatHeader', () => ({
+  CompactChatHeader: ({ attention }: { attention: string | null }) =>
+    <header data-attention={attention}>Task chat</header>,
+}));
 jest.mock('./miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
 
 const chat: MiniChatDescriptor = {
   sessionId: 'session', employeeId: 'employee', deviceId: 'device', taskId: 'task',
   title: 'Task chat', participants: [], openReason: 'attention',
 };
+
+it('refreshes unread attention for a minimized chat without loading its transcript', () => {
+  const minimizedChat = { ...chat, minimized: true, openReason: 'explicit' as const };
+  render(<WebChatDock chats={[minimizedChat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+  expect(mockViewedUpdate).toHaveBeenCalledWith(minimizedChat, true);
+  expect(screen.getByText('Task chat').getAttribute('data-attention')).toBe('reply');
+  expect(mockRead).not.toHaveBeenCalled();
+});
 
 it('keeps saved positions visible and offers retry after a failed authorization read', () => {
   const retry = jest.fn();
@@ -128,7 +143,7 @@ it('starts loading an automatic task chat after delayed participant metadata rev
   expect(mockRead).not.toHaveBeenCalled();
   mockTaskMetadata = { participantEmails: ['allen@aglit.ai'], title: 'Task chat' };
   view.rerender(<WebChatDock {...props} chats={[{ ...chat }]} />);
-  expect(screen.getByText('Loading chat…')).toBeTruthy();
+  expect(screen.queryByText('Loaded conversation')).toBeNull();
   const active = observers.filter(observer => !observer.disconnected && observer.targets.length);
   expect(active).toHaveLength(1);
   act(() => active.forEach(observer => observer.callback(

@@ -325,7 +325,11 @@ const MiniChat = memo(function MiniChat({
       useWebChatDockStore.getState().removeAutomaticChat(chat);
     }
   }, [automaticTask, participantEmails, belongsToViewer, chat]);
-  const viewedUpdate = useChatViewedUpdate(chat, isViewportRuntimeActive && !hideAutomaticTask);
+  // Collapsed bars still need the lightweight unread receipt that makes fresh
+  // replies black; their transcript runtime intentionally remains inactive.
+  const viewedUpdate = useChatViewedUpdate(
+    chat, (minimized || isViewportRuntimeActive) && !hideAutomaticTask
+  );
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
     enabled: isDocumentVisible && isViewportRuntimeActive && !minimized,
