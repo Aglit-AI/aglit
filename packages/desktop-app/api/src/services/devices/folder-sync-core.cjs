@@ -513,7 +513,7 @@ class FolderSyncCore {
     await directory(context.location.blocks);
     const cache=file;
     if(!this.availableBlocks.has(cache)){
-      try{const old=await streamRegular(file);if(hash(old)!==digest)throw Error('Stored block integrity check failed');}
+      try{const old=await streamRegular(file);if(old.hash!==digest)throw Error('Stored block integrity check failed');}
       catch(error){if(error.code!=='ENOENT')throw error;await atomic(file,bytes);}
       this.availableBlocks.add(cache);
     }
