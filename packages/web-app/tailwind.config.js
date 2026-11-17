@@ -6,6 +6,7 @@ export default {
       "./index.html",
       "./src/**/*.{js,ts,jsx,tsx}",
       "../shared-ui/src/**/*.{js,ts,jsx,tsx}",
+      "../runtime-ui/src/components/tasks/{TaskCompactMetadata,TaskChecklistProgress}.tsx",
       "../host-setup-shared/src/ui/**/*.{js,ts,jsx,tsx}"
     ],
   },

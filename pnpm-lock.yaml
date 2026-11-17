@@ -1926,6 +1926,9 @@ importers:
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: link:../shared-ui

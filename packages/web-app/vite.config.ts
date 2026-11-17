@@ -136,6 +136,7 @@ export default defineConfig(({ mode, command }) => {
       'micromark-factory-title',
     ],
     alias: [
+      { find: '@aglit-ai/runtime-ui/task-card-metadata', replacement: resolve(__dirname, '../runtime-ui/src/components/tasks/TaskCompactMetadata.tsx') },
       { find: /^@aglit-ai\/crypto\/(.+)$/, replacement: resolve(__dirname, '../crypto/src/$1.ts') },
       { find: /^@aglit-ai\/crypto$/, replacement: resolve(__dirname, '../crypto/src/index.ts') },
       { find: '@aglit-ai/host-setup-shared/customer-host-store', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs') },

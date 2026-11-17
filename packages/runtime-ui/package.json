@@ -6,6 +6,7 @@
   "description": "Shared Aglit React renderer for desktop and browser runtime shells",
   "exports": {
     "./*": "./src/*",
+    "./task-card-metadata": "./src/components/tasks/TaskCompactMetadata.tsx",
     "./management/*": "./dist/management/*.js"
   },
   "scripts": {
