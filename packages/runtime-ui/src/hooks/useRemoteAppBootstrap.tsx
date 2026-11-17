@@ -1201,6 +1201,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const [remoteRuntimeAuthReady, setRemoteRuntimeAuthReady] = useState(false);
   const [isRemoteScopeSwitching, setIsRemoteScopeSwitching] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [loginRecheckPending, setLoginRecheckPending] = useState(false);
   const [showTwoFactorPage, setShowTwoFactorPage] = useState(false);
   const [accountScopeEmail, setAccountScopeEmailState] = useState<string | null>(null);
   const dockAccountEmailRef = useRef<string | null>(null);
@@ -2410,6 +2411,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   runAuthCheckRef.current = runAuthCheck;
 
   useEffect(() => {
+    if (!loginRecheckPending || showLoginDialog || showTwoFactorPage) return;
+    setLoginRecheckPending(false);
+    void runAuthCheckRef.current();
+  }, [loginRecheckPending, showLoginDialog, showTwoFactorPage]);
+
+  useEffect(() => {
     if (!isOAuthCallbackPending || typeof window === 'undefined') {
       return;
     }
@@ -2708,7 +2715,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setIsAuthenticated(false);
       setRemoteRuntimeAuthReady(false);
       setIsInitializing(true);
-      void runAuthCheck();
+      // Recheck after the closed-dialog render; this callback still sees the
+      // dialog as open and would skip authentication.
+      setLoginRecheckPending(true);
     },
     [
       deviceId,
@@ -2716,7 +2725,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteUserDeviceNameById,
       replaceRoute,
       resolveLiveRemoteRouteTarget,
-      runAuthCheck,
     ]
   );
 
