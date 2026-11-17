@@ -37,12 +37,16 @@ async function buildUi(root,out){
   'import.meta.env.VITE_APPLE_CLIENT_ID':'""',
  };
  await build({configFile:false,envDir:false,envPrefix:[],root:desktop,base:'/remote-access/',publicDir:false,logLevel:'warn',
-  plugins:[react(),{name:'server-ui-license-inputs',moduleParsed(info){inputs.add(info.id.split('?')[0]);}},{name:'server-remove-unused-firebase-default',enforce:'pre',transform(code,id){
+  plugins:[require(path.join(root,'scripts/mobile/folder-sync-vite-plugin.cjs')).mobileFolderSyncPlugin(),react(),{name:'server-ui-license-inputs',moduleParsed(info){inputs.add(info.id.split('?')[0]);}},{name:'server-remove-unused-firebase-default',enforce:'pre',transform(code,id){
    if(!id.replace(/\\/g,'/').includes('/@excalidraw/excalidraw/'))return null;
    return code.replace(/VITE_APP_FIREBASE_CONFIG\s*:\s*'[^']*'/g,"VITE_APP_FIREBASE_CONFIG:'{}'");
   }}],define,resolve:{dedupe:['react','react-dom'],extensions:['.mts','.ts','.tsx','.mjs','.js','.jsx','.json'],alias:aliases},
   oxc:{jsx:{development:false}},build:{outDir:path.join(out,'assets'),emptyOutDir:false,watch:null,sourcemap:false,reportCompressedSize:false,minify:true,rollupOptions:{input:path.join(desktop,'index.html')}}
  });
+ for(const name of ['logo-icon.png','startup-triangle-overlay-vertical.svg']){
+  const file=[path.join(desktop,'public',name),path.join(root,'packages/web-app/public',name)].find(p=>fs.existsSync(p));
+  if(file)fs.copyFileSync(file,path.join(out,'assets',name));
+ }
  const files={};
  function visit(dir){for(const row of fs.readdirSync(dir,{withFileTypes:true})){
   const file=path.join(dir,row.name);
