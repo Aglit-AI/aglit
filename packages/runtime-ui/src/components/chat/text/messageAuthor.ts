@@ -1,7 +1,5 @@
-import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
-
 type PersistedSpeaker = {
-  kind: 'agent' | 'user';
+  kind: 'agent' | 'user' | 'system' | 'unknown';
   id: string;
   displayName: string;
   role?: string;
@@ -45,7 +43,7 @@ export const getMessageAuthor = (message: { metadata?: Record<string, unknown> }
 
 /** Read persisted agent or human speaker metadata without inferring from prose or routes. */
 export const getPersistedMessageSpeaker = (message: { metadata?: Record<string, unknown> }) =>
-  readPersistedSpeaker(message, new Set(['agent', 'user']));
+  readPersistedSpeaker(message, new Set(['agent', 'user', 'system', 'unknown']));
 
 /** A generated preview has no sender. A projected message keeps its own provenance. */
 export const resolveFallbackRequestMetadata = (
@@ -77,14 +75,6 @@ export const resolveMessageSenderLabel = ({
 }): string => {
   const speaker = getPersistedMessageSpeaker(message);
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
-  // The local SDK records the host operator as an agent principal. On its own
-  // native chat surface, these persisted human input rows still belong to You.
-  if (!isAssistantMessage && isCustomerHostGuestView() &&
-      speaker?.kind === 'agent' && speaker.id === 'local-sdk-operator' &&
-      speaker.role === 'operator' &&
-      source === 'queued_user_message') {
-    return 'You';
-  }
   if (speaker?.displayName) {
     return speaker.displayName;
   }
@@ -112,7 +102,6 @@ export const resolveMessageSenderLabel = ({
   if (source === 'p1_chat' && message.metadata?.sourceDetail === 'background_task_execution') {
     return 'Task automation';
   }
-  // Keep the local-user label when historical messages lack a display name.
-  // This only changes presentation; persisted authors and automation keep their labels above.
-  return 'You';
+  // The viewer, requester and device account do not identify a historical sender.
+  return 'Unknown sender';
 };

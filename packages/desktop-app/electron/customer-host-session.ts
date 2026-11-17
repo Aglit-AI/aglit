@@ -211,7 +211,8 @@ export function mountCustomerHostSession(deps: {
       await deps.chats.logUserMessage(scope.session_id, employeeId, {
         content: 'Allowed local setup window control for five minutes.',
         timestamp: new Date(),
-        metadata: { source: 'customer_native_host_confirmation', hostScope: { ...scope } },
+        metadata: { source: 'customer_native_host_confirmation', hostScope: { ...scope },
+          author: { kind: 'system', id: 'native-host-confirmation', displayName: 'Local host operator' } },
       });
       return true;
     },

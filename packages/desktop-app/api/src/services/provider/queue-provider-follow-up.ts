@@ -1,4 +1,5 @@
 import * as path from 'path';
+import type { UserMessageInput } from '@aglit-ai/types';
 
 import { readFirstSessionTimelineMatches } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { runIdempotentQueuedChatMessage } from '../tool/first-party-providers/system/tools/chat-queue-idempotency';
@@ -13,8 +14,8 @@ export async function queueProviderFollowUp(options: {
   messageId: string;
   message: string;
   attachments: unknown;
-  metadata: Record<string, unknown>;
-  logMessage: (metadata: Record<string, unknown>) => Promise<void>;
+  metadata: UserMessageInput['metadata'];
+  logMessage: (metadata: UserMessageInput['metadata']) => Promise<void>;
   deliver: (message: string) => void;
   dispatcher: FollowUpDispatcher;
 }): Promise<void> {
