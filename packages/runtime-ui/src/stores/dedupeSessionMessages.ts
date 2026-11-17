@@ -24,7 +24,11 @@ export const getMessageIdentityKeys = (message: SessionMessage): string[] => {
   // timestamps for the same provider item. Scope the alias to its turn/thread
   // so repeated answers and items from other conversations remain distinct.
   const provider = message.metadata;
-  const providerIds = [provider?.providerThreadId, provider?.providerTurnId, provider?.providerItemId];
+  const providerIds = [
+    provider?.providerThreadId ?? provider?.nativeThreadId,
+    provider?.providerTurnId ?? provider?.nativeTurnId,
+    provider?.providerItemId ?? provider?.nativeItemId,
+  ];
   if (providerIds.every(value => typeof value === 'string' && value.trim())) {
     keys.push(`provider:${JSON.stringify(providerIds.map(value => (value as string).trim()))}`);
   }
