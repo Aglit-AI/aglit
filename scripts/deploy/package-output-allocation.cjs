@@ -184,7 +184,10 @@ function retireBuildTools(a){
  need(a.outputs.workspace===path.join(a.capsule,'build-logs'),'Original build tool workspace required');
  const directory=path.join(a.outputs.workspace,'oauth-proxy');
  if(!fs.existsSync(directory))return 0;
- unchanged(a);
+ // This targets the original private capsule, independently of the currently
+ // selected output root. A configuration change never relocates this scope.
+ files.directory(a.capsule,true);
+ need(JSON.stringify(device(a.capsule))===JSON.stringify(a.device),'Original build tool device changed');
  const use=require('./package-output-use.cjs'),lock=use.lock(a.capsule);
  try{
   const operationFile=path.join(a.capsule,'operation.json'),operation=files.read(operationFile);
