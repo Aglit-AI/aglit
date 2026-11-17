@@ -136,10 +136,16 @@ async function main(action){
  }
  const receipt=candidate;
  const identity=native.assertExportedIpaApnsEnvironment(receipt.ipa);if(identity.bundleId!==bundle||identity.version!==receipt.version||identity.build!==receipt.build)throw Error('Signed staging identity differs');
- const journal=path.join(selected.out,'pipeline-upload.json');if(fs.existsSync(journal))throw Error('Preserve original upload outcome; inspect Apple before retry');
- const existing=await client.get('/builds?filter[app]='+appId+'&filter[version]='+receipt.build+'&limit=200');if(!Array.isArray(existing.data)||existing.data.length)throw Error('Staging build collision or unconfirmed inventory');
- const state={phase:'upload-starting',source:context.source,run:context.run,sha256:receipt.sha256};writeNew(journal,state);
- try{await timed('upload',()=>native.uploadToAppStore(receipt.ipa));state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
+ const journal=path.join(selected.out,'pipeline-upload.json');let state;
+ if(fs.existsSync(journal)){
+  state=readPrivate(journal);
+  if(Object.keys(state).sort().join(',')!=='phase,run,sha256,source'||state.source!==context.source||state.run!==context.run||state.sha256!==receipt.sha256||!['upload-command-succeeded','internal-testflight-completed'].includes(state.phase))throw Error('Preserve unconfirmed or changed upload outcome; inspect Apple before retry');
+  console.log('Resuming confirmed staging upload without rebuilding or uploading again');
+ }else{
+  const existing=await client.get('/builds?filter[app]='+appId+'&filter[version]='+receipt.build+'&limit=200');if(!Array.isArray(existing.data)||existing.data.length)throw Error('Staging build collision or unconfirmed inventory');
+  state={phase:'upload-starting',source:context.source,run:context.run,sha256:receipt.sha256};writeNew(journal,state);
+  try{await timed('upload',()=>native.uploadToAppStore(receipt.ipa));state.phase='upload-command-succeeded';}catch(e){state.phase='upload-failed-or-uncertain';throw e;}finally{fs.writeFileSync(journal,JSON.stringify(state,null,2),{mode:0o600});}
+ }
  await timed('testflight-availability',()=>native.submitBuildToTestFlight({
   version:identity.version,build:identity.build,groupSelectors:['Aglit Staging Internal'],submitBetaReview:false,internalOnly:true,
  }));
