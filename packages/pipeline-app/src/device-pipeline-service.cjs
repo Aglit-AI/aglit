@@ -20,7 +20,7 @@ const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleApprovalRun,isIdleUnavailableRun,settleCancelledSteps,skipCancelledCommands}=require('./device-pipeline-controls.cjs');
 const {isRunPromoted}=require('./pipeline-promotion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
@@ -789,11 +789,13 @@ function createDevicePipelineService(options = {}) {
       save();
       return;
     }
-    // New source replaces obsolete candidates, never an approved production
-    // candidate or an unresolved owner. Stop dispatching old work while its
-    // already admitted branches settle through their original receipts.
+    // Finish an admitted candidate's rollout before taking newer source. Yield
+    // at the existing closed approval/unavailable boundary, preserving every
+    // production hold and unresolved native owner.
     const newest=value.pendingSourceCommit;
-    if(newest && newest!==run.sourceCommit && !run.imported && !run.historicalOnly &&
+    const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
+    const canSupersede=!admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes);
+    if(newest && newest!==run.sourceCommit && canSupersede && !run.imported && !run.historicalOnly &&
       ![...run.nodes,...value.nodes].some(node=>node.manualApproval===true &&
         (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
          run.commands.find(command=>command.id===node.key)?.attempts.length ||
