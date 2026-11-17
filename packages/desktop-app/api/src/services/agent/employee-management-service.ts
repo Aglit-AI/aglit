@@ -1211,6 +1211,7 @@ export class EmployeeManagementService {
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      rejectionSource?: import('../../runtime/desktop-approvals').PendingApprovalEntry['rejectionSource'];
       decisionGuard?: () => Promise<void>;
       decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
       validate?: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;

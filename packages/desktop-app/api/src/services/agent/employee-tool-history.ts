@@ -616,6 +616,8 @@ export class EmployeeToolHistory {
       reason?: string;
       displayName?: string;
       resolvedToolId?: string | null;
+      rejectionSource?: import('../../runtime/desktop-approvals').PendingApprovalEntry['rejectionSource'];
+      hideReasonFromConversation?: boolean;
     },
     sessionPath: string
   ): Promise<void> {
@@ -623,13 +625,16 @@ export class EmployeeToolHistory {
       if (!sessionPath) return;
 
       const rejectionReason = rejection.reason?.trim();
-      if (rejectionReason) {
+      if (rejectionReason && !rejection.hideReasonFromConversation) {
         const userMessage = {
           role: 'user',
           content: rejectionReason,
           timestamp: rejection.rejectedAt,
           metadata: {
-            source: 'tool_rejection_reason',
+            source: rejection.rejectionSource?.kind === 'agent'
+              ? 'agent_tool_withdrawal' : 'tool_rejection_reason',
+            ...(rejection.rejectionSource?.kind === 'agent'
+              ? { author: rejection.rejectionSource } : {}),
             toolExecutionId: rejection.toolExecutionId,
             toolName,
               },
@@ -643,6 +648,7 @@ export class EmployeeToolHistory {
         content: { isError: true, content: [{ type: 'text', text: rejectionReason || 'User rejected the request.' }] },
         arguments: args, is_error: true, timestamp: rejection.rejectedAt,
         metadata: { employeeId, displayName: rejection.displayName, resolvedToolId: rejection.resolvedToolId,
+          ...(rejection.rejectionSource ? { rejectionSource: rejection.rejectionSource } : {}),
           approvalStatus: 'rejected', isExecuting: false },
       });
     } catch (error) {
