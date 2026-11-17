@@ -9,7 +9,7 @@ const { privateText } = require('./server-local-testing.cjs');
 
 const targets = ['local', 'managed-release', 'kubernetes', 'aws', 'azure', 'gcp', 'cloudflare'];
 const ingressModes = ['loopback', 'tailscale', 'existing-https', 'private-tailscale'];
-const cloudTargets = ['aws', 'gcp', 'azure', 'kubernetes', 'cloudflare'];
+const cloudTargets = ['aws', 'gcp', 'azure', 'cloudflare'];
 
 function tailscaleOrigin() {
   try {
@@ -24,7 +24,7 @@ function tailscaleOrigin() {
 
 function suggestedIngress(target, detectedOrigin, localTesting) {
   if (localTesting) return 'loopback';
-  return target === 'local' ? (detectedOrigin ? 'tailscale' : 'loopback') : 'existing-https';
+  return target === 'local' ? 'tailscale' : 'existing-https';
 }
 const fields = {
   kubernetes: ['context', 'namespace', 'storageClassName', 'image', 'proxyImage', 'configMap', 'authSecret'],
@@ -145,7 +145,7 @@ async function initialize(file, localTesting) {
       const previousTarget = target;
       const location = await question('Run server (local, cloud)', target === 'local' ? 'local' : 'cloud');
       if (!['local', 'cloud'].includes(location)) throw Error('Choose local or cloud.');
-      target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS, kubernetes/existing cluster, cloudflare/existing Worker)', cloudTargets.includes(target) ? target : 'aws');
+      target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS, cloudflare/existing Worker)', cloudTargets.includes(target) ? target : 'aws');
       if (target !== 'local' && !cloudTargets.includes(target)) throw Error('Choose a supported cloud target.');
       const detectedOrigin = target === 'local' ? tailscaleOrigin() : '';
       const keepIngress = env.AGLIT_INGRESS && target === previousTarget;
@@ -167,7 +167,7 @@ async function initialize(file, localTesting) {
         const id = await question('OIDC provider ID', providers[0]?.id || 'work');
         if (!/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw Error('Use lowercase OIDC provider IDs.');
         const old = providers.find(provider => provider.id === id) || {};
-        const preset = await question('OIDC preset (google, tsidp, custom)', old.issuer === 'https://accounts.google.com' ? 'google' : 'custom');
+        const preset = await question('OIDC preset (tsidp, google, custom)', old.issuer === 'https://accounts.google.com' ? 'google' : old.issuer ? 'custom' : 'tsidp');
         if (!['google', 'tsidp', 'custom'].includes(preset)) throw Error('Choose google, tsidp, or custom.');
         if (preset === 'google') process.stdout.write('Google requires your registered Web OAuth client and secret. Register the callback printed below.\n');
         if (preset === 'tsidp') process.stdout.write('Use an existing tsidp instance and registered OIDC client. tsidp is experimental; this preset does not install it or change tailnet policy.\n');

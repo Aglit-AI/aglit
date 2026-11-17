@@ -421,16 +421,17 @@ registering OAuth applications. For one local environment you can run
 installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
 
 The wizard first asks **local or cloud**. Local runs the server on this computer;
-cloud then asks for AWS, GCP, Azure, an existing Kubernetes cluster, or an
+cloud then asks for AWS, GCP, Azure, or an
 existing Cloudflare Worker. It registers one OIDC provider per run, with Google, an existing
 experimental `tsidp` instance, or custom OIDC presets. Existing additional
 providers remain unchanged. Google fills its issuer automatically but requires
 your own registered Web OAuth client and secret. The `tsidp` preset requires an
 existing issuer and registered client; it does not install an identity provider.
 
-For `local`, setup suggests Tailscale when the local client is connected and
-fills its HTTPS hostname; otherwise it suggests loopback for same-computer
-development. Existing ingress choices are retained when editing the same target.
+For `local`, setup selects Tailscale first and fills its HTTPS hostname when the
+local client is connected. Existing HTTPS/VPN proxies and development-only
+loopback are also available. Login selects the experimental `tsidp` preset first
+for a new provider; Google and custom OIDC remain available. Existing ingress choices are retained when editing the same target.
 Cloud targets suggest existing HTTPS. AWS, GCP and Azure mean existing EKS, GKE
 and AKS clusters; `kubernetes` means another existing cluster. No cluster is
 provisioned. Every target runs a server; `local` means running it on the computer
