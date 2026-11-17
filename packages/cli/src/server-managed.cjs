@@ -8,7 +8,7 @@ const { privateText } = require('./server-local-testing.cjs');
 
 const releaseRecipes = {
   staging: {
-    provider: 'host',
+    provider: 'managed-release',
     ingress: 'private-tailscale',
     origin: 'https://staging.aglit.ai',
     setting: 'connectionFile',

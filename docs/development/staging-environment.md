@@ -30,7 +30,7 @@ identify existing deployments. Set `AGLIT_MANAGED_RELEASE=public-api` in both pr
 
 | Setting | Staging | Production |
 | --- | --- | --- |
-| `AGLIT_TARGET` | `host` | `cloudflare` |
+| `AGLIT_TARGET` | `managed-release` | `cloudflare` |
 | `AGLIT_INGRESS` | `private-tailscale` | `existing-https` |
 | `AGLIT_APP_ORIGIN` | `https://staging.aglit.ai` | `https://console.aglit.ai` |
 | `AGLIT_DEPLOYMENT` JSON | `connectionFile` selects `~/.aglit-ai/staging/target.json` | `routingConfigFile` selects `~/.aglit-ai/deployment/public-api/routing.json` |

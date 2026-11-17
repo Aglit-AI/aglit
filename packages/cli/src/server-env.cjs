@@ -4,15 +4,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
 const { createInterface } = require('node:readline/promises');
+const { spawnSync } = require('node:child_process');
 const { privateText } = require('./server-local-testing.cjs');
 
-const targets = ['local', 'host', 'kubernetes', 'aws', 'azure', 'gcp', 'cloudflare'];
+const targets = ['local', 'managed-release', 'kubernetes', 'aws', 'azure', 'gcp', 'cloudflare'];
 const ingressModes = ['loopback', 'tailscale', 'existing-https', 'private-tailscale'];
+const cloudTargets = ['aws', 'gcp', 'azure', 'kubernetes', 'cloudflare'];
+
+function tailscaleOrigin() {
+  try {
+    const result = spawnSync('tailscale', ['status', '--json'], { encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024 });
+    if (result.status !== 0) return '';
+    const status = JSON.parse(result.stdout);
+    const hostname = status.Self?.DNSName?.replace(/\.$/, '');
+    return status.BackendState === 'Running' && status.Self?.Online === true &&
+      /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(hostname ?? '') ? 'https://' + hostname : '';
+  } catch { return ''; }
+}
+
+function suggestedIngress(target, detectedOrigin, localTesting) {
+  if (localTesting) return 'loopback';
+  return target === 'local' ? (detectedOrigin ? 'tailscale' : 'loopback') : 'existing-https';
+}
 const fields = {
   kubernetes: ['context', 'namespace', 'storageClassName', 'image', 'proxyImage', 'configMap', 'authSecret'],
   test: ['image', 'proxyImage'],
   cloudflare: ['accountId', 'worker', 'versionId'],
-  host: ['connectionFile'],
+  'managed-release': ['connectionFile'],
 };
 
 function json(value, key, fallback) {
@@ -37,6 +55,8 @@ function jsonLine(key, value) {
 
 function readProfile(file) {
   const env = parseEnv(privateText(file));
+  // Existing operator profiles used this target name before managed releases were explicit.
+  if (env.AGLIT_TARGET === 'host') env.AGLIT_TARGET = 'managed-release';
   const providers = json(env.AUTH_PROVIDERS, 'AUTH_PROVIDERS', []);
   const options = json(env.AGLIT_SERVER_OPTIONS, 'AGLIT_SERVER_OPTIONS', {});
   const deployment = json(env.AGLIT_DEPLOYMENT, 'AGLIT_DEPLOYMENT', {});
@@ -46,8 +66,8 @@ function readProfile(file) {
   }
   if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET)) throw Error('Unknown AGLIT_TARGET.');
   if (env.AGLIT_INGRESS && !ingressModes.includes(env.AGLIT_INGRESS)) throw Error('Unknown AGLIT_INGRESS.');
-  if (env.AGLIT_INGRESS === 'private-tailscale' && env.AGLIT_TARGET !== 'host') {
-    throw Error('Private Tailscale with a custom domain requires an existing host gateway.');
+  if (env.AGLIT_INGRESS === 'private-tailscale' && env.AGLIT_TARGET !== 'managed-release') {
+    throw Error('Private Tailscale with a custom domain requires an existing managed release gateway.');
   }
   if (env.AGLIT_INGRESS === 'tailscale' && env.AGLIT_APP_ORIGIN &&
       !/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::[0-9]+)?$/.test(env.AGLIT_APP_ORIGIN)) {
@@ -84,7 +104,7 @@ function readProfile(file) {
     allowLoopbackHttp: env.AGLIT_INGRESS === 'loopback', authProviders,
     runtimeVersion: env.AGLIT_SERVER_VERSION, deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
   };
-  if (!['host', 'cloudflare'].includes(config.deployment.provider)) {
+  if (!['managed-release', 'cloudflare'].includes(config.deployment.provider)) {
     if (!config.publicOrigin) missing.push('public origin');
     if (!authProviders.length && !options.builtinAuth) missing.push('an auth provider');
   }
@@ -121,35 +141,50 @@ async function initialize(file, localTesting) {
     const question = async (label, fallback = '') =>
       (await terminal.question(label + (fallback ? ' [' + fallback + ']' : '') + ': ')).trim() || fallback;
     try {
-      target = await question('Target (' + targets.join(', ') + ')', target);
-      if (!targets.includes(target)) throw Error('Choose a supported target.');
-      ingress = await question('Ingress (' + ingressModes.join(', ') + ')', ingress);
-      if (!ingressModes.includes(ingress)) throw Error('Choose a supported ingress.');
+      process.stdout.write('local: run the server on this computer. cloud: deploy to existing cloud infrastructure.\n');
+      const previousTarget = target;
+      const location = await question('Run server (local, cloud)', target === 'local' ? 'local' : 'cloud');
+      if (!['local', 'cloud'].includes(location)) throw Error('Choose local or cloud.');
+      target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS, kubernetes/existing cluster, cloudflare/existing Worker)', cloudTargets.includes(target) ? target : 'aws');
+      if (target !== 'local' && !cloudTargets.includes(target)) throw Error('Choose a supported cloud target.');
+      const detectedOrigin = target === 'local' ? tailscaleOrigin() : '';
+      const keepIngress = env.AGLIT_INGRESS && target === previousTarget;
+      const choices = localTesting ? ['loopback', 'existing-https']
+        : target === 'local' ? ['tailscale', 'existing-https', 'loopback'] : ['existing-https'];
+      ingress = keepIngress && choices.includes(env.AGLIT_INGRESS) ? env.AGLIT_INGRESS
+        : suggestedIngress(target, detectedOrigin, localTesting);
+      ingress = await question('Ingress (' + choices.join(', ') + ')', ingress);
+      if (!choices.includes(ingress) && !(localTesting && ingress === 'loopback')) throw Error('Choose an ingress supported by this target.');
+      origin = keepIngress && env.AGLIT_INGRESS === ingress ? env.AGLIT_APP_ORIGIN || ''
+        : ingress === 'tailscale' ? detectedOrigin : ingress === 'loopback' ? 'http://127.0.0.1:59090' : '';
       origin = await question('Origin users open', origin);
+      if (ingress === 'tailscale') process.stdout.write('Tailscale ingress does not configure login. Configure Serve to forward this HTTPS origin to 127.0.0.1:59090; existing Serve routes are not changed.\n');
       const targetFields = fields[localTesting && target === 'kubernetes' ? 'test' : target]
         ?? (['aws', 'azure', 'gcp'].includes(target) ? fields.kubernetes : []);
       for (const key of targetFields) deployment[key] = await question(key, deployment[key]);
-      if (!['cloudflare', 'host'].includes(target) && !env.AGLIT_SERVER_OPTIONS) {
-        const ids = await question('OIDC provider IDs (comma-separated)', providers.map(provider => provider.id).join(',') || 'work');
-        const requested = [...new Set(ids.split(',').map(id => id.trim()))];
-        const updated = [];
-        for (const id of requested) {
-          if (!/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw Error('Use lowercase OIDC provider IDs.');
-          const old = providers.find(provider => provider.id === id) || {};
-          const provider = { ...old, id, type: 'oidc' };
-          provider.displayName = await question(id + ' display name', old.displayName || id);
-          provider.issuer = await question(id + ' issuer', old.issuer);
-          provider.clientId = await question(id + ' client ID', old.clientId);
-          if (!provider.clientSecretEnv && provider.tokenEndpointAuthMethod !== 'none') provider.clientSecret ??= '';
-          updated.push(provider);
-        }
-        providers.splice(0, providers.length, ...updated);
+      if (!['cloudflare', 'managed-release'].includes(target) && !env.AGLIT_SERVER_OPTIONS) {
+        process.stdout.write('Set up one OIDC provider now; existing additional providers are preserved.\n');
+        const id = await question('OIDC provider ID', providers[0]?.id || 'work');
+        if (!/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw Error('Use lowercase OIDC provider IDs.');
+        const old = providers.find(provider => provider.id === id) || {};
+        const preset = await question('OIDC preset (google, tsidp, custom)', old.issuer === 'https://accounts.google.com' ? 'google' : 'custom');
+        if (!['google', 'tsidp', 'custom'].includes(preset)) throw Error('Choose google, tsidp, or custom.');
+        if (preset === 'google') process.stdout.write('Google requires your registered Web OAuth client and secret. Register the callback printed below.\n');
+        if (preset === 'tsidp') process.stdout.write('Use an existing tsidp instance and registered OIDC client. tsidp is experimental; this preset does not install it or change tailnet policy.\n');
+        const provider = { ...old, id, type: 'oidc' };
+        provider.displayName = await question(id + ' display name', old.displayName || (preset === 'google' ? 'Google' : preset === 'tsidp' ? 'Tailscale' : 'Work account'));
+        provider.issuer = preset === 'google' ? 'https://accounts.google.com' : await question(id + ' issuer', old.issuer);
+        provider.clientId = await question(id + ' client ID', old.clientId);
+        if (!provider.clientSecretEnv && provider.tokenEndpointAuthMethod !== 'none') provider.clientSecret ??= '';
+        const index = providers.findIndex(provider => provider.id === id);
+        if (index === -1) providers.push(provider);
+        else providers[index] = provider;
       }
     } finally { terminal.close(); }
   } else if (exists) {
     process.stdout.write('Edit the existing private configuration at ' + file + '.\n');
     return;
-  } else if (!providers.length && !['cloudflare', 'host'].includes(target)) {
+  } else if (!providers.length && !['cloudflare', 'managed-release'].includes(target)) {
     providers.push({ id: 'work', type: 'oidc', displayName: 'Work', issuer: '', clientId: '', clientSecret: '' });
   }
 
@@ -173,4 +208,4 @@ async function initialize(file, localTesting) {
   }
 }
 
-module.exports = { initialize, readProfile, interactive, missingTarget };
+module.exports = { initialize, readProfile, interactive, missingTarget, suggestedIngress };
