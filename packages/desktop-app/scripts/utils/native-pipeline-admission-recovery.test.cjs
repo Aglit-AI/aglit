@@ -80,7 +80,9 @@ for(const recovered of [true,false])test('persisted controller '+(recovered?'rec
   // no observation capability leaves the admitted command held indefinitely.
   service=createDevicePipelineService({stateRoot:directory,executionAdapter:{start:async()=>{starts++;throw Error('must not replay');},poll:async()=>{throw Error('missing reference must not poll');}}});
   await service.tick();
-  assert.equal(JSON.parse(fs.readFileSync(runFile)).commands[0].status,'interrupted');
+  const unsupported=JSON.parse(fs.readFileSync(runFile)).commands[0];
+  assert.equal(unsupported.status,'interrupted');
+  assert.equal(unsupported.attempts[0].lastRemoteObservationAt,undefined,'no lookup capability must not consume a recovery observation');
   await service.close();
   service=createDevicePipelineService({stateRoot:directory,executionAdapter:{
    start:async()=>{starts++;throw Error('must not replay');},
