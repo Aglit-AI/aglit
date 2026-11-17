@@ -244,14 +244,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     Partial<Record<WebRtcAudioWarningKind, string>>
   >({});
   const handleAudioWarning = useCallback((kind: WebRtcAudioWarningKind, message: string | null) => {
-    // Keep nonfatal Screen Control speaker notices in the viewer log without
-    // covering the live desktop, including notices from older hosts.
-    const screenControlNotice = kind === 'speaker' &&
-      (message?.startsWith('Sound is unavailable from Screen Control.') ||
-        message?.startsWith('Screen Control speaker audio stopped.'));
     setWebRtcAudioWarnings(previous => ({
       ...previous,
-      [kind]: screenControlNotice ? undefined : message ?? undefined,
+      [kind]: message ?? undefined,
     }));
   }, []);
   const handleViewerMicrophoneCaptureFailed = useCallback(() => {
@@ -1467,8 +1462,12 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
         microphoneEnabled={supportsAudio && !selectedPeripheral && viewerMicrophoneEnabled}
         speakerEnabled={supportsAudio && !selectedPeripheral && speakerAudioEnabled}
+        speakerError={supportsAudio && !selectedPeripheral ? webRtcAudioWarnings.speaker : undefined}
         typeInput={typeInput}
         typeInputRef={typeInputRef}
+        annotationEnabled={collaboration.drawing}
+        onToggleAnnotation={collaboration.state ? () => collaboration.setDrawing(value => !value) : undefined}
+        onClearAnnotations={collaboration.state ? () => collaboration.send({ type: 'streamClear' }) : undefined}
       />
     </div>
   );
@@ -1545,7 +1544,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
-        collaborationOverlay={<StreamCollaborationOverlay state={collaboration.state} send={collaboration.send}
+        collaborationOverlay={<StreamCollaborationOverlay state={collaboration.state} send={collaboration.send} drawing={collaboration.drawing}
           surface={interactiveContainerRef} video={webRtcVideoRef} />}
         variant={variant}
         showControls={showControls || selectedPeripheral}
@@ -1629,7 +1628,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         webRtcAudioWarnings={
           selectedPeripheral
             ? undefined
-            : [webRtcAudioWarnings.speaker, webRtcAudioWarnings.microphone].filter((message): message is string => Boolean(message))
+            : [webRtcAudioWarnings.microphone].filter((message): message is string => Boolean(message))
         }
         webRtcBootstrapping={webRtcBootstrapping}
         webRtcUnavailableMessage={webRtcUnavailableMessage}

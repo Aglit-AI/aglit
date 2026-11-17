@@ -7,8 +7,10 @@ import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 export function useStreamCollaboration(channel: RemoteDesktopInputTransport | null, connected: boolean,
   onControl: (state: RemoteDesktopInputControlUiState) => void) {
   const [state, setState] = useState<StreamCollaborationState | null>(null);
+  const [drawing, setDrawing] = useState(false);
   useEffect(() => {
     setState(null);
+    setDrawing(false);
     if (!channel || !connected || !('addEventListener' in channel)) return;
     const nativeChannel = channel as RTCDataChannel;
     const message = (event: MessageEvent) => {
@@ -28,17 +30,18 @@ export function useStreamCollaboration(channel: RemoteDesktopInputTransport | nu
   const send = useCallback((packet: Record<string, unknown>) => {
     if (channel?.readyState === 'open' && channel.bufferedAmount < 64 * 1024) channel.send(JSON.stringify(packet));
   }, [channel]);
-  return { state, send };
+  return { state, send, drawing, setDrawing };
 }
 
 const color = (id: string) => `hsl(${Array.from(id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0)} 75% 48%)`;
-export function StreamCollaborationOverlay({state, send, surface, video}: {
+export function StreamCollaborationOverlay({state, send, surface, video, drawing}: {
   state: StreamCollaborationState | null; send(packet: Record<string, unknown>): void;
   surface: RefObject<HTMLDivElement | null>; video: RefObject<HTMLVideoElement | null>;
+  drawing: boolean;
 }) {
-  const [drawing, setDrawing] = useState(false);
   const [rect, setRect] = useState({left:0,top:0,width:0,height:0});
   const stroke = useRef<string | null>(null);
+  useEffect(() => { stroke.current = null; }, [drawing]);
   const lastMove = useRef(0);
   const lastDraw = useRef(0);
   useEffect(() => {
@@ -70,14 +73,6 @@ export function StreamCollaborationOverlay({state, send, surface, video}: {
     return {x:Math.max(0,Math.min(1,(event.clientX-box.left)/box.width)),y:Math.max(0,Math.min(1,(event.clientY-box.top)/box.height))};
   };
   return <>
-    <div className="absolute right-3 bottom-3 z-[85] flex max-w-[calc(100%-24px)] flex-wrap gap-1 rounded-xl border border-white/20 bg-slate-950/90 p-1 text-xs text-white shadow-lg"
-      onKeyDown={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()} onPointerMove={event=>event.stopPropagation()} onMouseDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}>
-      <span className="px-2 py-2" aria-label={`${state.viewers.length} viewers`}>{state.viewers.length} viewing</span>
-      {state.ownerId !== state.selfId && <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2" onClick={()=>send({type:'takeControl'})}>Take control</button>}
-      <button type="button" aria-pressed={drawing} className={`rounded-lg px-3 py-2 ${drawing?'bg-indigo-600':'hover:bg-white/10'}`}
-        onClick={()=>{setDrawing(value=>!value);stroke.current=null;}}>Annotate</button>
-      <button type="button" className="rounded-lg px-3 py-2 hover:bg-white/10" onClick={()=>send({type:'streamClear'})}>Clear mine</button>
-    </div>
     <div className="pointer-events-none absolute z-[75] overflow-hidden" style={rect}>
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-label="Shared stream annotations"
         style={{pointerEvents:drawing?'auto':'none',touchAction:'none',cursor:drawing?'crosshair':undefined}}
