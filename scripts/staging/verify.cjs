@@ -5,6 +5,7 @@ const {createHash}=require('node:crypto');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {ORIGIN,digest,privateJson}=require('./runtime.cjs');
 const {target,quote,onTarget}=require('./deploy.cjs');
+const {verifyWebsiteEnvironment}=require('./website-environment.cjs');
 function verificationFetch(){
  const selected=target(),home=os.homedir();
  const gatewayFile=path.join(home,'.aglit-ai/development/private-dev-access/gateway.json');
@@ -57,7 +58,10 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
    await read(url.pathname,prefix+'/'+file,file.endsWith('.css')?'text/css':'text/javascript',url.origin);
   }
  }
- if(website)await read('/web-environment.js','website/web-environment.js','text/javascript');
+ if(website){
+  const bytes=await read('/web-environment.js','website/web-environment.js','text/javascript');
+  verifyWebsiteEnvironment(bytes.toString('utf8'),origin);
+ }
 }
 async function verify(){
  const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');
