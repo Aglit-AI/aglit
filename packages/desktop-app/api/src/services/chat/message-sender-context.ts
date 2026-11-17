@@ -21,7 +21,7 @@ export function createAuthenticatedUserAuthor(email: unknown, displayName?: unkn
  */
 export function withMessageSenderContext(
   message: string,
-  author: { kind?: 'user' | 'agent'; id?: string; displayName?: string; role?: string } | undefined,
+  author: MessageAuthor | undefined,
   requestedByEmail: string | null,
   senderEmail?: string,
   delegatedManagerDecision = false
@@ -32,7 +32,7 @@ export function withMessageSenderContext(
     sender: sender?.displayName
       ? sender.kind === 'user'
         ? { kind: 'user', name: sender.displayName, email: sender.id }
-        : { kind: 'agent', name: sender.displayName, role: sender.role ?? 'agent' }
+        : { kind: sender.kind, name: sender.displayName, ...(sender.kind === 'agent' ? { role: sender.role ?? 'agent' } : {}) }
       : { kind: 'unknown' },
     ...(requestedByEmail ? { originalRequester: { kind: 'user', email: requestedByEmail } } : {}),
   };
