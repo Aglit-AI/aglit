@@ -22,6 +22,8 @@ import { privateEmployeeRoster } from './private-employee-tools';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readTaskReassignment, writeTaskReassignment, taskReassignmentPath, readTaskReassignmentConfig, taskReassignmentActivity, type TaskReassignment } from './task-reassignment-state';
 
+import { readReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY } from './task-reassignment-project';
+
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function saveState(storage: FileStorageManager, value: TaskReassignment) {
   await writeTaskReassignment(storage.userDataPath, value);
@@ -44,9 +46,19 @@ async function exchange(storage: FileStorageManager, value: TaskReassignment,
     device_id: value.destination.deviceId, identity_fingerprint: value.fingerprint,
   }), 'exchangeTaskReassignment', {
     version: 1, operation, request_id: value.requestId, task_id: value.taskId,
-    employee_id: value.destination.employeeId, ...extra,
+    employee_id: value.destination.employeeId,
+    ...(value.project && operation !== 'status' ? { project: value.project } : {}), ...extra,
   }, AbortSignal.timeout(90000));
-  if (!response.ok) { await response.body?.cancel(); throw Error('Destination reassignment request failed (HTTP ' + response.status + ')'); }
+  if (!response.ok) {
+    if (value.project && response.status === 409) {
+      const result = await response.json().catch(() => null) as { code?: string } | null;
+      if (result?.code === REASSIGNMENT_PROJECT_NOT_READY)
+        throw Error('Check Sync on the destination and confirm the registered project is Current before retrying this reassignment.');
+    } else await response.body?.cancel();
+    if (value.project && operation === 'preflight' && response.status === 400)
+      throw Error('The destination does not support this synced project reassignment.');
+    throw Error('Destination reassignment request failed (HTTP ' + response.status + ')');
+  }
   const result = await response.json() as Record<string, unknown>;
   if (result.request_id !== value.requestId || result.task_id !== value.taskId ||
       result.employee_id !== value.destination.employeeId || result.device_id !== value.destination.deviceId ||
@@ -110,6 +122,8 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
     await assertNoPendingApprovals(sourceSessionId, context.employeeId);
     if (!(await prepareNativeSessionHistory(storage, context.employeeId, sourceSessionId)).binding)
       throw Error('This task needs persisted Codex history before it can be reassigned without losing its conversation.');
+    const sourcePath = resolveSessionPath(storage, { employeeId: context.employeeId, sessionId: sourceSessionId });
+    const project = await readReassignmentProject(storage, context.employeeId, sourcePath);
     const owner = await currentModelOwner(storage);
     const value: TaskReassignment = { version: 1, requestId: args.request_id as string, taskId: task.id,
       sourceEmployeeId: context.employeeId, sourceDeviceId: getLocalSessionDeviceId(), sourceSessionId,
@@ -118,7 +132,7 @@ export async function reassignEmployeeTask(args: Record<string, unknown>, contex
       sourceName: roster.employees.find(entry => entry.local)?.name,
       destinationName: matches[0].name,
       fingerprint: matches[0].fingerprint, reason: args.reason as string, status: 'pending',
-      originalStatus: task.status, updatedAt: Date.now() };
+      originalStatus: task.status, updatedAt: Date.now(), ...(project ? { project } : {}) };
     // Unsupported/old/offline destinations fail before touching the source.
     const ready = await exchange(storage, value, 'preflight');
     if (ready.status !== 'ready') throw Error('Destination is not ready for reassignment');
@@ -187,6 +201,7 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
         bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
           task: { ...task, status: current.originalStatus }, sourceEmployeeId: current.sourceEmployeeId,
           sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
+          ...(current.project ? { project: current.project } : {}),
           reassignmentHistory: [...readTaskReassignmentConfig(source).history, taskReassignmentActivity(current, Date.now())],
         })));
         if (bytes.length > 16 * 1024 * 1024) throw Error('Full task history exceeds the bounded transfer size; source remains fenced and preserved');

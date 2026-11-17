@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { TaskReassignmentActivity } from '@aglit-ai/types';
 import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import { parseSessionConfigPayload } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import type { ReassignmentProject } from './task-reassignment-project';
 
 export type ReassignmentTarget = { employeeId: string; deviceId: string; sessionId: string };
 export type TaskReassignment = {
@@ -12,7 +13,7 @@ export type TaskReassignment = {
   destination: ReassignmentTarget; fingerprint: string; reason: string;
   status: 'pending' | 'staged' | 'committed' | 'completed';
   originalStatus: string; updatedAt: number; retryAt?: number; error?: string; snapshotSha256?: string;
-  sourceName?: string; destinationName?: string;
+  sourceName?: string; destinationName?: string; project?: ReassignmentProject;
 };
 
 export function readTaskReassignmentConfig(sessionPath: string): {
