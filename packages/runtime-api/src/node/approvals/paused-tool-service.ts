@@ -410,7 +410,7 @@ export class PausedToolService {
     this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
-        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending' && this.hasExecutionOwner(entry.id))
+        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending' && (!entry.userInputRequest || this.hasExecutionOwner(entry.id)))
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
       null;
     const hasPending = latestPendingEntry !== null;
@@ -1638,7 +1638,9 @@ export class PausedToolService {
 
   getSessionPendingApprovals(sessionId: string | undefined): SessionPausedAction[] {
     return this.listPendingApprovalsForSession(sessionId)
-      .filter(entry => entry.pausedType !== 'manual' && this.hasExecutionOwner(entry.id))
+      // Restored tool approvals still block admission and must remain visible for resolution.
+      // Visibility does not recreate an execution owner or an RPC waiter.
+      .filter(entry => entry.pausedType !== 'manual' && !entry.userInputRequest)
       .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))
       .map(entry => this.toSessionPausedAction(entry));
   }
@@ -1655,7 +1657,7 @@ export class PausedToolService {
         .filter(
           entry =>
             entry.sessionId === sessionId &&
-            entry.status === 'pending' && this.hasExecutionOwner(entry.id) &&
+            entry.status === 'pending' && (!entry.userInputRequest || this.hasExecutionOwner(entry.id)) &&
             (!this.bindings.wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
         )
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
