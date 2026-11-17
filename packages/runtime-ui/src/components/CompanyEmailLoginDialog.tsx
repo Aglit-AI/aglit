@@ -1,3 +1,5 @@
+import { isStandaloneServer } from '../config/standaloneServer';
+import { AccountServerSettings } from './settings/AccountServerSettings';
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { type ReactNode, memo, useCallback, useMemo, useRef } from 'react';
 
@@ -359,6 +361,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       resolvedCompanyName,
     ]
   );
+
+  if (isStandaloneServer()) {
+    return isOpen ? <main className="flex min-h-screen items-center justify-center bg-[#fbfbfc] p-5"><div className="w-full max-w-md"><AccountServerSettings loginOnly onSignedIn={email => onSuccess({authenticatedEmail:email})}/></div></main> : null;
+  }
 
   return (
     <SharedCompanyEmailLoginDialog

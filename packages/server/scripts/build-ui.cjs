@@ -26,6 +26,7 @@ async function buildUi(root,out){
  aliases['@']=path.join(packages,'runtime-ui/src');
  const inputs=new Set();
  const define={
+  __AGLIT_STANDALONE_SERVER__:'true',
   __AGLIT_HOSTED_LOCAL_APP__:'true',__AGLIT_SUBDOMAIN_PROXY_PORT__:'window.location.port',
   'import.meta.env.VITE_PUBLIC_API_BASE_URL':'window.location.origin',
   'import.meta.env.VITE_API_BASE_URL':'window.location.origin',
