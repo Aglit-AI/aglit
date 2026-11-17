@@ -27,7 +27,7 @@ function validateSelection(value, context) {
       receipt.arm64NativeClosure !== true || receipt.embeddedJavaScript !== true || receipt.embeddedConfiguredOriginPresent !== true ||
       receipt.embeddedRegisteredAndroidClientsPresent !== true || !/^[1-9][0-9]{0,8}$/.test(receipt.build) ||
       !/^[a-f0-9]{64}$/.test(receipt.artifactSha256) || !/^[a-f0-9]{64}$/.test(receipt.signingCertificateSha256) ||
-      path.dirname(directory) !== outputRoot || !path.basename(directory).startsWith('pipeline-' + context.run + '-') ||
+      path.dirname(directory) !== outputRoot || !(/^slot-[012]$/.test(path.basename(directory)) || path.basename(directory).startsWith('pipeline-' + context.run + '-')) ||
       receipt.artifact !== path.join(directory, 'Aglit-staging-' + receipt.build + '-arm64.apk')) {
     throw Error('Exact same-run signed Android staging APK required');
   }
@@ -78,7 +78,7 @@ async function build(context) {
 
   await prepareStagingDependencies();
   await files.privateDirectory(outputRoot, true);
-  const output = path.join(outputRoot, 'pipeline-' + context.run + '-' + context.attempt);
+  const output = require('./mobile-preparation-lifecycle.cjs').createLifecycle().pipelineOutput('staging-android');
   await prepare(output, {
     sourceRef: context.source,
     build: reserveVersionCode(),

@@ -21,6 +21,12 @@ function createLifecycle(options={}) {
  }
  const uploadJournal='pipeline-upload.json';
  const pipelinePreparationName=/^pipeline-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
+ const slotName=/^slot-[012]$/,uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+ function consumerIds(r){
+  const legacy=pipelinePreparationName.exec(path.basename(r.output));if(legacy)return legacy.slice(1);
+  const c=r.pipelineConsumer;
+  return slotName.test(path.basename(r.output))&&uuid.test(c?.run||'')&&uuid.test(c?.attempt||'')?[c.run,c.attempt]:null;
+ }
  function snapshot(output,omitUploadJournal=false){owned(output,true);const payload=crypto.createHash('sha256');let count=0;
   function inspect(p){if(++count>200000)throw Error('Output inventory bound exceeded');const rel=path.relative(output,p),s=fs.lstatSync(p);if(s.isSymbolicLink()){payload.update(JSON.stringify([rel,'link',fs.readlinkSync(p)]));return;}if(s.isDirectory()){for(const n of fs.readdirSync(p).sort())inspect(path.join(p,n));return;}if(!s.isFile()||(uid!==undefined&&s.uid!==uid))throw Error('Unknown output member');if(!/\.log(?:[.-].*)?$/.test(p))payload.update(JSON.stringify([rel,s.dev,s.ino,s.mode,s.size,s.mtimeMs,s.ctimeMs]));}
   const entries=fs.readdirSync(output).sort().filter(name=>!omitUploadJournal||name!==uploadJournal);
@@ -61,17 +67,17 @@ function createLifecycle(options={}) {
   return receipt;
  }
  function stagingPipelineOutput(r){
-  return r.pool==='staging-ios'&&path.dirname(r.output)===path.join(pipeline,'mobile-staging-ios')&&pipelinePreparationName.test(path.basename(r.output));
+  return r.pool==='staging-ios'&&path.dirname(r.output)===path.join(pipeline,'mobile-staging-ios')&&!!consumerIds(r);
  }
  function completedPublication(r){
-  const match=pipelinePreparationName.exec(path.basename(r.output));
+  const consumer=consumerIds(r);
   if(!stagingPipelineOutput(r)||r.status!=='complete'||!closedPid(r.ownerPid))throw Error('Original completed staging output required');
   const registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
   const journal=privateEvidence(path.join(r.output,uploadJournal)),value=journal.value;
   const bytes=journal.bytes.toString('utf8'),ipa=build.value.ipa;
   const exports=['export','export-recovery'].map(directory=>path.join(r.output,directory,'AglitAI.ipa'));
   if(Object.keys(value).sort().join(',')!=='phase,run,sha256,source'||value.phase!=='internal-testflight-completed'||
-     value.run!==match[1]||value.source!==registration.value.sourceCommit||value.source!==build.value.sourceCommit||
+     value.run!==consumer[0]||value.source!==registration.value.sourceCommit||value.source!==build.value.sourceCommit||
      build.value.kind!=='aglit-staging-ios-build-v1'||build.value.internalOnly!==true||build.value.bundleId!==registration.value.bundleId||
      String(build.value.build)!==String(registration.value.build)||!/^\d+$/.test(String(build.value.build))||
      !/^[a-f0-9]{64}$/.test(value.sha256)||value.sha256!==build.value.sha256||!Buffer.from(bytes).equals(journal.bytes)||
@@ -154,9 +160,9 @@ function createLifecycle(options={}) {
   return found;
  }
  function failedPipelineEvidence(r){
-  const match=pipelinePreparationName.exec(path.basename(r.output));
-  if(!match||!closedPid(r.ownerPid))throw Error('Original preparation producer closure required');
-  const [run,attempt]=match.slice(1);
+  const consumer=consumerIds(r);
+  if(!consumer||!closedPid(r.ownerPid))throw Error('Original preparation producer closure required');
+  const [run,attempt]=consumer;
   const external=failedExternalPipelineEvidence(r,run,attempt);
   if(external)return external;
   const device=path.join(pipeline,'device'),commands=path.join(device,'commands'),names=fs.readdirSync(commands);if(names.length>512)throw Error('Consumer evidence inventory exceeded bound');
@@ -199,12 +205,12 @@ function createLifecycle(options={}) {
   for(const {file,r}of records(dir,kind)){
    if(r.status!=='prepared'||path.dirname(r.output)!==path.join(pipeline,'mobile-staging-android')||!fs.existsSync(path.join(r.output,'source')))continue;
    try{
-    const match=pipelinePreparationName.exec(path.basename(r.output));
-    if(!match||!closedPid(r.ownerPid)||!r.snapshot||!r.generatedSource)continue;
+    const consumer=consumerIds(r);
+    if(!consumer||!closedPid(r.ownerPid)||!r.snapshot||!r.generatedSource)continue;
     const record=privateEvidence(file),registration=androidRegistration(r.output),environment=privateEvidence(path.join(r.output,'staging.env'),false);
     const {receiptSha256,environmentSha256,hashes}=r.generatedSource;
     if(receiptSha256!==registration.sha256||environmentSha256!==environment.sha256||!Array.isArray(hashes)||hashes.length!==generatedConsumerPaths.length||hashes.some(digest=>digest!==null&&!/^[a-f0-9]{64}$/.test(digest)))continue;
-    const evidence=failedExternalPipelineEvidence(r,...match.slice(1));
+    const evidence=failedExternalPipelineEvidence(r,...consumer);
     if(!evidence||evidence.sourceCommit!==registration.value.sourceCommit)continue;
     const originals=new Map(generatedConsumerPaths.map((name,i)=>[name,hashes[i]]));
     const unchanged=()=>sourceIdentity(r.output,originals)===r.snapshot.sourceSha256;
@@ -247,7 +253,37 @@ function createLifecycle(options={}) {
   write(file,{...r,status:'consumer-failed',preparedSnapshot:r.snapshot,snapshot:admitted.first,consumerFailure:{kind:'original-preparation-owner-failed-consumer-v1',ownerPid:process.pid}});return {consumerFailureRecorded:true};
  });}
 
- function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind),complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
+ function trimCompletedDependencies(file,r){
+  // Publication can remain pending after a successful export. Its signed
+  // archive needs custody; the closed preparation's dependencies do not.
+  if(r.pool!=='staging-ios'||r.status!=='complete'||!r.snapshot||
+     path.dirname(r.output)!==path.join(pipeline,'mobile-staging-ios'))return;
+  const source=path.join(r.output,'source');if(!fs.existsSync(source))return;
+  const record=privateEvidence(file),registration=stagingRegistration(r.output),build=privateEvidence(path.join(r.output,'staging-build.json'));
+  if(build.value.kind!=='aglit-staging-ios-build-v1'||build.value.sourceCommit!==registration.value.sourceCommit||
+     build.value.bundleId!==registration.value.bundleId||String(build.value.build)!==String(registration.value.build)||
+     build.value.internalOnly!==true||!r.snapshot.entries.includes('staging-build.json'))return;
+  const paths=['node_modules','packages/mobile-app/node_modules','packages/mobile-app/ios/Pods'].map(p=>path.join(source,p)).filter(p=>fs.existsSync(p));
+  if(!paths.length)return;
+  for(const p of paths){owned(p,true);if(fs.realpathSync(p)!==p)return {disposition:'preserved',reason:'aliased-dependency'};}
+  if(pinned(r.output))return {disposition:'preserved',reason:'selected-output'};
+  if(!native(r.output))return {disposition:'preserved',reason:'native-reference-or-unavailable-inventory'};
+  // This operation touches dependencies only. A later upload journal or
+  // archive metadata update must not pin them; authored source still must match.
+  if(sourceIdentity(r.output)!==r.snapshot.sourceSha256)return {disposition:'preserved',reason:'changed-source'};
+  record.assertCurrent();registration.assertCurrent();build.assertCurrent();
+  if(pinned(r.output)||!native(r.output)||sourceIdentity(r.output)!==r.snapshot.sourceSha256)return {disposition:'preserved',reason:'consumer-changed'};
+  for(const p of paths)fs.rmSync(p,{recursive:true});
+  // Dependencies are excluded from source identity: no receipt or source
+  // snapshot is rewritten to hide a changed authored file or signed output.
+  return {disposition:'retired-dependencies',paths};
+ }
+ function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind);
+  for(const {file,r}of all)if(fs.existsSync(r.output))try{
+   const result=trimCompletedDependencies(file,r);
+   if(result)console.log(JSON.stringify({kind:'aglit-mobile-preparation-dependencies-v1',output:r.output,...result}));
+  }catch(error){console.error('Completed preparation dependencies preserved: '+error.message);}
+  const complete=all.filter(x=>x.r.status==='complete'&&fs.existsSync(x.r.output)).sort((a,b)=>b.r.completedAt-a.r.completedAt);
   const publications=new Map(),keep=new Set();let otherComplete=0;
   for(const {r}of complete){
    if(stagingPipelineOutput(r)){
@@ -292,7 +328,33 @@ function createLifecycle(options={}) {
   // completion in the preparation catalog. Preserve the archive and upload journal.
   if(sealedStagingPreparation(r))return false;
   return fs.existsSync(r.output)||['preparing','prepared'].includes(r.status);
- });if(materialized.length>=3)throw Error('Mobile preparation pool is full: reconcile its current/rollback/pending inputs before allocating another source');if(fs.existsSync(output))throw Error('Existing preparation must be reused or reconciled, never overwritten');const file=path.join(dir,id(output)+'.json');if(fs.existsSync(file))throw Error('An original preparation record already owns this output');const r={kind:'aglit-mobile-preparation-v1',pool:kind,id:id(output),output,status:'preparing',createdAt:Date.now(),ownerPid:process.pid};write(file,r);return {file,r};});}
+ });if(materialized.length>=3)throw Error('Mobile preparation pool is full: reconcile its current/rollback/pending inputs before allocating another source');if(fs.existsSync(output))throw Error('Existing preparation must be reused or reconciled, never overwritten');const file=path.join(dir,id(output)+'.json');let pipelineConsumer;
+  if(slotName.test(path.basename(output))){
+   const run=process.env.AGLIT_PIPELINE_RUN_ID,attempt=path.basename(path.dirname(process.env.AGLIT_PIPELINE_RESULT_FILE||''));
+   if(!['staging-ios','staging-android'].includes(kind)||path.dirname(output)!==path.join(pipeline,'mobile-'+kind)||!uuid.test(run||'')||!uuid.test(attempt))throw Error('Original reusable Pipeline slot context required');
+   pipelineConsumer={run,attempt};
+  }
+  if(fs.existsSync(file)){
+   const previous=read(file);
+   if(!pipelineConsumer||previous.status!=='retired'||previous.output!==output)throw Error('An original preparation record already owns this output');
+   const history=path.join(dir,'retired-receipts');fs.mkdirSync(history,{recursive:true,mode:0o700});owned(history,true);
+   if(fs.realpathSync(history)!==history)throw Error('Canonical retired preparation receipts required');
+   fs.writeFileSync(path.join(history,id(output)+'-'+previous.retiredAt+'.json'),JSON.stringify(previous)+'\n',{flag:'wx',mode:0o600});
+  }
+  const r={kind:'aglit-mobile-preparation-v1',pool:kind,id:id(output),output,status:'preparing',createdAt:Date.now(),ownerPid:process.pid,...(pipelineConsumer?{pipelineConsumer}:{})};write(file,r);return {file,r};});}
+ function pipelineOutput(kind){
+  if(!['staging-ios','staging-android'].includes(kind))throw Error('Staging Pipeline pool required');
+  const parent=path.join(pipeline,'mobile-'+kind);fs.mkdirSync(parent,{recursive:true,mode:0o700});owned(parent,true);
+  if(fs.realpathSync(parent)!==parent)throw Error('Canonical Pipeline preparation parent required');
+  return locked(kind,dir=>{
+   retire(dir,kind);
+   for(let i=0;i<3;i++){
+    const output=path.join(parent,'slot-'+i),file=path.join(dir,id(output)+'.json');
+    if(!fs.existsSync(output)&&(!fs.existsSync(file)||read(file).status==='retired'))return output;
+   }
+   throw Error('All reusable mobile preparation slots are retained: reconcile current/rollback/pending custody');
+  });
+ }
  function prepared(handle,status){return locked(handle.r.pool,()=>{
   const r=read(handle.file);if(r.ownerPid!==process.pid||r.status!=='preparing')throw Error('Original preparation owner required');
   let generatedSource;
@@ -311,7 +373,7 @@ function createLifecycle(options={}) {
  });}
  async function withPreparation(output,kind,fn){const handle=begin(output,kind);try{const value=await fn();prepared(handle,'prepared');return value;}catch(error){try{prepared(handle,'preparation-failed');}catch{}throw error;}}
  function complete(output){destination(output);for(const kind of ['development-ios','development-android','staging-ios','staging-android']){const dir=catalog(kind),file=path.join(dir,id(output)+'.json');if(!fs.existsSync(file))continue;return locked(kind,()=>{const r=read(file);if(r.output!==output||!['prepared','complete'].includes(r.status))throw Error('Original prepared input required');write(file,{...r,status:'complete',completedAt:Math.max(Date.now(),...records(dir,kind).map(x=>(x.r.completedAt||0)+1)),snapshot:snapshot(output)});return {retired:retire(dir,kind),boundedPool:kind};});}return {legacyOutputPreserved:true};}
- return {withPreparation,complete,begin,failConsumer,retire:kind=>locked(kind,dir=>retire(dir,kind))};
+ return {withPreparation,complete,begin,failConsumer,pipelineOutput,retire:kind=>locked(kind,dir=>retire(dir,kind))};
 }
 function completeDevelopmentPreparation(output,appPath) {
  if(process.platform!=='darwin')throw Error('Verify a signed development app on its macOS build host');

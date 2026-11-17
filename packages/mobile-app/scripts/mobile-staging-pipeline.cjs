@@ -109,7 +109,7 @@ async function main(action){
   const version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'))).expo.version;
   const build=String(await native.reserveFreshBuildNumber(version));
   const parent=path.join(os.homedir(),'.aglit-ai/pipelines/mobile-staging-ios');fs.mkdirSync(parent,{recursive:true,mode:0o700});
-  const out=path.join(parent,'pipeline-'+context.run+'-'+context.attempt);
+  const out=require('./mobile-preparation-lifecycle.cjs').createLifecycle().pipelineOutput('staging-ios');
   try{
   await timed('prepare-source',()=>require('./prepare-staging-client.cjs').prepare(out,{sourceRef:context.source,build,platform:'ios',registration:config.registration},{pipelineSource:true}));
   const source=path.join(out,'source'),mobile=path.join(source,'packages/mobile-app');
@@ -127,6 +127,12 @@ async function main(action){
   if(await require('./package-receipt-custody.cjs').digestArtifact(receipt.ipa)!==receipt.sha256)throw Error('Signed staging artifact changed');
   writeNew(selection,{version:1,run:context.run,source:context.source,out,sha256:receipt.sha256});console.log('Pipeline selected genuine signed staging iOS candidate');return;
   }catch(error){try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().failConsumer(out,'staging-ios');}catch{}throw error;}
+  finally{
+   // Run after archive/export children have closed, including failed attempts.
+   // The lifecycle preserves selected artifacts and unknown/active inputs.
+   try{require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire('staging-ios');}
+   catch(error){console.error('Prepared-input retirement deferred: '+error.message);}
+  }
  }
  const receipt=candidate;
  const identity=native.assertExportedIpaApnsEnvironment(receipt.ipa);if(identity.bundleId!==bundle||identity.version!==receipt.version||identity.build!==receipt.build)throw Error('Signed staging identity differs');
