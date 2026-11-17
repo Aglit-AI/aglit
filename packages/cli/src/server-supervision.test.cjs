@@ -6,7 +6,7 @@ const {spawn}=require('node:child_process');
 
 for(const mode of ['identity-failure','requested-stop'])test('local CLI supervision: '+mode,async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-supervision-test-'));
- const runtime=path.join(dir,'runtime.cjs'),profile=path.join(dir,'.env');
+ const runtime=path.join(dir,'runtime.cjs'),profile=path.join(dir,mode==='requested-stop'?'env.config':'.env');
  fs.writeFileSync(runtime,'#!/usr/bin/env node\nprocess.on("SIGTERM",()=>process.exit(0));console.log("RUNTIME_READY");setInterval(()=>{},1000);\n',{mode:0o700});
  fs.mkdirSync(path.join(dir,'tsidp'),{mode:0o700});
  const client={issuer:'https://identity.tail1234.ts.net',clientId:'fixture-client'};

@@ -423,8 +423,7 @@ registering OAuth applications. For one local environment you can run
 installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
 
 The wizard first asks **local or cloud**. Local runs the server on this computer;
-cloud then asks for AWS, GCP, Azure, or an
-existing Cloudflare Worker. It configures one OIDC provider per run, with
+cloud then asks for AWS, GCP, or Azure. It configures one OIDC provider per run, with
 experimental `tsidp`, Google, or custom OIDC presets. Existing additional
 providers remain unchanged. Google fills its issuer automatically but requires
 your own registered Web OAuth client and secret.
@@ -468,6 +467,9 @@ AGLIT_PORT=59090
 AUTH_PROVIDERS='[{"id":"work","type":"oidc","displayName":"Work","issuer":"https://login.example.com","clientId":"aglit","clientSecret":""}]'
 ```
 
+The profile defaults to the built-in Anywhere Access relay. Desktop connects
+outbound over WSS using its enrolled device key.
+
 The origin is the exact URL clients use, including the scheme. The server
 listens on loopback. For Tailscale, use the HTTPS hostname shown by Tailscale
 Serve and forward it to the loopback listener.
@@ -498,10 +500,6 @@ comes from the environment file:
   profiles, provide those resources yourself with `server.json` on port
   59090 and `auth.env`. The runtime uses one replica and retains its disk
   when it restarts.
-- For `cloudflare`, put `accountId`, `worker`, and the existing `versionId`
-  in `AGLIT_DEPLOYMENT`. The command promotes that version of an existing Worker
-  using the scoped token from `CLOUDFLARE_API_TOKEN` or the variable named by
-  `tokenEnv`.
 
 ### Check or connect to your server
 
@@ -512,8 +510,8 @@ aglit init --server https://aglit.example.com --auth-provider work
 ```
 
 `check --probe-auth` checks the local configuration and probes OIDC discovery.
-`--config` also accepts an existing server JSON file and its adjacent
-`auth.env`. Local validation, checks, and starts accept `--state-dir`,
+Use `--config /path/to/env.config` for an explicit dotenv profile or pass an
+existing `server.json` with its adjacent `auth.env`. Local validation, checks, and starts accept `--state-dir`,
 `--secrets-file`, `--license`, and `--runtime-bin`. Choose this server’s
 HTTPS origin and sign-in provider in guided setup. To reset a saved company
 server, choose the CLI environment default during `aglit init`.

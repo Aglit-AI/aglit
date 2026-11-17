@@ -22,14 +22,15 @@ async function main(){
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
  if(positionals.length!==1||!['start','check'].includes(command)||!values.config||!values['state-dir'])throw Error('server_arguments_required');
  const source=JSON.parse(fs.readFileSync(path.resolve(values.config),'utf8'));
- if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','push','environment','tailscaleOrigins'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
+ if(!source||Object.keys(source).some(k=>!['publicOrigin','port','deviceTransport','deviceApiOrigin','allowLoopbackHttp','allowedLoginDomains','authProviders','clientOrigins','loginReporting','builtinAuth','billing','push','environment','tailscaleDomain','tailscaleOrigins'].includes(k))||!Number.isSafeInteger(source.port)||source.port<1024||source.port>65535||source.allowLoopbackHttp!==undefined&&typeof source.allowLoopbackHttp!=='boolean'||!Array.isArray(source.authProviders)||!Array.isArray(source.allowedLoginDomains)||source.allowedLoginDomains.some(d=>typeof d!=='string'))throw Error('invalid_server_config');
  source.publicOrigin=process.env.AGLIT_APP_ORIGIN??source.publicOrigin;
  if(source.deviceTransport!==undefined&&!['relay','public','tailscale'].includes(source.deviceTransport))throw Error('invalid_device_ingress');
- const provider=process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??
-  (source.deviceTransport==='public'?'custom':source.deviceTransport??'relay');
- if(!['relay','tailscale','cloudflare','custom'].includes(provider))throw Error('invalid_device_ingress');
+ const legacyProvider=process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER;
+ const transport=source.deviceTransport??legacyProvider??'relay';
+ const provider=['public','cloudflare'].includes(transport)?'custom':transport;
+ if(!['relay','tailscale','custom'].includes(provider))throw Error('invalid_device_ingress');
  const relayEnabled=provider==='relay';
- if(['cloudflare','custom'].includes(provider)&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
+ if(provider==='custom'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
  let origin;
  try{origin=secureAuthUrl(source.publicOrigin,source.allowLoopbackHttp===true);}catch{throw Error('invalid_server_origin');}
  if(origin.origin!==source.publicOrigin||origin.username||origin.password)throw Error('invalid_server_origin');
@@ -52,11 +53,11 @@ async function main(){
    for(const id of Object.keys(routes)){if(!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(id)||!developmentTailscaleOrigin(vars,id))throw Error('invalid_device_ingress');}
   }
   const domains=new Set(Object.values(routes??{}).map(route=>new URL(route).hostname.split('.').slice(1).join('.')));
-  const tailnet=process.env.AGLIT_TAILSCALE_DOMAIN??(domains.size===1?[...domains][0]:undefined);
+  const tailnet=source.tailscaleDomain??process.env.AGLIT_TAILSCALE_DOMAIN??(domains.size===1?[...domains][0]:undefined);
   if(tailnet!==undefined&&!/^[a-z0-9-]+\.ts\.net$/.test(tailnet)||tailnet===undefined&&!routes)throw Error('invalid_device_ingress');
   if(tailnet)vars.AGLIT_TAILSCALE_DOMAIN=tailnet;
   else delete vars.AGLIT_DEVICE_TRANSPORT_PROVIDER; // Legacy explicit routes without an automatic tailnet policy.
- }else if(source.tailscaleOrigins!==undefined&&process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER===undefined)throw Error('invalid_device_ingress');
+ }else if(source.tailscaleDomain!==undefined||(source.tailscaleOrigins!==undefined&&legacyProvider===undefined))throw Error('invalid_device_ingress');
  if(source.deviceApiOrigin!==undefined){if(typeof source.deviceApiOrigin!=='string'||!source.deviceApiOrigin.includes('{deviceId}'))throw Error('invalid_device_ingress');const u=new URL(source.deviceApiOrigin.replaceAll('{deviceId}','device'));if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||(u.protocol!=='https:'&&!(source.allowLoopbackHttp&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('invalid_device_ingress');vars.AGLIT_DEVICE_API_ORIGIN=source.deviceApiOrigin;}
  const reporting=source.loginReporting;
  if(reporting!==undefined){

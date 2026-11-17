@@ -153,7 +153,8 @@ async function runServer(args, environment) {
   const legacy = path.join(root, environment, 'server.json');
   const file = path.resolve(values.config || (!name && fs.existsSync(legacy)
     ? legacy : path.join(root, 'server', profile, '.env')));
-  const dotenv = path.basename(file) === '.env' || path.basename(file).startsWith('.env.');
+  const filename = path.basename(file);
+  const dotenv = filename === 'env.config' || filename === '.env' || filename.startsWith('.env.');
   const localTesting = localTestingEnabled();
   if (action === 'init') {
     if (dotenv) await initialize(file, localTesting);
@@ -197,7 +198,7 @@ async function runServer(args, environment) {
     } else {
       const { deployment, runtimeVersion, ...settings } = config;
       await serverDeployment(deployment, {
-        confirm, directory: path.dirname(file), deploymentEnv: env,
+        confirm, directory: path.dirname(file),
         serverConfig: authEnv === undefined ? undefined : { settings, authEnv },
       });
     }

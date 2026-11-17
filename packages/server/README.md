@@ -50,16 +50,15 @@ For email-code login and team invitation delivery, explicitly configure `builtin
 
 For iOS push delivery, optionally configure `push: {"apns":{"keyId":"YOURKEY123","teamId":"YOURTEAM12","bundleId":"your.app.bundle","keyEnv":"AUTH_APNS_KEY","sandbox":false}}`. Put the Apple APNs P-256 private signing key in that referenced binding in the private secrets file, using a quoted multiline value. The key never belongs in server JSON or the package. Use `sandbox: false` for TestFlight/App Store builds and `true` for development-signed apps. The bundle ID must match the installed app and any configured Apple login bundle ID. Missing or invalid signing keys fail configuration; omitting `push` leaves APNs unconfigured. Registration, signed owner authorization and encrypted notification payloads still use the canonical notification handlers. Configuration checks do not prove delivery; verify a real notification on the intended device.
 
-Set `AGLIT_DEVICE_TRANSPORT_PROVIDER` on the server to select the mode advertised in `GET /auth/providers`.
+Use the optional `deviceTransport` field to select the mode advertised in `GET /auth/providers`.
 
 | Mode | Server setup |
 | --- | --- |
 | `relay` (default) | Give Desktop and Mobile access to the same HTTPS server. Desktop opens an outbound authenticated relay when Anywhere Access is enabled. |
-| `tailscale` | Set `AGLIT_TAILSCALE_DOMAIN` to your MagicDNS suffix, for example `tail12345.ts.net`. Enable MagicDNS, HTTPS certificates, and tailnet access from the server to the desktop Serve port. The app manages per-device listeners and registers verified routes. Dev uses port 8446. Staging and other deployments use 9443. |
-| `cloudflare` | Set `deviceApiOrigin` to the HTTPS device hostname template with `{deviceId}` and configure the Cloudflare routes that serve it. |
-| `custom` | Set `deviceApiOrigin` to a private HTTPS template such as `https://{deviceId}.devices.company.com`. Configure the VPN or VPC routing, DNS records and TLS certificate through your infrastructure. |
+| `tailscale` | Set `tailscaleDomain` to your MagicDNS suffix, for example `tail12345.ts.net`. Enable MagicDNS, HTTPS certificates, and tailnet access from the server to the desktop Serve port. The app manages per-device listeners and registers verified routes. Dev uses port 8446. Staging and other deployments use 9443. |
+| `public` | Set `deviceApiOrigin` to a private HTTPS template such as `https://{deviceId}.devices.company.com`. Configure the VPN or VPC routing, DNS records and TLS certificate through your infrastructure. |
 
-For existing Dev and Staging installations, legacy `tailscaleOrigins` can remain while desktops update. A single tailnet suffix in the legacy map can supply the automatic policy during migration. New deployments can set `AGLIT_TAILSCALE_DOMAIN` and omit per-device entries. The server verifies that the listener can sign for the enrolled device before accepting its route. The account server's custom hostname uses your private DNS and reverse proxy certificate. The per-device Tailscale listeners use their MagicDNS certificates.
+For existing Dev and Staging installations, legacy `tailscaleOrigins` can remain while desktops update. A single tailnet suffix in the legacy map can supply the automatic policy during migration. New installations can set `tailscaleDomain` and omit per-device entries. Set these server fields in `AGLIT_SERVER_OPTIONS` when using the CLI dotenv profile. The server verifies that the listener can sign for the enrolled device before accepting its route. The account server's custom hostname uses your private DNS and reverse proxy certificate. The per-device Tailscale listeners use their MagicDNS certificates.
 
 Successful built-in and OIDC account logins use the same disclosed unlicensed local email ledger. An absent remote collector stays absent. Valid enterprise licensing disables both paths.
 
