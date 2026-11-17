@@ -553,7 +553,12 @@ export class RemoteAccessService extends EventEmitter {
   private companyRelay: { origin:string; userId:string; transport:{ready:Promise<void>;stop():void;readonly connected:boolean} } | null = null;
   private companyRelayGeneration=0;
   private companyRelayStartup: { origin: string; userId: string; pending: Promise<string> } | null = null;
-  public stopCompanyRelay(): void { this.companyRelayGeneration++; this.companyRelay?.transport.stop(); this.companyRelay=null; }
+  public stopCompanyRelay(): void {
+    this.companyRelayGeneration++;
+    this.companyRelayStartup = null;
+    this.companyRelay?.transport.stop();
+    this.companyRelay = null;
+  }
   public async prepareAccountServerChange(): Promise<void> {
     await this.stopUserRemoteAccessRuntime();
     this.userRemoteAccessRegistrationSignature=null;
@@ -577,6 +582,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async startCompanyRelay(userId:string, origin:string): Promise<string> {
+    if (this.currentRelayOrigin() !== origin) throw Error('Account server changed before relay startup');
     if(this.companyRelay && (this.companyRelay.origin!==origin || this.companyRelay.userId!==userId))this.stopCompanyRelay();
     const generation=this.companyRelayGeneration;
     if(!this.companyRelay){
