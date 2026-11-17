@@ -14,10 +14,10 @@ function readSetup(env=process.env){
 }
 function validateRouting(value,name){
  const keys=['ports','bindings','sites','routes'];
+ // Accept the retired selector in existing operator files. It no longer changes routing.
  if(name==='wrangler.toml'&&value&&Object.hasOwn(value,'hostedRelayDeviceId'))keys.push('hostedRelayDeviceId');
  closed(value,keys);need(value.ports&&typeof value.ports==='object'&&!Array.isArray(value.ports)&&Array.isArray(value.bindings)&&Array.isArray(value.sites)&&Array.isArray(value.routes));
  const ids=Object.keys(value.ports);
- if(Object.hasOwn(value,'hostedRelayDeviceId'))need(typeof value.hostedRelayDeviceId==='string'&&ids.includes(value.hostedRelayDeviceId));
  need(ids.length<=256&&value.bindings.length===ids.length&&value.sites.length<=64&&value.routes.length<=64);
  const names=new Set();for(const entry of value.bindings){closed(entry,['binding','tunnel_id']);need(typeof entry.binding==='string'&&!names.has(entry.binding)&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(entry.tunnel_id));names.add(entry.binding);}
  for(const device of ids)need(id.test(device)&&names.has(bindingName(device))&&Number.isInteger(value.ports[device])&&value.ports[device]>=1&&value.ports[device]<=65535);
@@ -32,11 +32,6 @@ function deploymentConfiguration(name,sourceBytes,packageRoot,env=process.env){
  const setup=readSetup(env),routing=validateRouting(setup.value.workers[name],name);
  need(!(config.vpc_networks||[]).some(v=>v.binding?.startsWith('DEVICE_VPC_'))&&!config.vars.AGLIT_PRIVATE_DEVICE_PORTS&&!Object.hasOwn(config.vars,'AGLIT_HOSTED_RELAY_DEVICE_IDS'));
  config.vars={...config.vars,AGLIT_PRIVATE_DEVICE_PORTS:routing.ports,AGLIT_HOSTED_SITES:routing.sites};
- const hostedRelayEnabled=Object.hasOwn(routing,'hostedRelayDeviceId');
- if(hostedRelayEnabled){
-  need(config.durable_objects?.bindings?.some(binding=>binding.name==='AGLIT_HOSTED_RELAY'&&binding.class_name==='HostedRelayState'));
-  config.vars.AGLIT_HOSTED_RELAY_DEVICE_IDS=routing.hostedRelayDeviceId;
- }
  config.vpc_networks=[...(config.vpc_networks||[]),...routing.bindings];config.routes=[...(config.routes||[]),...routing.routes];
  for(const key of ['main','tsconfig'])if(config[key])config[key]=path.resolve(packageRoot,config[key]);
  if(config.assets?.directory)config.assets.directory=path.resolve(packageRoot,config.assets.directory);
@@ -46,6 +41,6 @@ function deploymentConfiguration(name,sourceBytes,packageRoot,env=process.env){
  const file=path.join(directory,name.replace(/\.toml$/,'.json'));
  try{fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST')throw error;}
  need(readOperatorFile(file,{bound:true,optional:false}).equals(bytes));
- return {file,sha256,hostedRelayEnabled,setupSha256:crypto.createHash('sha256').update(setup.bytes).digest('hex')};
+ return {file,sha256,setupSha256:crypto.createHash('sha256').update(setup.bytes).digest('hex')};
 }
 module.exports={readSetup,validateRouting,deploymentConfiguration};
