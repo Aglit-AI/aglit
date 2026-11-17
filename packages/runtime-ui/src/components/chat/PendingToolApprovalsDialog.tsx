@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction } from '@aglit-ai/types';
-import { Link } from 'react-router-dom';
 import { runtimeAPI } from '../../api/runtime-api';
 import { NativeUserInputCard } from './NativeUserInputCard';
 import { clearAnsweredNativeInput } from './nativeUserInputReply';
@@ -168,8 +167,8 @@ export function PendingToolApprovalsDialog({
           </button>
         ))}
       </div>
-      <Link
-        to={buildEmployeeChatPath(selected.employeeId, {
+      <a
+        href={buildEmployeeChatPath(selected.employeeId, {
           sessionId: selected.sessionId,
           deviceId: selected.deviceId,
         })}
@@ -177,7 +176,7 @@ export function PendingToolApprovalsDialog({
         className="mt-2 inline-flex min-h-10 items-center text-xs font-medium underline underline-offset-2"
       >
         Reply in chat
-      </Link>
+      </a>
       {feedback}
     </div>
   );
