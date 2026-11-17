@@ -100,7 +100,7 @@ export function trimTrailingInvisibleLines(value: string): string {
 export function getCompactTerminalPreviewContent(value: string): string {
   const readableLines = value
     .split(/\r\n|\n|\r/)
-    .map(line => stripTerminalFormatting(line))
+    .map(line => stripTerminalFormatting(line).trimEnd())
     .map(line => truncateTerminalLineToWidth(line, COMPACT_TERMINAL_PREVIEW_WIDTH))
     .join('\n');
   return trimTrailingInvisibleLines(readableLines).split('\n').slice(-12).join('\n');
