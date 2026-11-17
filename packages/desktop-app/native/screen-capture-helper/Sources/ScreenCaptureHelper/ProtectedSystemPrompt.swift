@@ -301,11 +301,17 @@ final class ProtectedSystemPrompt {
         }
         if command.action == "focus" {
             _ = try identity()
-            guard windowMatches(try exactWindow(app)), running.activate(options: []) else { throw failure }
-            // Passwords can reject AXRaise while inactive. Activation and the
-            // observed exact-window focus are authoritative, not AXRaise support.
+            guard windowMatches(try exactWindow(app)) else { throw failure }
+            // Match the shared exact-window focus path: activation alone can
+            // leave a background app inactive. Readback remains authoritative.
+            _ = running.activate(options: [])
+            _ = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, window)
             _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-            let end = min(deadline, ProcessInfo.processInfo.systemUptime + 0.75)
+            _ = try identity()
+            guard windowMatches(try exactWindow(app)) else { throw failure }
+            let end = min(deadline, ProcessInfo.processInfo.systemUptime + 1.5)
             var focused = false
             while ProcessInfo.processInfo.systemUptime < end {
                 let state = try readiness(app)
