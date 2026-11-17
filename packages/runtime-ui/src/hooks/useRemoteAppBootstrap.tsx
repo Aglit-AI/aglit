@@ -1004,6 +1004,7 @@ export type RemoteBootstrapStatus =
 export interface RemoteAppBootstrapState {
   status: RemoteBootstrapStatus;
   accountScopeEmail: string | null;
+  hasResolvedDeviceContext: boolean;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
   showLoginDialog: boolean;
@@ -2938,6 +2939,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   return {
     status,
     accountScopeEmail,
+    hasResolvedDeviceContext: Boolean(effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId),
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
     showLoginDialog: !routePending && showLoginDialog,

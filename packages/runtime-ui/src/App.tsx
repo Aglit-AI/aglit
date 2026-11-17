@@ -28,6 +28,7 @@ import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
 import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
+import { isStandaloneServer } from './config/standaloneServer';
 import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
@@ -325,7 +326,8 @@ function RemoteScopedApp() {
 
   return (
     <>
-      {remote.accountScopeEmail ? <AppShell remoteScoped={true} /> : bootstrapFallback}
+      {remote.accountScopeEmail && (!isStandaloneServer() || remote.hasResolvedDeviceContext)
+        ? <AppShell remoteScoped={true} /> : bootstrapFallback}
       {retainedChatDock}
     </>
   );
