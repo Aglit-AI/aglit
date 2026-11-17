@@ -145,14 +145,21 @@ switching to Agle without another pairing code, and Mac-to-Mac SSH. Package or
 plugin inclusion alone does not establish that an older installed runtime supports
 these commands. Offline targets still need their existing service restored.
 
-## Git SSH for synced projects
+## Git on a newly enrolled device
 
-Use ordinary Git in the checkout. Check the device's existing access with
-`git ls-remote origin HEAD`. If it needs an SSH key, provision a repository key
-for that device. Use `.aglit-ai/ssh/` in the project when both `.gitignore` and
-`.aglitignore` exclude it, or use the device's `~/.ssh/` directory. Configure
-OpenSSH on the device and register only its public key with GitHub.
-Share setup instructions with the team and keep private keys device-local.
+The onboarding goal is for a newly enrolled device to receive the project
+automatically and use ordinary Git in that checkout. Confirm the project has
+synced, check `git --version`, and install Git through the OS if needed. Run
+`git ls-remote origin HEAD` from the synced checkout to verify GitHub access
+before claiming the device is ready.
+
+Enrollment sets up project sync. GitHub authorization is currently a separate,
+one-time setup when the device has no working credentials. Reuse its existing
+GitHub login or provision a repository SSH key for that device. Use
+`.aglit-ai/ssh/` in the project when both `.gitignore` and `.aglitignore`
+exclude it, or use the device's `~/.ssh/` directory. Configure OpenSSH on
+the device and register its public key with GitHub. Share setup instructions
+with the project and keep private keys and tokens on the device.
 
 ## Phones, simulators, and other peripherals
 
