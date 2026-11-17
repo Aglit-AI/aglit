@@ -281,6 +281,7 @@
       "outputs": [
         "{projectRoot}/dist-electron/desktop-app/electron",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs",
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-admission-fence.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs",

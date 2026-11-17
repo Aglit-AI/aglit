@@ -11,7 +11,12 @@ function fixture(failure) {
   class EmployeeManagementService {}
   class SystemSettingsService {}
   class ChatHistoryService {}
-  class DurableTaskRuntimeStore {}
+  class DurableTaskRuntimeStore {
+    async fenceUnstartedAdmission(input) {
+      events.push(input);
+      return failure === 'existing-run' ? null : { ...input, createdAt: 1 };
+    }
+  }
   class TaskRunEnqueueService {
     async enqueue(input) {
       events.push('enqueue');
@@ -87,4 +92,18 @@ test('one deterministic enqueue follows metadata and session preparation', async
   assert.equal(result.runId, 'admission');
   assert.equal(result.sessionId, 'session');
   assert.deepEqual(f.events, ['create', 'session', 'submit', 'enqueue']);
+});
+
+test('cancellation fences the exact source and local account without creating a task', async () => {
+  const f = fixture();
+  const result = await f.adapter.cancelUnstartedAdmission(f.input);
+  assert.equal(result.closureConfirmed, true);
+  assert.equal(result.status, 'cancelled');
+  assert.equal(f.events.length, 1);
+  assert.equal(f.events[0].runId, f.input.admissionKey);
+  assert.deepEqual(JSON.parse(f.events[0].binding), ['pipeline', 'run', 'qa', 'a'.repeat(40), 'b'.repeat(64), 'device', 'employee', 'owner@example.invalid']);
+});
+test('an existing admitted run cannot receive absent-run closure', async () => {
+  const f = fixture('existing-run');
+  assert.equal(await f.adapter.cancelUnstartedAdmission(f.input), null);
 });

@@ -14,13 +14,13 @@ const script='fixture-native-build',hash=v=>crypto.createHash('sha256').update(v
 const pairs=[0,1].map(()=>crypto.generateKeyPairSync('rsa',{modulusLength:2048}));
 const fp=key=>hash(key.export({type:'spki',format:'der'})),pub=key=>key.export({type:'spki',format:'pem'});
 const peer={sourceDeviceId:source,targetDeviceId:target,scopeKind:'owner-account',ownerId:'owner',sourceKeyFingerprint:fp(pairs[0].publicKey),targetKeyFingerprint:fp(pairs[1].publicKey)};
-async function destination() {
+async function destination(kind='command',agentAdapter) {
  const files=new Map();let writes=0;
  const {createExternalNodeService}=require('../../../pipeline-app/src/device-pipeline-external.cjs');
  const service=createExternalNodeService({stateRoot:'/fixture',read:(f,fallback)=>files.get(f)??fallback,atomic:(f,v)=>{writes++;files.set(f,structuredClone(v));},
-  getPipeline:()=>({nodes:[]}),validateRepositoryUrl(){},validateBranch:()=>true,repositoryIdentity:v=>v},{});
+  getPipeline:()=>({nodes:[]}),validateRepositoryUrl(){},validateBranch:()=>true,repositoryIdentity:v=>v},{agentAdapter});
  const grant=await service.createNativeAuthorization({...peer,sourcePipelineId:pipelineId,actorEmail:'owner@example.invalid',repositoryUrl:'https://example.invalid/repo.git',branch:'master',configPath:'packages/host-app/.aglit/pipelines.yaml'});
- const admission={authorizationId:grant.id,pipelineId,runId,nodeKey:'mac-store/build',sourceCommit:'a'.repeat(40),configRevision:'b'.repeat(64),kind:'command',command:'build:mac-app-store',scriptSha256:hash(script),sourceAttemptId:attemptId};
+ const admission={authorizationId:grant.id,pipelineId,runId,nodeKey:'mac-store/build',sourceCommit:'a'.repeat(40),configRevision:'b'.repeat(64),kind,...(kind==='agent'?{instructionSha256:hash('browser acceptance')}:{command:'build:mac-app-store',scriptSha256:hash(script)}),sourceAttemptId:attemptId};
  const receipt=await service.admitExternalNode(admission,peer);
  return {service,admission,receipt,files,writes:()=>writes,selector:{authorizationId:grant.id,runId,nodeKey:admission.nodeKey,sourceAttemptId:attemptId}};
 }
@@ -98,4 +98,24 @@ for(const recovered of [true,false])test('persisted controller '+(recovered?'rec
   assert.equal(actual.commands[0].attempts[0].closureConfirmed,recovered);
   assert.equal(actual.status,recovered?'succeeded':'waiting');
  }finally{await service?.close();fs.rmSync(directory,{recursive:true,force:true});}
+});
+
+for(const fenced of [true,false])test('native cancellation '+(fenced?'closes only positively fenced':'preserves an existing')+' agent admission',async()=>{
+ let calls=0;
+ const f=await destination('agent',{cancelUnstartedAdmission:async input=>{
+  calls++;assert.equal(input.pipelineId,pipelineId);assert.equal(input.runId,runId);
+  assert.equal(input.sourceCommit,f.admission.sourceCommit);assert.equal(input.configRevision,f.admission.configRevision);
+  assert.equal(input.admissionKey,f.receipt.id);
+  return fenced?{status:'cancelled',closureConfirmed:true,completedAt:new Date().toISOString(),error:'late enqueue fenced'}:null;
+ }});
+ const file='/fixture/external/receipts/'+f.receipt.id+'.json';
+ const row=f.files.get(file);Object.assign(row,{status:'interrupted',closureConfirmed:false,executionStarted:true,attemptDirectory:'/fixture/original-attempt',preparationStartedAt:new Date().toISOString()});
+ const verified={...peer,authorizationId:f.admission.authorizationId};
+ await assert.rejects(f.service.cancelExternalNode(f.admission,{...verified,ownerId:'other'}));
+ assert.equal(calls,0,'wrong owner cannot request a fence');
+ const receipt=await f.service.cancelExternalNode(f.admission,verified);
+ assert.equal(calls,1);assert.equal(receipt.closureConfirmed,fenced);
+ assert.equal(receipt.status,fenced?'failed':'interrupted');
+ assert.equal(receipt.task,undefined,'cancellation must not manufacture a task reference');
+ assert.equal(f.files.get('/fixture/external/index.json').active.includes(f.receipt.id),!fenced);
 });

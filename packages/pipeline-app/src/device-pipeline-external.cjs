@@ -218,7 +218,23 @@ function createExternalNodeService(deps,options){
     index.requests[requestKey]=row.id;if(!cancelBeforeStart)index.active.push(row.id);saveRow(row);save();return row;
   }
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
-  async function cancelExternalNode(input,verified){return publicReceipt(bindRequest(input,verified,true));}
+  async function cancelExternalNode(input,verified){
+    const row=bindRequest(input,verified,true);
+    if(row.kind!=='agent'||row.status!=='interrupted'||row.closureConfirmed===true||row.task||row.hostExecution||row.repair||
+      !options.agentAdapter?.cancelUnstartedAdmission)return publicReceipt(row);
+    const receipt=await options.agentAdapter.cancelUnstartedAdmission({admissionKey:row.id,pipelineId:row.pipelineId,
+      runId:row.runId,commandId:row.nodeKey,sourceCommit:row.sourceCommit,configRevision:row.configRevision});
+    if(receipt?.status!=='cancelled'||receipt.closureConfirmed!==true)return publicReceipt(readRow(row.id));
+    // The original database atomically fenced this absent run. A late enqueue,
+    // including one from an old generation, now rejects instead of executing.
+    const fresh=readRow(row.id);verify(authorization(fresh.authorizationId),verified);
+    if(fresh.task||fresh.hostExecution||fresh.repair||fresh.requestSha256!==row.requestSha256)return publicReceipt(fresh);
+    fresh.status='failed';fresh.closureConfirmed=true;fresh.completedAt=receipt.completedAt;fresh.reason=receipt.error;
+    if(fresh.parentCustodyReference)fresh.custodyReleasePending=true;
+    saveRow(fresh);
+    if(await releaseParentCustody(fresh)){index.active=index.active.filter(id=>id!==fresh.id);save();saveRow(fresh);}
+    return publicReceipt(fresh);
+  }
   async function readOriginForRow(row,grant,candidateOnly=false){
     if(!options.executionAdapter?.readOriginCliAcceptance)throw Error('Authenticated original acceptance reader unavailable');
     const selector=Object.fromEntries(['authorizationId','pipelineId','runId','nodeKey','sourceCommit','configRevision','sourceAttemptId'].map(key=>[key,row[key]]));selector.receiptId=row.id;
