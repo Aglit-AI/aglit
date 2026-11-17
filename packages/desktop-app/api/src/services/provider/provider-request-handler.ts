@@ -3545,7 +3545,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const connectionSettings: ProviderModelSettings | undefined = useSystemConnectionSettings
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
-      const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
+      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
       const configuredAccountModel = sourceModel &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
