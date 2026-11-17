@@ -15,6 +15,7 @@ const readableToolDisplayName = (value: string): string => {
     p1_browser_use: 'Browser', p1_codex_browser: 'Browser',
     get_app_state: 'Inspect app state', getUserTabs: 'List browser tabs',
     executeCdp: 'Run browser command', createTab: 'Open browser tab',
+    get_goal: 'Looking for existing goal',
   };
   if (known[value]) return known[value];
   if (!value.includes('_') && !/^[a-z][a-zA-Z0-9]*[A-Z]/.test(value))
