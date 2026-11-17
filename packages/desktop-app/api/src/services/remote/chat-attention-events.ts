@@ -3,23 +3,16 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ParticipantViewedUpdates } from '../chat/participant-viewed-updates';
 import type { ChatAttentionData, PushNotificationPayload } from '@aglit-ai/types';
 import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
-
-import { PathManager } from '../../utils/path-manager';
 
 const readString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 /**
- * Project the canonical notification into the authenticated in-app transport.
- * This is not a second notification store. The publisher must retain the returned
- * eventId/createdAt on its original record and all subsequent transport copies.
- * Notification action credentials deliberately never enter this projection.
+ * Broadcast a live chat attention event after recording its viewed revision.
+ * Notification action credentials stay outside the projection.
  */
 export async function publishChatAttention(
   payload: PushNotificationPayload,
   sensitivePayload: Record<string, unknown> | undefined,
-  persist: (data: ChatAttentionData) => Promise<void>,
   recipientEmails: readonly string[]
 ): Promise<ChatAttentionData | null> {
   const source = payload.data ?? {};
@@ -82,9 +75,7 @@ export async function publishChatAttention(
     }
   }
 
-  // Persist in the existing notification delivery journal before live emission.
-  // Reconnect uses this exact identity and timestamp, including ordinary chats.
-  await persist(data);
+  // On reopen, the authorized chat reads its viewed receipt from the device.
   await new ParticipantViewedUpdates(container.resolve(FileStorageManager)).recordUpdate(
     { deviceId, employeeId, sessionId },
     { id: data.eventId, occurredAt: data.createdAt }
@@ -100,75 +91,5 @@ export async function publishChatAttention(
     timestamp: data.createdAt,
     __attentionAudience: { recipientEmails },
   });
-  console.info('[ChatAttention] Published canonical notification', {
-    eventId: data.eventId,
-    attentionKind,
-    sessionId,
-    employeeId,
-    deviceId,
-    createdAt: data.createdAt,
-  });
   return data;
-}
-
-/** Read the bounded existing notification journal, not a second attention store. */
-export async function readRecentChatAttention(since: number): Promise<
-  Array<{
-    data: ChatAttentionData;
-    recipientEmails: string[];
-  }>
-> {
-  const logPath = path.join(PathManager.getHelperLogDirectory(), 'notification-delivery.jsonl');
-  const events = new Map<string, { data: ChatAttentionData; recipientEmails: string[] }>();
-  for (const file of [`${logPath}.1`, logPath]) {
-    let handle;
-    try {
-      handle = await fs.open(file, 'r');
-      const { size } = await handle.stat();
-      const start = Math.max(0, size - 2 * 1024 * 1024);
-      const buffer = Buffer.alloc(size - start);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-      const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
-      if (start > 0) lines.shift();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let record;
-        try {
-          record = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        const data = record.chatAttention as ChatAttentionData | undefined;
-        if (
-          record.mode !== 'in_app' ||
-          !data ||
-          typeof data.eventId !== 'string' ||
-          typeof data.employeeId !== 'string' ||
-          typeof data.sessionId !== 'string' ||
-          !Number.isFinite(Date.parse(data.createdAt)) ||
-          Date.parse(data.createdAt) < since
-        )
-          continue;
-        // Records before audience persistence must not become workspace-wide replay.
-        if (
-          !Array.isArray(record.attentionAudience?.recipientEmails) ||
-          !record.attentionAudience.recipientEmails.every(
-            (email: unknown) => typeof email === 'string'
-          )
-        )
-          continue;
-        events.set(data.eventId, {
-          data,
-          recipientEmails: record.attentionAudience.recipientEmails,
-        });
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    } finally {
-      await handle?.close();
-    }
-  }
-  return [...events.values()].sort(
-    (a, b) => Date.parse(a.data.createdAt) - Date.parse(b.data.createdAt)
-  );
 }

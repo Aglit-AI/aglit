@@ -10,7 +10,7 @@ import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-nativ
 import { createNativeCodexAccount, type NativeCodexTokens } from './codex-model-account';
 import { CodexAdapter, codexTextInput, resolveCodexUserInput, submitCodexFollowUp } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
-import { CODEX_LIFECYCLE_HOOK_FILENAME, drainCodexLifecycleHooks, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
+import { CODEX_LIFECYCLE_HOOK_FILENAME, drainCodexLifecycleHooks, writeCodexConnectorDecision, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -1013,9 +1013,7 @@ export class CodexNativeConversation {
             if (decision.allow) this.connectorAdmissions.set(String(hook.tool_use_id), {
               threadId, turnId, name: String(hook.tool_name), args: hook.tool_input,
             });
-            const temporary = receiptPath + '.decision.tmp';
-            fs.writeFileSync(temporary, JSON.stringify(decision), { flag: 'wx', mode: 0o600 });
-            fs.renameSync(temporary, receiptPath + '.decision');
+            writeCodexConnectorDecision(receiptPath, decision);
           }).catch(error => this.fail(error)).finally(() => {
             this.pendingMcpCalls.delete(pendingId);
             if (this.pendingTurnCompletion) void this.completeTurn();

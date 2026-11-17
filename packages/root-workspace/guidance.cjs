@@ -15,8 +15,4 @@ exports.ROOT_COMMIT_GUIDANCE = "When committing workspace-task changes, use a co
 
 
 
-
-
-exports.ROOT_TASK_EXPERIMENT_GUIDANCE = require('./task-experiments.cjs').ROOT_TASK_EXPERIMENT_GUIDANCE;
-
 exports.ROOT_ASSISTANT_SYSTEM_PROMPT = require('@aglit-ai/runtime-api/provider/prompt').ROOT_ASSISTANT_SYSTEM_PROMPT;

@@ -16,7 +16,6 @@ import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../
 import { createCodexHistoryIndexReader } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
 import { readRecentSessionTimelineEntries } from './session-timeline-log';
-import type { ChatHistoryRuntimeBindings } from './history-runtime-bindings';
 
 
 export class NativeHistoryAccessError extends Error { readonly status = 403; }
@@ -30,7 +29,6 @@ export type NativeSessionHistoryScope = {
 };
 
 export interface NativeHistoryRuntimeBindings {
-  resolveTaskCreationActor?: ChatHistoryRuntimeBindings['resolveTaskCreationActor'];
   getTaskTitle?(taskId: string): Promise<string | undefined>;
   isReassignedSourceChat?(storage: FileStorageManager, taskId: string, scope: {
     sessionId: string; employeeId: string; deviceId: string;
@@ -911,7 +909,7 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
       } : message;
     });
     const creation = options.compactHistory ? null : await readNativeTaskCreationMessage(
-      scope.sessionPath, scope.employeeId, conversation.id, !ownsDelivery, bindings.resolveTaskCreationActor
+      scope.sessionPath, scope.employeeId, conversation.id, !ownsDelivery
     );
     return { ...conversation, ...read.conversation, id: conversation.id,
       agentName: conversation.agentName || read.conversation.agentName,

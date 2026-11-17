@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import { inject, singleton } from 'tsyringe';
 
-import { TaskSchedulerService } from './task-scheduler-service';
+import { TaskExecutionService } from './task-execution-service';
 import { TaskWebhookService } from './task-webhook-service';
 
 const SOCKET_MODE_OPEN_URL = 'https://slack.com/api/apps.connections.open';
@@ -37,7 +37,7 @@ export class TaskSlackSocketModeService {
   private botToken: string | null = null;
 
   constructor(
-    @inject(TaskSchedulerService) private readonly taskSchedulerService: TaskSchedulerService,
+    @inject(TaskExecutionService) private readonly taskSchedulerService: TaskExecutionService,
     @inject(TaskWebhookService) private readonly taskWebhookService: TaskWebhookService
   ) {}
 

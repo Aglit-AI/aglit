@@ -2886,7 +2886,7 @@ import { startRemoteWebhookServer } from "../api/src/remote-webhook-server";
 import { StreamStateRepository } from "../api/src/runtime/desktop-streams";
 import { SubscriptionProxyService as SubscriptionService } from "../api/src/services/subscription/subscription-proxy-service";
 import { SystemSettingsService } from "../api/src/services/system-settings-service";
-import { TaskSchedulerService } from "../api/src/services/task/task-scheduler-service";
+import { TaskExecutionService } from "../api/src/services/task/task-execution-service";
 import { TaskService } from "../api/src/services/task/task-service";
 import { TerminalService } from "../api/src/services/core/terminal/terminal-automation-service";
 import { ToolMetricsService } from "../api/src/services/tool/tool-metrics-service";
@@ -8531,8 +8531,8 @@ async function initializeServices() {
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
-      const taskScheduler = container.resolve(TaskSchedulerService);
-      // TaskSchedulerService uses a cross-generation PID lease, so candidates may start it
+      const taskScheduler = container.resolve(TaskExecutionService);
+      // TaskExecutionService uses a cross-generation PID lease, so candidates may start it
       // safely. Disabling every supervised generation leaves managed deployments without any
       // scheduler because the lightweight supervisor intentionally does not load app services.
       const disableTaskScheduler = process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1';

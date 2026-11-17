@@ -17,7 +17,7 @@ function fixture(t, status = 'active') {
   projectModule.require = name => {
     if (name === './folder-sync-service') return { folderSync: () => ({
       scope: async () => ({}), account: { snapshot: async () => ({ groups }) },
-      engine: { records: async () => records }, list: async () => ({ folders }),
+      engine: { records: async () => records, list: async () => folders }, list: async () => ({ folders }),
     }) };
     if (name === './folder-sync-management.cjs') return { identityRecords: values => values };
     if (name.endsWith('/session-config-utils')) return { getLocalSessionDeviceId: () => 'destination-device',
@@ -27,7 +27,7 @@ function fixture(t, status = 'active') {
   projectModule._compile(ts.transpileModule(fs.readFileSync(projectFilename, 'utf8'), { compilerOptions }).outputText, projectFilename);
   class TaskService {}
   class EmployeeManagementService {}
-  class TaskSchedulerService {}
+  class TaskExecutionService {}
   const service = {
     getTaskForExecution: async id => rows.get(id) ?? null,
     listTaskRuns: async id => [...launches].filter(([, task]) => task === id).map(([runId]) => ({ id: runId, chatSessionId: runId })),
@@ -44,7 +44,7 @@ function fixture(t, status = 'active') {
     if (name === 'tsyringe') return { container: { resolve: ctor => {
       if (ctor === TaskService) return service;
       if (ctor === EmployeeManagementService) return { getInstalledEmployee: async () => ({ id: 'destination', name: 'Destination' }) };
-      if (ctor === TaskSchedulerService) return { runTaskNow: async (id, options) => {
+      if (ctor === TaskExecutionService) return { runTaskNow: async (id, options) => {
         // Match the durable startup transaction: a staged paused definition cannot launch.
         assert.ok(['active', 'draft'].includes(rows.get(id)?.status),
           'Startup activation requires an active or draft definition');
@@ -62,7 +62,7 @@ function fixture(t, status = 'active') {
     if (name === './task-reassignment-project') return projectModule.exports;
     if (name === '../task/task-service') return { TaskService };
     if (name === '../agent/employee-management-service') return { EmployeeManagementService };
-    if (name === '../task/task-scheduler-service') return { TaskSchedulerService };
+    if (name === '../task/task-execution-service') return { TaskExecutionService };
     if (name === '../task/task-definition-contract') return { getTaskDefinitionEmployeeId: task => task.sequence.tool.config.employeeId };
     if (name === './employee-capacity') return { readLocalEmployeeCapacity: async () => ({
       incomplete: false, device: { load_status: 'nominal', disk_free_bytes: 2 ** 32 },
@@ -117,6 +117,27 @@ function fixture(t, status = 'active') {
     config: () => JSON.parse(fs.readFileSync(path.join(root, 'agents', 'destination', 'sessions', requestId, 'session-config.json'))),
     loseActivation: () => { failActivation = true; }, revoke: () => { authorized = false; } };
 }
+test('chat setup waits for the first snapshot of the selected synced project', async t => {
+  const f = fixture(t);
+  const groupId = randomUUID();
+  const folder = { id: randomUUID(), account_group_id: groupId, role: 'follow', enabled: true, path: f.root };
+  f.groups.push({ id: groupId, enabled: true });
+  f.records.push({ folder, scope: { employeeId: 'destination' } });
+  const receipt = { ...folder, status: 'syncing', last_synced_at: '', revision: '' };
+  f.folders.push(receipt);
+
+  const select = () => f.projectHelper.findSyncedProjectForDirectory({}, 'destination', f.root);
+  await assert.rejects(select(), /still receiving its first snapshot/);
+
+  receipt.last_synced_at = '2026-11-17T22:24:10.000Z';
+  receipt.revision = 'verified-snapshot';
+  assert.deepEqual(await select(), { groupId, directory: '' });
+
+  folder.role = 'share';
+  f.folders.length = 0;
+  assert.deepEqual(await select(), { groupId, directory: '' });
+});
+
 test('stage persists the original identity and open todos without starting a provider', async t => {
   const f = fixture(t);
   assert.equal((await f.invoke({ ...f.input, operation: 'preflight' })).status, 'ready');

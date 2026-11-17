@@ -49,8 +49,6 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
-import { AideControllerService } from '../../../../task/aide-controller-service';
-import { readAideRunEvidence } from '../../../../task/aide-run-evidence';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
 import { getTaskDefinitionEmployeeId } from '../../../../task/task-definition-contract';
 import {
@@ -66,9 +64,9 @@ import { compactTasksForList, summarizeTaskForNavigation } from '../../../../tas
 import { createTaskProjectResolver } from '../../../../task/task-project-reference';
 import { readTaskRunActivity } from '../../../../task/task-run-activity';
 import {
-  TaskSchedulerService,
+  TaskExecutionService,
   getConfiguredTaskEmployeeId,
-} from '../../../../task/task-scheduler-service';
+} from '../../../../task/task-execution-service';
 import { TaskService } from '../../../../task/task-service';
 import type { TaskCreationAudience } from '../../../../task/task-creation-audience';
 import { resolveReassignmentProject, type ReassignmentProject } from '../../../../devices/task-reassignment-project';
@@ -1446,7 +1444,7 @@ this.notifyTaskCreated(
 
     let runId: string | undefined;
     if (openNow) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       const runResult = await scheduler.runTaskNow(task.id, {
         triggerSource: 'manual',
       });
@@ -1623,7 +1621,7 @@ this.notifyTaskCreated(
 
     let runId: string | undefined;
     if (openNow) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       const runResult = await scheduler.runTaskNow(task.id, {
         triggerSource: 'manual',
       });
@@ -1809,7 +1807,7 @@ this.notifyTaskCreated(
       existingTask.status === 'paused' &&
       task.status === 'active'
     ) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       await scheduler.prepareTaskForContinuation(task, {
         sessionId:
           parseOptionalNonEmptyString((task as unknown as Record<string, unknown>).chatSessionId) ??
@@ -1821,7 +1819,7 @@ this.notifyTaskCreated(
       task.delegatedExecution?.role !== 'manager' &&
       (task.status === 'completed' || task.status === 'paused')
     ) {
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       await scheduler.stopTaskForTerminalStatus(task, {
         callerSessionId: args._contextSessionId,
         fromProvider: context?.source === 'mcp_stdio' || context?.source === 'mcp-stdio',
@@ -2043,7 +2041,7 @@ this.notifyTaskCreated(
       if (!continuedTask) {
         return this.createErrorResult(`Task not found or inaccessible: ${top.taskId}`);
       }
-      const scheduler = container.resolve(TaskSchedulerService);
+      const scheduler = container.resolve(TaskExecutionService);
       const sender = await resolveTaskContinuationSender(
         context,
         id =>
@@ -2681,7 +2679,7 @@ this.notifyTaskCreated(
         ? requestedAutoApproveTools
         : resolveTaskAutoApproveDefault(task);
 
-    const scheduler = container.resolve(TaskSchedulerService);
+    const scheduler = container.resolve(TaskExecutionService);
     const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
 
     const topLevelProvider =
@@ -2713,7 +2711,7 @@ this.notifyTaskCreated(
 
     const runtime = {
       ...(runtimeParameters ? { parameters: runtimeParameters } : {}),
-      ...(toolArguments ? { toolArguments } : {}),
+      ...(Object.keys(toolArguments).length ? { toolArguments } : {}),
       taskExecution: {
         autoApproveTools,
       },
@@ -2741,11 +2739,7 @@ this.notifyTaskCreated(
       },
     };
 
-    const hasToolArguments = Object.keys(toolArguments).length > 0;
-    const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
-    const hasTaskExecutionOverride = true;
-
-    let runResult: Awaited<ReturnType<TaskSchedulerService['runTaskNow']>>;
+    let runResult: Awaited<ReturnType<TaskExecutionService['runTaskNow']>>;
     try {
       runResult = await scheduler.runTaskNow(task.id, {
         triggerSource,
@@ -2757,20 +2751,7 @@ this.notifyTaskCreated(
               },
             }
           : {}),
-        ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
-          ? {
-              runtime: {
-                // The signed delegation request is the exact launch identity;
-                // model-supplied task inputs cannot select a run ID.
-                ...({}),
-                ...(hasToolArguments ? { toolArguments } : {}),
-                ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
-                ...(hasRuntimeContext
-                  ? { toolExecutionContext: runtime.toolExecutionContext }
-                  : {}),
-              },
-            }
-          : {}),
+        runtime,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -2786,7 +2767,7 @@ this.notifyTaskCreated(
           resource_key: message.slice('resource_unavailable:'.length),
         });
       }
-      if (!resourceUnavailable && !message.endsWith('cannot start: max_concurrency')) {
+      if (!message.endsWith('cannot start: max_concurrency')) {
         throw error;
       }
       const queuedAt = new Date().toISOString();
@@ -2808,14 +2789,11 @@ this.notifyTaskCreated(
       return this.createSuccessResult({
         success: true,
         action: 'run',
-        status: resourceUnavailable ? 'waiting' : 'queued',
+        status: 'queued',
         completionPending: true,
         taskId: task.id,
         queuedAt,
-        reason: resourceUnavailable ? 'exclusive_resource_busy' : 'max_concurrency',
-        ...(resourceUnavailable
-          ? { resource_key: message.slice('resource_unavailable:'.length) }
-          : {}),
+        reason: 'max_concurrency',
       });
     }
 
@@ -2853,7 +2831,7 @@ this.notifyTaskCreated(
     if (!reason || !condition || typeof condition !== 'object') {
       return this.createErrorResult('reason and condition are required.');
     }
-    const scheduler = container.resolve(TaskSchedulerService);
+    const scheduler = container.resolve(TaskExecutionService);
     const task = taskId
       ? await this.resolveAccessibleTask(taskId, args)
       : sessionId
@@ -2927,7 +2905,7 @@ this.notifyTaskCreated(
     const task = await this.resolveAccessibleTask(taskId, args);
     if (!task) return this.createErrorResult(`Task not found: ${taskId}`);
     const run = await container
-      .resolve(TaskSchedulerService)
+      .resolve(TaskExecutionService)
       .resumeTaskRun(task, readTaskScopedIdentifier(rawArgs, 'run_id', 'runId'));
     return this.createSuccessResult({
       success: true,
@@ -2969,7 +2947,7 @@ this.notifyTaskCreated(
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    const scheduler = container.resolve(TaskSchedulerService);
+    const scheduler = container.resolve(TaskExecutionService);
     const schedulerCancelled = scheduler.requestCancel(task.id);
     const orphanCancelled = schedulerCancelled
       ? false
@@ -3054,18 +3032,10 @@ this.notifyTaskCreated(
       hasProviderOwner: hasProviderInvocationOwnerForSession,
     });
 
-    const aideEvidence = await readAideRunEvidence({
-      task, run, deviceId: getLocalSessionDeviceId(),
-      controller: new AideControllerService(container.resolve(FileStorageManager)),
-      durable: container.resolve(DurableTaskRuntimeStore), tasks: this.taskService,
-      history: container.resolve(ChatHistoryService), storage: container.resolve(FileStorageManager),
-    });
-
     return this.createSuccessResult({
       success: true,
       action: 'get_run',
       activity,
-      ...(aideEvidence ? { aideEvidence } : {}),
       taskId: task.id,
       task: {
         name: task.name || 'Untitled task',

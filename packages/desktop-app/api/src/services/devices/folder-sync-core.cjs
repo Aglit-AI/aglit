@@ -11,6 +11,11 @@ const { projectSyncExcludes, ignored } = require('./folder-sync-policy.cjs');
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
+const MAX_RECEIVER_SESSIONS = 4;
+const RECEIVER_SESSION_TTL_MS = 600_000;
+// A pending transfer wakes again in 500 ms and the periodic check runs every
+// 30–35 seconds. Allow time for a 60-second private request before reclaiming.
+const STALLED_RECEIVER_MS = 120_000;
 const syncEngineTimingEnabled=process.env.NODE_ENV==='development'&&Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
 let syncEngineTimingWindow=0,syncEngineTimingCount=0,syncEngineOrdinaryTimingCount=0;
 function reportSyncEnginePhase(phase,started,counts={}) {
@@ -35,6 +40,16 @@ function reportSyncEnginePhase(phase,started,counts={}) {
 if(syncEngineTimingEnabled)console.info('[FolderSyncEngineTiming]',{phase:'engine-loaded',elapsedMs:0});
 const {deflateRawSync,inflateRawSync}=require('node:zlib');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const FETCH_HEAD_PATH = '.git/FETCH_HEAD';
+class SourceChangedError extends Error {
+  constructor(message,file){super(message);this.path=file;}
+}
+function fetchHeadChanged(name,file,error) {
+  return name===FETCH_HEAD_PATH && error.path===file && (error instanceof SourceChangedError || error.code==='ENOENT');
+}
+function outboundBinding(record,peer) {
+  return JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
+}
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
 function relative(value) {
@@ -106,7 +121,7 @@ async function streamRegular(file, onBlock) {
       let filled = 0;
       while (filled < length) {
         const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled);
-        if (!bytesRead) throw Error('Source changed during read; retrying later');
+        if (!bytesRead) throw new SourceChangedError('Source changed during read; retrying later',file);
         filled += bytesRead;
       }
       const block = buffer.subarray(0, length);
@@ -116,7 +131,7 @@ async function streamRegular(file, onBlock) {
     }
     const after = await handle.stat();
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
-      throw Error('Source changed during read; retrying later');
+      throw new SourceChangedError('Source changed during read; retrying later',file);
     return { hash: digest.digest('hex'), size: before.size };
   } finally { await handle.close(); }
 }
@@ -333,7 +348,7 @@ class FolderSyncCore {
     // A linked source can change when its target's name is reported instead.
     // Reconcile linked inventories on events until dependency tracking is available.
     let changedNames=watchedRoot&&!watch.inventoryRequired&&!watch.scanHasLinks&&watch.changedPaths.size?[...watch.changedPaths]:null;
-    let hasLinks=false;
+    let hasLinks=false,deferredFetchHead=false;
     if(changedNames)for(const name of changedNames){
       relative(name);
       const prefix=name+'/';let low=0,high=watch.scanResult.files.length;
@@ -392,7 +407,9 @@ class FolderSyncCore {
           const signature=[stat.size,stat.mtimeMs,stat.ctimeMs,stat.ino].join(':');
           const readStarted=syncEngineTimingEnabled?performance.now():0;
           const blocks = [];
-          const content = await streamRegular(file, block => { blocks.push(hash(block)); });
+          let content;
+          try{content=await streamRegular(file, block => { blocks.push(hash(block)); });}
+          catch(error){if(!fetchHeadChanged(name,file,error))throw error;deferredFetchHead=true;continue;}
           if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
           item={signature,file:{path:name,...content,blocks,executable:(stat.mode&0o111)!==0}};
           this.cache.set(key,item);
@@ -407,8 +424,8 @@ class FolderSyncCore {
       reportSyncEnginePhase('scan-content-read',performance.now()-contentReadMs,counts);
     }
     files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-    const result={files,revision:hash(JSON.stringify(files)),excludes};
-    if(watch&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.root===root&&watch.policy===policy&&watch.generation===generation) {
+    const result={files,revision:hash(JSON.stringify(files)),excludes,deferredFetchHead};
+    if(!deferredFetchHead&&watch&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.root===root&&watch.policy===policy&&watch.generation===generation) {
       watch.scanResult=result;watch.scanGeneration=generation;watch.scanKnown=knownSignature;watch.scanHasLinks=hasLinks;
       watch.changedPaths.clear();watch.inventoryRequired=false;
     }
@@ -468,6 +485,12 @@ class FolderSyncCore {
     reportSyncEnginePhase('capture-scan',phaseStarted);
     phaseStarted=syncEngineTimingEnabled?performance.now():0;
     const resolution=new Set(resolvePaths);for(const name of resolution){relative(name);if(!known.has(name)||(!known.get(name).versions.length&&!receipt.conflict_paths?.includes(name)))throw Error('Path has no unresolved conflict: '+name);}
+    const canDeferFetchHead=!receipt.initializing&&!resolution.has(FETCH_HEAD_PATH);
+    let deferredFetchHead=scan.deferredFetchHead;
+    if(deferredFetchHead){
+      if(!canDeferFetchHead)throw new SourceChangedError('Local file changed while capturing: '+FETCH_HEAD_PATH);
+      present.add(FETCH_HEAD_PATH);
+    }
     for(const item of scan.files){present.add(item.path);const prior=known.get(item.path);
       // Windows cannot observe Unix executable bits; retain the replicated value.
       if(process.platform==='win32'&&prior)item.executable=prior.entry.executable;
@@ -485,12 +508,18 @@ class FolderSyncCore {
         }
         if(!resolution.has(item.path)&&!Object.hasOwn(receipt.files,item.path)&&prior&&!prior.versions.length&&prior.entry.hash===item.hash){receipt.files[item.path]=item.hash;continue;}
       }
-      const file = await sourceFile(root,item.path,context.excludes??record.folder.excludes);
-      const content = await streamRegular(file, async (block, index) => {
-        if (hash(block) !== item.blocks[index]) throw Error('Local file changed while capturing: '+item.path);
-        await this.storeBlock(context,block);
-      });
-      if (content.hash !== item.hash || content.size !== item.size) throw Error('Local file changed while capturing: '+item.path);
+      let file=path.join(root,...item.path.split('/'));
+      try {
+        file=await sourceFile(root,item.path,context.excludes??record.folder.excludes);
+        const content=await streamRegular(file,async(block,index)=>{
+          if(hash(block)!==item.blocks[index])throw new SourceChangedError('Local file changed while capturing: '+item.path,file);
+          await this.storeBlock(context,block);
+        });
+        if(content.hash!==item.hash||content.size!==item.size)throw new SourceChangedError('Local file changed while capturing: '+item.path,file);
+      } catch(error) {
+        if(!canDeferFetchHead||!fetchHeadChanged(item.path,file,error))throw error;
+        deferredFetchHead=true;continue;
+      }
       // A copied existing folder joins as a writer; its first local files are
       // genuine CRDT changes, rather than disposable initial replica contents.
       if(!receipt.initializing||receipt.import_local_files)changes.push({entry:{...item,deleted:false},bytes:null});receipt.files[item.path]=item.hash;receipt.executables[item.path]=item.executable;
@@ -498,8 +527,23 @@ class FolderSyncCore {
     if(!receipt.initializing)for(const name of new Set([...Object.keys(receipt.files),...resolution])){
       if(present.has(name)||ignored(name,context.excludes??record.folder.excludes))continue;const prior=known.get(name);
       if(prior?.versions.length&&!resolution.has(name))continue;
+      if(name===FETCH_HEAD_PATH){
+        // A Git fetch can recreate this file while the rest of the scan runs.
+        try {
+          await sourceFile(root,name,context.excludes);
+          if(!canDeferFetchHead)throw Error('Local file changed while capturing: '+name);
+          deferredFetchHead=true;continue;
+        } catch(error){if(error.code!=='ENOENT')throw error;}
+      }
       changes.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},bytes:null});delete receipt.files[name];delete receipt.executables[name];
     }
+    if(deferredFetchHead) {
+      // Keep the previously published entry and retry the same path from fresh bytes.
+      receipt.fetch_head_capture_pending=true;
+      this.cache.delete(root+'\0'+FETCH_HEAD_PATH);
+      const watch=this.watches.get(record.employeeId+'/'+record.folder.id);
+      if(watch)watch.scanResult=null;
+    } else delete receipt.fetch_head_capture_pending;
     if(receipt.initializing)receipt.seeded=true;
     reportSyncEnginePhase('capture-changed-files',phaseStarted);
     phaseStarted=syncEngineTimingEnabled?performance.now():0;document.update(changes,member);
@@ -715,6 +759,7 @@ class FolderSyncCore {
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
     }
     for(const {entry,versions}of entries){const name=entry.path;relative(name);if(ignored(name,context.excludes??record.folder.excludes))continue;
+      if(name===FETCH_HEAD_PATH&&receipt.fetch_head_capture_pending)continue;
       if(versions.length){for(const version of versions)await this.recover(context,name,version);conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];delete receipt.executables[name];continue;}
@@ -780,8 +825,8 @@ class FolderSyncCore {
     }
     if(initial){delete receipt.initializing;delete receipt.seeded;delete receipt.import_local_files;}
     const awaitingSource=sourceIsPending(record,receipt);
-    receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource?'pending':'current';
-    receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':'';
+    receipt.conflict_paths=[...new Set(conflicts)];receipt.status=conflicts.length?'conflict':awaitingSource||receipt.fetch_head_capture_pending?'pending':'current';
+    receipt.message=conflicts.length?'Concurrent versions retained in recovery. Explicitly resolve using the intended files.':awaitingSource?'Waiting for the configured source to finish syncing.':receipt.fetch_head_capture_pending?'Retrying a Git file that changed during synchronization.':'';
     receipt.revision=document.heads();receipt.configuration_hash=hash(JSON.stringify(record.folder));
     receipt.last_synced_at=record.folder.source?([receipt.source_confirmed_at,record.folder.account_group_id&&receipt.peer_confirmed_at].filter(Boolean).sort().at(-1)||''):new Date(this.now()).toISOString();
     await this.persist(context);
@@ -798,11 +843,15 @@ class FolderSyncCore {
   async exchange(scope,input,sender) {
     if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     const record=await this.shared(scope,input.folder_id);
-    for(const [key,session]of this.sessions)if(session.expires<this.now())this.sessions.delete(key);
+    const now=this.now();
+    const verifiedSender=typeof sender==='string'&&/^[a-f0-9]{64}$/.test(sender);
+    const bytes=Buffer.from(input.data,'base64');
+    if(bytes.toString('base64')!==input.data||bytes.length>128*1024)throw Error('Synchronization message exceeds limits');
+    for(const [key,session]of this.sessions)if(!session.busy&&!session.initializing&&session.expires<now)this.sessions.delete(key);
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
     if(input.replaces_session_id!==undefined){
-      if(!/^[a-f0-9]{64}$/.test(sender||'')||input.offset!==0||input.replaces_session_id!==input.session_id)throw Error('Verified synchronization session reset required');
+      if(!verifiedSender||input.offset!==0||input.replaces_session_id!==input.session_id)throw Error('Verified synchronization session reset required');
       if(session){
         if(session.sender!==sender)throw Error('Synchronization session belongs to another connection');
         if(session.busy||session.initializing)throw Error('Synchronization session is busy');
@@ -812,18 +861,28 @@ class FolderSyncCore {
       }
     }
     if(session&&session.sender&&session.sender!==sender)throw Error('Synchronization session belongs to another connection');
-    if(!session){if(this.sessions.size>=4||input.offset!==0){
-      if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
-      throw Error('Synchronization session unavailable; retry later');
-    }
-      session={sender,state:null,incoming:[],size:0,outgoing:null,offset:0,expires:this.now()+600000,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
+    if(!session){
+      if(verifiedSender&&input.offset===0&&this.sessions.size>=MAX_RECEIVER_SESSIONS){
+        let stalled;
+        for(const [key,candidate]of this.sessions){
+          const lastCompletedAt=candidate.expires-RECEIVER_SESSION_TTL_MS;
+          if(candidate.busy||candidate.initializing||now-lastCompletedAt<STALLED_RECEIVER_MS)continue;
+          if(!stalled||candidate.expires<stalled.expires)stalled={key,expires:candidate.expires};
+        }
+        if(stalled)this.sessions.delete(stalled.key);
+      }
+      if(this.sessions.size>=MAX_RECEIVER_SESSIONS||input.offset!==0){
+        if(syncEngineTimingEnabled)try{reportSyncEnginePhase('exchange-session-rejected',performance.now(),{receiverSessions:this.sessions.size,nonzeroOffset:input.offset===0?0:1});}catch{} // Diagnostics cannot replace the original rejection.
+        throw Error(input.offset!==0?'Synchronization resume offset has no active session; retry from zero':'Synchronization receiver is at capacity; retry later');
+      }
+      session={sender,state:null,incoming:[],size:0,outgoing:null,offset:0,expires:now+RECEIVER_SESSION_TTL_MS,busy:false,initializing:true,wantBlock:[]};this.sessions.set(binding,session);
       try{await this.locked(record,async context=>{await this.capture(record,context);session.state=context.document.initSync();});}
       catch(error){this.sessions.delete(binding);throw error;}finally{session.initializing=false;}
     }
     if(session.busy||session.initializing)throw Error('Synchronization session is busy');session.busy=true;
     try{
       if(session.size!==input.offset)throw Error('Synchronization message offset changed');
-      const bytes=Buffer.from(input.data,'base64');if(bytes.toString('base64')!==input.data||bytes.length>128*1024||!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
+      if(!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
       await this.reserve(bytes.length+this.blockBytes(input.blocks),true);
       session.incoming.push(bytes);session.size+=bytes.length;
       const response=await this.locked(record,async context=>{
@@ -843,11 +902,11 @@ class FolderSyncCore {
         return {data:data.toString('base64'),complete,idle:data.length===0&&!session.size&&!session.wantBlock.length&&!blocks.length,
           want_blocks:session.wantBlock,blocks};
       });
-      session.expires=this.now()+600000;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
+      session.expires=this.now()+RECEIVER_SESSION_TTL_MS;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
     }catch(error){this.sessions.delete(binding);throw error;}finally{session.busy=false;}
   }
   async synchronize(record,peer,authentication) {
-    const binding=JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
+    const binding=outboundBinding(record,peer);
     const sessionKey=hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
     for(const [key,item]of this.outbound)if(item.expires<this.now())this.outbound.delete(key);
     let held=this.outbound.get(binding);
@@ -931,9 +990,14 @@ class FolderSyncCore {
   async sync(scope,folderId,authentication,resolvePaths) {
     const record=await this.shared(scope,folderId),location=this.locations(scope.employeeId,folderId);
     try {
-      let members,initialRevision;
+      let members,initialRevision,initializing;
       const captureStarted=syncEngineTimingEnabled?performance.now():0;
-      try{await this.locked(record,async context=>{initialRevision=context.receipt.revision;await this.capture(record,context,resolvePaths);members=context.document.members();});}
+      try{await this.locked(record,async context=>{
+        initialRevision=context.receipt.revision;
+        initializing=context.receipt.initializing===true;
+        await this.capture(record,context,resolvePaths);
+        members=context.document.members();
+      });}
       finally{reportSyncEnginePhase('capture',captureStarted);}
       const unique=new Map();if(record.folder.source)unique.set(JSON.stringify(record.folder.source),record.folder.source);
       for(const member of members){if(member.device_id===scope.deviceId&&member.employee_id===scope.employeeId&&member.folder_id===folderId)continue;
@@ -948,16 +1012,29 @@ class FolderSyncCore {
       // Keep the configured source responsive even when another enrolled peer is
       // offline. Rotate the remaining peers across existing bounded passes.
       const selected=primary?[primary]:[];
-      for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(others[(cursor+i)%others.length]);
-      const nextCursor=others.length?(cursor+selected.length-(primary?1:0))%others.length:0;
-      this.peerCursors.set(peerKey,nextCursor);
+      // A fresh replica lets the pinned source make progress before opening other
+      // streams. If that source fails, continue this folder's existing alternate
+      // before taking another outbound slot.
+      const heldAlternate=initializing&&primary&&others.find(peer=>
+        this.outbound.get(outboundBinding(record,peer))?.expires>=this.now());
+      for(let i=0;i<Math.min(primary?1:2,others.length);i++)selected.push(heldAlternate||others[(cursor+i)%others.length]);
       reportSyncEnginePhase('peer-selection',syncEngineTimingEnabled?performance.now():0,{offered:offered.length,peers:peers.length,selected:selected.length});
-      const failures=[];let sourceFailure,connected=0,pending=selected.length<peers.length&&nextCursor!==0;
-      for(const peer of selected){try{pending=await this.synchronize(record,peer,authentication)||pending;connected++;}catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}}
+      const failures=[];let sourceFailure,connected=0,pending=false,nextCursor=others.length?cursor%others.length:0;
+      for(const peer of selected){
+        if(peer!==primary)nextCursor=(others.indexOf(peer)+1)%others.length;
+        try{
+          pending=await this.synchronize(record,peer,authentication)||pending;
+          connected++;
+          if(initializing&&peer===primary)break;
+        }catch(error){failures.push(error);if(peer===primary)sourceFailure=error;}
+      }
+      this.peerCursors.set(peerKey,nextCursor);
+      if((!initializing||!primary||sourceFailure)&&selected.length<peers.length&&nextCursor!==0)pending=true;
       if(sourceFailure){await this.locked(record,async context=>{context.receipt.source_unavailable=true;await this.persist(context);});if(!connected)throw sourceFailure;}
       if(failures.length&&!connected)throw failures[0];
       await this.locked(record,async context=>{await this.apply(record,context);context.receipt.failures=0;context.receipt.retry_at=0;
-        if(initialRevision===context.document.heads()&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
+        if(context.receipt.fetch_head_capture_pending){context.receipt.idle_passes=0;context.receipt.retry_at=this.now()+30000;}
+        else if(initialRevision===context.document.heads()&&!pending){context.receipt.idle_passes=Math.min(4,(context.receipt.idle_passes||0)+1);context.receipt.retry_at=this.now()+Math.min(300000,30000*2**context.receipt.idle_passes);}else context.receipt.idle_passes=0;
         if((failures.length||pending)&&context.receipt.status!=='conflict'){context.receipt.status='pending';context.receipt.message=pending?'Transfer resumes automatically on the next pass.':failures.length+' peer connection(s) unavailable; connected peers synchronized.';}
         delete context.receipt.auth_challenge_id;delete context.receipt.console_url;await this.persist(context);});
       if(pending&&this.timer)this.wake();

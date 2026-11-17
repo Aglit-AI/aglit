@@ -1,5 +1,4 @@
 import { employeeStoragePath, canonicalStoredEmployeeId } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
-import type { AcceptedChatRequest } from '../task/chat-aide-admission-service';
 /**
  * Voice WebSocket Service
  *
@@ -387,7 +386,7 @@ const VOICE_CAPTURE_RETENTION_MS = Math.max(0, VOICE_CAPTURE_RETENTION_DAYS) * 2
 const VOICE_CAPTURE_MAX_FILES = Number(process.env.AGLIT_VOICE_CAPTURE_MAX_FILES) || 2000;
 const VOICE_CAPTURE_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
-interface AcceptedAudioInput { employeeId: string; sessionId: string; path: string; author?: AcceptedChatRequest['sender']; localSdkOperator?: boolean; expiresAt: number }
+interface AcceptedAudioInput { employeeId: string; sessionId: string; path: string; author?: { kind: 'user' | 'agent' | 'unknown'; id?: string; displayName?: string; role?: string }; localSdkOperator?: boolean; expiresAt: number }
 
 interface VoiceSession {
   id: string;
@@ -1950,13 +1949,6 @@ class VoiceWebSocketService {
               globalLlmStarted = true;
               this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
             }
-            return;
-          }
-
-          if (type === 'session_finalized' && event.source === 'aide-controller' && typeof event.finalMessage === 'string') {
-            this.sendJson(session.ws, { type: 'llm_end', text: event.finalMessage, timestamp: Date.now() });
-            if (routingSessionId) void this.queueSpeech(routingSessionId, event.finalMessage);
-            this.startConversationGracePeriod(session);
             return;
           }
 

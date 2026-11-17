@@ -9,7 +9,7 @@ import {
   resolveNotificationSessionScope,
 } from '../../../../remote/notification-session-scope';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import { getConfiguredTaskEmployeeId } from '../../../../task/task-scheduler-service';
+import { getConfiguredTaskEmployeeId } from '../../../../task/task-execution-service';
 import { resolveTaskChatTarget } from '../../../../task/task-chat-target';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import type { TaskTool } from './task-tool';

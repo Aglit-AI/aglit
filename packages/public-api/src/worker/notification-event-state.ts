@@ -11,6 +11,8 @@ const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
 export const NOTIFICATION_AUDIT_FALLBACK_PREFIX = 'push-notification-audit-fallback:';
 const CONNECTION_MS = 4 * 60_000;
+const isLiveAttention = (record: PushNotificationAuditRecord) =>
+  typeof record.id === 'string' && record.id.startsWith('attention:');
 const encoder = new TextEncoder();
 const notificationFrame = (record: PushNotificationAuditRecord) =>
   `id: ${record.id}\nevent: notification\ndata: ${JSON.stringify(record)}\n\n`;
@@ -83,17 +85,24 @@ export class UserNotificationEventState {
   private history: PushNotificationAuditRecord[] = [];
   private auditHistory: PushNotificationAuditRecord[] = [];
   private listeners = new Set<(event: PushNotificationAuditRecord) => void>();
+  private liveAttentionIds = new Set<string>();
+  private historyLoaded = false;
 
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: { PUSH_DEVICES?: KVNamespace } = {}
-  ) {
-    ctx.blockConcurrencyWhile(async () => {
-      this.history = (await ctx.storage.get<PushNotificationAuditRecord[]>('events')) ?? [];
+  ) {}
+
+  private async loadHistory(): Promise<void> {
+    if (this.historyLoaded) return;
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (this.historyLoaded) return;
+      this.history = (await this.ctx.storage.get<PushNotificationAuditRecord[]>('events')) ?? [];
       // Keep the canonical audit separate from the legacy ten-minute stream key,
       // which an overlapping old Worker version can still prune or delete.
       this.auditHistory =
-        (await ctx.storage.get<PushNotificationAuditRecord[]>('audit')) ?? this.history;
+        (await this.ctx.storage.get<PushNotificationAuditRecord[]>('audit')) ?? this.history;
+      this.historyLoaded = true;
     });
   }
 
@@ -107,12 +116,22 @@ export class UserNotificationEventState {
       }
       // Only the authenticated Worker can reach this private binding. It derives
       // both the object name and this legacy migration scope from the principal.
+      await this.loadHistory();
       await this.ctx.blockConcurrencyWhile(() => this.importLegacyHistory(userId));
       return Response.json({
         notifications: this.retained().slice(-limit).reverse(),
       });
     }
+    if (url.pathname === '/attention' && request.method === 'POST') {
+      const record = (await request.json().catch(() => null)) as PushNotificationAuditRecord | null;
+      if (!record || !isLiveAttention(record) || !record.attention || !Number.isFinite(Date.parse(record.createdAt))) {
+        return new Response('Invalid notification event', { status: 400 });
+      }
+      this.broadcast(record);
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname !== '/events') return new Response(null, { status: 404 });
+    await this.loadHistory();
     if (request.method === 'POST') {
       const record = (await request.json()) as PushNotificationAuditRecord;
       if (!record.id || !Number.isFinite(Date.parse(record.createdAt))) {
@@ -125,15 +144,7 @@ export class UserNotificationEventState {
         if (record.attention) {
           this.history = [...this.recent(), record].slice(-100);
           await this.ctx.storage.put('events', this.history);
-          for (const listener of this.listeners) listener(record);
-          const frame = notificationFrame(record);
-          for (const socket of this.ctx.getWebSockets()) {
-            try {
-              socket.send(frame);
-            } catch {
-              try { socket.close(1011, 'Notification delivery failed'); } catch { /* Already closed. */ }
-            }
-          }
+          this.broadcast(record);
         }
         await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
       });
@@ -220,9 +231,29 @@ export class UserNotificationEventState {
     try { socket.close(1011, 'Notification connection failed'); } catch { /* Already closed. */ }
   }
 
+  private broadcast(record: PushNotificationAuditRecord): void {
+    const sockets = this.ctx.getWebSockets();
+    if (this.listeners.size === 0 && sockets.length === 0) return;
+    if (isLiveAttention(record)) {
+      if (this.liveAttentionIds.has(record.id)) return;
+      this.liveAttentionIds.add(record.id);
+      if (this.liveAttentionIds.size > 256)
+        this.liveAttentionIds.delete(this.liveAttentionIds.values().next().value!);
+    }
+    for (const listener of this.listeners) listener(record);
+    const frame = notificationFrame(record);
+    for (const socket of sockets) {
+      try {
+        socket.send(frame);
+      } catch {
+        try { socket.close(1011, 'Notification delivery failed'); } catch { /* Already closed. */ }
+      }
+    }
+  }
+
   private recent(): PushNotificationAuditRecord[] {
     const cutoff = Date.now() - RETENTION_MS;
-    return this.history.filter(event => Date.parse(event.createdAt) >= cutoff);
+    return this.history.filter(event => !isLiveAttention(event) && Date.parse(event.createdAt) >= cutoff);
   }
 
   private retained(): PushNotificationAuditRecord[] {
@@ -267,6 +298,7 @@ export class UserNotificationEventState {
   }
 
   async alarm(): Promise<void> {
+    await this.loadHistory();
     await this.ctx.blockConcurrencyWhile(async () => {
       this.auditHistory = this.retained();
       this.history = this.recent();

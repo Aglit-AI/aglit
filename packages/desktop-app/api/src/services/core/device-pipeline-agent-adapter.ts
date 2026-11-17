@@ -188,9 +188,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         if (task?.status === 'active') {
           // Enqueue persists admission; the canonical scheduler starts the exact
           // occurrence. Polling also recovers a restart between those two steps.
-          const { TaskSchedulerService } = await import('../task/task-scheduler-service');
+          const { TaskExecutionService } = await import('../task/task-execution-service');
           try {
-            await dependencies.resolve(TaskSchedulerService).runTaskNow(reference.taskId, {
+            await dependencies.resolve(TaskExecutionService).runTaskNow(reference.taskId, {
               triggerSource: 'manual', runtime: { runId: reference.runId },
             });
           } catch (error) {

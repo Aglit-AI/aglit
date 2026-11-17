@@ -1845,9 +1845,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const durable = await container.resolve(DurableTaskRuntimeStore).get(runId);
         if (!isCurrentDurableTaskInvocation(durable, { taskId, runId, ownerId }, sessionId.trim()))
           throw new Error('Durable task invocation identity is no longer current');
-        const { AideControllerService } = await import('../task/aide-controller-service');
-        if (await new AideControllerService(storageManager).read(runId, taskId))
-          throw new Error('AIDE controller roots do not admit direct providers');
       }
       const internalFlags = recordUserMessage === false || suppressUserMessageLog === true ||
         hidden === true || hidden === 'true' || isRecoverySession === true || isSubInvocation === true || prewarm === true;
@@ -3429,9 +3426,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!identityMatches) {
           throw new Error(`Durable task invocation identity is no longer current for run ${runId}`);
         }
-        const { AideControllerService } = await import('../task/aide-controller-service');
-        if (await new AideControllerService(storageManager).read(runId, taskId))
-          throw new Error('AIDE controller roots do not admit providers; execute the assigned leaf or resume the canonical task');
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
         sessionConfigTaskRunOwnerId = ownerId;
@@ -4602,6 +4596,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
+              taskRunId: sessionConfigTaskRunId,
               additionalEnv: {
                 ...additionalEnvForAttempt,
                 // Persisted session scope is attribution, not model-proxy authorization.

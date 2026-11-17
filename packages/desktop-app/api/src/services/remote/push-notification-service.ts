@@ -1242,23 +1242,13 @@ export class PushNotificationService {
     }
   }
 
-  /** Retain authenticated in-app attention before broadcasting, without OS push delivery. */
+  /** Broadcast authenticated attention to connected clients. */
   async publishInAppAttention(
     payload: PushNotificationPayload,
     recipientEmails: readonly string[],
     sensitivePayload?: Record<string, unknown>
   ): Promise<ChatAttentionData | null> {
-    const attention = await publishChatAttention(
-      payload,
-      sensitivePayload,
-      data => this.appendNotificationAuditRecord({
-        timestamp: data.createdAt,
-        mode: 'in_app',
-        chatAttention: data,
-        attentionAudience: { recipientEmails },
-      }),
-      recipientEmails
-    );
+    const attention = await publishChatAttention(payload, sensitivePayload, recipientEmails);
     if (attention && recipientEmails.length) {
       try {
         const { RemoteAccessService } = await import('./remote-access-service');

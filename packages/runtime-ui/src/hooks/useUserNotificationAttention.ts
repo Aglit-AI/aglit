@@ -22,7 +22,7 @@ export function useUserNotificationAttention(enabled: boolean, accountScopeKey: 
 
     const receive = (record: PushNotificationAuditRecord) => {
       if (cancelled) return;
-      lastEventId = record.id;
+      if (!record.id.startsWith('attention:')) lastEventId = record.id;
       if (seenIds.has(record.id)) return;
       seenIds.add(record.id);
       if (seenIds.size > 256) seenIds.delete(seenIds.values().next().value as string);

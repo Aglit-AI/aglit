@@ -40,17 +40,5 @@ const history = createNativeSessionHistoryRuntime({
   readInstalledOwner: (storage, deviceId, employeeId) => readInstalledDesktopOwner(storage as FileStorageManager, deviceId, employeeId),
   hasLiveHistoryOwner: hasOwnedCodexHistoryOwner,
   acquireLiveHistoryLease: acquireOwnedCodexHistoryLease,
-  resolveTaskCreationActor: async input => {
-    const [{ TaskService }, { AideControllerService }, { resolveHistoricalTaskCreationActor }, { FileStorageManager: Storage }] = await Promise.all([
-      import('../task/task-service'), import('../task/aide-controller-service'), import('../chat/task-lifecycle-presentation'),
-      import('../core/file-storage-manager'),
-    ]);
-    const storage = container.resolve(Storage);
-    return resolveHistoricalTaskCreationActor(input, {
-      task: id => container.resolve(TaskService).getTaskForExecution(id),
-      creator: task => new AideControllerService(storage).creationSource(task),
-      employeeName: async id => (await container.resolve(EmployeeManagementService).getAgent(id))?.name,
-    });
-  },
 });
 export const { prepareNativeHistoryExecutionHome, admitNativeSessionHistory, closeColdNativeHistoryReaders, nativeHistoryExecutable, withNativeSessionHistory, persistNativeSessionHistory, isNativeHistoryDeliveryTarget, resolveNativeSessionHistory, resolveNativeChatPresentationScope, prepareNativeSessionHistory, listNativeEmployeeConversations, hydrateNativeConversation } = history;

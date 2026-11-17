@@ -8,6 +8,7 @@ import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 import { readSessionTerminalReason } from '../api/src/runtime/desktop-conversation-lifecycle';
+import { DurableTaskRuntimeStore } from '../api/src/runtime/desktop-task-runtime';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { readSessionConfig } from '../api/src/services/chat/chat-history-service';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -109,13 +110,27 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     const sessionPath = resolveSessionPath(storage, chat);
     const config = readSessionConfig(sessionPath);
     const terminal = readSessionTerminalReason(chat.sessionId, chat.employeeId, sessionPath, chat.startedAt);
-    // The durable task scheduler is already responsible for chats bound to a task run.
-    if (!config || config.taskRunId || config.pausedByUser || config.awaitingUserMessage ||
+    if (!config || config.pausedByUser || config.awaitingUserMessage ||
         config.hiddenUntilUserMessage || terminal || wasSessionUserCancelled(chat.sessionId) ||
         wasSessionClarificationRequested(chat.sessionId) || isSessionProviderExplicitlyReleased(chat.sessionId) ||
         container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(chat.sessionId)) return null;
     return { sessionPath, threadId: readCodexNativeSessionId(sessionPath),
+      taskRunId: typeof config.taskRunId === 'string' ? config.taskRunId : null,
       completedAt: config.terminalReason === 'completed' ? config.terminalAt : null };
+  }
+
+  async function isTaskRecoveryOwned(sessionId: string, runId: string): Promise<boolean> {
+    const runtime = container.resolve(DurableTaskRuntimeStore);
+    const run = await runtime.get(runId);
+    if (run?.sessionId === sessionId &&
+        ['waiting', 'starting', 'running', 'paused'].includes(run.state)) return true;
+    // The saved ID can refer to a previous occurrence. Check for a replacement
+    // run before letting ordinary chat recovery resume the same thread.
+    const [active, resumable] = await Promise.all([
+      runtime.getActiveBySessionId(sessionId),
+      runtime.getResumableBySessionId(sessionId),
+    ]);
+    return Boolean(active || resumable?.state === 'waiting' || resumable?.state === 'paused');
   }
 
   function remove(chat: InterruptedChat) {
@@ -160,11 +175,27 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           continue;
         }
         if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
-        if (typeof current.completedAt === 'number' && current.completedAt < chat.startedAt) {
+        // A saved run ID is a hint. Only a current run can own this recovery.
+        if (fresh.taskRunId) {
+          const taskOwned = await isTaskRecoveryOwned(chat.sessionId, fresh.taskRunId);
+          if (stopped) return;
+          const latest = inspect(chat);
+          if (latest?.threadId !== chat.threadId) {
+            remove(chat);
+            continue;
+          }
+          if (latest.taskRunId !== fresh.taskRunId) continue;
+          if (taskOwned) {
+            remove(chat);
+            continue;
+          }
+          if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
+        }
+        if (typeof fresh.completedAt === 'number' && fresh.completedAt < chat.startedAt) {
           // Only remove the old turn's completion marker. A concurrent Stop or a
           // completion written by a newer turn must win.
           await patchSessionConfigFile(path.join(current.sessionPath, 'session-config.json'), config =>
-            config.terminalReason === 'completed' && config.terminalAt === current.completedAt
+            config.terminalReason === 'completed' && config.terminalAt === fresh.completedAt
               ? { terminalReason: null, terminalAt: null } : null);
           if (stopped || inspect(chat)?.threadId !== chat.threadId ||
               hasProviderInvocationOwnerForSession(chat.sessionId)) continue;

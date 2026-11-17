@@ -260,11 +260,7 @@ const readContextTaskLabel = (sessionContext: unknown, taskId?: string | null): 
 
 export const formatTaskConversationTitle = (taskLabel: string, title: string): string => {
   const normalizedLabel = taskLabel.trim();
-  // Older controller tasks persisted implementation labels in their chat titles.
-  const stripControllerPrefix = (value: string): string => value.replace(
-    /^(?:\[AIDE\s+(?:draft|debug|improve|QA)\s*\d+\]\s*)+/i, ''
-  );
-  const normalizedTitle = stripControllerPrefix(title.trim());
+  const normalizedTitle = title.trim();
   if (!normalizedTitle) {
     return normalizedTitle;
   }
@@ -274,10 +270,10 @@ export const formatTaskConversationTitle = (taskLabel: string, title: string): s
       'i'
     );
     if (prefixedTitlePattern.test(normalizedTitle)) {
-      return stripControllerPrefix(normalizedTitle.replace(prefixedTitlePattern, '').trim());
+      return normalizedTitle.replace(prefixedTitlePattern, '').trim();
     }
   }
-  return stripControllerPrefix(normalizedTitle.replace(TASK_TITLE_PREFIX_PATTERN, '').trim());
+  return normalizedTitle.replace(TASK_TITLE_PREFIX_PATTERN, '').trim();
 };
 
 export const taskLabelFromConversationTitle = (title?: string | null): string =>

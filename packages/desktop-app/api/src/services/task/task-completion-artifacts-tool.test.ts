@@ -20,9 +20,9 @@ jest.mock('tsyringe', () => ({
   inject: () => () => {},
   delay: (factory: unknown) => factory,
 }));
-jest.mock('./task-scheduler-service', () => ({
+jest.mock('./task-execution-service', () => ({
   getConfiguredTaskEmployeeId: (task: any) => task?.sequence?.tool?.config?.employeeId,
-  TaskSchedulerService: class TaskSchedulerService {},
+  TaskExecutionService: class TaskExecutionService {},
 }));
 jest.mock('../agent/employee-management-service', () => ({
   EmployeeManagementService: class EmployeeManagementService {},

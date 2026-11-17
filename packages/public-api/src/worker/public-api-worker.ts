@@ -10,6 +10,7 @@ import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
 import { isTeamManagementRequest, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
+import { localKvUsageMiddleware } from './local-kv-usage';
 import { requestKvMiddleware } from './request-kv';
 import { pipelineApp, isRetiredCloudPipelineRequest, retiredCloudPipelineResponse, isPipelineRequest, isPipelinePageRequest, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
@@ -298,11 +299,12 @@ const authenticateManagedDeviceApiRequest = async (
 ): Promise<Response | boolean> => {
   const method = c.req.method.toUpperCase();
   const pathname = new URL(c.req.url).pathname;
-  const isManagedNotificationSend =
+  const isManagedNotificationMutation =
     method === 'POST' && ['/me/push/send', '/api/users/me/push/send',
       '/me/push/attention', '/api/users/me/push/attention'].includes(pathname);
+  const isManagedNativePush = isManagedNotificationMutation && pathname.endsWith('/send');
   const isManagedNotificationDelivery =
-    isManagedNotificationSend ||
+    isManagedNotificationMutation ||
     (method === 'GET' &&
       (pathname === '/me/push/devices' || pathname === '/api/users/me/push/devices'));
   const isDeviceConnectorRegistration =
@@ -398,8 +400,8 @@ const authenticateManagedDeviceApiRequest = async (
     if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
   }
 
-  // Device discovery is read-only. Only sending can repeat a push delivery.
-  if (isManagedNotificationSend) {
+  // Only native pushes can repeat a provider side effect. Attention is live fan-out.
+  if (isManagedNativePush) {
     if (!c.env.AGLIT_ARTIFACTS) {
       return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
     }
@@ -565,6 +567,7 @@ const isAllowedCorsOrigin = (origin: string | undefined, env: Env): origin is st
   }
 };
 
+app.use('*', localKvUsageMiddleware('public-api'));
 app.use('*', requestKvMiddleware());
 
 // Site authentication precedes CORS, assets, remote fallbacks and all device tunnels.

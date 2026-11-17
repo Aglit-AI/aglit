@@ -251,7 +251,7 @@ sequenceDiagram
     participant Auth as Existing authorization middleware
     participant Agent as EmployeeManagementService
     participant Tool as TaskTool
-    participant Scheduler as TaskSchedulerService
+    participant Scheduler as TaskExecutionService
     Caller->>Auth: Scoped tool request
     Auth->>Agent: Authorized request
     Agent->>Tool: Validated canonical tool input

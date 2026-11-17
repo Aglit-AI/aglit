@@ -163,7 +163,7 @@ test('provider retirement checkpoints and waits for the owned child to close', a
 });
 
 
-test('eligible Codex recovery waits for native activation acceptance', async () => {
+test('Codex recovery waits for activation and skips only chats still owned by a task run', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-restart-recovery-'));
   try {
     const profile = path.join(root, 'profile');
@@ -173,9 +173,21 @@ test('eligible Codex recovery waits for native activation acceptance', async () 
     const module = { exports: {} };
     const timers = [];
     const starts = [];
+    const runReads = [];
+    const DurableTaskRuntimeStore = {};
     const base = { employeeId:'employee', startTime:1200, provider:'codex', status:'active' };
     const imports = {
-      tsyringe: { container: { resolve: () => ({
+      tsyringe: { container: { resolve: type => type === DurableTaskRuntimeStore ? {
+        get: async id => {
+          runReads.push(id);
+          if (id === 'old-run') return { sessionId: 'previous-task-chat', state: 'succeeded' };
+          if (id === 'active-run') return { sessionId: 'active-task-chat', state: 'running' };
+          return null;
+        },
+        getActiveBySessionId: async () => null,
+        getResumableBySessionId: async sessionId =>
+          sessionId === 'waiting-task-chat' ? { state: 'waiting' } : null,
+      } : ({
         ensureStorageLoaded: async () => {}, listPendingApprovalSessionIds: () => ['approval'],
       }) } },
       '@aglit-ai/types': { isHiddenEmployeeId: () => false, isHiddenSessionId: () => false },
@@ -184,11 +196,20 @@ test('eligible Codex recovery waits for native activation acceptance', async () 
       '@aglit-ai/runtime-api/node/conversations/session-path-resolver': { resolveSessionPath: (_, chat) => chat.sessionId },
       '../api/src/runtime/desktop-approvals': { PausedToolService: {} },
       '../api/src/runtime/desktop-conversation-lifecycle': { readSessionTerminalReason: () => null },
-      '../api/src/services/chat/chat-history-service': { readSessionConfig: () => ({}) },
+      '../api/src/runtime/desktop-task-runtime': { DurableTaskRuntimeStore },
+      '../api/src/services/chat/chat-history-service': { readSessionConfig: session => ({
+        taskRunId: {
+          'previous-task-chat': 'old-run', 'active-task-chat': 'active-run',
+          'waiting-task-chat': 'missing-run',
+        }[session],
+      }) },
       '../api/src/utils/path-manager': { PathManager: {} },
       '../api/src/services/chat/chat-orchestrator-service': {
         getActiveProviderInvocations: () => [
           { ...base, sessionId:'eligible' },
+          { ...base, sessionId:'previous-task-chat' },
+          { ...base, sessionId:'active-task-chat' },
+          { ...base, sessionId:'waiting-task-chat' },
           { ...base, sessionId:'approval' },
           { ...base, sessionId:'paused', pausedByUser:true },
         ],
@@ -210,7 +231,9 @@ test('eligible Codex recovery waits for native activation acceptance', async () 
     const recovery = module.exports.createComputerUseUpdateChatRecovery({ userDataPath:profile, entries:async () => [] });
     recovery.checkpoint();
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile, 'update-chat-recovery.json'), 'utf8')).chats,
-      [{ employeeId:'employee', sessionId:'eligible', startedAt:1200, threadId:'native-eligible' }]);
+      ['eligible', 'previous-task-chat', 'active-task-chat', 'waiting-task-chat'].map(sessionId => ({
+        employeeId:'employee', sessionId, startedAt:1200, threadId:'native-' + sessionId,
+      })));
     recovery.start([]);
     timers.shift()();
     await new Promise(setImmediate);
@@ -218,10 +241,12 @@ test('eligible Codex recovery waits for native activation acceptance', async () 
     fs.unlinkSync(hold);
     timers.shift()();
     await new Promise(setImmediate);
-    assert.equal(starts.length, 1);
-    assert.equal(starts[0].sessionId, 'eligible');
-    assert.equal(starts[0].codexResumeSessionId, 'native-eligible');
-    assert.equal(starts[0].recordUserMessage, false);
+    assert.deepEqual(starts.map(input => input.sessionId), ['eligible', 'previous-task-chat']);
+    assert.deepEqual(runReads, ['old-run', 'active-run', 'missing-run']);
+    for (const input of starts) {
+      assert.equal(input.codexResumeSessionId, 'native-' + input.sessionId);
+      assert.equal(input.recordUserMessage, false);
+    }
     recovery.stop();
   } finally {
     fs.rmSync(root, { recursive:true, force:true });
