@@ -91,7 +91,6 @@ import {
 } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { getConfiguredTeamId } from '../services/remote/configured-team';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { readRecentChatAttention } from '../services/remote/chat-attention-events';
 import { TaskService } from '../services/task/task-service';
 import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import {
@@ -627,7 +626,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         if (evt.type === 'task_chat_ready' || evt.type === 'chat_attention') {
           const data = evt.data as Record<string, unknown> | undefined;
           const scope = remoteReq.authorizedSessionEventScope;
-          // Both live and replayed attention inherit only the consolidated middleware's
+          // Live attention and task-ready events inherit only the consolidated middleware's
           // authenticated scope. Routing inputs and frontend filtering are not authorization.
           if (
             !scope ||
@@ -763,23 +762,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         cleanup();
       });
 
-      // Subscribe before reading durable events: a launch racing the snapshot is delivered
-      // live, replayed, or both with the same identity/timestamp. Never manufacture attention
-      // from a session title or run state, including sessions completed during a disconnect.
+      // Task-ready events use durable run state. Chat attention only comes from live producers.
       if (remoteReq.authorizedSessionEventScope) {
         const since = Date.now() - 10 * 60 * 1000;
         const runtime = container.resolve(DurableTaskRuntimeStore);
         try {
-          for (const { data, recipientEmails } of await readRecentChatAttention(since)) {
-            if (cleanedUp) break;
-            globalSub(data.sessionId, data.employeeId, {
-              type: 'chat_attention',
-              sessionId: data.sessionId,
-              data,
-              timestamp: data.createdAt,
-              __attentionAudience: { recipientEmails },
-            });
-          }
           let afterSequence = 0;
           while (!cleanedUp) {
             const events = await runtime.listRecentEvents({
@@ -803,7 +790,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             }
           }
         } catch (error) {
-          console.warn('[ActiveSessionsStream] Durable attention replay failed:', error);
+          console.warn('[ActiveSessionsStream] Task-ready replay failed:', error);
           // Force the normal reconnect path to retry replay instead of silently losing it.
           cleanup();
           clearInterval(keepAlive);
