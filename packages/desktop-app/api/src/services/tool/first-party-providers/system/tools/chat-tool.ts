@@ -4175,6 +4175,7 @@ export class ChatTool extends ChatInvocationTool {
     const cleanedSettings: ProviderModelSettings = {
       chatProvider: normalizedChatProvider ?? undefined,
       chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
+      ...(typeof updates.useModelProxy === 'boolean' ? { useModelProxy: updates.useModelProxy } : {}),
       ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort')
         ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined }
         : {}),
