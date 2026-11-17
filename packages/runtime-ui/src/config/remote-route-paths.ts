@@ -6,6 +6,7 @@ import {
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
 } from '@aglit-ai/types';
+import { isStandaloneServer } from './standaloneServer';
 import { isElectronDesktopContext } from './electron-desktop-context';
 
 declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
@@ -86,6 +87,7 @@ export const isRemoteDevHostLocation = (
   if (!locationLike) {
     return false;
   }
+  if (isStandaloneServer()) return true;
   const hostname = typeof locationLike.hostname === 'string' ? locationLike.hostname : '';
   const port = typeof locationLike.port === 'string' ? locationLike.port : '';
   // Hosted consoles discover the account's devices through the public API.
