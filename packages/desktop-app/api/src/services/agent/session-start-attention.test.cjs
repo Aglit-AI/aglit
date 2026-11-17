@@ -36,6 +36,18 @@ test('announces an ordinary phone chat before any reply, only to its human parti
   assert.equal(payload.title, 'Assistant');
 });
 
+test('a membership announcement reaches only newly added current participants', async () => {
+  const { service, sent } = fixture({ deviceId: 'original-device',
+    allowedNotificationRecipientEmails: ['existing@example.com', 'new@example.com'] });
+  await service.publishSessionStartedAttention({ ...input,
+    eventId: 'participant-added:chat:membership',
+    participantEmails: ['new@example.com', 'outsider@example.com'],
+  });
+  assert.deepEqual(Array.from(sent[0][1]), ['new@example.com']);
+  assert.equal(sent[0][0].body, 'Chat shared with you');
+  assert.equal(sent[0][0].data.participantEmails, undefined);
+});
+
 test('does not broadcast when participant or original device scope is unavailable', async () => {
   for (const scope of [{}, { deviceId: 'device', allowedNotificationRecipientEmails: [] },
     { allowedNotificationRecipientEmails: ['participant@example.com'] }]) {
