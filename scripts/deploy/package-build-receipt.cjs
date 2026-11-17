@@ -139,6 +139,10 @@ async function begin(options) {
           console.warn('[PackageOutput] Cleanup deferred: '+String(error.message).slice(0,200));
         }
       }
+      if (allocation) {
+        try { require('./package-output-allocation.cjs').retireBuildTools(allocation); }
+        catch { console.warn('[PackageOutput] Temporary build tools retained; original native closure or pinned bytes unavailable.'); }
+      }
       if (success && windowsOutput) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
