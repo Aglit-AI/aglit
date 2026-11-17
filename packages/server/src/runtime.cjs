@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {parseArgs}=require('node:util');
 const {Miniflare,Log,LogLevel,Response:RelayResponse,WebSocketPair,fetch:relayFetch}=require('miniflare');
 const {createRelay}=require('./relay-server.cjs');
+const {createHttpFront,uiManifest}=require('./http-front.cjs');
 const {connectDevice}=require('./relay-connector.cjs');
 const {parse}=require('dotenv');
 const {deploymentPolicy,secureAuthUrl,validateDeploymentEnvironment}=require('../../public-api/src/auth/deployment.ts');
@@ -14,8 +15,8 @@ const {providerSettings,bindProviderSecrets}=require('./provider-settings.cjs');
 const {createApnsFetch}=require('../../public-api/src/server/apns-http2.cjs');
 const {developmentTailscaleOrigin}=require('../../public-api/src/worker/remote-access/private-device-transport.ts');
 async function main(){
- const {values,positionals}=parseArgs({allowPositionals:true,options:{config:{type:'string'},'state-dir':{type:'string'},'secrets-file':{type:'string'},license:{type:'string'},'probe-auth':{type:'boolean'},help:{type:'boolean'}}});
- if(values.help){console.log('aglit-server connect --config PRIVATE-CONNECTOR-FILE\naglit-server <start|check> --config FILE --state-dir DIRECTORY [--license FILE] [--secrets-file FILE]\nOptional enterprise license disables login reporting. Unix, Node24+. Listener is loopback-only.');return;}
+ const {values,positionals}=parseArgs({allowPositionals:true,options:{config:{type:'string'},'state-dir':{type:'string'},'secrets-file':{type:'string'},license:{type:'string'},'probe-auth':{type:'boolean'},help:{type:'boolean'},'api-only':{type:'boolean'}}});
+ if(values.help){console.log('aglit-server connect --config PRIVATE-CONNECTOR-FILE\naglit-server <start|check> --config FILE --state-dir DIRECTORY [--license FILE] [--secrets-file FILE]\nOptional enterprise license disables login reporting. Unix, Node24+. Listener is loopback-only. Start serves the full Console UI, API, streaming and WebSocket proxy. --api-only is for separately managed UI frontends.');return;}
  const command=positionals[0];
  if(process.platform==='win32')throw Error('unix_private_storage_required');
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
@@ -81,10 +82,11 @@ async function main(){
  }
  // Validate before creating keys, storage or a listener. Ambient secrets are never bindings.
  if(policy.oidc.some(p=>p.clientSecretEnv&&!secrets[p.clientSecretEnv]))throw Error('provider_secret_required');
+ const assets=values['api-only']?null:uiManifest(__dirname);
  privateDirectory(state);
  const lock=path.join(state,'server.lock'),lockNonce=crypto.randomUUID();
  try{createPrivate(lock,JSON.stringify({pid:process.pid,nonce:lockNonce}));}catch{throw Error('state_in_use_or_recovery_required');}
- let mf,timer,relay;
+ let mf,timer,relay,front;
  let requestStop;const stopped=new Promise(resolve=>{requestStop=resolve;});
  process.once('SIGINT',requestStop);process.once('SIGTERM',requestStop);process.once('disconnect',requestStop);
  process.on('message',message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-server-stop-v1')requestStop();});
@@ -105,17 +107,18 @@ async function main(){
   const apnsFetch=source.push?.apns?createApnsFetch({sandbox:source.push.apns.sandbox,bundleId:source.push.apns.bundleId,Response:RelayResponse}):null;
   const workerOptions={modules:true,modulesRoot:__dirname,compatibilityDate:manifest.compatibilityDate,compatibilityFlags:manifest.compatibilityFlags};
   const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_TRANSPORT_PROVIDER','AGLIT_TAILSCALE_DOMAIN','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
-  mf=new Miniflare({host:'127.0.0.1',port:source.port,upstream:source.publicOrigin,cf:false,log:new Log(LogLevel.NONE),verbose:false,
+  mf=new Miniflare({host:'127.0.0.1',port:values['api-only']?source.port:0,upstream:source.publicOrigin,cf:false,log:new Log(LogLevel.NONE),verbose:false,
    kvPersist:path.join(state,'kv'),r2Persist:path.join(state,'r2'),durableObjectsPersist:path.join(state,'do'),cachePersist:path.join(state,'cache'),
    workers:[{...workerOptions,name:'aglit-enterprise-server',scriptPath:path.join(__dirname,'worker.js'),bindings,kvNamespaces:manifest.kv,r2Buckets:manifest.r2,durableObjects:manifest.durableObjects,
     serviceBindings:{...(apnsFetch?{AGLIT_APNS_TRANSPORT:apnsFetch}:{}),...(relayEnabled?{AGLIT_REVERSE_RELAY:request=>relay.fetch(request)}:{}),NOTIFICATION_CAPABILITIES:'aglit-enterprise-notification'}},
     {...workerOptions,name:'aglit-enterprise-notification',scriptPath:path.join(__dirname,'notification-worker.js'),bindings:notifications,kvNamespaces:manifest.kv.filter(name=>['SUBDOMAIN_REGISTRY','SCOPED_REMOTE_DEVICES'].includes(name))}]});
-  await mf.ready;
+  const address=await mf.ready;
+  if(!values['api-only'])front=await createHttpFront({directory:__dirname,artifact:assets,origin:source.publicOrigin,port:source.port,upstreamPort:Number(new URL(address).port)});
   const notification=await mf.getWorker('aglit-enterprise-notification');
   if((await notification.fetch(source.publicOrigin+'/__server_service_probe')).status!==404)throw Error('server_configuration_incomplete');
   console.log('Aglit enterprise server listening on 127.0.0.1:'+source.port+'. Public origin: '+source.publicOrigin);
   const expiry=()=>{const remaining=license.expiresAt*1000-Date.now();if(remaining<=0)requestStop();else timer=setTimeout(expiry,Math.min(30000,remaining));};if(license)expiry();
   await stopped;
- }finally{clearInterval(timer);relay?.close();try{await mf?.dispose();}finally{const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
+ }finally{clearInterval(timer);relay?.close();try{await front?.stop();await mf?.dispose();}finally{const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
 }
-main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});
+main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});

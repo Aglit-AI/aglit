@@ -77,6 +77,7 @@ async function prepare({reuseOnly=false}={}){
    await build(mergeConfig(websiteConfig.config,{root:website,configFile:false,envDir:false,build:{outDir:path.join(artifact,'website'),emptyOutDir:true,watch:null}}));
   }finally{process.env=previousEnv;}
   verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
+  fs.copyFileSync(path.join(server,'src/http-front.cjs'),path.join(artifact,'http-front.cjs'));
   for(const name of ['runtime.cjs','install.cjs','transfer-custody.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
   const files={};
   function inventory(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){

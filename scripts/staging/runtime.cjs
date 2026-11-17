@@ -44,55 +44,8 @@ function readyPort(port,child){return new Promise((resolve,reject)=>{
 });}
 
 // Only manifest-admitted, content-hashed JS/CSS receive immutable caching or gzip.
-function createAssetResponder(directory,artifact,mime){
- const zlib=require('node:zlib'),{promisify}=require('node:util'),gzip=promisify(zlib.gzip);
- const cached=new Map(),pending=new Map();let cacheBytes=0;
- const maxSource=8*1024*1024,maxCache=16*1024*1024,maxEntries=64,maxConcurrent=2;
- function qualities(header){
-  const values=new Map();
-  for(const item of String(header||'').slice(0,2048).split(',')){
-   const [token,...parameters]=item.trim().toLowerCase().split(';'),name=token.trim();if(!name)continue;
-   const q=parameters.find(p=>p.trim().startsWith('q='));
-   const value=q?Number(q.trim().slice(2)):1;
-   values.set(name,Number.isFinite(value)&&value>=0&&value<=1?value:0);
-  }
-  return {gzip:values.get('gzip')??values.get('*')??0,identity:values.get('identity')??(values.get('*')===0?0:1)};
- }
- async function compressed(file,absolute,stat){
-  const hash=artifact.files[file],key=file+':'+hash;
-  if(cached.has(key))return cached.get(key);
-  if(pending.has(key))return pending.get(key);
-  // Never queue unbounded compression work on the API host. Other requests can
-  // use the unchanged identity representation while both slots are occupied.
-  if(pending.size>=maxConcurrent||stat.size>maxSource)return null;
-  const work=(async()=>{
-   const bytes=await fs.promises.readFile(absolute);
-   if(bytes.length!==stat.size||crypto.createHash('sha256').update(bytes).digest('hex')!==hash)throw Error('Staging asset differs from manifest');
-   const body=await gzip(bytes,{level:6});
-   if(body.length>=bytes.length)return null;
-   while(cached.size&&(cacheBytes+body.length>maxCache||cached.size>=maxEntries)){
-    const oldest=cached.keys().next().value;cacheBytes-=cached.get(oldest).length;cached.delete(oldest);
-   }
-   cached.set(key,body);cacheBytes+=body.length;return body;
-  })();
-  pending.set(key,work);try{return await work;}finally{pending.delete(key);}
- }
- return async function sendAsset(req,res,file,verifiedBytes){
-  const hash=artifact.files[file];
-  if(!hash){res.writeHead(503,{'cache-control':'no-store'});res.end('Staging renderer unavailable');return;}
-  const absolute=path.join(directory,file),size=verifiedBytes?.length??fs.statSync(absolute).size,html=file.endsWith('.html');
-  const immutable=/^assets\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file);
-  const quality=qualities(req.headers['accept-encoding']);
-  const body=!verifiedBytes&&immutable&&!req.headers.range&&quality.gzip>0&&quality.gzip>=quality.identity?await compressed(file,absolute,{size}):null;
-  if(!body&&quality.identity===0){res.writeHead(406,{'cache-control':'no-store',...(immutable?{'vary':'Accept-Encoding'}:{})});res.end();return;}
-  const etag='"'+(body?crypto.createHash('sha256').update(body).digest('hex'):hash)+'"';
-  const headers={'content-type':mime[path.extname(file)]||'application/octet-stream','content-length':body?body.length:size,'x-content-type-options':'nosniff','cache-control':immutable?'public, max-age=31536000, immutable':html?'no-store':'no-cache','etag':etag,...(immutable?{'vary':'Accept-Encoding'}:{}),...(body?{'content-encoding':'gzip'}:{})};
-  const matches=String(req.headers['if-none-match']||'').split(',').map(value=>value.trim().replace(/^W\//,'')).some(value=>value==='*'||value===etag);
-  if(immutable&&matches){delete headers['content-length'];res.writeHead(304,headers);res.end();return;}
-  res.writeHead(200,headers);
-  if(req.method==='HEAD')res.end();else if(body||verifiedBytes)res.end(body??verifiedBytes);else fs.createReadStream(absolute).once('error',()=>res.destroy()).pipe(res);
- };
-}
+const {createAssetResponder,resolveStaticFile:resolveSharedStaticFile,proxyRequest}=require(fs.existsSync(path.join(__dirname,'http-front.cjs'))?'./http-front.cjs':'../../packages/server/src/http-front.cjs');
+
 
 
 function createRetainedAssetResponder(state,slot,mime){
@@ -129,40 +82,8 @@ function createRetainedAssetResponder(state,slot,mime){
  };
 }
 
-function resolveStaticFile(artifact,pathname,req){
- if(!['GET','HEAD'].includes(req.method))return null;
- const relative=pathname.startsWith('/remote-access/')?pathname.slice('/remote-access/'.length):pathname.slice(1);
- const file='assets/'+relative;
- const params=new URL(req.url,ORIGIN).searchParams;
- const nativeClient=params.get('client')==='mobile'||/Aglit-Mobile/i.test(String(req.headers['user-agent']||''));
- if(pathname==='/oauth/callback'){
-  const state=params.get('state');
-  if(state?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='))return null;
- }
- if(['/','/index.html','/oauth/callback','/auth/apple/callback'].includes(pathname)&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
- const websiteFile='website/'+pathname.slice(1);
- if(!pathname.startsWith('/remote-access/')&&artifact.files[websiteFile]&&websiteFile!=='website/index.html')return websiteFile;
- if(artifact.files[file]&&file!=='assets/index.html')return file;
- if(pathname==='/'||pathname==='/index.html'||pathname==='/oauth/callback'||pathname==='/login'||pathname==='/account/server'||/^\/devices\/[0-9a-f-]{36}\/?$/.test(pathname)||pathname==='/remote-access'||pathname==='/remote-access/'||/^\/(?:devices\/[0-9a-f-]{36}\/)?(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^.]*)?\/?$/.test(pathname))return 'assets/index.html';
- return null;
-}
-
-function proxyStagingRequest(req,res,headers,port=58988){
- const fail=()=>{
-  if(res.destroyed||res.writableEnded)return;
-  if(res.headersSent){res.destroy();return;}
-  res.writeHead(502,{'cache-control':'no-store'});res.end('Staging service unavailable');
- };
- const upstream=http.request({host:'127.0.0.1',port,path:req.url,method:req.method,headers},response=>{
-  response.on('error',fail);
-  res.writeHead(response.statusCode||502,response.headers);response.pipe(res);
- });
- upstream.on('error',fail);
- req.on('error',()=>upstream.destroy());
- req.once('aborted',()=>upstream.destroy());
- res.once('close',()=>upstream.destroy());
- req.pipe(upstream);
-}
+function resolveStaticFile(artifact,pathname,req){return resolveSharedStaticFile(artifact,pathname,req,ORIGIN);}
+function proxyStagingRequest(req,res,headers,port=58988){return proxyRequest(req,res,headers,port);}
 
 async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')){
  if(process.platform!=='darwin')throw Error('Initial staging host requires its original macOS launchd session');
@@ -201,7 +122,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  const authFile=path.join(state,'auth.env'),authStat=fs.lstatSync(authFile);
  if(!authStat.isFile()||authStat.isSymbolicLink()||authStat.nlink!==1||authStat.uid!==process.getuid()||authStat.mode&0o077||fs.realpathSync(authFile)!==authFile)throw Error('Private installed server secrets required');
  await freePort(58988); // Refuse adoption of an unrelated existing listener.
- const child=spawn(process.execPath,[cli,'start','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
+ const child=spawn(process.execPath,[cli,'start','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
   cwd:install,env:{PATH:'/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
     AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
     ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,
