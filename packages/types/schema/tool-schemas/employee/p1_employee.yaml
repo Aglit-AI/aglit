@@ -1,6 +1,9 @@
 p1_employee:
   displayName: Employee
-  description: Discover employees and operate their canonical tasks over the existing paired private-device channels. Use list_tasks to find tasks and continue their original task and chat IDs. Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task. When an existing local task lacks a required device or this computer is overloaded, use reassign_task after checking the destination devices and capacity; preserve its original task/history instead of creating replacement work.
+  description: >-
+    Discover employees and operate their canonical tasks over the existing paired private-device channels. Use list_tasks to find tasks and continue their original task and chat IDs.
+    Write delegation messages, reassignment reasons, and follow-ups as readable notes to a coworker. Use complete sentences, normal spaces between words, and standard punctuation. Separate the goal, relevant context, and completion criteria into short paragraphs or bullets when needed. Reread the exact text before calling the tool and fix any words run together.
+    Enrolled device-key signatures, encryption and runtime approvals remain enforced. No company package, reporting-line ACL, mirrored manager task or extra workspace setup is required. Local tasks stay on p1_task. When an existing local task lacks a required device or this computer is overloaded, use reassign_task after checking the destination devices and capacity; preserve its original task/history instead of creating replacement work.
   x_aglit_ai_autoexecute:
     - team_security_status
     - list_pending_approvals
