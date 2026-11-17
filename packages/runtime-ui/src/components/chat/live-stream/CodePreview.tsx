@@ -51,10 +51,10 @@ const formatLanguage = (language?: string | null): string | null => {
   const map: Record<string, string> = {
     typescript: 'typescript',
     ts: 'typescript',
-    tsx: 'tsx',
+    tsx: 'typescript',
     javascript: 'javascript',
     js: 'javascript',
-    jsx: 'jsx',
+    jsx: 'javascript',
     json: 'json',
     markdown: 'markdown',
     md: 'markdown',

@@ -165,7 +165,7 @@ export const FileViewResponse = memo(
             maxHeightClassName="max-h-[240px]"
           />
         ) : content && !show3dPreview ? (
-          <FileTextContent content={content} />
+          <FileTextContent content={content} filePath={filePath} />
         ) : null}
         {show3dPreview && filePath && (
           <Suspense fallback={<div style={{ height: 280 }} aria-label="Loading 3D preview" />}>
