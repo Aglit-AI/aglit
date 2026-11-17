@@ -134,9 +134,9 @@ export const TerminalActionTimelinePreview = memo(
                 ) : isError ? (
                   <div className="text-[10px] text-rose-300">Terminal action failed</div>
                 ) : (
-                  <span className="sr-only" data-terminal-empty-state>
-                    No terminal output
-                  </span>
+                  <div className="text-[10px] leading-[14px] text-neutral-400" data-terminal-empty-state>
+                    No terminal output was captured for this action.
+                  </div>
                 )}
               </div>
             ) : !requestText ? (
