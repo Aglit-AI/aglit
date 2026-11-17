@@ -383,8 +383,14 @@ class SessionEventsManager {
     await this.subscribeToSession(sessionId, resolvedEmployeeId);
   }
 
-  forceReconnectAllForScopeChange(): void {
+  reconnectForScopeChange(accountChanged: boolean, readyDeviceId: string | null): void {
     for (const [sessionId, store] of Array.from(this.sessions.entries())) {
+      // Scoped chats own their transport. A healthy stream keeps its connection
+      // when the page selects or reauthenticates another computer.
+      if (!accountChanged && store.scope &&
+          (store.scope.deviceId !== readyDeviceId || !this.blockedHttpSessions.has(sessionId))) {
+        continue;
+      }
       const employeeId = store.employeeId?.trim();
       if (!employeeId) {
         continue;

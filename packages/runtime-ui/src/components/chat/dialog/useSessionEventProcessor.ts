@@ -123,9 +123,10 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     }
   }, [isOpen, sessionId]);
 
+  const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+  const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
+
   useEffect(() => {
-    const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
-    const targetEmployeeId = currentSession?.employeeId ?? employeeId ?? resolvedAgent?.id ?? null;
     if (!targetSessionId || !targetEmployeeId) {
       return;
     }
@@ -171,15 +172,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       release?.();
       window.clearInterval(interval);
     };
-  }, [
-    sessionId,
-    deviceId,
-    currentSession?.id,
-    currentSession?.employeeId,
-    employeeId,
-    resolvedAgent?.id,
-    storeSessionKey,
-  ]);
+  }, [targetSessionId, targetEmployeeId, deviceId]);
 
   useEffect(() => {
     const targetSessionId =
