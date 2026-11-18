@@ -12,6 +12,7 @@ import { mountPasswordList } from './password-list';
 import { listTeamPasswords, revealSettingsPassword, updateSettingsPassword } from './password-settings-source';
 import { teamManagementBrowser } from '../../management/teams/browser';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
+import { mountTeamFolders } from './TeamFoldersSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -89,7 +90,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       root.querySelector('#message')!.textContent = '';
       void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
+        mountFolders: mountTeamFolders,
         mountAccountPool: mountTeamAccountPool,
+        mountCustomModels: (host, team, signal) => mountTeamAccountPool(host, team, signal, true),
         mountPasswords: (host, team, signal, onCount) => mountPasswordList(host, {
           sharedOnly: true, signal, onCount,
           load: requestSignal => listTeamPasswords(team.teamId, team.agents, team.canManage, requestSignal),

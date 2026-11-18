@@ -148,7 +148,7 @@ async function createUi(interactive, prompts) {
       const connectionId = eligible.length === 1 ? eligible[0].id : await answer(p.select({ message: 'Choose your account',
         initialValue: eligible.some(value => value.id === preferred) ? preferred : defaultPool?.id ?? eligible[0].id,
         options: eligible.map(value => ({ value: value.id, label: isAccountPool(value)
-          ? 'Team Account Pool' + (eligible.filter(isAccountPool).length > 1 ? ' · ' + clean(value.name) : '')
+          ? 'Model Account Pool' + (eligible.filter(isAccountPool).length > 1 ? ' · ' + clean(value.name) : '')
           : clean(value.name) })) }));
       const connection = eligible.find(value => value.id === connectionId);
       const models = connection.models.filter(model => model.provider === provider);

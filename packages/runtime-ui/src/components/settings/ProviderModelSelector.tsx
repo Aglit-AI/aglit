@@ -168,7 +168,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
           .filter(value => value.models.some(model => model.provider === provider))
           .map(value => <option key={value.id} value={value.id}>{isAccountPool(value)
-            ? `Team Account Pool${providerPools.length > 1 ? ` · ${value.name}` : ''}`
+            ? `Model Account Pool${providerPools.length > 1 ? ` · ${value.name}` : ''}`
             : value.name}</option>)}
       </select>
     </label>

@@ -19,10 +19,10 @@ The same owner can select a direct account or register an original device
 through the encrypted account channel. Automatic peer discovery is limited
 to the verified team of the current computer.
 
-## Team Account Pool
+## Model Account Pool
 
 Open **Teams** in Console settings and select a team. Its administrators can add
-detected provider accounts from enrolled computers to **Team Account Pool**.
+detected provider accounts from enrolled computers to **Model Account Pool**.
 Accepted team members can view and use the pool. The team registry stores only
 references to the originating computer and connection; provider tokens stay on
 that computer. Team requests use the encrypted Responses transport and recheck
@@ -32,6 +32,14 @@ select a direct provider connection.
 On an updated enrolled computer, saved owner pools import into its verified
 team once. A revision check and per-device import receipt make retries safe.
 The original pool records are removed after the team registry accepts them.
+
+### Custom Models
+
+Open **Teams** → **Custom Models** to add an endpoint on an enrolled team
+computer or share an endpoint already detected there. Configure the endpoint
+on the hosting computer and enter its loopback URL when adding it. The team
+registry stores a reference to the original computer and endpoint. Requests
+run on that computer, which applies endpoint authentication.
 
 ## Runtime ownership
 
@@ -43,7 +51,7 @@ The CLI can also use the original installation owner's protected Codex account.
 No recursive account-directory scan, credential copy or native sign-in is performed.
 
 Direct registrations and preferences use the signed-in owner's SQLite row.
-Team Account Pool membership uses the team access store and its current revision.
+Model Account Pool membership uses the team access store and its current revision.
 Neither store contains credentials.
 
 The consolidated Remote Access middleware authenticates and decrypts remote

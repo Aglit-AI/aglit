@@ -15,6 +15,7 @@ import { readTeamAccountPool, teamPoolHost } from '../../../../provider/team-mod
 
 const fields: Record<string, string[]> = {
   team_pool_inventory: ['team_id'], team_pool_replace: ['team_id','accounts','expected_revision'],
+  team_custom_model_save: ['team_id','endpoint_url','model_id','name','expected_revision'],
   voice_profiles: [], connect_voice: ['provider','browser_profile'], disconnect_voice: ['connection_id'], select_voice: ['connection_id'],
   catalog: ['employee_id','use_model_proxy','connection_id','local_only'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
@@ -89,6 +90,7 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
       .map(account => ({
         connectionId: account.id, name: account.name, providers: [...new Set(account.models.map(model => model.provider))],
         available: account.available && (account.expiresAt ?? Infinity) > Date.now(),
+        ...(account.id.startsWith('local:custom:') ? { models: account.models.map(model => ({ id: model.id, name: model.name })) } : {}),
       })) };
   }
   if (operation === 'voice_profiles') return { action: 'model_proxy', voice_profiles: listConsumerVoiceProfiles(owner) };
@@ -149,17 +151,28 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
     if (typeof args.expected_revision !== 'number') throw Error('Revision required');
     return {action:'model_proxy',snapshot:await service.register({device_id:args.device_id,name:args.name,identity_fingerprint:args.identity_fingerprint,expected_revision:args.expected_revision})};
   }
+  const teamCustom = operation === 'team_custom_model_save' ? await (async () => {
+    const teamId = args.team_id;
+    if (typeof teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(teamId) || !Number.isSafeInteger(args.expected_revision))
+      throw Error('Team and current model settings revision required');
+    const caller = projectPreferencePrincipal(owner, context);
+    const current = await teamPoolHost(storage, caller.token, teamId);
+    if (!current.pool.canManage) throw Error('Current team administrator required');
+    if (current.pool.revision !== args.expected_revision) throw Error('Model Account Pool changed. Refresh and try again.');
+    return { teamId, token: caller.token, ...current };
+  })() : undefined;
   const config = await settings.getSettings();
   const existing = config.providerSettings?.customEndpoints ?? [];
   let endpoints: RegisteredEndpoint[];
   let selection: Record<string,string> = {};
-  if (operation === 'save') {
+  let savedCustomId: string | undefined;
+  if (operation === 'save' || teamCustom) {
     const url = endpointUrl(args.endpoint_url), id = modelId(args.model_id);
     const previous = args.endpoint_id ? existing.find(value => value.id === args.endpoint_id) :
       existing.find(value => { try { return !value.headers?.length && endpointUrl(value.endpointUrl) === url; } catch { return false; } });
     if (args.endpoint_id && !previous) throw Error('Endpoint changed. Refresh and retry.');
     if (previous?.headers?.length) throw Error('Credential endpoints must be managed through provider sign-in.');
-    if (!args.endpoint_id && previous?.models?.chat?.some(value => value.id === id)) throw Error('This model is already registered for that endpoint.');
+    if (!teamCustom && !args.endpoint_id && previous?.models?.chat?.some(value => value.id === id)) throw Error('This model is already registered for that endpoint.');
     let catalog: Awaited<ReturnType<typeof discover>> | undefined;
     try { catalog = await discover(url); } catch { /* Manual model IDs are supported. */ }
     const models = new Map((previous?.models?.chat ?? []).map(value => [value.id,value]));
@@ -173,6 +186,7 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
       capabilities:[...new Set([...(previous?.capabilities ?? []),'chat' as const])],headers:[],
       models:{...previous?.models,chat:[...models.values()]},createdAt:previous?.createdAt ?? new Date().toISOString()};
     endpoints = [...existing.filter(value => value.id !== endpoint.id),endpoint];
+    if (teamCustom) savedCustomId = endpoint.id;
     if (args.select_model === true) selection = {chatProvider:'custom',chatModel:id,chatEndpointId:endpoint.id};
   } else {
     if (typeof args.connection_id !== 'string' || !args.connection_id.startsWith('local:custom:') || typeof args.expected_revision !== 'number') throw Error('Invalid custom model deletion');
@@ -195,6 +209,17 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
   const saved = (await settings.getSettings()).providerSettings?.customEndpoints ?? [];
   if (JSON.stringify(saved.map(value => [value.id,value.name,value.endpointUrl,value.models?.chat?.map(model => [model.id,model.displayName])])) !==
       JSON.stringify(endpoints.map(value => [value.id,value.name,value.endpointUrl,value.models?.chat?.map(model => [model.id,model.displayName])]))) throw Error('Custom model persistence could not be verified');
+  if (teamCustom && savedCustomId) {
+    const current = await teamPoolHost(storage, teamCustom.token, teamCustom.teamId);
+    if (!current.pool.canManage || current.deviceId !== teamCustom.deviceId)
+      throw Error('Team or administrator changed before sharing the custom model');
+    const account = { deviceId: current.deviceId, connectionId: 'local:custom:' + savedCustomId };
+    const exists = current.pool.accounts.some(ref => ref.deviceId === account.deviceId && ref.connectionId === account.connectionId);
+    const teamPool = exists ? current.pool : await readTeamAccountPool(teamCustom.token, teamCustom.teamId, {
+      expectedRevision: teamCustom.pool.revision, accounts: [...teamCustom.pool.accounts, account],
+    });
+    return { action: 'model_proxy', team_pool: teamPool };
+  }
   return {action:'model_proxy',snapshot:await service.snapshot()};
 }
 
