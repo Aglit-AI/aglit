@@ -26,6 +26,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
 import { createDesktopPublicApiClient } from '../../utils/public-api-client';
 import { publishChatAttention } from './chat-attention-events';
+import { notificationProofAssetUri } from './notification-presentation-journal';
 
 const STORAGE_NAMESPACE = 'push-devices';
 const NOTIFICATION_ACTION_NAMESPACE = 'notification-actions';
@@ -660,9 +661,19 @@ export class PushNotificationService {
       sensitive.proofImageUrl ??
       params.payload.imageUrl ??
       (data as Record<string, unknown>).proofImageUrl;
+    const target = readChatSessionTarget(data);
+    const eventId = readNotificationString(data.eventId);
+    const presentation = target && eventId && params.payload.type !== 'sign_in_requested'
+      ? {
+          ...target,
+          eventId,
+          imageAssetUri: notificationProofAssetUri(image, target),
+        }
+      : undefined;
     const record = {
       timestamp: new Date().toISOString(),
       mode: params.mode,
+      ...(presentation ? { presentation } : {}),
       recipients:
         params.recipientEmails.length > 0 ? params.recipientEmails : ['authenticated-owner'],
       content: {
@@ -1360,6 +1371,10 @@ export class PushNotificationService {
     if (sessionAudience) {
       payload = { ...payload, data: { ...payload.data, allowedNotificationRecipientEmails: recipientEmails } };
       if (sensitivePayload) sensitivePayload = { ...sensitivePayload, allowedNotificationRecipientEmails: recipientEmails };
+    }
+    if (readChatSessionTarget(payload.data ?? {}) &&
+        (typeof payload.data?.eventId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.data.eventId))) {
+      payload = { ...payload, data: { ...payload.data, eventId: crypto.randomUUID() } };
     }
     // In-app attention is independent of OS push subscription/preferences. Keep
     // those policies in the unchanged relay path below, not on the chat stream.

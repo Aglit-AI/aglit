@@ -9,6 +9,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
 import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
@@ -1655,6 +1656,27 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   });
 
   baseRouter.registerRoutes([
+    {
+      path: '/:sessionId/notification-presentation/:eventId',
+      method: 'GET',
+      handler: async (req, res) => {
+        const authorized = (req as RemoteAccessRequest).authorizedSessionEventScope;
+        if (!authorized?.canAccessAttention) {
+          return res.status(403).json({ error: 'Authenticated viewer scope required' });
+        }
+        const { deviceId, employeeId } = req.query;
+        const { sessionId, eventId } = req.params;
+        if (Object.keys(req.query).some(key => key !== 'deviceId' && key !== 'employeeId') ||
+            deviceId !== authorized.deviceId || typeof employeeId !== 'string' ||
+            ![employeeId, sessionId, eventId].every(id => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id))) {
+          return res.status(400).json({ error: 'Invalid notification scope' });
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        const result = await findNotificationPresentation({ deviceId, employeeId, sessionId, eventId },
+          recipientEmails => authorized.canAccessAttention!({ employeeId, sessionId, recipientEmails }));
+        return result ? res.json(result) : res.status(404).json({ error: 'Notification details unavailable' });
+      },
+    },
     { path: '/:sessionId/approval-oversight', method: 'GET', handler: oversight.inventory },
     { path: '/:sessionId/approval-oversight/decision', method: 'POST', handler: oversight.decision },
     {
