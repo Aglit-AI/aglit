@@ -95,7 +95,7 @@ function recoverClosedFailures(selected,producer){
   const {binding,bindingSha256}=held.transfer,previous=binding.producer;
   transfer.requireReplacement(previous,producer);
   const proof=transfer.nativeProducer(stateRoot,previous.pipelineId,previous.runId,previous.attemptId,true);
-  onTarget(selected,remote('recover',[binding.owner,bindingSha256,proof]));
+  onTarget(selected,remote('recover',[binding.owner,bindingSha256,proof,producer]));
   held=pending();
  }
  if(held?.candidate){
@@ -108,36 +108,37 @@ function recoverClosedFailures(selected,producer){
 async function deploy(reuseOnly=false){
  const selected=target();
  // Confirm the target is already provisioned before spending resources on a build.
- onTarget(selected,'test -f "$HOME/.aglit-ai/staging/host.json" && test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"');
- const receiver=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
+ const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
+ const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
  const artifact=await require('./prepare.cjs').prepare({reuseOnly});
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const owner=require('node:crypto').randomUUID(),binding={version:1,owner,receiverHardwareUuid:receiver.hardwareUuid,sourceSha:source.sourceSha,artifactSha256:transfer.sha(fs.readFileSync(path.join(artifact,'manifest.json'))),producer:transfer.currentProducer(source.sourceSha)};
  const bindingHash=transfer.sha(JSON.stringify(binding));
  const archive=path.join(artifact,'../transfer.tar.gz');
+ const intake='.aglit-ai/staging/incoming/transfers/'+owner,remoteIntake='"$HOME/'+intake+'"';
  let installStarted=false,uploadAdmitted=false;
  try{
   recoverClosedFailures(selected,binding.producer);
   onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('reserve',[binding])));
   uploadAdmitted=true;
-  if(selected.mode==='local')fs.cpSync(artifact,path.join(os.homedir(),'.aglit-ai/staging/incoming/artifact'),{recursive:true});
+  if(selected.mode==='local')fs.cpSync(artifact,path.join(os.homedir(),intake,'artifact'),{recursive:true});
   else{
    // One archive avoids a network round trip for every renderer asset.
    command('/usr/bin/tar',['-czf',archive,'-C',path.dirname(artifact),path.basename(artifact)]);
    if(selected.mode==='aglit-ssh'){
-    const [executable,args]=targetCommand(selected,'/usr/bin/tar -xzf - -C "$HOME/.aglit-ai/staging/incoming"');
+    const [executable,args]=targetCommand(selected,'/usr/bin/tar -xzf - -C '+remoteIntake);
     const input=fs.openSync(archive,'r');
     // The private tunnel can take more than three minutes for a full artifact.
     try{command(executable,args,input,10*60*1000);}
     finally{fs.closeSync(input);}
    }else{
-    command('scp',['-q',archive,selected.sshTarget+':.aglit-ai/staging/incoming/transfer.tar.gz']);
-    onTarget(selected,'/usr/bin/tar -xzf "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz" -C "$HOME/.aglit-ai/staging/incoming" && /bin/rm "$HOME/.aglit-ai/staging/incoming/transfer.tar.gz"');
+    command('scp',['-q',archive,selected.sshTarget+':'+intake+'/transfer.tar.gz']);
+    onTarget(selected,'cd '+remoteIntake+' && /usr/bin/tar -xzf transfer.tar.gz && /bin/rm transfer.tar.gz');
    }
   }
   installStarted=true;
   try{
-   onTarget(selected,quote(selected.nodeBinary)+' "$HOME/.aglit-ai/staging/incoming/artifact/install.cjs" '+quote(owner)+' '+quote(bindingHash));
+   onTarget(selected,quote(selected.nodeBinary)+' '+remoteIntake+'/artifact/install.cjs '+quote(owner)+' '+quote(bindingHash));
   }catch(error){
    if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash))throw error;
    console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');

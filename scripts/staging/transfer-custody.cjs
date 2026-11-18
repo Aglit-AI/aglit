@@ -278,10 +278,10 @@ function createCustody({hardwareUuid,processIdentity}={}){
   try{
    fs.mkdirSync(root,{mode:0o700});owned=true;
    fs.renameSync(staged,path.join(root,'reservation'));syncDirectory(root);syncDirectory(intent);syncDirectory(state);
-   const incoming=path.join(state,'incoming');directory(incoming,true);
-   const artifact=path.join(incoming,'artifact');if(fs.existsSync(artifact)){
-    canonical(artifact);need(fs.realpathSync(artifact)===artifact);fs.rmSync(artifact,{recursive:true});
-   }
+   const incoming=directory(path.join(state,'incoming'),true);
+   const uploads=directory(path.join(incoming,'transfers'),true);
+   // Each producer writes only into its own intake, including after an SSH disconnect.
+   fs.mkdirSync(path.join(uploads,value.owner),{mode:0o700});syncDirectory(uploads);
    exclusive(path.join(root,'reservation-ready.json'),{version:1,bindingSha256:hash,phase:'upload-permitted'});
    return {bindingSha256:hash};
   }catch(error){
@@ -344,19 +344,30 @@ function createCustody({hardwareUuid,processIdentity}={}){
    receipt.artifactSha256===saved.artifactSha256;
  }
  function publicResult(value){return {version:value.version,owner:value.owner,bindingSha256:value.bindingSha256,status:value.status,receiptSha256:value.proof?.receiptSha256};}
- function recover(state,owner,hash,proof){
+ function recover(state,owner,hash,proof,replacement){
   host(state);need(uuid.test(owner)&&hex.test(hash));
   const archive=path.join(state,'closed-transfers'),closed=path.join(archive,owner);if(fs.existsSync(archive))directory(archive);
   if(fs.existsSync(closed)){load(state,owner,hash,closed);const prior=read(path.join(closed,'recovery.json')).value;need(same(prior.proof,proof));return publicResult(prior);}
   const saved=load(state,owner,hash),root=path.join(state,'transfer.lock');
   need(proof?.kind==='staging-native-exit-v1'&&same(proof.producer,saved.value.producer)&&hex.test(proof.receiptSha256)&&
    Number.isInteger(proof.exitCode)&&proof.exitCode!==0&&Number.isFinite(Date.parse(proof.completedAt)),'Matching original failed native exit attestation required');
-  const decision=read(path.join(root,'decision.json')),exit=read(path.join(root,'receiver-exit.json')).value;
-  need(exit.version===1&&exit.phase==='failed-before-slot-write'&&exit.exitCode===1&&
-   (exit.errorCode==='EEXIST'&&decision.value.phase==='install-started'||exit.errorCode==='PRE_UPLOAD_FAILED'&&decision.value.phase==='pre-upload-failed')&&
-   exit.bindingSha256===hash&&exit.decisionSha256===decision.sha256&&decision.value.bindingSha256===hash&&
-   same(exit.receiver,decision.value.receiver)&&exit.candidateOwnerSha256===candidateHash(state),
-   'Original receiver failure before slot writes is not confirmed');
+  const decision=read(path.join(root,'decision.json'));
+  if(decision.value.phase==='upload-aborted'){
+   // Only the normal successor uses a different intake. The old writer may
+   // still hold its original path, and the exclusive decision fences its installer.
+   requireReplacement(saved.value.producer,replacement);
+   const ready=read(path.join(root,'reservation-ready.json')).value;
+   need(decision.value.version===1&&decision.value.bindingSha256===hash&&
+    ready.version===1&&ready.phase==='upload-permitted'&&ready.bindingSha256===hash,
+    'Original upload fence differs');
+  }else{
+   const exit=read(path.join(root,'receiver-exit.json')).value;
+   need(exit.version===1&&exit.phase==='failed-before-slot-write'&&exit.exitCode===1&&
+    (exit.errorCode==='EEXIST'&&decision.value.phase==='install-started'||exit.errorCode==='PRE_UPLOAD_FAILED'&&decision.value.phase==='pre-upload-failed')&&
+    exit.bindingSha256===hash&&exit.decisionSha256===decision.sha256&&decision.value.bindingSha256===hash&&
+    same(exit.receiver,decision.value.receiver)&&exit.candidateOwnerSha256===candidateHash(state),
+    'Original receiver failure before slot writes is not confirmed');
+  }
   directory(archive,true);
   const result={version:1,owner,bindingSha256:hash,status:'failed-transfer-closed',proof};
   const journal=path.join(root,'recovery.json');if(fs.existsSync(journal))need(same(read(journal).value,result));else exclusive(journal,result);

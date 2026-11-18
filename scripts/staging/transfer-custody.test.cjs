@@ -54,6 +54,22 @@ test('upload-abort fences late installer but local exit cannot attest remote upl
  assert.ok(fs.existsSync(path.join(f.state,'transfer.lock')));
  assert.ok(!fs.existsSync(path.join(f.state,'transfer.lock/receiver-exit.json')));
 });
+test('an admitted successor isolates its upload from a fenced writer still using the old intake',t=>{
+ const f=fixture(t);f.reserve();f.custody.abortUpload(f.state,f.binding.owner,f.hash);
+ const legacy=path.join(f.state,'incoming','artifact'),old=path.join(f.state,'incoming','transfers',f.binding.owner,'artifact');
+ fs.mkdirSync(legacy,{mode:0o700});fs.mkdirSync(old,{mode:0o700});
+ const next={...f.binding.producer,attemptId:uuid()},recover=(proof,replacement)=>f.custody.recover(f.state,f.binding.owner,f.hash,proof,replacement);
+ assert.throws(()=>recover(f.proof,{...next,deviceId:uuid()}));
+ assert.throws(()=>recover({...f.proof,exitCode:0},next));
+ assert.equal(recover(f.proof,next).status,'failed-transfer-closed');
+ assert.equal(recover(f.proof,next).status,'failed-transfer-closed');
+ const binding={...f.binding,owner:uuid(),producer:next};f.custody.reserve(f.state,binding);
+ const intake=path.join(f.state,'incoming','transfers',binding.owner);
+ fs.writeFileSync(path.join(legacy,'late'),'old legacy bytes');fs.writeFileSync(path.join(old,'late'),'old scoped bytes');
+ assert.deepEqual(fs.readdirSync(intake),[]);
+ assert.throws(()=>f.custody.claim(f.state,f.binding.owner,f.hash,f.binding.sourceSha,f.binding.artifactSha256));
+ f.custody.claim(f.state,binding.owner,sha(JSON.stringify(binding)),binding.sourceSha,binding.artifactSha256);
+});
 test('duplicate installer claims, links and changed bindings are rejected',t=>{
  const f=fixture(t);f.block();
  assert.throws(()=>f.custody.claim(f.state,f.binding.owner,f.hash,f.binding.sourceSha,f.binding.artifactSha256),e=>e.code==='EEXIST');

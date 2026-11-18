@@ -53,20 +53,36 @@ export class SshTunnelService {
     this.registrationCheck = check;
     check.pending = (async () => {
       const client = createDesktopPublicApiClient();
-      const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
-        headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) throw Error('SSH owner registration unavailable');
-      const reader = response.body?.getReader(); if (!reader) throw Error('SSH registration response missing');
-      const chunks: Uint8Array[] = []; let size = 0;
-      try { for (;;) { const next = await reader.read(); if (next.done) break;
-        size += next.value.byteLength; if (size > 4 * 1024 * 1024) throw Error('SSH registration response too large'); chunks.push(next.value); }
-      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { devices?: any[] };
-      if (!Array.isArray(data.devices) || !data.devices.some(device => device.deviceId === deviceId &&
+      const assertOwner = async () => {
+        const current = await this.owner();
+        if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
+        return current;
+      };
+      const readInventory = async (token: string, retryOnTimeout: boolean) => {
+        const signal = AbortSignal.timeout(5000);
+        try {
+          const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
+            headers: createBearerAuthHeaders(token), redirect: 'error', cache: 'no-store', signal,
+          });
+          if (!response.ok) throw Error('SSH owner registration unavailable');
+          const reader = response.body?.getReader(); if (!reader) throw Error('SSH registration response missing');
+          const chunks: Uint8Array[] = []; let size = 0;
+          try { for (;;) { const next = await reader.read(); if (next.done) break;
+            size += next.value.byteLength; if (size > 4 * 1024 * 1024) throw Error('SSH registration response too large'); chunks.push(next.value); }
+          } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+          return JSON.parse(Buffer.concat(chunks).toString('utf8')) as { devices?: any[] } | null;
+        } catch (error) {
+          if (!signal.aborted || (error !== signal.reason && !(error instanceof DOMException && error.name === 'AbortError'))) throw error;
+          if (retryOnTimeout) return undefined;
+          throw Error('SSH owner registration timed out', { cause: error });
+        }
+      };
+      // A slow registration read must not replay any SSH bytes or admit a stale owner.
+      const initial = await readInventory(owner.token, true);
+      const data = initial === undefined ? await readInventory((await assertOwner()).token, false) : initial;
+      if (!Array.isArray(data?.devices) || !data.devices.some(device => device.deviceId === deviceId &&
           device.registrationType === 'personal' && device.enabled !== false && !device.localOnly)) throw Error('SSH personal device registration revoked');
-      const current = await this.owner();
-      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
+      await assertOwner();
       check.expires = Date.now() + 5000;
     })().finally(() => { check.pending = undefined; });
     return check.pending;
