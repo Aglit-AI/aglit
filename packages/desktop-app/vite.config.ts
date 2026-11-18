@@ -473,7 +473,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // the bundle. Keep it opt-in for this large desktop build so routine deploys
   // do not pay that CPU cost.
   const reportCompressedSize = isEnabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
-  const minifyBuild = mode === 'production' && !isDisabledFlag(env.AGLIT_VITE_MINIFY);
+  // Production outputs must not inherit a local fast-build opt-out.
+  const minifyBuild = mode === 'production';
   const obfuscate = command === 'build' && mode === 'production' && process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY === '1';
   if (obfuscate && !minifyBuild) throw new Error('First-party obfuscation requires the minified renderer build');
   const mainEntryOnly = isEnabledFlag(env.AGLIT_VITE_MAIN_ENTRY_ONLY);
@@ -759,7 +760,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       // Vite/nodemon/Wrangler from reacting to thousands of transient build files.
       outDir: buildOutDir,
       sourcemap: false, // Disable for faster builds
-      minify: minifyBuild ? 'oxc' : false, // Minify production builds unless disabled for managed fast deploys
+      minify: minifyBuild ? 'oxc' : false, // Always minify production output
       target: 'esnext',
       // Older Android System WebViews cannot parse minified Media Queries 4 range syntax.
       cssTarget: 'chrome90',
