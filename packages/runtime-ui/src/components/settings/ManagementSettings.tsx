@@ -9,7 +9,7 @@ import { TeamDeviceEnrollment } from './TeamDeviceEnrollment';
 import { managementComponents } from '../../../../shared-ui/src/management';
 import { teamManagementShell } from '../../management/teams';
 import { mountPasswordList } from './password-list';
-import { listTeamPasswords, revealSettingsPassword, updateSettingsPassword } from './password-settings-source';
+import { downloadTeamPasswordFile, listTeamPasswords, revealSettingsPassword, saveTeamPassword, updateSettingsPassword } from './password-settings-source';
 import { teamManagementBrowser } from '../../management/teams/browser';
 import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { mountTeamFolders } from './TeamFoldersSettings';
@@ -96,6 +96,8 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
         mountPasswords: (host, team, signal, onCount) => mountPasswordList(host, {
           sharedOnly: true, signal, onCount,
           load: requestSignal => listTeamPasswords(team.teamId, team.agents, team.canManage, requestSignal),
+          saveNew: team.canManage ? (source, value, requestSignal) => saveTeamPassword(team.teamId, source, value, requestSignal) : undefined,
+          download: team.canManage ? downloadTeamPasswordFile : undefined,
           reveal: revealSettingsPassword,
           update: updateSettingsPassword,
         }),

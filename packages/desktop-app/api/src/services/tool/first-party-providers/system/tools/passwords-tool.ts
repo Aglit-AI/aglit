@@ -63,7 +63,7 @@ const toNonEmptyString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const normalizeWebsite = (value: unknown): string | null => {
+export const normalizeWebsite = (value: unknown): string | null => {
   const raw = toNonEmptyString(value);
   if (!raw) {
     return null;

@@ -5,12 +5,19 @@ export interface PasswordRow {
   shared: boolean;
   canEdit: boolean;
   source?: string;
+  fileSize?: number;
+  canDownload?: boolean;
 }
+
+type Source = { deviceId: string; name: string };
+type NewPassword = { website: string; username: string; password: string } | File;
 
 interface PasswordListOptions<Row extends PasswordRow> {
   sharedOnly?: boolean;
   signal: AbortSignal;
-  load: (signal: AbortSignal) => Promise<{ rows: Row[]; incomplete?: boolean; unavailableSources?: string[] }>;
+  load: (signal: AbortSignal) => Promise<{ rows: Row[]; incomplete?: boolean; unavailableSources?: string[]; unsupportedSources?: string[]; sources?: Source[] }>;
+  saveNew?: (source: Source, value: NewPassword, signal: AbortSignal) => Promise<void>;
+  download?: (row: Row, signal: AbortSignal) => Promise<Blob>;
   reveal: (row: Row, signal: AbortSignal) => Promise<string>;
   update: (row: Row, password: string, signal: AbortSignal) => Promise<void>;
   onCount?: (count: number | null, incomplete: boolean) => void;
@@ -68,19 +75,38 @@ export function mountPasswordList<Row extends PasswordRow>(
     .aglit-password-list p { margin: 6px 0; }
     .aglit-password-list [role=alert] { color: #991b1b; }
     .aglit-password-list form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-    .aglit-password-list button, .aglit-password-list input { min-height: 30px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line,#e5e5e5); border-radius: 5px; padding: 3px 8px; }
+    .aglit-password-list button, .aglit-password-list input, .aglit-password-list select { min-height: 30px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line,#e5e5e5); border-radius: 5px; padding: 3px 8px; }
     .aglit-password-list button:focus-visible, .aglit-password-list input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     .aglit-password-list button { cursor: pointer; }
     .aglit-password-list button:disabled { opacity: .55; cursor: wait; }
     .aglit-password-list button.password-value { font-family: ui-monospace, monospace; max-width: 100%; overflow-wrap: anywhere; user-select: text; }
     .aglit-password-list .password-value[aria-pressed=true] { white-space: pre-wrap; }
+    .aglit-password-list .password-heading, .aglit-password-list .password-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    .aglit-password-list .password-heading { justify-content:space-between; }
+    .aglit-password-list .password-heading h3 { margin:0; }
+    .aglit-password-list .password-create { display:grid; gap:8px; padding:12px; border:1px solid var(--line,#e5e5e5); border-radius:8px; }
+    .aglit-password-list .password-create label { display:grid; gap:3px; }
+    .aglit-password-list .password-create input, .aglit-password-list .password-create select { width:100%; min-width:0; }
+    .aglit-password-list .password-create .password-actions { justify-content:flex-end; }
+    .aglit-password-list .password-create button[type=submit] { background:#171717; color:#fff; }
+    .aglit-password-list [hidden] { display:none !important; }
   `;
   const section = element('section');
   section.className = 'aglit-password-list';
   const status = element('p', 'Loading passwords…');
   status.setAttribute('role', 'status');
-  section.append(element('h3', options.sharedOnly ? 'Shared passwords' : 'Passwords'), status);
+  const heading = element('div');
+  heading.className = 'password-heading';
+  heading.append(element('h3', options.sharedOnly ? 'Shared passwords' : 'Passwords'));
+  const createHost = element('div');
+  const notice = element('p');
+  notice.setAttribute('role', 'status');
+  const support = element('p');
+  const list = element('ul');
+  list.hidden = true;
+  section.append(heading, support, createHost, status, notice, list);
   host.replaceChildren(style, section);
+  let sources: Source[] = [];
   let clearActive = () => {};
   const clear = () => {
     clearActive();
@@ -90,6 +116,108 @@ export function mountPasswordList<Row extends PasswordRow>(
   doc.addEventListener('visibilitychange', onVisibility, { signal: options.signal });
   options.signal.addEventListener('abort', clear, { once: true });
   const current = () => !options.signal.aborted && host.isConnected;
+
+  function openCreate(fileMode: boolean, opener: HTMLButtonElement) {
+    if (!options.saveNew || !sources.length || !current()) return;
+    clear();
+    notice.textContent = '';
+    const form = element('form');
+    form.className = 'password-create';
+    form.setAttribute('aria-label', fileMode ? 'Add file' : 'Add credential');
+    const computer = element('select');
+    for (const source of sources) {
+      const option = element('option', source.name);
+      option.value = source.deviceId;
+      computer.append(option);
+    }
+    const field = (label: string, input: HTMLInputElement | HTMLSelectElement) => {
+      const wrap = element('label', label);
+      wrap.append(input);
+      form.append(wrap);
+    };
+    const website = element('input');
+    website.maxLength = 300;
+    website.required = true;
+    const username = element('input');
+    username.maxLength = 300;
+    const password = element('input');
+    password.type = 'password';
+    password.autocomplete = 'new-password';
+    password.maxLength = 8192;
+    password.required = true;
+    const file = element('input');
+    file.type = 'file';
+    file.required = true;
+    if (fileMode) {
+      field('File', file);
+      const limit = element('small', 'Up to 64 KiB.');
+      limit.id = 'shared-password-file-limit';
+      file.setAttribute('aria-describedby', limit.id);
+      form.append(limit);
+    } else {
+      field('Website or app', website);
+      field('Username', username);
+      field('Password', password);
+    }
+    field('Save on computer', computer);
+    const feedback = element('p');
+    feedback.setAttribute('role', 'alert');
+    const actions = element('div');
+    actions.className = 'password-actions';
+    const cancel = button('Cancel', () => { clear(); opener.focus(); });
+    const save = element('button', 'Save');
+    save.type = 'submit';
+    actions.append(cancel, save);
+    form.append(feedback, actions);
+    createHost.replaceChildren(form);
+    const pending = new AbortController();
+    clearActive = () => {
+      pending.abort();
+      password.value = file.value = '';
+      form.remove();
+    };
+    (fileMode ? file : website).focus();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled || !options.saveNew || pending.signal.aborted) return;
+      const source = sources.find(item => item.deviceId === computer.value);
+      const uploaded = file.files?.[0];
+      if (!source || fileMode && !uploaded) return;
+      if (uploaded && (uploaded.size === 0 || uploaded.size > 64 * 1024)) {
+        feedback.textContent = 'Choose a file between 1 byte and 64 KiB.';
+        return;
+      }
+      const value: NewPassword = uploaded ?? { website: website.value.trim(), username: username.value.trim(), password: password.value };
+      password.value = '';
+      feedback.textContent = '';
+      save.disabled = true;
+      try {
+        await options.saveNew(source, value, AbortSignal.any([options.signal, pending.signal]));
+        if (!current() || pending.signal.aborted) return;
+        clear();
+        opener.focus();
+        notice.textContent = fileMode ? 'File saved.' : 'Credential saved.';
+        await load();
+      } catch (error) {
+        if (!current() || pending.signal.aborted) return;
+        const message = error instanceof Error ? error.message : '';
+        feedback.textContent = message === 'Team administrator required' ? message :
+          message === 'Invalid password settings input' ? 'Check the details and try again.' :
+          'Save could not be confirmed. Check the list before retrying.';
+      } finally {
+        save.disabled = false;
+      }
+    };
+  }
+  const addCredential = button('Add Credential', () => openCreate(false, addCredential));
+  const addFile = button('Add File', () => openCreate(true, addFile));
+  addCredential.disabled = addFile.disabled = true;
+  if (options.saveNew) {
+    const add = element('div');
+    add.className = 'password-actions';
+    add.append(addCredential, addFile);
+    heading.append(add);
+  }
 
   const draw = (row: Row) => {
     const item = element('li');
@@ -102,7 +230,7 @@ export function mountPasswordList<Row extends PasswordRow>(
     name.append(element('strong', row.website));
     if (row.shared) name.append(group());
     label.append(name);
-    const detail = [row.username, row.source].filter(Boolean).join(' · ');
+    const detail = [row.fileSize === undefined ? row.username : row.fileSize + ' bytes', row.source].filter(Boolean).join(' · ');
     if (detail) label.append(element('small', detail));
     const actions = element('div');
     actions.className = 'password-actions';
@@ -111,6 +239,39 @@ export function mountPasswordList<Row extends PasswordRow>(
     let request: AbortController | undefined;
     let editor: HTMLFormElement | undefined;
     const description = row.username ? `${row.website} for ${row.username}` : row.website;
+
+    if (row.fileSize !== undefined) {
+      const downloadFile = options.download;
+      if (row.canDownload && downloadFile) {
+        const download = button('Download', async () => {
+          clear();
+          const pending = new AbortController();
+          clearActive = () => { pending.abort(); };
+          feedback.replaceChildren();
+          download.disabled = true;
+          try {
+            const file = await downloadFile(row, AbortSignal.any([options.signal, pending.signal]));
+            if (!current() || pending.signal.aborted) return;
+            const url = URL.createObjectURL(file);
+            const link = element('a');
+            link.href = url;
+            link.download = row.website;
+            item.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } catch {
+            if (current() && !pending.signal.aborted) feedback.append(element('p', 'File could not be downloaded.'));
+          } finally {
+            download.disabled = false;
+          }
+        }, 'Download ' + row.website);
+        actions.append(download);
+      }
+      line.append(label, actions);
+      item.append(line, feedback);
+      return item;
+    }
     const reset = () => {
       request?.abort();
       request = undefined;
@@ -194,8 +355,15 @@ export function mountPasswordList<Row extends PasswordRow>(
 
   const load = async () => {
     try {
-      const { rows, incomplete = false, unavailableSources = [] } = await options.load(options.signal);
+      const { rows, incomplete = false, unavailableSources = [], unsupportedSources = [], sources: available = [] } = await options.load(options.signal);
       if (!current()) return;
+      sources = available;
+      addCredential.disabled = addFile.disabled = !sources.length;
+      if (options.saveNew) {
+        support.textContent = unsupportedSources.length
+          ? 'Update ' + unsupportedSources.join(', ') + ' to add credentials or files there.'
+          : !sources.length ? 'An available team computer is required to add credentials or files.' : '';
+      }
       options.onCount?.(rows.filter(row => row.shared).length, incomplete);
       if (unavailableSources.length) {
         const names = unavailableSources.join(', ');
@@ -204,11 +372,8 @@ export function mountPasswordList<Row extends PasswordRow>(
         status.textContent = incomplete ? 'Some team passwords are unavailable.' :
           rows.length ? '' : options.sharedOnly ? 'No shared passwords.' : 'No saved passwords.';
       }
-      if (rows.length) {
-        const list = element('ul');
-        list.append(...rows.map(draw));
-        section.append(list);
-      }
+      list.replaceChildren(...rows.map(draw));
+      list.hidden = !rows.length;
     } catch {
       if (!current()) return;
       options.onCount?.(null, true);

@@ -17,10 +17,15 @@ interface PasswordMetadata {
   deviceId: string;
   teamId?: string;
   passwords: PasswordRow[];
+  files?: { id: string; name: string; size: number }[];
+  supportsAdd?: boolean;
 }
 
 type PasswordAction = { action: 'reveal'; id: string } |
-  { action: 'update'; id: string; password: string };
+  { action: 'update'; id: string; password: string } |
+  { action: 'create_credential'; website: string; username: string; password: string } |
+  { action: 'upload_file'; name: string; content: string } |
+  { action: 'download_file'; id: string };
 
 async function requestPasswords<T>(target: PasswordSource, signal: AbortSignal, body?: PasswordAction) {
   const params = new URLSearchParams();
@@ -72,9 +77,11 @@ async function readDeviceEmployeeId(device: TeamDevice, signal: AbortSignal) {
   return employeeId;
 }
 
-async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: boolean, signal: AbortSignal) {
+async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: boolean, signal: AbortSignal, includeFiles = false) {
   const unavailableSources: string[] = [];
+  const unsupportedSources: string[] = [];
   const rows: SourcedPassword[] = [];
+  const sources: { deviceId: string; name: string }[] = [];
   for (let start = 0; start < devices.length; start += 4) {
     signal.throwIfAborted();
     const batch = devices.slice(start, start + 4);
@@ -83,19 +90,35 @@ async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: b
       const result = await readSource({
         employeeId, deviceId: device.deviceId, teamId,
       }, signal, device.deviceName);
-      return result.rows.filter(row => row.shared).map(row => ({
-        ...row, canEdit: canEdit && row.canEdit,
-      }));
+      const target = { employeeId, deviceId: device.deviceId, teamId };
+      const files: SourcedPassword[] = (includeFiles && Array.isArray(result.files) ? result.files : [])
+        .filter(file => file && typeof file.name === 'string' && /^[a-f0-9]{64}$/.test(file.id) &&
+          Number.isSafeInteger(file.size) && file.size > 0 && file.size <= 64 * 1024)
+        .map(file => ({ id: file.id, website: file.name, username: '', shared: true, canEdit: false,
+          canDownload: canEdit, fileSize: file.size, source: device.deviceName, target }));
+      return {
+        rows: [...result.rows.filter(row => row.shared).map(row => ({
+          ...row, canEdit: canEdit && row.canEdit,
+        })), ...files],
+        supportsAdd: result.supportsAdd === true,
+      };
     }));
     results.forEach((result, index) => {
-      if (result.status === 'fulfilled') rows.push(...result.value);
-      else unavailableSources.push(batch[index].deviceName);
+      if (result.status === 'fulfilled') {
+        rows.push(...result.value.rows);
+        if (includeFiles && canEdit) {
+          if (result.value.supportsAdd) sources.push({
+            deviceId: batch[index].deviceId, name: batch[index].deviceName,
+          });
+          else unsupportedSources.push(batch[index].deviceName);
+        }
+      } else unavailableSources.push(batch[index].deviceName);
     });
   }
   signal.throwIfAborted();
   rows.sort((a, b) => a.website.localeCompare(b.website) || a.username.localeCompare(b.username) ||
     (a.source ?? '').localeCompare(b.source ?? ''));
-  return { rows, incomplete: unavailableSources.length > 0, unavailableSources };
+  return { rows, incomplete: unavailableSources.length > 0, unavailableSources, unsupportedSources, sources };
 }
 
 export async function listTeamPasswords(
@@ -110,7 +133,7 @@ export async function listTeamPasswords(
   const byId = new Map(devices.map(device => [device.deviceId, device]));
   return readTeamDevices(teamId, roster.map(agent => ({
     deviceId: agent.deviceId, employeeId: byId.get(agent.deviceId)?.employeeId, deviceName: agent.name,
-  })), canEdit, signal);
+  })), canEdit, signal, true);
 }
 
 export async function listAgentPasswords(target: PasswordSource, signal: AbortSignal) {
@@ -142,4 +165,44 @@ export async function updateSettingsPassword(row: SourcedPassword, password: str
     row.target, signal, { action: 'update', id: row.id, password },
   );
   if (result.success !== true) throw Error('Password update unavailable');
+}
+
+export const maxPasswordFileBytes = 64 * 1024;
+
+export async function saveTeamPassword(teamId: string, source: { deviceId: string; name: string },
+  action: { website: string; username: string; password: string } | File, signal: AbortSignal) {
+  const { devices } = await loadRemoteDeviceInventory();
+  const current = devices.find(device => device.deviceId === source.deviceId);
+  const employeeId = await readDeviceEmployeeId({ deviceId: source.deviceId,
+    employeeId: current?.employeeId, deviceName: source.name }, signal);
+  const target = { deviceId: source.deviceId, employeeId, teamId };
+  let body: PasswordAction;
+  if (action instanceof File) {
+    if (action.size < 1 || action.size > maxPasswordFileBytes) throw Error('Choose a file between 1 byte and 64 KiB.');
+    const bytes = new Uint8Array(await action.arrayBuffer());
+    try {
+      const chunks: string[] = [];
+      for (let i = 0; i < bytes.length; i += 8192)
+        chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+      body = { action: 'upload_file', name: action.name, content: btoa(chunks.join('')) };
+    } finally {
+      bytes.fill(0);
+    }
+  } else {
+    body = { action: 'create_credential', ...action };
+  }
+  signal.throwIfAborted();
+  const result = await requestPasswords<{ success: true }>(target, signal, body);
+  if (result.success !== true) throw Error('Save could not be confirmed.');
+}
+
+export async function downloadTeamPasswordFile(row: SourcedPassword, signal: AbortSignal) {
+  const result = await requestPasswords<{ success: true; name: string; content: string }>(
+    row.target, signal, { action: 'download_file', id: row.id },
+  );
+  if (result.success !== true || result.name !== row.website || typeof result.content !== 'string' ||
+      result.content.length > Math.ceil(maxPasswordFileBytes / 3) * 4) throw Error('File unavailable');
+  const bytes = Uint8Array.from(atob(result.content), character => character.charCodeAt(0));
+  if (bytes.length !== row.fileSize) throw Error('File changed');
+  return new Blob([bytes], { type: 'application/octet-stream' });
 }
