@@ -10,7 +10,7 @@ function load(file,imports={}){
 }
 const {customModelConnections}=load(path.join(__dirname,'custom-model-connections.ts'));
 const serviceFile=path.resolve(__dirname,'../../../../../runtime-api/src/node/providers/model-connection-service.ts');
-const {ModelConnectionService}=load(serviceFile,{'./local-model-pools':{localModelPools:()=>[]}});
+const {ModelConnectionService}=load(serviceFile,{});
 test('API-key accounts expose employee/email labels and metadata while the host authenticates traffic',async()=>{
  let authorized=true;const secret='fixture-private-api-key';
  let endpoints=[{id:'fixture',name:'OpenAI',endpointUrl:'https://api.openai.com/v1',capabilities:['chat'],

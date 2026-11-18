@@ -49,6 +49,23 @@ class EmployeeProfileStore {
     });
   }
 
+  updateMany(transform) {
+    return this.enqueue(async () => {
+      let changed = false;
+      const next = new Map();
+      for (const profile of this.records.values()) {
+        const updated = await transform(profile);
+        this.validate(updated);
+        if (updated.id !== profile.id) throw Error('Employee identity changed');
+        if (updated !== profile) changed = true;
+        next.set(profile.id, updated);
+      }
+      if (!changed) return;
+      await this.storage.write(Array.from(next.values()));
+      this.records = next;
+    });
+  }
+
   remove(id, fallback) {
     return this.enqueue(async () => {
       const profile = this.records.get(id) ?? fallback;

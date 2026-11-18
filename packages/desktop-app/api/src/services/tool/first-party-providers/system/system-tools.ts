@@ -539,7 +539,7 @@ export class SystemToolsProvider {
           case 'model_proxy_read':
           case 'model_proxy': {
             try {
-              const result = await manageModelProxy(args);
+              const result = await manageModelProxy(args, context);
               return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
             } catch (error) {
               return this.createErrorResult(error instanceof Error ? error.message : 'Model operation unavailable', { action: 'model_proxy' });

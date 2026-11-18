@@ -5,6 +5,10 @@ import { RUNTIME_API_ROUTE_DEFS, RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai
 import type { ModelConnectionService } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
+import { checkTeamEmailAccess } from '../services/auth/team-email-access';
+import { currentModelOwner, userModelConnections } from '../services/provider/user-model-connections';
+import { teamPoolCatalog, teamPoolHost } from '../services/provider/team-model-account-pool';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const ajv = new Ajv({ strict: false, allErrors: false });
 ajv.addFormat('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
@@ -23,8 +27,6 @@ export function validateNativeModelResponse(body: unknown) {
 }
 export function createModelConnectionsRouter(deps: { service(email: string): Promise<ModelConnectionService> } = {
   service: async email => {
-    const { FileStorageManager } = await import('../services/core/file-storage-manager');
-    const { userModelConnections } = await import('../services/provider/user-model-connections');
     const storage=container.resolve(FileStorageManager);
     const { prepareSelectedUserModelConnection }=await import('../services/provider/model-connection-broker');
     await prepareSelectedUserModelConnection(storage);
@@ -42,11 +44,34 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       return res.status(400).json({ error: 'Invalid model query' });
     res.setHeader('Cache-Control','no-store'); next();
   });
+  const teamSession = async (email: string, teamId: string) => {
+    const storage = container.resolve(FileStorageManager);
+    const { prepareSelectedUserModelConnection } = await import('../services/provider/model-connection-broker');
+    await prepareSelectedUserModelConnection(storage);
+    const owner = await currentModelOwner(storage);
+    const service = await userModelConnections(storage, owner.email);
+    const read = async () => {
+      await service.assertCurrentOwner();
+      const [host, allowed] = await Promise.all([
+        teamPoolHost(storage, owner.token, teamId),
+        checkTeamEmailAccess(storage, email),
+      ]);
+      if (!allowed) throw Error('Current team membership required');
+      await service.assertCurrentOwner();
+      return host.pool.accounts.filter(ref => ref.deviceId === host.deviceId).map(ref => ref.connectionId);
+    };
+    return { service, read };
+  };
   const action = (operation: keyof typeof RUNTIME_API_ROUTE_DEFS | null, handle: (service: ModelConnectionService,req: any,res: Response) => Promise<unknown>) =>
     (req: Request,res: Response) => { void (async () => {
       const remote = req as RemoteAccessRequest & { decryptedBody?: unknown };
       const body = remote.decryptedBody ?? req.body;
       if (operation) { try { validateModelOperation(operation,body); } catch { return res.status(400).json({error:'Invalid or unknown model inputs'}); } }
+      const teamId = (body as { team_id?: string } | undefined)?.team_id;
+      if (teamId && (operation === 'getModelEndpointCatalog' || operation === 'proxyModelResponses')) {
+        const team = await teamSession(remote.remoteUser!.email, teamId);
+        return handle(team.service, { ...req, body, team }, res);
+      }
       const service = await deps.service(remote.remoteUser!.email);
       return handle(service,{...req,body,params:req.params,query:req.query},res);
     })().catch(error => {
@@ -56,7 +81,6 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       const status = error?.code === 'MODEL_CONNECTION_CONFLICT' || /^Model connections changed/.test(error?.message ?? '') || error?.code === 'MODEL_CONNECTION_CHOICE' ? 409 : error?.code === 'MODEL_CONNECTION_UNAVAILABLE' ? 503 : 403;
       res.status(status).json({ error: status === 409 ? 'Model connection selection or revision changed' : status === 503 ? 'Model connection unavailable' : 'Model operation denied' });
     }); };
-  router.put('/connections/pools',action('saveModelAccountPool',async(service,req,res)=>res.json(await service.savePool(req.body))));
   router.put('/connections/proxying',action('setModelProxying',async(service,req,res)=>res.json(await service.setProxying(req.body.enabled,req.body.expected_revision))));
   router.get('/connections',action(null,async(service,_req,res)=>res.json(await service.snapshot())));
   router.post('/connections',action('registerModelEndpoint',async(service,req,res)=>res.json(await service.register(req.body))));
@@ -66,7 +90,13 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
     if (!/^[A-Za-z0-9._:-]{1,200}$/.test(req.params.connection_id) || !/^\d{1,12}$/.test(req.query.expected_revision ?? '')) return res.status(400).json({error:'Invalid model removal'});
     return res.json(await service.remove(req.params.connection_id,Number(req.query.expected_revision)));
   }));
-  router.post('/catalog',action('getModelEndpointCatalog',async(service,_req,res)=>res.json(await service.catalog())));
+  router.post('/catalog',action('getModelEndpointCatalog',async(service,req,res)=>{
+    if (!req.team) return res.json(await service.catalog());
+    const ids: string[] = await req.team.read();
+    const accounts = ids.length ? await service.detectedAccounts(ids) : [];
+    const current: string[] = await req.team.read();
+    return res.json(teamPoolCatalog(accounts.filter(account => ids.includes(account.id) && current.includes(account.id))));
+  }));
   router.post('/credentials',action('getModelEndpointCredential',async(service,req,res)=>
     res.json(await service.credential(req.body.model,req.body.request_id,req.body.connection_id))));
   // Original req/res are retained for abort and backpressure; the existing sole
@@ -74,9 +104,31 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
   router.post('/responses',action('proxyModelResponses',async(service,req,res)=> {
     const cancellation = new AbortController(); const close = () => { if (!res.writableEnded) cancellation.abort(); };
     res.once('close',close); let result;
-    const revocation = setInterval(() => { void service.assertPublished(req.body.model, req.body.connection_id).catch(() => cancellation.abort()); },1000);
+    const { connection_id: accountId, team_id: _teamId, ...responseRequest } = req.body;
+    const assertCurrent = async () => {
+      if (!req.team) { await service.assertPublished(req.body.model, accountId); return; }
+      const refs: string[] = await req.team.read();
+      if (!accountId || !refs.includes(accountId)) throw Error('This model account is not in the team pool');
+    };
+    let checking = false;
+    const revocation = setInterval(() => {
+      if (checking) return;
+      checking = true;
+      void assertCurrent().catch(() => cancellation.abort()).finally(() => { checking = false; });
+    }, req.team ? 5000 : 1000);
     try {
-      result = await service.dispatch(req.body,cancellation.signal,true);
+      if (req.team) {
+        await assertCurrent();
+        const account = (await service.detectedAccounts([accountId])).find(value => value.id === accountId && value.available &&
+          (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => model.id === responseRequest.model));
+        if (!account) throw Error('Team model account unavailable');
+        await assertCurrent();
+        cancellation.signal.throwIfAborted();
+        result = await account.dispatch(responseRequest, cancellation.signal);
+        await assertCurrent();
+      } else {
+        result = await service.dispatch(req.body,cancellation.signal,true);
+      }
       res.status(result.response.status); res.setHeader('Content-Type',result.response.headers.get('content-type') ?? 'application/json');
       if (result.response.headers.get('content-type')?.includes('text/event-stream')) res.flushHeaders();
       if (!result.response.body) throw Error('Model response missing');

@@ -418,6 +418,23 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
+  '/team/account-pool': {
+    input: {
+  "teamId": string;
+} | {
+  "teamId": string;
+  "expectedRevision": number;
+  "accounts": components['schemas']['TeamAccountPoolReference'][];
+} | {
+  "action": string;
+  "teamId": string;
+  "deviceId": string;
+  "expectedRevision": number;
+  "sourceRevision": number;
+  "accounts": components['schemas']['TeamAccountPoolReference'][];
+};
+    output: components['schemas']['TeamAccountPoolSnapshot'];
+  };
   '/team/enrollment': {
     input: {
   "teamId": string;
@@ -1570,6 +1587,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/team/access': {
     pathTemplate: '/team/access',
+    method: 'GET',
+    methods: ["GET","POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/team/account-pool': {
+    pathTemplate: '/team/account-pool',
     method: 'GET',
     methods: ["GET","POST"],
     target: 'api',

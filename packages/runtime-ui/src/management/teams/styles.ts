@@ -26,5 +26,22 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-personal-content{padding:16px 24px}.team-personal-content ul{padding-left:20px}.team-personal-content p:first-child{margin-top:0}
 .team-security-control{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0}.team-security-control strong,.team-security-control small{display:block}.team-security-control small{margin-top:6px;max-width:60ch;line-height:1.6}.team-security-control input[type=checkbox]{width:auto;min-height:0;padding:0;margin:0;accent-color:#000}
 .team-connection-warning:not([hidden]){display:inline-grid;place-items:center;margin-inline-start:5px;width:13px;height:13px;vertical-align:middle;border:1px solid currentColor;border-radius:50%;font-size:9px;font-weight:700;line-height:1;color:#dc2626}
+.team-back-control{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:7px;font-weight:600;color:var(--ink)}
+.team-back-control:hover{background:#f5f5f5;text-decoration:none}
+.team-detail-top{margin-bottom:12px}
+.team-detail-tabs{display:flex;flex-wrap:wrap;gap:4px 8px;border-bottom:1px solid var(--line);padding-bottom:5px}
+.team-detail-tabs button{min-height:34px;margin:0;border:1px solid transparent;background:transparent;border-radius:6px;color:var(--muted);padding:5px 9px;text-align:left}
+.team-detail-tabs button:hover{background:#f5f5f5;color:var(--ink)}
+.team-detail-tabs button[aria-selected=true]{color:var(--ink);border-color:var(--line);background:#f5f5f5;font-weight:650}
+.team-detail-panel{padding-top:12px}
+.team-detail-panel .team-roster>h3,.team-detail-panel .team-roster-heading{margin-top:4px}
+.team-detail-panel .aglit-password-list{margin-top:16px}
+.team-account-pool ul{list-style:none;padding:0;margin:0}
+.team-account-pool h4{font-size:12px;margin:14px 0 4px;overflow-wrap:anywhere}
+.team-account-pool [role=status]{margin:8px 0}
+.team-pool-account{display:flex;align-items:center;gap:10px;margin:0;padding:7px 0;overflow-wrap:anywhere}
+.team-pool-account input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;padding:0;accent-color:var(--accent)}
+.team-pool-account span,.team-pool-account small{display:block;min-width:0}
+.team-pool-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:10px}
 .team-create{background:#000!important;color:#fff!important;border-color:#000!important}.team-create:hover{background:#222!important}
 `;

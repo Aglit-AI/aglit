@@ -6,9 +6,11 @@ type ModelConnection = RuntimeApi.ModelConnection;
 type ModelConnectionSnapshot = RuntimeApi.ModelConnectionSnapshot;
 type ModelEndpointCatalog = RuntimeApi.ModelEndpointCatalog;
 type ModelResponseRequest = RuntimeApi.ModelResponseRequest;
-import type { ModelAccountPool, ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
+import type { ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
 import { selectModelConnection, flattenModelConnections } from '../../../provider/model-connections.cjs';
-import { localModelPools, nativeVoiceAccountAvailable } from './local-model-pools';
+export const nativeVoiceAccountAvailable = (value: LocalModelConnection): boolean =>
+  value.available && value.native_voice === true && Boolean(value.readCredential || value.readNativeVoice) &&
+  (value.expiresAt ?? Infinity) > Date.now() && (Boolean(value.readNativeVoice) || value.models.some(model => ['codex', 'grok', 'gemini', 'claude'].includes(model.provider)));
 export type ModelDispatch = { response: Response; release(): Promise<void> };
 export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
 /** Backend-only original-device capability; never serialized into a catalogue. */
@@ -38,6 +40,7 @@ export type ModelConnectionDependencies = {
   local(connectionIds?: readonly string[], codexModel?: string): Promise<LocalModelConnection[]>;
   dispatchCredential?(body: ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>): Promise<ModelDispatch>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
+  teamPool?(connectionId?: string): Promise<LocalModelConnection | undefined>;
   remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
@@ -49,8 +52,7 @@ export class ModelConnectionService {
   /** Direct provider choices never inherit a proxy endpoint or account pool. */
   async directConnection(provider: string, model?: string): Promise<ModelConnection> {
     const accounts = await this.readLocalAccounts(undefined, provider === 'codex' ? model : undefined);
-    const account = accounts.find(value => !value.id.startsWith('local:pool:') &&
-      value.available && (value.expiresAt ?? Infinity) > Date.now() && value.readCredential &&
+    const account = accounts.find(value => value.available && (value.expiresAt ?? Infinity) > Date.now() && value.readCredential &&
       value.models.some(entry => entry.provider === provider && (!model || entry.id === model)));
     if (!account) throw unavailable();
     return this.accountView(account);
@@ -73,15 +75,10 @@ export class ModelConnectionService {
     const selected = nativeOnly ? { status: 'selected', connection_id: nativeOnly.id } : selectModelConnection(local, connectionId ?? state.preferred_connection_id);
     if (selected.status !== 'selected') throw unavailable();
     connectionId = selected.connection_id!;
-    const pool = state.pools?.find(value => value.id === connectionId);
-    // Select only a currently eligible member of this authorized pool. A call
-    // retains that account; token refresh may not switch its upstream identity.
-    const accountId = pool ? pool.connection_ids.find(id => local.some(value =>
-      value.id === id && !id.startsWith('local:pool:') && nativeVoiceAccountAvailable(value))) : connectionId;
+    const accountId = connectionId;
     const own = local.find(value => value.id === accountId);
     const model = own?.models.find(value => ['codex', 'grok', 'gemini', 'claude'].includes(value.provider));
-    if (!own || !nativeVoiceAccountAvailable(own) || !model && !own.readNativeVoice ||
-        connectionId.startsWith('local:pool:') && !pool) throw unavailable();
+    if (!own || !nativeVoiceAccountAvailable(own) || !model && !own.readNativeVoice) throw unavailable();
     if (own.readNativeVoice) {
       const first = await own.readNativeVoice();
       if (!['claude', 'gemini'].includes(first.provider) || first.ownerId !== this.deps.ownerId || model && first.provider !== model.provider || !first.accountId || !first.revision) throw unavailable();
@@ -90,8 +87,7 @@ export class ModelConnectionService {
         await this.deps.assertOwner();
         await assertVoicePreference();
         const currentState = await this.state();
-        if (currentState.preferred_connection_id !== state.preferred_connection_id || pool &&
-            JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
+        if (currentState.preferred_connection_id !== state.preferred_connection_id) throw unavailable();
         const current = (await this.local()).find(value => value.id === accountId);
         if (!current || !nativeVoiceAccountAvailable(current) || !current.readNativeVoice ||
             model && !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
@@ -110,8 +106,7 @@ export class ModelConnectionService {
     const read = async () => {
       await this.deps.assertOwner();
       const currentState = await this.state();
-      if (currentState.preferred_connection_id !== state.preferred_connection_id || pool &&
-          JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
+      if (currentState.preferred_connection_id !== state.preferred_connection_id) throw unavailable();
       const current = (await this.local()).find(value => value.id === accountId);
       if (!current || !nativeVoiceAccountAvailable(current) || !current.readCredential ||
           !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
@@ -150,20 +145,12 @@ export class ModelConnectionService {
   }
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
   private async local(connectionId?: string, codexModel?: string) {
-    const state = await this.state();
-    const pools = connectionId ? (state.pools ?? []).filter(pool => pool.id === connectionId) : state.pools ?? [];
-    // A routed read must not refresh unrelated accounts. Pools still read every
-    // configured member and retain their normal owner and membership checks.
-    const connectionIds = connectionId ? pools[0]?.connection_ids ?? [connectionId] : undefined;
-    const values = await this.readLocalAccounts(connectionIds, codexModel);
-    return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools, accounts: values,
-      assertOwner: this.deps.assertOwner, readAccounts: () => this.deps.local(connectionIds, codexModel),
-      readPool: async id => (await this.state()).pools?.find(value => value.id === id),
-      pinAccount: async (poolId, sessionId, accountId) => {
-        const result = await this.deps.state('pin-pool-account', { ownerId: this.deps.ownerId, poolId, sessionId, accountId });
-        return result.pool_account_id;
-      },
-    })];
+    await this.deps.assertOwner();
+    const teamOnly = connectionId?.startsWith('local:team-pool:');
+    const values = teamOnly ? [] : await this.readLocalAccounts(connectionId ? [connectionId] : undefined, codexModel);
+    const teamPool = !connectionId || teamOnly ? await this.deps.teamPool?.(connectionId) : undefined;
+    await this.deps.assertOwner();
+    return teamPool ? [...values, teamPool] : values;
   }
   private async readLocalAccounts(connectionIds?: readonly string[], codexModel?: string) {
     await this.deps.assertOwner();
@@ -189,7 +176,7 @@ export class ModelConnectionService {
     return connection?.credentialInfo?.kind === 'api_key' ? label + ' · ' + connection.name + ' API key' : label;
   }
   private accountView(connection: LocalModelConnection): ModelConnection {
-    return {id:connection.id,name:connection.id.startsWith('local:pool:') ? connection.name : this.accountLabel(connection)??connection.name,kind:'local',
+    return {id:connection.id,name:connection.id.startsWith('local:team-pool:') ? connection.name : this.accountLabel(connection)??connection.name,kind:'local',
       ...(connection.account_key ? {account_key:connection.account_key} : {}),
       available:connection.available && (connection.expiresAt??Infinity)>Date.now(),
       ...(connection.native_voice!==undefined?{native_voice:connection.native_voice}:{}),
@@ -237,9 +224,9 @@ export class ModelConnectionService {
     const requested = routing?.connectionId || state.preferred_connection_id;
     const preferred = connections.find(value => value.id === requested ||
       value.connection_ids?.includes(requested ?? ''))?.id ?? requested;
-    const published = this.publications(local);
+    const published = this.publications(local.filter(connection => !connection.id.startsWith('local:team-pool:')));
     return { revision: state.revision, proxying_enabled: true, serving_enabled: published.length > 0,
-      preferred_connection_id: state.preferred_connection_id, published_models: published, pools: state.pools ?? [], connections,
+      preferred_connection_id: state.preferred_connection_id, published_models: published, connections,
       selection: selectModelConnection(connections, preferred, model) };
   }
   private publications(local: LocalModelConnection[]) {
@@ -248,9 +235,8 @@ export class ModelConnectionService {
   }
   /** Explicit projection: never serialize native callbacks, bindings or tokens. */
   async credentials() {
-    const local = await this.local();
-    await this.deps.assertOwner();
-    return local.filter(value => !value.id.startsWith('local:pool:') && (value.credentialInfo || value.readCredential)).map(value => ({
+    const local = await this.readLocalAccounts();
+    return local.filter(value => value.credentialInfo || value.readCredential).map(value => ({
       connection_id: value.id, name: this.accountLabel(value)??value.name, available: value.available,
       providers: [...new Set(value.models.map(model => model.provider))],
       email: value.credentialInfo?.email ?? null, location: value.credentialInfo?.location ?? null,kind:value.credentialInfo?.kind??'oauth',
@@ -308,17 +294,6 @@ export class ModelConnectionService {
     await this.deps.assertOwner();
     await this.deps.state('remove', { ownerId: this.deps.ownerId, connection_id, expected_revision }); return this.snapshot();
   }
-  async savePool(input: { id: string; name: string; connection_ids: string[]; expected_revision: number }) {
-    await this.deps.assertOwner();
-    const accounts = await this.deps.local(); await this.deps.assertOwner();
-    if (!Array.isArray(input.connection_ids) || input.connection_ids.some(id => id.startsWith('local:pool:') || !accounts.some(value => value.id === id && value.readCredential))) throw unavailable();
-    if (new Set(accounts.filter(value => input.connection_ids.includes(value.id)).flatMap(value => value.models.map(model => model.id))).size > 512)
-      throw Error('A model account pool supports at most 512 distinct models');
-    const providers = new Set(accounts.filter(value => input.connection_ids.includes(value.id)).flatMap(value => value.models.map(model => model.provider)));
-    if (providers.size !== 1) throw Error('Choose accounts from the same provider for a pool');
-    const { expected_revision, ...pool } = input;
-    await this.deps.state('save-pool', { ownerId: this.deps.ownerId, pool, expected_revision }); return this.snapshot();
-  }
   async publish(input: { connection_id: string; model_id: string; published: boolean; expected_revision: number }) {
     await this.deps.assertOwner();
     if (!input.published) throw Error('Detected accounts are proxyable automatically. Disconnect the provider account to stop serving it.');
@@ -334,13 +309,15 @@ export class ModelConnectionService {
   }
   async assertPublished(modelId?: string, connectionId?: string) {
     const state = await this.state();
-    const published_models = this.publications(await this.local(connectionId));
+    const published_models = this.publications(await this.readLocalAccounts(connectionId ? [connectionId] : undefined));
     if (modelId && !published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
     return { ...state, proxying_enabled: true, serving_enabled: published_models.length > 0, published_models };
   }
+  async detectedAccounts(connectionIds?: readonly string[]): Promise<LocalModelConnection[]> {
+    return this.readLocalAccounts(connectionIds);
+  }
   async catalog(): Promise<ModelEndpointCatalog> {
-    const local = await this.local();
-    await this.deps.assertOwner();
+    const local = await this.readLocalAccounts();
     const serving = local.filter(connection => connection.available && connection.models.length &&
       (connection.expiresAt ?? Infinity) > Date.now());
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
@@ -357,9 +334,11 @@ export class ModelConnectionService {
       return this.dispatch({...body,connection_id:account.routing_connection_id},signal);
     }
     const state = await this.state();
-    const chosen = body.connection_id ?? (serving && !state.preferred_connection_id?.startsWith('local:') ? null : state.preferred_connection_id);
+    const preferred = state.preferred_connection_id;
+    const chosen = body.connection_id ?? (serving && (!preferred?.startsWith('local:') || preferred.startsWith('local:team-pool:')) ? null : preferred);
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
-    const local = !serving && chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined);
+    const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
+      : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined);
     if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
@@ -412,7 +391,7 @@ export class ModelConnectionService {
     const endpoint = (await this.endpoints(state)).find(value => value.device_id === selected?.device_id &&
       value.identity_fingerprint === selected?.identity_fingerprint);
     if (!endpoint) throw unavailable();
-    // Task chats have composite IDs. Preserve their pool affinity within the
+    // Task chats have composite IDs. Preserve their request identity within the
     // credential endpoint's UUID-shaped transport contract without changing chat identity.
     let credentialRequestId = requestId;
     if (!/^[a-f0-9-]{36}$/.test(credentialRequestId)) {

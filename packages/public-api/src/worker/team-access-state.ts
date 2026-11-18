@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
 import { uniqueNamesGenerator } from 'unique-names-generator';
 import type { TeamDefinition } from './team-access-catalog';
@@ -10,6 +11,24 @@ import {
 } from '@aglit-ai/types';
 
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
+export type TeamAccountPoolReference = { deviceId: string; connectionId: string };
+export type TeamAccountPoolOperation = { email: string } & (
+  | { action: 'read' }
+  | { action: 'replace'; expectedRevision: number; accounts: TeamAccountPoolReference[] }
+  | { action: 'import'; expectedRevision: number; accounts: TeamAccountPoolReference[]; deviceId: string; sourceRevision: number }
+);
+type TeamAccountPoolSettings = { revision: number; accounts: TeamAccountPoolReference[] };
+export const MAX_TEAM_POOL_ACCOUNTS = 128;
+const teamPoolAccountKey = (account: TeamAccountPoolReference) => JSON.stringify([account.deviceId, account.connectionId]);
+export async function requestTeamAccountPool(env: TeamAccessEnv, team: TeamDefinition, operation: TeamAccountPoolOperation) {
+  const namespace = env.TEAM_ACCESS_STATE;
+  if (!namespace) throw Error('Team account pool storage unavailable');
+  const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as Pick<TeamAccessDurableObject, 'accountPool'>;
+  const result = await stub.accountPool(team, operation);
+  if (!result.ok) throw new TeamPolicyError(result.message, result.status);
+  return result.value;
+}
+
 export type TeamTaskIdSettings = { prefix: string; nextNumber: number; revision: number };
 
 const LEGACY_TEAM_TASK_PREFIX = 'TASK';
@@ -599,6 +618,46 @@ export class TeamAccessState {
       Object.keys(operation).some(key => !['action', 'email', ...(operation.action === 'write' ? ['prefix', 'expectedRevision'] : operation.action === 'reserve' ? ['taskId'] : [])].includes(key)) ||
       (operation.action === 'write' && (!/^[A-Z][A-Z0-9]{1,9}$/.test(operation.prefix) || !Number.isSafeInteger(operation.expectedRevision) || operation.expectedRevision < 0)) ||
       (operation.action === 'reserve' && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operation.taskId)))
+  async accountPool(team: TeamDefinition, operation: TeamAccountPoolOperation) {
+    return this.ctx.storage.transaction(async transaction => {
+      const policy = await transaction.get<TeamPolicy>('policy') ?? initialTeamPolicy(team);
+      const { canManage } = applyTeamOperation(policy, team, { action: 'view', email: operation.email }) as TeamPolicyView;
+      const key = 'model-account-pool:v1';
+      const settings = await transaction.get<TeamAccountPoolSettings>(key) ?? { revision: 0, accounts: [] };
+      const roster = new Set(team.deviceIds);
+      const accounts = settings.accounts.filter(account => roster.has(account.deviceId));
+      const current = { revision: settings.revision, accounts, canManage };
+      if (operation.action === 'read') return current;
+      if (!canManage) throw new TeamPolicyError('Accepted team administrator required');
+      if (operation.accounts.some(account => !roster.has(account.deviceId)))
+        throw new TeamPolicyError('Pool accounts must belong to current team computers', 409);
+
+      let next = operation.accounts;
+      if (operation.action === 'import') {
+        const receiptKey = `model-account-pool-import:v1:${operation.deviceId}`;
+        const prior = await transaction.get<{ sourceRevision: number; digest: string }>(receiptKey);
+        const digest = createHash('sha256').update(JSON.stringify(next.map(teamPoolAccountKey).sort())).digest('hex');
+        if (prior && prior.sourceRevision >= operation.sourceRevision) {
+          if (prior.sourceRevision === operation.sourceRevision && prior.digest === digest) return current;
+          throw new TeamPolicyError('A newer version of this computer’s account pool has already been imported', 409);
+        }
+        if (settings.revision !== operation.expectedRevision)
+          throw new TeamPolicyError('Team account pool changed. Refresh before saving.', 409);
+        next = [...new Map([...accounts, ...next].map(account => [teamPoolAccountKey(account), account])).values()];
+        if (next.length > MAX_TEAM_POOL_ACCOUNTS)
+          throw new TeamPolicyError('Team account pool limit reached', 409);
+        await transaction.put(receiptKey, { sourceRevision: operation.sourceRevision, digest });
+      } else if (settings.revision !== operation.expectedRevision) {
+        throw new TeamPolicyError('Team account pool changed. Refresh before saving.', 409);
+      }
+
+      if (JSON.stringify(settings.accounts) === JSON.stringify(next)) return current;
+      const updated = { revision: settings.revision + 1, accounts: next };
+      await transaction.put(key, updated);
+      return { ...updated, canManage };
+    });
+  }
+
       throw new TeamPolicyError('Invalid task ID inputs', 400);
     return this.ctx.storage.transaction(async transaction => {
       const policy = await transaction.get<TeamPolicy>('policy');
