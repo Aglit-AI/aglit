@@ -29,8 +29,7 @@ test('failed atomic publication preserves uncertain partial reservation and refu
  assert.throws(()=>f.custody.recover(f.state,f.binding.owner,f.hash,f.proof));assert.ok(fs.existsSync(path.join(f.state,'transfer.lock')));
 });
 test('positively closed pre-upload cleanup failure is recoverable and cannot admit an installer',t=>{
- const f=fixture(t,state=>({rmSync(file,...args){if(file===path.join(state,'incoming/artifact'))throw Object.assign(Error('Injected cleanup EACCES'),{code:'EACCES'});return fs.rmSync(file,...args);}}));
- fs.mkdirSync(path.join(f.state,'incoming/artifact'),{recursive:true,mode:0o700});
+ const f=fixture(t,state=>({mkdirSync(file,...args){if(path.dirname(file)===path.join(state,'incoming/transfers'))throw Object.assign(Error('Injected intake EACCES'),{code:'EACCES'});return fs.mkdirSync(file,...args);}}));
  const candidate=fs.readFileSync(path.join(f.state,'candidate.lock/owner.json'));
  assert.throws(()=>f.custody.reserve(f.state,f.binding),e=>e.code==='EACCES');assert.equal(f.custody.inspect(f.state).bindingSha256,f.hash);
  const members=fs.readdirSync(path.join(f.state,'transfer.lock/reservation')).sort();assert.deepEqual(members,['binding.json','owner','source']);

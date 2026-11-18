@@ -78,6 +78,11 @@ async function install(){
  try{run(['print',domain+'/'+label]);run(['kickstart','-k',domain+'/'+label]);}catch{run(['bootstrap',domain,plist]);}
  const artifactSha256=digest(path.join(__dirname,'manifest.json'));
  if(await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,()=>custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256))){
+  const intake=path.join(state,'incoming','transfers',args[0]);
+  if(__dirname===path.join(intake,'artifact')){
+   try{fs.rmSync(intake,{recursive:true});}
+   catch(error){console.warn('Could not retire installed Staging intake: '+error.code);}
+  }
   console.log('Staging activated '+artifact.sourceSha+'; candidate lease remains held for acceptance');return;
  }
  if(previous){fs.symlinkSync(previous,temp);fs.renameSync(temp,current);run(['kickstart','-k',domain+'/'+label]);}
