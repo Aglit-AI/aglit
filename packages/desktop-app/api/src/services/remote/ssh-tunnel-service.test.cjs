@@ -35,7 +35,7 @@ function fixture(t, steps) {
       signals.get(options.signal).abort(reason);
       throw reason;
     }
-    if (reply === 'denied') return new Response(null, { status: 401 });
+    if (typeof reply === 'number') return new Response(null, { status: reply });
     return Response.json(reply);
   });
   const settings = { enableAnywhereAccess: true, remoteAccessDeviceId: deviceId };
@@ -90,8 +90,8 @@ test('registration timeouts close the exchange without forwarding a frame', asyn
 
 test('a denied or withdrawn registration remains definitive', async t => {
   await t.test('HTTP unauthenticated', async t => {
-    const { service, requests } = fixture(t, ['denied']);
-    await assert.rejects(service.status(), /registration unavailable/);
+    const { service, requests } = fixture(t, [401]);
+    await assert.rejects(service.status(), /registration unavailable \(HTTP 401\)/);
     assert.equal(requests(), 1);
   });
   await t.test('withdrawn during the deadline retry', async t => {
@@ -99,6 +99,28 @@ test('a denied or withdrawn registration remains definitive', async t => {
     await assert.rejects(service.status(), /registration revoked/);
     assert.equal(requests(), 2);
   });
+});
+
+test('temporary HTTP errors get one fresh registration check', async t => {
+  const { service, requests } = fixture(t, [503, registered, 429, 503]);
+  await service.status();
+  service.registrationCheck.expires = 0;
+  await assert.rejects(service.status(), /registration unavailable \(HTTP 503\)/);
+  assert.equal(requests(), 4);
+});
+
+test('source and peer share one inventory while each device is checked', async t => {
+  const { service, owner, requests } = fixture(t, [{ devices: [
+    ...registered.devices,
+    { deviceId: 'peer', registrationType: 'personal' },
+    { deviceId: 'disabled', registrationType: 'personal', enabled: false },
+  ] }]);
+  await Promise.all([
+    service.assertRegisteredOwner(owner, deviceId),
+    service.assertRegisteredOwner(owner, 'peer'),
+  ]);
+  await assert.rejects(service.assertRegisteredOwner(owner, 'disabled'), /registration revoked/);
+  assert.equal(requests(), 1);
 });
 
 test('an account change during the first deadline prevents the second lookup', async t => {
