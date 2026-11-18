@@ -1619,7 +1619,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const remoteScopedDesktopStreamAuthReady =
     Boolean(nativePeer) || remoteRuntimeAuthReady || hasCurrentMobileRemoteAuthMaterial;
-  useActiveSessionsStream(isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady));
+  // Keep chat lifecycle updates connected in background tabs. Desktop capture
+  // is visibility-gated separately and does not need a background viewer.
+  useActiveSessionsStream(!isRemoteScopedRoute || remoteScopedAgentReady);
   const taskDirectory = useTaskEmployeeDirectory(
     {
       deviceId: taskRouteDeviceId || '',
