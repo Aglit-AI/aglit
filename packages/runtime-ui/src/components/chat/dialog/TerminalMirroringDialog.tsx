@@ -1,4 +1,5 @@
 import { useTypedTranslation } from '@/i18n';
+import { useDialogLayout } from '../../Dialog';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -121,6 +122,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   employeeId: explicitEmployeeId,
   mobileEmbedMode = false,
 }: TerminalPtySurfaceProps) {
+  const { isMobilePage } = useDialogLayout();
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(selectedSession);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,7 +226,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
           onInput={terminalState.sendInput}
           onResize={terminalState.resize}
           variant="full"
-          autoFocusTerminal={!mobileEmbedMode}
+          autoFocusTerminal={!mobileEmbedMode && !isMobilePage}
         />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center bg-[#1f1f1f] text-xs text-slate-400">
@@ -520,7 +522,9 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   return (
     <ChatSurfaceDialog isOpen={true} onClose={handleClose} title={dialogTitle}>
       <div className="flex h-full min-h-0 flex-1 flex-col bg-[#1c1e23]">
-        <div className="shrink-0 border-b border-neutral-200 bg-white px-3">{terminalHeader}</div>
+        {terminalSessions.length > 1 ? (
+          <div className="shrink-0 border-b border-neutral-200 bg-white px-3">{terminalHeader}</div>
+        ) : null}
         <div className="min-h-0 min-w-0 flex-1">
           <TerminalPtySurface
             key={`remote-terminal-${terminalLaunchKey}`}

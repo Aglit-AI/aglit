@@ -53,6 +53,7 @@ interface DialogProps {
   showCloseButton?: boolean;
   className?: string;
   headerContent?: React.ReactNode | null;
+  mobileHeaderExtra?: React.ReactNode;
   variant?: DialogVariant;
   overlayClassName?: string;
   contentClassName?: string;
@@ -84,6 +85,7 @@ export const Dialog = memo(function Dialog({
   showCloseButton = true,
   className,
   headerContent,
+  mobileHeaderExtra,
   variant = 'default',
   overlayClassName,
   contentClassName,
@@ -329,6 +331,7 @@ export const Dialog = memo(function Dialog({
                 <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-neutral-950">
                   {title || 'Back'}
                 </h2>
+                {mobileHeaderExtra}
               </div>
             ) : null}
             {/* Header */}

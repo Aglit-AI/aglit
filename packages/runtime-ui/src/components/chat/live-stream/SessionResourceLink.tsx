@@ -4,16 +4,12 @@ import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
-import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   isDesktopStream,
   isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
-import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
-import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
-import { selectMiniChatDesktop } from '../multi-chat/miniChatNavigation';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { parseSessionResourceUri } from './sessionResourceUri';
 
@@ -21,6 +17,10 @@ const TerminalMirroringDialog = lazy(() =>
   import('../dialog/TerminalMirroringDialog').then(module => ({
     default: module.TerminalMirroringDialog,
   }))
+);
+
+const ActivityStreamDialog = lazy(() =>
+  import('../dialog/ActivityStreamDialog').then(module => ({ default: module.ActivityStreamDialog }))
 );
 
 export interface SessionResourceScope {
@@ -41,6 +41,10 @@ export function SessionResourceLink({
   const busy = useRef(false);
   const [status, setStatus] = useState('');
   const [terminalTarget, setTerminalTarget] = useState<{
+    scope: SessionResourceScope;
+    stream: LiveStream;
+  } | null>(null);
+  const [visualTarget, setVisualTarget] = useState<{
     scope: SessionResourceScope;
     stream: LiveStream;
   } | null>(null);
@@ -153,44 +157,17 @@ export function SessionResourceLink({
       busy.current = false;
       return;
     }
-    if (scope.deviceId && targetScope.deviceId) {
-      useParticipantDesktopSelectionStore
-        .getState()
-        .select(
-          JSON.stringify([scope.sessionId, scope.employeeId, scope.deviceId]),
-          targetScope.deviceId
-        );
-    }
-    if (
-      targetScope.deviceId &&
-      useRemoteRouteStore.getState().sessionId !== scope.sessionId
-    ) {
-      selectMiniChatDesktop(targetScope);
-    }
-    setStatus('');
-    useFocusedLiveStreamStore.getState().focusStream({
-      sessionId: targetScope.sessionId,
-      streamId: stream.streamId,
-      source: 'session_resource_link',
-    });
-    window.dispatchEvent(
-      new CustomEvent(`aglit-session-event-${scope.sessionId}`, {
-        detail: { type: 'live_stream_expand', streamId: stream.streamId },
-      })
-    );
     try {
-      // PTYs and displays are controlled in the selected surface; neither needs
-      // a replacement terminal, a new capture, or an OS window raise.
-      if (isDesktopStream(stream)) return;
-      const focused = await focusLiveStreamPreviewTarget({
-        stream,
-        ...targetScope,
-      });
-      if (!focused) setStatus('Stream selected; its window is not available to focus.');
+      // Complete exact-target activation before opening the viewer. Changing the
+      // outer route here can unmount this link and discard its pending action.
+      if (!isDesktopStream(stream)) {
+        const focused = await focusLiveStreamPreviewTarget({ stream, ...targetScope });
+        if (!focused) throw new Error('Saved target is unavailable.');
+      }
+      setVisualTarget({ scope: targetScope, stream });
+      setStatus('');
     } catch {
-      setStatus(
-        'Stream selected, but its window could not be brought to the front. Ask the agent to restore this target in this conversation.'
-      );
+      setStatus('Could not focus this saved target. It may have closed or disconnected.');
     } finally {
       busy.current = false;
     }
@@ -233,6 +210,19 @@ export function SessionResourceLink({
             availableTerminalStreams={[terminalTarget.stream]}
             onClose={() => setTerminalTarget(null)}
             useUniversalWindowedSizing
+          />
+        </Suspense>
+      ) : null}
+      {visualTarget ? (
+        <Suspense fallback={<span role="status">Opening live stream…</span>}>
+          <ActivityStreamDialog
+            isOpen
+            audit={false}
+            stream={visualTarget.stream}
+            sessionId={visualTarget.scope.sessionId}
+            employeeId={visualTarget.scope.employeeId}
+            deviceId={visualTarget.scope.deviceId}
+            onClose={() => setVisualTarget(null)}
           />
         </Suspense>
       ) : null}

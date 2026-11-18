@@ -500,7 +500,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         className={`${
           isPreview
             ? 'relative cursor-pointer flex flex-col w-full h-full'
-            : 'box-border flex flex-1 min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.5rem)]'
+            : 'box-border flex flex-1 min-h-0 flex-col'
         } bg-black`}
         style={isPreview ? { height: previewBodyHeightStyle } : { height: '100%', minHeight: 0 }}
         onClick={undefined}
@@ -539,6 +539,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           showHeader={false}
           interactive={isInteractive && terminalStream.status === 'running'}
           onInput={handleInput}
+          onResize={shouldStreamLiveTerminal ? terminalStream.resize : undefined}
+          autoFocusTerminal={false}
           attachmentSessionId={attachmentSessionId}
           attachmentStorageKey={attachmentStorageKey}
           deviceId={deviceId}
