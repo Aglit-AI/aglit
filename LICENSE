@@ -1,78 +1,129 @@
-AGLIT AI PROPRIETARY LICENSE AGREEMENT
-======================================
+Aglit License
+Version 2026-11-17
 
-Copyright (c) 2024 Aglit AI. All rights reserved.
+Copyright (c) 2024–2026 Aglit AI, Inc. All rights reserved.
 
-This software and all accompanying materials (collectively, the "Software") are
-the exclusive property of Aglit AI ("Licensor") and are protected by
-intellectual property laws. Your access to and use of the Software is expressly
-conditioned on your agreement to the following terms:
+1. Scope and precedence
 
-1. Limited Internal Use License.
-   1.1. Licensor grants you a non-transferable, non-exclusive, revocable license
-        to access and use the Software solely for the internal business purposes
-        of Aglit AI or another entity that has expressly authorized you to act on
-        its behalf pursuant to a written agreement with Licensor.
-   1.2. This license does not grant any rights of ownership. All rights not
-        expressly granted are reserved by Licensor.
+This license covers first-party software and documentation that Aglit AI, Inc.
+("Aglit") distributes under it. A signed agreement with Aglit controls to the
+extent it expressly covers the same software or service and conflicts with
+this license. The Aglit Terms of Service (https://aglit.ai/terms/) govern use of
+Aglit's hosted services and customer applications. Separately licensed material
+remains governed by its own notices and terms. Previously granted rights in
+earlier releases remain subject to the terms under which they were granted.
 
-2. Strict Usage Restrictions.
-   You shall not, directly or indirectly:
-   a. copy, reproduce, modify, adapt, translate, or create derivative works of
-      the Software in whole or in part;
-   b. distribute, sublicense, transfer, lease, sell, rent, loan, disclose, or
-      otherwise provide the Software to any third party;
-   c. reverse engineer, decompile, disassemble, or otherwise attempt to discover
-      the source code, algorithms, data structures, or underlying ideas of the
-      Software;
-   d. publish, fork, open-source, mirror, or host the Software (or any portion
-      thereof) on any public or private repository or service;
-   e. use the Software to compete with Licensor, to develop any competing
-      product or service, or to benchmark or analyze for the benefit of any
-      third party;
-   f. remove, alter, or obscure any proprietary notices, marks, or legends
-      included in the Software.
+2. What you may do
 
-3. Confidentiality.
-   The Software constitutes confidential and proprietary information of Licensor.
-   You must maintain the Software in strict confidence and protect it using at
-   least the same degree of care that you use to protect your own confidential
-   information, and in no event less than reasonable care.
+Customer applications and CLI. You may install and use official Aglit
+applications and the CLI for authorized personal or internal business use
+within the scope of your plan or written agreement. Each account is for one
+named person. Each person who needs paid access must have a separately
+assigned seat or subscription under the applicable plan or written agreement.
+You may use your own account on authorized devices subject to account and
+device permissions and applicable platform terms.
 
-4. Termination.
-   Licensor may terminate this license immediately if you breach any provision
-   of this Agreement. Upon termination, you must cease all access to and use of
-   the Software and destroy all copies, extracts, or derivative materials in
-   your possession or control.
+SDK. You may use, copy, modify and distribute the SDK for noncommercial
+purposes, including learning, noncommercial research and internal evaluation,
+provided that you include this license and the applicable copyright notices
+with any copies or substantial portions. Commercial use, including production
+use by a business or work for a commercial client, requires a current Aglit
+subscription for each person using the SDK or a written license covering that
+use. A subscription permits internal commercial use of the SDK. Commercial
+redistribution, embedding the SDK in a product distributed to others, and
+providing the SDK as a service require written permission from Aglit.
 
-5. No Warranty.
-   THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY KIND, WHETHER
-   EXPRESS, IMPLIED, OR STATUTORY, INCLUDING WITHOUT LIMITATION ANY WARRANTIES
-   OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, OR NON-
-   INFRINGEMENT.
+Self-hosted server. You may run the officially distributed server for private,
+nonproduction evaluation. Production or other commercial deployment requires
+an applicable written license from Aglit. The availability of evaluation
+mode and the presence or absence of a signed license file do not expand your
+license rights. Individual Pro subscriptions do not include enterprise
+self-hosting.
 
-6. Limitation of Liability.
-   TO THE MAXIMUM EXTENT PERMITTED BY LAW, LICENSOR SHALL NOT BE LIABLE FOR ANY
-   INDIRECT, INCIDENTAL, CONSEQUENTIAL, SPECIAL, EXEMPLARY, OR PUNITIVE DAMAGES,
-   OR FOR ANY LOSS OF PROFITS, REVENUE, DATA, OR BUSINESS INTERRUPTION, WHETHER
-   ARISING IN CONTRACT, TORT (INCLUDING NEGLIGENCE), STRICT LIABILITY, OR
-   OTHERWISE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. LICENSOR'S
-   TOTAL CUMULATIVE LIABILITY FOR ALL CLAIMS ARISING OUT OF OR RELATED TO THE
-   SOFTWARE SHALL NOT EXCEED ONE HUNDRED U.S. DOLLARS (US$100).
+Repository and other source. Access to Aglit's proprietary source repository
+and materials outside the grants above is limited to authorized users acting
+within the scope of Aglit's written permission. A customer subscription does
+not grant source access or redistribution rights.
 
-7. Governing Law and Venue.
-   This Agreement shall be governed by and construed in accordance with the laws
-   of the State of Delaware, USA, without regard to its conflict of laws rules.
-   Any disputes arising under or in connection with this Agreement shall be
-   resolved exclusively in the state or federal courts located in Wilmington,
-   Delaware, and you consent to the personal jurisdiction of such courts.
+3. Restrictions
 
-8. Entire Agreement.
-   This Agreement constitutes the entire agreement between you and Licensor with
-   respect to the Software and supersedes all prior or contemporaneous
-   understandings, whether oral or written. No amendment or waiver of any term
-   of this Agreement shall be effective unless in writing and signed by Licensor.
+The grants are nonexclusive and nontransferable and last while you comply
+with their terms. Except as expressly permitted by this license, a separate
+applicable license, written permission from Aglit, or applicable law, you
+may not redistribute, sublicense, resell, host for third parties, modify,
+reverse engineer, or disclose Aglit's proprietary software or source, or
+remove its notices. Protect any nonpublic source and documentation from
+unauthorized access and disclosure.
 
-By accessing, downloading, or using the Software, you acknowledge that you have
-read this Agreement, understand it, and agree to be bound by its terms. If you
-do not agree to these terms, do not access or use the Software.
+Do not use bots, scripts, browser automation, screen scraping, or AI agents
+to operate or extract data through Aglit's interactive web, desktop, or
+mobile interfaces without Aglit's written permission. You may use documented
+APIs, SDKs, tools and built-in automation within the scope of your license,
+permissions and applicable terms. Do not share, lend, sell or transfer an
+account or its credentials, use a shared login, or rotate an account or seat
+among people to avoid purchasing seats. This includes sharing passwords,
+passkeys, access tokens or active sessions. Organizations may reassign a seat
+through an authorized administrative process where their written agreement
+allows it. Do not bypass access controls or approval checks or evade usage
+limits.
+
+4. Termination
+
+Aglit may suspend or terminate this license for material breach, including
+unauthorized access, disclosure or distribution, subject to any notice or
+cure rights required by law or written agreement. On termination, stop the
+affected use and delete copies for which your license has ended, except
+copies retained as required by law. Sections 1 and 3 through 6 survive termination.
+
+5. Warranty and liability
+
+Warranty disclaimer. To the maximum extent permitted by law, Aglit provides
+the software, services and agent outputs "as is" and "as available" and
+disclaims express, implied and statutory warranties, including
+merchantability, fitness for a particular purpose, title and
+noninfringement. Aglit gives no assurance of accuracy, security,
+uninterrupted operation, or successful execution. Any express warranty in a
+signed agreement applies within its stated scope.
+
+Agent actions. You are responsible for the tasks and permissions you give
+agents, the devices and accounts you connect, and your decisions to use
+agent outputs. Use only systems and data you may access. Maintain backups,
+review outcomes before relying on them, and require human review and
+authorization before sensitive or irreversible actions. Third-party models,
+integrations and services are governed by their providers' terms.
+
+Exclusion of liability. To the maximum extent permitted by law, Aglit, its
+affiliates and its licensors have no liability to you for damages or losses
+arising out of or relating to the software, services or this license.
+
+Excluded damages. Independently of the exclusion above, to the maximum
+extent permitted by law, Aglit, its affiliates and its licensors are not
+liable for incidental, consequential, indirect, special, exemplary or
+punitive damages, or for loss of data, profits or revenue, business
+interruption, or the costs of restoring data or obtaining substitute
+services.
+
+Aggregate limit. To the extent any monetary liability remains and a cap is
+permitted by law, the combined total for Aglit, its affiliates and licensors
+across all related claims under this license and the Terms of Service is
+capped at the fees you actually paid for the affected software or service in
+the 12 months before the first event giving rise to the claim. The cap has
+no minimum amount.
+
+Application. These protections apply across legal theories, including
+contract, tort (including ordinary negligence), and statutory claims, even
+if Aglit was advised of the potential loss or a limited remedy fails of its
+essential purpose. Each protection applies independently to the extent
+permitted by law.
+
+Mandatory rights. Nothing in this license limits non-waivable consumer
+rights or liability that applicable law prohibits limiting, including
+liability for fraud, willful misconduct, or any other cause for which the
+law prohibits exclusion or a cap.
+
+6. General
+
+California law governs, subject to any mandatory protections of the
+jurisdiction where you reside. If any provision is unenforceable, the
+remaining provisions continue to apply. All rights not expressly granted are
+reserved. For licensing, contact sales@aglit.ai.

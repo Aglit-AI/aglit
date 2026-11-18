@@ -2,7 +2,7 @@
   "name": "@aglit-ai/cli",
   "version": "1.0.0",
   "description": "Install and manage Aglit Computer Use",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
   "bin": {
     "aglit": "bin/aglit.cjs",

@@ -1,11 +1,14 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
+import aglitLicense from '../../../../LICENSE?raw';
+
 import { useTypedTranslation } from '../i18n';
+
+const termsVersion = '2026-11-17';
 
 export function TermsOfServicePage(): React.JSX.Element {
   const { t } = useTypedTranslation();
-  const lastUpdated = new Date().toLocaleDateString();
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const isMobileClient = params.get('client') === 'mobile';
@@ -32,7 +35,7 @@ export function TermsOfServicePage(): React.JSX.Element {
               </Link>
             )}
             <p className="text-sm text-neutral-500">
-              {t('webApp.legal.terms.lastUpdated', { date: lastUpdated })}
+              {t('webApp.legal.terms.lastUpdated', { date: termsVersion })}
             </p>
           </div>
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
@@ -50,6 +53,25 @@ export function TermsOfServicePage(): React.JSX.Element {
             </h2>
             <p className="text-neutral-600">{t('webApp.legal.terms.sections.acceptance.body')}</p>
           </section>
+
+          {(['license', 'billing', 'automation'] as const).map(section => (
+            <section key={section} id={section === 'license' ? 'aglit-license' : section} className="space-y-4">
+              <h2 className="text-2xl font-semibold text-neutral-950">
+                {t(`webApp.legal.terms.sections.${section}.title`)}
+              </h2>
+              <p className="text-neutral-600">{t(`webApp.legal.terms.sections.${section}.body`)}</p>
+              {section === 'license' && (
+                <details>
+                  <summary className="cursor-pointer font-semibold">
+                    {t('webApp.legal.terms.sections.license.fullText')}
+                  </summary>
+                  <div lang="en" className="mt-4 whitespace-pre-line text-neutral-600">
+                    {aglitLicense}
+                  </div>
+                </details>
+              )}
+            </section>
+          ))}
 
           <section className="space-y-4 rounded-2xl border border-neutral-300 bg-neutral-50 p-6">
             <h2 className="text-2xl font-semibold text-neutral-950">
@@ -84,6 +106,13 @@ export function TermsOfServicePage(): React.JSX.Element {
               {t('webApp.legal.terms.sections.limitation.title')}
             </h2>
             <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.body')}</p>
+            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.excludedDamages')}</p>
+            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.aggregateLimit')}</p>
+            <p className="text-neutral-600">{t('webApp.legal.terms.sections.limitation.applicability')}</p>
+            <h3 className="text-lg font-semibold text-neutral-950">
+              {t('webApp.legal.terms.sections.mandatoryRights.title')}
+            </h3>
+            <p className="text-neutral-600">{t('webApp.legal.terms.sections.mandatoryRights.body')}</p>
           </section>
 
           <section className="space-y-4">
