@@ -10,7 +10,7 @@ function load(relative, deps, names=[]){
  return new Function(...Object.keys(deps),`${source}\nreturn {${names.join(',')}};`)(...Object.values(deps));
 }
 const policy=load('./remote-media-transport-policy.ts',{},['isProviderMediaFanoutEnabled','requireProviderMediaFanout','requireDirectWebRtcMedia','DIRECT_WEBRTC_REQUIRED']);
-const helpers=load('../../src/components/chat/live-stream/useWebRtcLiveStreamViewerHelpers.ts',{
+const helpers=load('../../../runtime-ui/src/components/chat/live-stream/useWebRtcLiveStreamViewerHelpers.ts',{
  ...policy,isDeviceScopedRemoteDesktopStream:()=>true,
 },['shouldUseCloudflareRealtimeDesktopFanout','shouldUseCloudflareRealtimeInputTransport','isWebRtcViewerTransportAuthReady']);
 test('remote media always selects direct peer transport and requires endpoint session readiness',()=>{
@@ -26,7 +26,7 @@ test('remote media always selects direct peer transport and requires endpoint se
 });
 test('retired persistent startup rejects before capture, API calls, or publisher creation',async()=>{
  let effects=0;const effect=()=>{effects++;throw Error('side effect');};
- const persistent=load('../../src/components/chat/live-stream/persistentCloudflareRealtimePublisher.ts',{
+ const persistent=load('./persistentCloudflareRealtimePublisher.ts',{
  ...policy,CloudflareRealtimePublisher:class{constructor(){effect();}},createCloudflareRealtimeSessionApi:effect,createManagedDeviceCloudflareRealtimeInvoker:effect,
  },['startPersistentCloudflareRealtimePublisher','bootstrapPersistentCloudflareRealtimePublisher']);
  await assert.rejects(persistent.startPersistentCloudflareRealtimePublisher({capture:effect}),/Direct WebRTC/);
