@@ -27,7 +27,7 @@ export async function ensureConfiguredNativeBrowserExtension(expectedEmployeeId?
   const configuration = owner ? await storage.get<{ employeeId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
   const employeeId = installed?.employeeId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.employeeId : undefined);
   if (!employeeId || expectedEmployeeId !== undefined && employeeId !== expectedEmployeeId) return false;
-  return ensureNativeBrowserExtension('', employeeId, true);
+  return ensureNativeBrowserExtension('', employeeId, true, true);
 }
 
 async function requireNativeBrowserInstallationOwner(employeeId: string) {
@@ -41,7 +41,7 @@ async function requireNativeBrowserInstallationOwner(employeeId: string) {
 
 /** Inspect the actual combined extension and its registered native transport.
  * No official-extension fallback, preference edits, or machine policy changes. */
-export async function ensureNativeBrowserExtension(_source: string, employeeId: string, requireFileAccess = false): Promise<boolean> {
+export async function ensureNativeBrowserExtension(_source: string, employeeId: string, requireFileAccess = false, refreshRegistration = false): Promise<boolean> {
   const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' ||
     readInstalledEmployeeIdentity(PathManager.getUserDataPath()) !== null;
   if (enrolled) await requireNativeBrowserInstallationOwner(employeeId);
@@ -50,8 +50,12 @@ export async function ensureNativeBrowserExtension(_source: string, employeeId: 
   // A protected or offline unpacked copy can block a filesystem call. Keep
   // that inspection off Electron's event loop and fail closed after a deadline.
   const extension = await new Promise<ReturnType<typeof host.inspect>>((resolve, reject) => {
-    const worker = new Worker(`const {parentPort,workerData}=require('node:worker_threads');try{parentPort.postMessage({result:require(workerData.host).inspect(workerData.userData)});}catch(error){parentPort.postMessage({error:error.message});}`, {
-      eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), userData },
+    const worker = new Worker(`const {parentPort,workerData}=require('node:worker_threads');try{const host=require(workerData.host);const result=host.inspect(workerData.userData);if(workerData.refreshRegistration&&result.installed&&result.enabled&&!result.disabled)host.register(workerData.userData,host.nativeManifest('chrome'),workerData.node);parentPort.postMessage({result});}catch(error){parentPort.postMessage({error:error.message});}`, {
+      // Active-runtime startup refreshes the existing installer registration:
+      // its previous helper may have been retired with an older generation.
+      // Ordinary readiness/tool calls retain their read-only inspection.
+      eval: true, workerData: { host: path.join(resources, 'browser-host.cjs'), userData,
+        ...(refreshRegistration ? { refreshRegistration: true, node: PathManager.getNodeExecutablePath() } : {}) },
     });
     let settled = false;
     const finish = (error?: Error, result?: ReturnType<typeof host.inspect>) => {
