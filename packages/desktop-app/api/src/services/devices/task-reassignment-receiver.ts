@@ -14,17 +14,18 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { TaskService } from '../task/task-service';
 import { TaskExecutionService } from '../task/task-execution-service';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { admitNativeSessionHistory, nativeHistoryExecutable, persistNativeSessionHistory, withNativeSessionHistory } from '../provider/codex-session-history';
 import { readLocalEmployeeCapacity } from './employee-capacity';
 import { getTaskDefinitionEmployeeId } from '../task/task-definition-contract';
-import { parseTaskReassignmentHistory, withTaskReassignmentActivation } from './task-reassignment-state';
+import { parseTaskReassignmentHistory } from './task-reassignment-state';
 import { parseReassignmentProject, resolveReassignmentProject, REASSIGNMENT_PROJECT_NOT_READY, type ReassignmentProject } from './task-reassignment-project';
 
 type ExchangeInput = { version: 1; operation: 'preflight' | 'stage' | 'activate' | 'status';
   request_id: string; task_id: string; employee_id: string; bundle?: string; sha256?: string; project?: ReassignmentProject };
 type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId: string;
-  employeeId: string; status: 'staging' | 'staged' | 'activated'; sha256: string;
-  originalStatus: string; reason: string; project?: ReassignmentProject };
+  employeeId: string; status: 'staging' | 'staged' | 'activating' | 'activated'; sha256: string;
+  originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string };
 const flights = new Map<string, Promise<unknown>>();
 const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const fail = (message: string) => Object.assign(Error(message), { status: 409 });
@@ -56,7 +57,8 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
     if (fs.realpathSync(directory) !== directory) throw fail('Canonical transfer directory required');
     const file = path.join(directory, body.request_id + '.json');
     let saved = readIncoming(file);
-    if (saved && (saved.taskId !== body.task_id || saved.sourceDeviceId !== principal.deviceId || saved.employeeId !== employee.id))
+    if (saved && (saved.requestId !== body.request_id || saved.taskId !== body.task_id ||
+        saved.sourceDeviceId !== principal.deviceId || saved.employeeId !== employee.id))
       throw fail('Reassignment source or destination changed');
     if (body.operation !== 'stage' && (body.bundle !== undefined || body.sha256 !== undefined))
       throw fail('Snapshot is accepted only during staging');
@@ -79,7 +81,8 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       // queues this task rather than starting a duplicate provider.
       return reply('ready');
     }
-    if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' : saved?.status === 'staged' ? 'staged' : 'missing');
+    if (body.operation === 'status') return reply(saved?.status === 'activated' ? 'activated' :
+      saved?.status === 'staged' || saved?.status === 'activating' ? 'staged' : 'missing');
     if (body.operation === 'stage') {
       if (!body.bundle || !body.sha256 || body.bundle.length > 22369624) throw fail('Full bounded task snapshot required');
       const compressed = Buffer.from(body.bundle, 'base64');
@@ -87,16 +90,18 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         throw fail('Task snapshot integrity failure');
       if (saved && saved.sha256 !== body.sha256) throw fail('Conflicting task snapshot');
       if (saved?.status === 'staged' || saved?.status === 'activated') return reply(saved.status);
+      if (saved?.status === 'activating') return reply('staged');
       const snapshot = JSON.parse(gunzipSync(compressed, { maxOutputLength: 96 * 1024 * 1024 }).toString('utf8')) as {
         version: 1; requestId: string; task: Task; sourceEmployeeId: string; sourceSessionId: string;
         reason: string; history: CodexHistorySnapshot | null; todos: { items?: unknown[] } | null;
-        reassignmentHistory?: unknown; project?: unknown;
+        reassignmentHistory?: unknown; project?: unknown; useModelProxy?: unknown;
       };
       if (snapshot.version !== 1 || snapshot.requestId !== body.request_id || snapshot.task?.id !== body.task_id ||
           snapshot.task.kind === 'project' || snapshot.task.isSystemTask || snapshot.task.status === 'completed' ||
           snapshot.task.sequence?.tool?.config?.toolId !== 'p1_chat' ||
           getTaskDefinitionEmployeeId(snapshot.task) !== snapshot.sourceEmployeeId ||
           typeof snapshot.reason !== 'string' || !snapshot.reason.trim() || snapshot.reason.length > 2000 ||
+          (snapshot.useModelProxy !== undefined && typeof snapshot.useModelProxy !== 'boolean') ||
           !['draft', 'active', 'paused'].includes(snapshot.task.status) ||
           (snapshot.todos !== null && !Array.isArray(snapshot.todos?.items))) throw fail('Invalid employee chat task snapshot');
       if (JSON.stringify(parseReassignmentProject(snapshot.project)) !== JSON.stringify(project))
@@ -129,6 +134,10 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
         reassignedFrom: { deviceId: principal.deviceId, employeeId: snapshot.sourceEmployeeId,
           sessionId: snapshot.sourceSessionId, requestId: body.request_id },
         taskReassignmentHistory: reassignmentHistory,
+        // Carry the routing preference only. The receiver resolves its own authorized model connection.
+        ...(typeof snapshot.useModelProxy === 'boolean' ? {
+          providerSettings: { useModelProxy: snapshot.useModelProxy },
+        } : {}),
         ...(workingDirectory ? {
           project: workingDirectory, workingDirectory, workingDirectorySource: 'user', reassignedProject: project,
         } : {}),
@@ -199,12 +208,14 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       // The preallocated run ID makes ambiguous activation retries resume the
       // same durable execution. Native provider capacity/approvals stay intact.
       const previousRun = (await tasks.listTaskRuns(task.id)).find(run => run.id === body.request_id);
-      if (previousRun && previousRun.chatSessionId !== body.request_id)
+      const durableRun = await container.resolve(DurableTaskRuntimeStore).get(body.request_id);
+      if ((saved.status === 'activating' && saved.activationRunId !== body.request_id) ||
+          (previousRun && previousRun.chatSessionId !== body.request_id) ||
+          (durableRun && (durableRun.taskId !== task.id || durableRun.sessionId !== body.request_id)))
         throw fail('Activation run identity changed');
-      if (!previousRun) await withTaskReassignmentActivation(storage.userDataPath, task.id, body.request_id, async () => {
-        // Staging deliberately pauses the definition. Restore the original active
-        // state only inside committed activation, before the startup transaction
-        // checks it; the incoming fence still excludes other provider launches.
+      // A waiting durable row without a projection may have been enqueued before a crash.
+      // The canonical scheduler can claim it again using the same run ID.
+      if (!previousRun && (!durableRun || durableRun.state === 'waiting')) {
         const workingDirectory = await resolveProject();
         await principal.assertCurrent();
         if (workingDirectory) {
@@ -219,12 +230,21 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
           });
           if (!patched) throw fail('Staged task project binding is unavailable');
         }
-        await tasks.updateTask(task.id, { status: 'active' });
+        if (saved.status === 'staged') {
+          await tasks.updateTask(task.id, { status: 'active' });
+          await principal.assertCurrent();
+          // The original source has committed. Persist this exact admission before
+          // the scheduler opens a separate localhost provider request.
+          saved = { ...saved, status: 'activating', activationRunId: body.request_id };
+          await replaceJsonFileDurably(file, JSON.stringify(saved));
+        }
         await principal.assertCurrent();
-        return container.resolve(TaskExecutionService).runTaskNow(task.id, {
+        const launched = await container.resolve(TaskExecutionService).runTaskNow(task.id, {
           triggerSource: 'manual', runtime: { runId: body.request_id, sessionId: body.request_id },
         });
-      });
+        if (launched.runId !== body.request_id || launched.sessionId !== body.request_id)
+          throw fail('Activation run identity changed');
+      }
     } else if (saved.originalStatus === 'draft') await tasks.updateTask(task.id, { status: 'draft' });
     await principal.assertCurrent();
     await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'activated' }));

@@ -78,6 +78,16 @@ test('human pause records the authenticated caller email without inferring reque
   assert.equal(presentation.buildTaskLifecycleEvent(task, 'active').actorLabel, 'System');
 });
 
+test('a transferred task records no new creation and still records later lifecycle events', () => {
+  const presentation = load(path.join(__dirname, 'task-lifecycle-presentation.ts'), {
+    '@aglit-ai/types': {},
+    '@aglit-ai/runtime-api/node/conversations/session-timeline-log': {},
+  });
+  const task = { id: 'task', status: 'paused', updatedAt: 'now',
+    reassignmentOrigin: { deviceId: 'source', employeeId: 'source', taskId: 'task', sessionId: 'old-chat' } };
+  assert.equal(presentation.buildTaskLifecycleEvent(task, undefined), undefined);
+  assert.equal(presentation.buildTaskLifecycleEvent(task, 'active').action, 'paused');
+});
 test('automatic completion names the employee and preserves explicit actor attribution', () => {
   const presentation = load(path.join(__dirname, 'task-lifecycle-presentation.ts'), {
     '@aglit-ai/types': {},

@@ -4847,7 +4847,7 @@ export class TaskExecutionService {
       throw new Error(`Task not found: ${taskId}`);
     }
     const { assertTaskNotReassigning } = await import('../devices/task-reassignment-state');
-    assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id, task.chatSessionId);
+    assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id, task.chatSessionId, options?.runtime?.runId);
     const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
     if (incompleteDependencyIds.length > 0) {
       throw new Error(
@@ -4882,7 +4882,7 @@ export class TaskExecutionService {
         employeeId: execution.employeeId,
       };
     }
-    await this.assertTaskAgentAvailable(task);
+    await this.assertTaskAgentAvailable(task, options?.runtime?.runId);
     const singleFlightKey = this.getTaskSingleFlightKey(task.id);
     const assertNoActiveOwner = async (phase: 'before_prepare' | 'before_admission'): Promise<void> => {
       const hasActiveProvider = await this.hasActiveProviderForTask(task);
@@ -4989,9 +4989,9 @@ export class TaskExecutionService {
     }
   }
 
-  private async assertTaskAgentAvailable(task: Task): Promise<void> {
+  private async assertTaskAgentAvailable(task: Task, runId?: string): Promise<void> {
     const { assertTaskNotReassigning } = await import('../devices/task-reassignment-state');
-    assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id, task.chatSessionId);
+    assertTaskNotReassigning(container.resolve(FileStorageManager).userDataPath, task.id, task.chatSessionId, runId);
     const configuredEmployeeId = getConfiguredTaskEmployeeId(task);
     if (!configuredEmployeeId || configuredEmployeeId === 'root-agent') {
       throw new TaskAgentUnavailableError(task.id, configuredEmployeeId || 'unassigned');

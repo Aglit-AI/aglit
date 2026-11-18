@@ -87,6 +87,7 @@ import {
 import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
+import { addTaskReassignmentEntries } from './taskReassignmentTimeline';
 import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 import { isTimelineAtBottom, resolveTimelineFollowing } from './timelineScrollPosition';
 import { timelineScrollRestoration } from './timelineScrollRestoration';
@@ -2415,6 +2416,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const reassignmentHistory = useMemo(() => (
     [...(session.sessionContext?.taskReassignmentHistory ?? [])].sort((a, b) => a.at - b.at)
   ), [session.sessionContext?.taskReassignmentHistory]);
+  const reassignmentTaskId = resolveSessionTaskId(session);
   const { employees: reassignmentEmployees } = useTaskEmployeeDirectory(
     { employeeId, deviceId: deviceId ?? session.sessionContext?.deviceId ?? '' },
     reassignmentHistory.some(move => !move.source.name || !move.destination.name)
@@ -2765,13 +2767,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const timestamp = new Date(startedAt + (tool.duration ?? 0));
       return Number.isFinite(timestamp.getTime()) ? [{ type: 'agent-hint' as const, timestamp, data: { ...tool, reminderText: text } }] : [];
     });
-    const reassignmentItems = reassignmentHistory.map(move => ({
-      type: 'task-reassignment' as const,
-      timestamp: new Date(move.at),
-      data: move,
-    }));
-    const timeline = [...baseTimeline, ...reminderItems, ...reassignmentItems]
-      .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    const timeline = addTaskReassignmentEntries([...baseTimeline, ...reminderItems], {
+      sessionId: session.id,
+      employeeId: session.employeeId,
+      deviceId: session.sessionContext?.deviceId,
+      taskId: reassignmentTaskId,
+    }, reassignmentHistory).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     const collapsed = pendingNativeRequest
       ? timeline.filter(item => {
           if (item.type !== 'message' || item.data.role !== 'assistant') return true;
@@ -2803,7 +2804,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     items,
     stableToolExecutions,
     reassignmentHistory,
-    session?.employeeId,
+    reassignmentTaskId,
+    session.id,
+    session.employeeId,
+    session.sessionContext?.deviceId,
     pendingNativeRequest,
     conversationOnly,
     effectiveShowHiddenMessages,

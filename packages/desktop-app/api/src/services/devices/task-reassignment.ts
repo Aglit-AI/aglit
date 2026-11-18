@@ -195,11 +195,13 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
           if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) throw Error('Invalid task todo snapshot');
           todos = JSON.parse(fs.readFileSync(todoPath, 'utf8'));
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        const sourceConfig = readTaskReassignmentConfig(source);
         bytes = gzipSync(Buffer.from(JSON.stringify({ version: 1, requestId: current.requestId,
           task: { ...task, status: current.originalStatus }, sourceEmployeeId: current.sourceEmployeeId,
           sourceSessionId: current.sourceSessionId, reason: current.reason, history, todos,
           ...(current.project ? { project: current.project } : {}),
-          reassignmentHistory: [...readTaskReassignmentConfig(source).history, taskReassignmentActivity(current, Date.now())],
+          reassignmentHistory: [...sourceConfig.history, taskReassignmentActivity(current, Date.now())],
+          ...(sourceConfig.useModelProxy === undefined ? {} : { useModelProxy: sourceConfig.useModelProxy }),
         })));
         if (bytes.length > 16 * 1024 * 1024) throw Error('Full task history exceeds the bounded transfer size; source remains fenced and preserved');
         const descriptor = fs.openSync(snapshotFile, 'wx', 0o600);
@@ -238,17 +240,28 @@ export function advanceTaskReassignment(storage: FileStorageManager, value: Task
   })().finally(() => { if (inFlight.get(key) === work) inFlight.delete(key); });
   inFlight.set(key, work); return work;
 }
+const lastRecoveryFile = new Map<string, string>();
+
 /** Existing scheduler supervision recovers intents; no extra daemon or timer. */
 export async function recoverTaskReassignments(storage: FileStorageManager): Promise<void> {
   const directory = path.join(storage.userDataPath, 'task-reassignments', 'outgoing');
   let files: string[];
   try { files = fs.readdirSync(directory); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
-  for (const file of files.slice(0, 500)) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}\.json$/.test(file)) continue;
-    const value = readTaskReassignment(storage.userDataPath, file.slice(0, -5));
+  const receipts = files.filter(file => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}\.json$/.test(file)).sort();
+  const previous = lastRecoveryFile.get(directory);
+  const next = previous === undefined ? 0 : receipts.findIndex(file => file > previous);
+  const start = next < 0 ? 0 : next;
+  for (let offset = 0; offset < Math.min(500, receipts.length); offset++) {
+    const file = receipts[(start + offset) % receipts.length];
+    // Keep the next scan moving even when this transfer is still releasing,
+    // its peer fails or the per-pass scan limit is reached.
+    lastRecoveryFile.set(directory, file);
+    const taskId = file.slice(0, -5);
+    if (inFlight.has(storage.userDataPath + ':' + taskId)) continue;
+    const value = readTaskReassignment(storage.userDataPath, taskId);
     if (value && value.status !== 'completed' && (value.retryAt ?? 0) <= Date.now()) {
       await advanceTaskReassignment(storage, value).catch(() => undefined);
-      break; // Bound recovery to one transfer per scheduler pass.
+      return; // Bound recovery to one transfer per scheduler pass.
     }
   }
 }

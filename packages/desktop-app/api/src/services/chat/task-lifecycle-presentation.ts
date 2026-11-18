@@ -14,6 +14,7 @@ export function buildTaskLifecycleEvent(
   actor?: TaskLifecycleActor,
   completingEmployeeName?: string
 ): Event | undefined {
+  if (previousStatus === undefined && task.reassignmentOrigin) return undefined;
   const action =
     previousStatus === undefined
       ? 'created'

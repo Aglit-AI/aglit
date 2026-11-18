@@ -46,18 +46,23 @@ test('the source is fenced from the first intent; routing changes only after com
   assert.deepEqual(state.taskReassignmentTarget(root, taskId), value.destination);
   assert.throws(() => state.assertTaskNotReassigning(root, taskId), /moving/);
 });
-test('a staged destination cannot run; activation authority is task/session scoped', async t => {
+test('the destination allows only a matching durable activation', t => {
   const root = fixture(t), directory = path.join(root, 'task-reassignments', 'incoming');
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, 'new-chat.json');
-  const incoming = { taskId: 'task', requestId: 'new-chat', status: 'staged' };
+  const incoming = { version: 1, taskId: 'task', requestId: 'new-chat', status: 'staged' };
   fs.writeFileSync(file, JSON.stringify(incoming));
   assert.throws(() => state.assertTaskNotReassigning(root, 'task', 'new-chat'), /staged/);
-  await state.withTaskReassignmentActivation(root, 'task', 'new-chat', async () => {
-    state.assertTaskNotReassigning(root, 'task', 'new-chat');
-    assert.throws(() => state.assertTaskNotReassigning(root, 'wrong-task', 'new-chat'), /identity/);
-  });
+  const activating = { ...incoming, status: 'activating', originalStatus: 'active', activationRunId: 'new-chat' };
+  fs.writeFileSync(file, JSON.stringify({ ...activating, activationRunId: 'different-chat' }));
   assert.throws(() => state.assertTaskNotReassigning(root, 'task', 'new-chat'), /staged/);
+  fs.writeFileSync(file, JSON.stringify({ ...activating, originalStatus: 'paused' }));
+  assert.throws(() => state.assertTaskNotReassigning(root, 'task', 'new-chat'), /staged/);
+  fs.writeFileSync(file, JSON.stringify(activating));
+  assert.throws(() => state.assertTaskNotReassigning(root, 'task', 'new-chat'), /staged/);
+  assert.throws(() => state.assertTaskNotReassigning(root, 'task', 'new-chat', 'different-run'), /staged/);
+  state.assertTaskNotReassigning(root, 'task', 'new-chat', 'new-chat');
+  assert.throws(() => state.assertTaskNotReassigning(root, 'wrong-task', 'new-chat', 'new-chat'), /identity/);
   fs.writeFileSync(file, JSON.stringify({ ...incoming, status: 'activated' }));
   state.assertTaskNotReassigning(root, 'task', 'new-chat');
 });

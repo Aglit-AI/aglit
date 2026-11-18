@@ -4722,7 +4722,7 @@ export class ChatOrchestratorService {
     PathManager.assertRuntimeOwnedSessionPath(sessionPath);
     const nativeHistoryStorage = container.resolve<FileStorageManager>('StorageManager');
     const { assertSessionNotReassigning } = await import('../devices/task-reassignment-state');
-    assertSessionNotReassigning(nativeHistoryStorage.userDataPath, sessionPath);
+    assertSessionNotReassigning(nativeHistoryStorage.userDataPath, sessionPath, request.taskRunId);
     const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, employeeId, sessionId, request.codexResumeSessionId);
     request.codexResumeSessionId = nativeHistory.binding?.threadId ?? null;
     appendProviderStartupStage(sessionPath, 'native_history_admitted', {
