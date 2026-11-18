@@ -14,9 +14,10 @@ function sourceApiPlugin(packageDir) {
         return {contents:rewriteWorkspaceDynamicImports(fs.readFileSync(args.path,'utf8'),args.path),
           loader:'ts',resolveDir:path.dirname(args.path)};
       });
-      // Native state must have one logger and DI container. Renderer logging
+      // Native and source API code must share runtime state, including the
+      // registered device identity, logger and DI container. Renderer logging
       // remains bundled because sandboxed preloads cannot load Node packages.
-      build.onResolve({filter: /^(?:electron-log(?:\/main)?|tsyringe|reflect-metadata)$/}, args =>
+      build.onResolve({filter: /^(?:electron-log(?:\/main)?|tsyringe|reflect-metadata|@aglit-ai\/runtime-api(?:\/.*)?)$/}, args =>
         ({path: args.path, external: true}));
       build.onResolve({filter: /^(?:\.\.?\/|@api\/)/}, async args => {
         if (args.pluginData?.nativeSourceResolved || args.kind === 'entry-point' ||
