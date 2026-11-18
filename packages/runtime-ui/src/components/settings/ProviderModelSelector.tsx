@@ -97,8 +97,8 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
   const accountOptions = (accounts ?? []).filter(account => account.available && account.models.length);
   const providerPools = accountOptions.filter(value => isAccountPool(value) && value.models.some(model => model.provider === provider));
   const account = accountOptions.find(value => value.id === connectionId || value.connection_ids?.includes(connectionId ?? '')) ?? (!connectionId
-    ? accountOptions.find(value => value.id === result?.localProxyId) ??
-      defaultAccountPool(accountOptions, provider) ??
+    ? defaultAccountPool(accountOptions, provider) ??
+      accountOptions.find(value => value.id === result?.localProxyId) ??
       accountOptions.find(value => value.models.some(candidate => candidate.provider === provider && candidate.id === model)) ??
       accountOptions.find(value => value.models.some(model => model.provider === provider)) ?? accountOptions[0]
     : undefined);

@@ -38,3 +38,22 @@ test('historical providers cannot fall back to another account, public endpoint,
   ]) assert.throws(() => prepare({ ...broker, ...fields }, 'model_connection'));
   assert.throws(() => prepare(broker, 'historical_unknown'), /Unsupported original/);
 });
+
+const { selectModelConnection } = require('./model-connections.cjs');
+test('an unconfigured model selection prefers the available team pool across local and remote accounts', () => {
+  const individual = { id: 'local:codex', kind: 'local', available: true, models: [{ id: 'gpt-test' }] };
+  const pool = { ...individual, id: 'local:team-pool:fixture' };
+  assert.equal(selectModelConnection([individual, pool]).connection_id, pool.id);
+  const remotePool = { ...pool, id: 'remote:team:pool', kind: 'remote', source_connection_id: pool.id };
+  assert.equal(selectModelConnection([individual, remotePool]).connection_id, remotePool.id);
+  assert.equal(selectModelConnection([individual, pool], individual.id).connection_id, individual.id);
+  assert.equal(selectModelConnection([individual, pool], 'remote:removed').status, 'preferred-unavailable');
+});
+
+test('the default team pool must be available and supply the requested model', () => {
+  const individual = { id: 'local:codex', kind: 'local', available: true, models: [{ id: 'gpt-test' }] };
+  const pool = { ...individual, id: 'local:team-pool:fixture', available: false };
+  assert.equal(selectModelConnection([individual, pool], null, 'gpt-test').connection_id, individual.id);
+  assert.equal(selectModelConnection([individual, { ...pool, available: true, models: [{ id: 'other' }] }], null, 'gpt-test').connection_id, individual.id);
+  assert.equal(selectModelConnection([pool]).status, 'setup-required');
+});
