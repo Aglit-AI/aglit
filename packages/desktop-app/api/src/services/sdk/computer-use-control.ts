@@ -38,7 +38,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'devices-list': [],
     'devices-discover': [], 'devices-attached': [], 'devices-interfaces': [],
     'devices-attach': ['device_id'], 'devices-detach': ['device_id'], 'devices-register': ['registration'],
-    'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
+    'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
     'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], 'open-console': ['environment', 'employee_id', 'device_id'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
@@ -71,7 +71,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     if (input.action === 'ssh-configure')
       throw Error('SSH follows Anywhere Access. Change Anywhere Access instead of configuring SSH separately.');
     if (input.action === 'ssh-connect' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input.device_id ?? '') ||
-        input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) || Boolean(input.challenge_id) !== Boolean(input.code) ||
+        input.identity_fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(input.identity_fingerprint) ||
+        input.purpose !== undefined && input.purpose !== 'smb3' || Boolean(input.challenge_id) !== Boolean(input.code) ||
         input.code && (!/^[0-9]{4,12}$/.test(input.code) || !/^[A-Za-z0-9._:-]{1,256}$/.test(input.challenge_id)))) throw Error('A registered SSH device and valid challenge are required');
     if (['ssh-exchange', 'ssh-close'].includes(input.action) && !/^[a-f0-9-]{36}$/.test(input.tunnel_id ?? '')) throw Error('SSH tunnel ID required');
     if (input.action === 'ssh-exchange' && (!/^(0|[1-9][0-9]{0,15})$/.test(input.sequence ?? '') || !Number.isSafeInteger(Number(input.sequence)) ||

@@ -101,8 +101,8 @@ Hosting currently requires a macOS personal Computer Use installation, running a
 a non-root user. Each session has a fresh Ed25519 client key and host key, private
 configuration, and private authorized-key file. System Remote Login and `~/.ssh`
 are untouched. The allowed SSH username is the runtime's actual OS user.
-Password/root login, agent/TCP/Unix-socket/X11 forwarding, and user SSH rc execution
-are disabled. The shell still has that OS user's normal authority; it is not a
+Password/root login, agent/Unix-socket/X11 forwarding, and user SSH rc execution
+are disabled. Command sessions also disable TCP forwarding. The shell still has that OS user's normal authority; it is not a
 sandbox and disconnecting does not undo commands or detached work already started.
 
 A temporary listener binds only `127.0.0.1`, accepts the local socket handoff to
@@ -151,6 +151,14 @@ channel. On the connecting Mac:
 aglit ssh DEVICE_ID
 aglit ssh DEVICE_ID --command 'uname -s'
 ```
+
+For an existing SMB3 server bound to loopback on the enrolled destination, use
+`aglit ssh DEVICE_ID --smb-port 1445`. Keep the command running and connect the
+native SMB client to `smb://127.0.0.1:1445/SHARE`. The SSH server permits only
+the destination loopback socket at TCP 445 and disables shell, command, and
+subsystem sessions. The existing SSH enrollment and revocation checks still
+apply. Configure the SMB server to require SMB3 and authenticate the user for
+the specific share.
 
 SSH has no independent setup flag. Change Anywhere Access in local user settings
 to allow or revoke it. Normal `ssh user@public-host` is not introduced. This wrapper prepares the

@@ -65,7 +65,8 @@ export class SshTunnelStreams {
   private readonly closing = new Map<string, { binding: string; pending: Promise<void> }>();
   constructor(private readonly profile: string) {}
 
-  async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>) {
+  async open(binding: string, publicKey: string, assertCurrent: () => Promise<void>, purpose?: 'smb3') {
+    if (purpose !== undefined && purpose !== 'smb3') throw Error('Invalid private SSH purpose');
     if (!sshHostingSupported()) throw Error('Private SSH hosting is currently qualified on macOS only');
     if (this.entries.size + this.opening >= MAX_SESSIONS) throw Error('SSH tunnel capacity reached');
     if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(publicKey)) throw Error('Invalid SSH public key');
@@ -80,14 +81,21 @@ export class SshTunnelStreams {
       const username = os.userInfo().username;
       if (!/^[A-Za-z0-9._-]{1,64}$/.test(username)) throw Error('Unsupported local SSH account');
       const authorized = path.join(directory, 'authorized_keys'), config = path.join(directory, 'sshd_config');
-      await fs.writeFile(authorized, 'restrict,pty ' + publicKey + '\n', { mode: 0o600 });
+      const smb = purpose === 'smb3';
+      // A file-sharing session can open the loopback SMB server only.
+      // MaxSessions=0 also denies shell, command, and subsystem sessions.
+      const keyOptions = smb ? 'restrict,port-forwarding,permitopen="127.0.0.1:445"' : 'restrict,pty';
+      await fs.writeFile(authorized, keyOptions + ' ' + publicKey + '\n', { mode: 0o600 });
       await fs.writeFile(config, [
         'HostKey ' + quote(key), 'AuthorizedKeysFile ' + quote(authorized), 'AllowUsers ' + username,
         'AuthenticationMethods publickey', 'PubkeyAuthentication yes', 'PasswordAuthentication no',
         'KbdInteractiveAuthentication no', 'HostbasedAuthentication no', 'GSSAPIAuthentication no',
-        'UsePAM no', 'PermitRootLogin no', 'StrictModes yes', 'DisableForwarding yes',
+        'UsePAM no', 'PermitRootLogin no', 'StrictModes yes',
+        ...(smb
+          ? ['AllowTcpForwarding local', 'PermitOpen 127.0.0.1:445', 'PermitListen none', 'MaxSessions 0']
+          : ['DisableForwarding yes', 'MaxSessions 4', 'Subsystem sftp internal-sftp']),
         'PermitUserRC no', 'PermitUserEnvironment no', 'LoginGraceTime 20', 'MaxAuthTries 2',
-        'MaxSessions 4', 'Subsystem sftp internal-sftp', 'LogLevel ERROR',
+        'LogLevel ERROR',
       ].join('\n') + '\n', { mode: 0o600 });
       execFileSync('/usr/sbin/sshd', ['-t', '-f', config], { timeout: 5000, stdio: 'ignore' });
       await assertCurrent();
