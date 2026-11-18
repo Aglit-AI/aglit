@@ -80,7 +80,7 @@ const archiveLimit = 2 * 1024 ** 2;
 const dependencyNames = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 
 
-const registryCacheBytes = 2 * 1024 ** 3;
+const registryCacheBytes = 4 * 1024 ** 3;
 const registryCacheEntries = 128;
 
 function registryCacheDirectory() {
