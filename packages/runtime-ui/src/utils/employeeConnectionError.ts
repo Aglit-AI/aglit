@@ -1,4 +1,5 @@
 export const DISCONNECTED_COMPUTER_WARNING = 'This computer is disconnected.';
+export const TEAM_PAIRING_REQUIRED_WARNING = 'Complete 2FA to Access this Team';
 
 /** These are per-computer reads. Keep task and pipeline operation errors visible. */
 export function isEmployeeConnectionError(error: unknown): boolean {

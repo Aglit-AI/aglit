@@ -52,7 +52,6 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-human-identity{display:flex;align-items:center;gap:10px;min-width:0}
 .team-human-identity strong{font-weight:600;overflow-wrap:anywhere}
 .team-human-avatar{display:grid;place-items:center;flex:none;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;background:#f5f5f5;color:var(--ink);font-size:13px;font-weight:650}
-.team-humans [data-member-status=accepted]{background:#edf8f0;color:#255b3b;border-color:#d5eadd}
 .team-humans [data-member-status=pending]{background:#fffaec;color:#76501c;border-color:#efdfba}
 .team-human-actions button+button{margin-inline-start:6px}
 .team-human-actions:empty::after{content:'—';color:var(--muted)}
