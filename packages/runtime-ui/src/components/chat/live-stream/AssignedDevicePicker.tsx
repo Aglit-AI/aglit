@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 import { AnchoredMenu } from '../../AnchoredMenu';
 import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
+import { nativeDeviceLabel, useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 
 /** App-owned options keep the mobile keyboard open instead of opening an OS select sheet. */
 export function AssignedDevicePicker({ devices, selectedId, onSelect, children }: {
@@ -11,6 +12,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children }
   onSelect(deviceId: string): void;
   children: ReactNode;
 }) {
+  const localDeviceId = useNativeLocalDeviceId();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const options = useRef(new Map<string, HTMLButtonElement>());
@@ -26,7 +28,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children }
   }, [open, devices, selectedId]);
   return <>
     <button ref={anchor} type="button" aria-label="Assigned device" aria-haspopup="listbox"
-      aria-expanded={open} aria-controls={open ? listId : undefined} title={selected?.displayName}
+      aria-expanded={open} aria-controls={open ? listId : undefined} title={selected ? nativeDeviceLabel(selected.displayName, selected.deviceId, localDeviceId) : undefined}
       className="flex h-10 min-w-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-left text-xs text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
       onPointerDown={preserveEditableFocus} onMouseDown={preserveEditableFocus}
       onClick={event => { keyboardOpen.current = event.detail === 0; setOpen(value => !value); }}
@@ -55,7 +57,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children }
               event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : -1;
             if (next >= 0) { event.preventDefault(); options.current.get(available[next].deviceId)?.focus(); }
           }}>
-          {device.displayName}{device.availability === 'offline' ? ' · Offline' : ''}
+          {nativeDeviceLabel(device.displayName, device.deviceId, localDeviceId)}{device.availability === 'offline' ? ' · Offline' : ''}
         </button>)}
       </div>
     </AnchoredMenu>
