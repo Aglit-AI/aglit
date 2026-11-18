@@ -198,7 +198,7 @@ export function mountPasswordList<Row extends PasswordRow>(
       if (!current()) return;
       options.onCount?.(rows.filter(row => row.shared).length, incomplete);
       if (unavailableSources.length) {
-        const names = new Intl.ListFormat().format(unavailableSources);
+        const names = unavailableSources.join(', ');
         status.textContent = `Shared passwords from ${names} are unavailable.`;
       } else {
         status.textContent = incomplete ? 'Some team passwords are unavailable.' :
