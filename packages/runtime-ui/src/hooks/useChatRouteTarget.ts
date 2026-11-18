@@ -1,5 +1,6 @@
  import { useEffect, useRef, useState } from 'react';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
+import { chatReadReconnectDelay } from '../utils/restoredChatRead';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
 
 /** A changed URL/auth scope invalidates the old result synchronously, before chat can mount. */
@@ -67,6 +68,20 @@ export function useChatRouteTarget(
     // adds native context; it does not require unmounting and rereading that chat.
     if (completedRevision.current === revision) return;
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const retryTransient = (error: unknown) => {
+      const delay = chatReadReconnectDelay(error, resumeRevision);
+      if (delay === null) return;
+      const retry = () => {
+        if (cancelled || generation.current.revision !== revision) return;
+        if (!readDocumentVisibility()) {
+          retryTimer = setTimeout(retry, delay);
+          return;
+        }
+        setResumeRevision(value => value + 1);
+      };
+      retryTimer = setTimeout(retry, delay);
+    };
     // A ready route can spend up to 30 seconds on each protected read attempt.
     // Missing bootstrap context has the shorter deadline.
     const deadline = setTimeout(() => {
@@ -92,7 +107,7 @@ export function useChatRouteTarget(
         }
         setResult({ revision, available: Boolean(target) });
       })
-      .catch(() => {
+      .catch(error => {
         if (!cancelled && generation.current.revision === revision) {
           if (generation.current.awaitingAuthentication) {
             setAuthenticationMissRevision(revision);
@@ -100,11 +115,13 @@ export function useChatRouteTarget(
           }
           clearTimeout(deadline);
           setResult({ revision, available: false });
+          retryTransient(error);
         }
       });
     return () => {
       cancelled = true;
       clearTimeout(deadline);
+      clearTimeout(retryTimer);
     };
   }, [revision, ready]);
   return result?.revision !== revision ? 'loading' : result.available ? 'ready' : 'unavailable';

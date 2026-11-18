@@ -1571,12 +1571,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   React.useEffect(() => {
     // Load the existing chat and card renderer while the user is on the composer,
     // instead of starting its module waterfall after text or Voice navigation.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        void Promise.all([loadChatDialog(), loadRemoteChatPage()]).catch(() => {});
-      });
-    });
-    return () => cancelAnimationFrame(frame);
+    void Promise.all([loadChatDialog(), loadRemoteChatPage()]).catch(() => {});
   }, []);
   const installedLaunchEmployeeId = React.useMemo(() => {
     const candidates = [sessionLaunchEmployeeId, primaryAssistantId];

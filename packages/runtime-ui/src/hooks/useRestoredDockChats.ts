@@ -43,6 +43,7 @@ export function useRestoredDockChatState(
     keys: [],
   });
   const [refreshEpoch, setRefreshEpoch] = useState(0);
+  const [retryRevision, setRetryRevision] = useState(0);
   const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
   const generation = useRef(0);
   const nativeOwnerGeneration = useRef(0);
@@ -94,12 +95,14 @@ export function useRestoredDockChatState(
     const unsubscribeNative = subscribePrivateNativeRuntimeInvalidation(nativeInvalidated);
     const unsubscribeHost = subscribeCustomerHostTransport(nativeInvalidated);
     window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, resetCredentials);
     return () => {
       unsubscribeNative();
       unsubscribeHost();
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, resetCredentials);
     };
@@ -119,6 +122,8 @@ export function useRestoredDockChatState(
     // the cached layout starts a batch that the server snapshot immediately aborts.
     if (!accountScopeKey || layoutRestoring) return;
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const retryKeys = new Set<string>();
     const controller = new AbortController();
     const requestGeneration = ++generation.current;
     const ownerGeneration = nativeOwnerGeneration.current;
@@ -286,6 +291,7 @@ export function useRestoredDockChatState(
               useWebChatDockStore.getState().forgetMissingRestoredChat(accountScopeKey, chat);
             }
             if (shouldRevokeChatRead(error)) revoke(key);
+            if (chatReadReconnectDelay(error, 1) !== null) retryKeys.add(key);
             checkedKeys.add(key);
             // A timeout, 5XX, or transport failure is not deletion or revocation.
             // Keep an already verified chat mounted; never authorize a new one here.
@@ -308,13 +314,26 @@ export function useRestoredDockChatState(
       console.warn('[ChatDock] Restored chat verification did not complete.');
     }).finally(() => {
       if (generation.current === requestGeneration) restorationInFlight.current = false;
+      if (currentRequest() && retryKeys.size) {
+        const retry = () => {
+          if (!currentRequest()) return;
+          if (document.visibilityState === 'hidden') {
+            retryTimer = setTimeout(retry, 30_000);
+            return;
+          }
+          for (const key of retryKeys) checkedKeys.delete(key);
+          setRetryRevision(value => value + 1);
+        };
+        retryTimer = setTimeout(retry, 30_000);
+      }
     });
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       if (generation.current === requestGeneration) restorationInFlight.current = false;
       controller.abort();
     };
-  }, [accountScopeKey, savedIdentityKey, refreshEpoch, deviceQueues, layoutRestoring]);
+  }, [accountScopeKey, savedIdentityKey, refreshEpoch, retryRevision, deviceQueues, layoutRestoring]);
 
   return {
     // Retry the authenticated reads; cached layout never grants access to content.

@@ -466,6 +466,7 @@ const MiniChat = memo(function MiniChat({
       });
     };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let handledRead = false;
     pendingHistoryRead.current = chatReadScopeKey;
     void hydrationQueue
       .run(hydrationScopeKey, async () => {
@@ -489,6 +490,7 @@ const MiniChat = memo(function MiniChat({
       }, { prefetch: historyAdmission.current?.foreground === false })
       .then(result => {
         if (!isCurrentScope() || !result) return;
+        handledRead = true;
         if (result.success === false) {
           throw Object.assign(new Error(result.error || 'Mini chat hydration failed'), {
             status: (result as { status?: number }).status,
@@ -531,6 +533,7 @@ const MiniChat = memo(function MiniChat({
       .catch(error => {
         const denied = shouldRevokeChatRead(error);
         if (!isCurrentScope() && !(denied && historyAdmission.current?.readScope === chatReadScopeKey)) return;
+        handledRead = true;
         const retryWhenNearby = () => {
           if (isCurrentScope() && historyAdmission.current?.allowed)
             setHydrationAttempt(attempt => attempt + 1);
@@ -571,7 +574,13 @@ const MiniChat = memo(function MiniChat({
         });
       })
       .finally(() => {
-        if (pendingHistoryRead.current === chatReadScopeKey) pendingHistoryRead.current = null;
+        if (pendingHistoryRead.current === chatReadScopeKey) {
+          pendingHistoryRead.current = null;
+          // Scope/visibility may have changed while this read occupied the lane.
+          // Clearing a ref alone cannot wake the effect that skipped that pending read.
+          if (!handledRead && historyAdmission.current?.readScope === chatReadScopeKey &&
+              historyAdmission.current.allowed) setHydrationAttempt(attempt => attempt + 1);
+        }
       });
 
     return () => {
@@ -1076,7 +1085,7 @@ export function WebChatDock({
                     ...chat,
                     // A saved layout does not authorize exposing the original title or reading metadata.
                     sessionId: '',
-                    title: 'Saved chat',
+                    title: 'Loading chat...',
                     participants: [],
                     taskId: null,
                     ticketLabel: null,
