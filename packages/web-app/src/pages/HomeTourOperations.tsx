@@ -1,44 +1,56 @@
 import { useState } from 'react';
-import { Apple, Check, ChevronDown, GitBranch, Laptop, LockKeyhole, Play, ShieldCheck, Smartphone, Workflow } from 'lucide-react';
-import { APP_ORIGIN } from '../config';
-import { HomeSandboxDownload } from '../components/HomeHeroActions';
+import { Check, GitBranch, Laptop, LockKeyhole, Package, Play, Rocket, Server, ShieldCheck, Smartphone, Workflow } from 'lucide-react';
+import { DesktopPlatformIcon } from '@aglit-ai/runtime-ui/homepage-demo';
 import { HomeTeamPreview } from './HomeTeamPreviews';
 import type { ComponentType, ReactNode } from 'react';
 import './HomeTourOperations.css';
 
-const stages = [
-  { name: 'Build', type: 'Command', detail: 'pnpm build', result: 'Build artifact ready' },
-  { name: 'Verify', type: 'Agent', detail: 'Review the checkout in the preview build.', result: 'Desktop and mobile checks passed' },
-  { name: 'Deploy', type: 'Command', detail: 'pnpm deploy', result: 'Release published' },
+const releaseSteps = [
+  { name: 'Source', icon: GitBranch, detail: 'main', result: 'Revision selected', log: 'Use the revision from the registered branch for the entire release.' },
+  { name: 'Build', icon: Package, detail: 'pnpm build', result: 'Build ready', log: 'Build the site once and pass the artifact to the deployment stages.' },
+  { name: 'Staging', icon: Server, detail: 'Deploy the build to staging', result: 'Staging deployed', log: 'Give the test workflow the live staging URL.' },
+  { name: 'E2E workflow', icon: Workflow, detail: 'Open staging on desktop and mobile. Complete checkout and attach proof.', result: 'Checkout passed on both devices', log: 'A Virtual Employee runs the flow in a real browser after staging deploys.' },
+  { name: 'Production', icon: Rocket, detail: 'Promote the verified build', result: 'Production deployed', log: 'Run the production stage after the staging workflow passes and any approval is granted.' },
 ] as const;
 
-export function HomeTourPipelines({ title }: { title: string }) {
-  const [selected, setSelected] = useState(0);
-  const step = stages[selected];
+export function HomeTourPipelines({ title, children }: { title: string; children?: ReactNode }) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const step = selected === null ? null : releaseSteps[selected];
+  function renderStep(index: number) {
+    const { name, icon: Icon } = releaseSteps[index];
+    return (
+      <button type="button" aria-pressed={selected === index} onClick={() => setSelected(current => current === index ? null : index)}>
+        <span className="tour-deployment-icon"><Icon size={17} aria-hidden="true" /></span>
+        <span>{name}</span>
+      </button>
+    );
+  }
   return (
-    <section className="home-tour-chapter home-tour-chapter--wide" id="pipelines" aria-labelledby="home-pipelines-title">
-      <details className="tour-pipeline">
-        <summary>
-          <Workflow size={22} aria-hidden="true" />
-          <span><strong id="home-pipelines-title">{title}</strong><small>Build, verify, and deploy from the same workflow.</small></span>
-          <ChevronDown className="tour-pipeline-chevron" size={20} aria-hidden="true" />
-        </summary>
-        <div className="tour-pipeline-body">
-          <div className="tour-pipeline-path" role="group" aria-label="Example pipeline stages">
-            {stages.map(({ name, type }, index) => (
-              <button key={name} type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>
-                <Check size={15} aria-hidden="true" /><span>{name}<small>{type}</small></span>
-              </button>
-            ))}
-          </div>
-          <div className="tour-pipeline-log" role="status">
-            <span><GitBranch size={14} aria-hidden="true" /> main · Website release · Example run</span>
-            <code>{step.detail}</code>
-            <span><Check size={14} aria-hidden="true" /> {step.result}</span>
-          </div>
-          <a href={`${APP_ORIGIN}/?settings=pipelines`}>Open Pipelines ↗</a>
-        </div>
-      </details>
+    <section className="home-tour-chapter home-tour-chapter--deployment" id="pipelines" aria-labelledby="home-pipelines-title">
+      <div className="home-tour-copy">
+        <h3 id="home-pipelines-title">{title}</h3>
+        <p>Deploy to staging, then run an agentic workflow against the live build. Virtual Employees can test end to end on real devices and attach proof before you release to production.</p>
+        <a className="tour-section-link" href="/docs#pipelines">Read the Pipelines docs</a>
+      </div>
+      <div className="home-tour-stage tour-deployment">
+        <ol className="tour-deployment-flow" aria-label="Example release pipeline">
+          {[0, 1, 2, 4].map(index => (
+            <li key={releaseSteps[index].name}>
+              {renderStep(index)}
+              {index === 2 && <div className="tour-deployment-workflows" role="group" aria-label="Staging workflows">
+                {renderStep(3)}
+              </div>}
+            </li>
+          ))}
+        </ol>
+        {step && <div className="tour-deployment-output" role="status">
+          <strong>{step.name}</strong>
+          <code>{step.detail}</code>
+          <p>{step.log}</p>
+          <span><Check size={15} aria-hidden="true" />{step.result}</span>
+        </div>}
+      </div>
+      {children}
     </section>
   );
 }
@@ -46,19 +58,22 @@ export function HomeTourPipelines({ title }: { title: string }) {
 export function HomeTourTeamMembers() {
   return (
     <div id="teams" className="home-tour-team-members">
-      <HomeTeamPreview kind="team-management" />
-      <a className="tour-section-link" href={`${APP_ORIGIN}/?settings=teams`}>Manage your team ↗</a>
+      <HomeTeamPreview kind="team-management" compact />
     </div>
   );
 }
 
+function ApplePlatformIcon({ size, ...props }: { size: number; 'aria-hidden'?: boolean }) {
+  return <DesktopPlatformIcon platform="apple" width={size} height={size} {...props} />;
+}
+
 const platforms = [
-  { id: 'mac', label: 'macOS', device: 'MacBook Pro', icon: Apple, scope: 'Sandbox workspace' },
+  { id: 'mac', label: 'macOS', device: 'MacBook Pro', icon: ApplePlatformIcon, scope: 'Sandbox workspace' },
   { id: 'windows', label: 'Windows', device: 'Windows laptop', icon: Laptop, scope: 'Sandbox workspace' },
   { id: 'ios', label: 'iOS', device: 'iPhone 17', icon: Smartphone, scope: 'Assigned iPhone session' },
 ] as const;
 
-export function HomeTourSandbox({ title, PhoneFrame }: { title: string; PhoneFrame: ComponentType<{ label: string; children: ReactNode }> }) {
+export function HomeTourSandbox({ PhoneFrame }: { PhoneFrame: ComponentType<{ label: string; children: ReactNode }> }) {
   const [selected, setSelected] = useState<(typeof platforms)[number]['id']>('mac');
   const [ran, setRan] = useState(false);
   const platform = platforms.find(item => item.id === selected) ?? platforms[0];
@@ -81,17 +96,11 @@ export function HomeTourSandbox({ title, PhoneFrame }: { title: string; PhoneFra
     </div>
   );
   return (
-    <section className="home-tour-chapter" id="download-sandbox" aria-labelledby="tour-sandbox-title">
-      <div className="home-tour-copy">
-        <h3 id="tour-sandbox-title">{title}</h3>
-        <p>See a task run in a sandbox workspace on Mac or Windows, or try the assigned iPhone view for mobile checks.</p>
-        <HomeSandboxDownload />
-      </div>
       <div className="home-tour-stage tour-sandbox">
         <div className="tour-sandbox-platforms" role="group" aria-label="Sandbox demo platform">
           {platforms.map(({ id, label, icon: Icon }) => (
             <button type="button" key={id} aria-pressed={selected === id} onClick={() => { setSelected(id); setRan(false); }}>
-              <Icon size={16} aria-hidden="true" /> {label}
+              <Icon size={16} aria-hidden /> {label}
             </button>
           ))}
         </div>
@@ -102,6 +111,5 @@ export function HomeTourSandbox({ title, PhoneFrame }: { title: string; PhoneFra
           </div>
         )}
       </div>
-    </section>
   );
 }

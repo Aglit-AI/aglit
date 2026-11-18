@@ -1,23 +1,25 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { ChatComposerSendIcon, StreamParticipantCursor } from '@aglit-ai/runtime-ui/homepage-demo';
+import { useRef, type PointerEvent, type ReactNode } from 'react';
+import { BatteryFull, Compass, Folder, Settings, Terminal, Wifi } from 'lucide-react';
+import { ChatComposerSendIcon, DesktopPlatformIcon, StreamParticipantCursor } from '@aglit-ai/runtime-ui/homepage-demo';
 import './HomeSharedDesktop.css';
 
 export const desktopAgent = 'James (AI)';
 
-export function HomeSharedDesktop({ platform, humanControls, showComposer = true, children }: {
+export function HomeSharedDesktop({ platform, humanControls, showComposer = true, composerContext, employeeName = 'James', windowAddress, children }: {
   platform: 'mac' | 'windows';
   humanControls: boolean;
   showComposer?: boolean;
+  composerContext?: ReactNode;
+  employeeName?: string;
+  windowAddress?: string;
   children: ReactNode;
 }) {
   const agent = useRef<HTMLDivElement>(null);
-  const [message, setMessage] = useState('');
-  const [sent, setSent] = useState('');
 
   function trackPointer(event: PointerEvent<HTMLDivElement>) {
     if (event.pointerType === 'touch') return;
     const surface = event.currentTarget;
-    if (event.target instanceof Element && event.target.closest('.tour-stream-composer')) {
+    if (event.target instanceof Element && event.target.closest('.home-tour-desktop-composer')) {
       clearPointer(event);
       return;
     }
@@ -38,27 +40,30 @@ export function HomeSharedDesktop({ platform, humanControls, showComposer = true
   }
 
   return (
-    <div className="home-tour-desktop-surface" data-platform={platform} data-owner={humanControls ? 'human' : 'agent'}
+    <div className="home-tour-desktop-surface" data-platform={platform} data-owner={humanControls ? 'human' : 'agent'} data-has-composer={showComposer}
       onPointerMove={trackPointer} onPointerLeave={clearPointer} onPointerCancel={clearPointer}>
       <div className="home-tour-desktop-menubar" aria-hidden="true">
-        <span>{platform === 'mac' ? 'Finder' : 'Desktop'}</span><span>9:41</span>
+        <span className="home-tour-desktop-menu-items">
+          {platform === 'mac' && <DesktopPlatformIcon platform="apple" width={12} height={12} />}
+          <strong>{platform === 'mac' ? (windowAddress ? 'Safari' : 'Finder') : 'Desktop'}</strong>
+          {platform === 'mac' && <><span>File</span><span>Edit</span><span>View</span></>}
+        </span>
+        <span className="home-tour-desktop-system"><Wifi size={11} /><BatteryFull size={12} /><time>9:41</time></span>
       </div>
       <div className="home-tour-desktop-window">
         <div className="home-tour-desktop-window-bar" aria-hidden="true">
           <span className="home-tour-desktop-window-controls"><i /><i /><i /></span>
-          <span>Release QA</span>
+          {windowAddress ? <span className="home-tour-desktop-window-address">{windowAddress}</span> : <span>Release QA</span>}
         </div>
         {children}
       </div>
-      {showComposer && sent && <div className="tour-stream-chat-status" role="status">Demo message sent to James: {sent}</div>}
-      {showComposer && <form className="tour-stream-composer" aria-label="Chat over desktop stream" onSubmit={event => {
-        event.preventDefault();
-        if (message.trim()) { setSent(message.trim()); setMessage(''); }
-      }}>
-        <input aria-label="Message James" placeholder="Message James…" value={message} maxLength={140}
-          onChange={event => setMessage(event.target.value)} />
-        <button type="submit" aria-label="Send demo message" disabled={!message.trim()}><ChatComposerSendIcon size={15} /></button>
-      </form>}
+      {!showComposer && <div className="home-tour-desktop-dock" aria-hidden="true">
+        <span><Compass size={12} /></span><span><Folder size={12} /></span>
+        <span><Terminal size={12} /></span><span><Settings size={12} /></span>
+      </div>}
+      {showComposer && <div className="home-tour-desktop-composer">
+        <HomeStreamComposer employeeName={employeeName}>{composerContext}</HomeStreamComposer>
+      </div>}
       <div className="home-tour-desktop-presence" aria-hidden="true">
         <div ref={agent} className="home-tour-desktop-cursor home-tour-desktop-cursor--agent">
           <StreamParticipantCursor label={desktopAgent} color="var(--agent-cursor)" />
@@ -69,6 +74,18 @@ export function HomeSharedDesktop({ platform, humanControls, showComposer = true
         <div className="home-tour-desktop-cursor home-tour-desktop-cursor--human">
           <StreamParticipantCursor label="mike@aglit.ai" color="var(--human-cursor)" />
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function HomeStreamComposer({ employeeName, children }: { employeeName: string; children?: ReactNode }) {
+  return (
+    <div className="home-tour-stream-dock">
+      {children}
+      <div className="tour-stream-composer" role="group" aria-label="Chat composer preview">
+        <input aria-label={`Message ${employeeName}`} placeholder={`Message ${employeeName}…`} readOnly />
+        <button type="button" aria-label="Send message" disabled><ChatComposerSendIcon size={15} /></button>
       </div>
     </div>
   );

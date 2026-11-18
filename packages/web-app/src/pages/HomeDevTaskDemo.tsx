@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { TaskCardDetails } from '@aglit-ai/runtime-ui/homepage-demo';
+import { AlertTriangle } from 'lucide-react';
+import { HomeTourDialog } from './HomeTourDialog';
+import { ApprovalRequestFallback, TaskCardDetails } from '@aglit-ai/runtime-ui/homepage-demo';
 import { tourTask } from './homepageTourFixtures';
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { TaskCompactMetadata } from '@aglit-ai/runtime-ui/task-card-metadata';
-import { HomeHeroDepth } from './HomeHeroDepth';
 import './HomeDevTaskDemo.css';
 
 const steps = [
@@ -40,9 +41,11 @@ function demoTask(step: (typeof steps)[number]): P1ChatConversationSummary {
 
 export function HomeDevTaskDemo({ animate = false }: { animate?: boolean }) {
   const titleId = useId();
+  const attentionId = useId();
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const [decision, setDecision] = useState<'Approved' | 'Rejected' | null>(null);
   const [selection, setSelection] = useState(animate ? 0 : 1);
   const [visible, setVisible] = useState(false);
-  const [playing, setPlaying] = useState(() => animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const board = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -54,35 +57,31 @@ export function HomeDevTaskDemo({ animate = false }: { animate?: boolean }) {
   }, [animate]);
 
   useEffect(() => {
-    if (!visible || !playing || selection === steps.length - 1) return;
-    const timer = window.setTimeout(() => setSelection(selection + 1), selection === 0 ? 1500 : 2300);
+    if (!animate || !visible || attentionOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const delay = selection === steps.length - 1 ? 3400 : selection === 0 ? 1500 : 2300;
+    const timer = window.setTimeout(() => setSelection(current => (current + 1) % steps.length), delay);
     return () => window.clearTimeout(timer);
-  }, [playing, selection, visible]);
+  }, [animate, attentionOpen, selection, visible]);
   const step = steps[selection];
   const task = demoTask(step);
 
   return (
     <section ref={board} className="home-dev-demo" aria-labelledby={titleId}>
-      <div className="home-dev-demo-heading">
-        <div>
-          <h4 id={titleId}>Task board</h4>
-        </div>
+        <div className="home-dev-task-board" aria-live="polite">
+          <header>
+            <strong id={titleId}>Tasks</strong>
+            <button type="button" className="home-dev-attention-button" aria-haspopup="dialog"
+              aria-expanded={attentionOpen} onClick={() => setAttentionOpen(true)}>
+              <AlertTriangle size={15} aria-hidden="true" /> Needs Attention
+            </button>
+          </header>
         <div className="home-dev-demo-steps" role="group" aria-label="Example workflow steps">
           {steps.map((item, index) => (
-            <button key={item.label} type="button" aria-pressed={selection === index} onClick={() => { setPlaying(false); setSelection(index); }}>
+            <button key={item.label} type="button" aria-pressed={selection === index} onClick={() => setSelection(index)}>
               {item.label}
             </button>
           ))}
-          {animate && <button type="button" onClick={() => {
-            if (selection === steps.length - 1) { setSelection(0); setPlaying(true); }
-            else setPlaying(value => !value);
-          }}>{selection === steps.length - 1 ? 'Replay' : playing ? 'Pause' : 'Play'}</button>}
         </div>
-      </div>
-
-      <HomeHeroDepth>
-        <div className="home-dev-task-board" aria-live="polite">
-          <header><strong>Tasks</strong><span>Design Mac</span></header>
           <div className="home-dev-task-columns">
             {steps.map((item, index) => (
               <div key={item.label} className="home-dev-task-column" data-selected={selection === index}>
@@ -98,7 +97,18 @@ export function HomeDevTaskDemo({ animate = false }: { animate?: boolean }) {
             ))}
           </div>
         </div>
-      </HomeHeroDepth>
+      {attentionOpen && <HomeTourDialog id={attentionId} title="Needs Attention" onDismiss={() => setAttentionOpen(false)}>
+        <div className="home-dev-attention-content">
+          <strong>{task.title}</strong>
+          {decision ? <p role="status">{decision}</p> : <>
+            <ApprovalRequestFallback args={{ action: 'Open release preview', device: 'Design Mac' }} />
+            <div className="home-tour-approval-actions">
+              <button type="button" onClick={() => setDecision('Rejected')}>Reject</button>
+              <button type="button" onClick={() => setDecision('Approved')}>Approve</button>
+            </div>
+          </>}
+        </div>
+      </HomeTourDialog>}
     </section>
   );
 }

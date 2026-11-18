@@ -11,6 +11,7 @@ export default {
       "../runtime-ui/src/components/chat/{ApprovalRequestFallback,live-stream/AssignedDevicePicker,live-stream/MobileDraggableActionRail,tools/browserPreviewUtils,tools/components/ToolPreviewHeader}.tsx",
       "../runtime-ui/src/components/AnchoredMenu.tsx",
       "../runtime-ui/src/components/chat/live-stream/StreamParticipantCursor.tsx",
+      "../runtime-ui/src/components/chat/live-stream/StreamPreviewThumbnailFrame.tsx",
       "../runtime-ui/src/components/chat/voice/VoiceWaveButton.tsx",
       "../runtime-ui/src/components/chat/{text/ChatCard,new-chat/NewChatComposerFrame,shared/ChatParticipantAvatar}.tsx",
       "../host-setup-shared/src/ui/**/*.{js,ts,jsx,tsx}"

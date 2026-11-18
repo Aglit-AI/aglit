@@ -29,7 +29,7 @@ export function HomeSwarmDemo() {
         ))}
       </div>
       {proof !== null && <div className="tour-swarm-detail"><strong>{changes[proof].task}</strong><p>{changes[proof].proof}</p>{proof === 0 && <img src={checkoutProof} alt="Sample checkout confirmation for two notebooks" />}</div>}
-      <div className="tour-swarm-status" role="status"><GitBranch size={17} aria-hidden="true" /><span>{applied ? 'Receipt checks synced. Both checkout versions are retained in recovery.' : 'Three concurrent changes ready to sync.'}</span></div>
+      <div className="tour-swarm-status" role="status"><GitBranch size={17} aria-hidden="true" /><span>{applied ? 'Receipt checks synced. Both checkout versions are retained in recovery.' : 'Concurrent changes ready to sync.'}</span></div>
       <div className="tour-swarm-actions">
         <button type="button" onClick={() => { setApplied(!applied); setRecovery(false); }}>{applied ? 'Reset demo' : 'Sync sample changes'}</button>
         {applied && <button type="button" aria-expanded={recovery} onClick={() => setRecovery(!recovery)}>Review overlap</button>}

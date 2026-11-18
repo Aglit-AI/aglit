@@ -144,15 +144,15 @@ export function PendingToolApprovalsDialog({
   );
   if (!selected)
     return (
-      <Dialog isOpen onClose={close} title="Pending requests" maxWidth="md">
-        <p role="status">{loading ? 'Loading requests…' : error ? 'Requests could not be fully checked.' : 'No pending requests.'}</p>
+      <Dialog isOpen onClose={close} title="Needs Attention" maxWidth="md">
+        <p role="status">{loading ? 'Loading requests…' : error ? 'Requests could not be fully checked.' : 'Nothing needs attention.'}</p>
         {feedback}
       </Dialog>
     );
   const execution = buildExecutionFromPendingApprovalModel(selected.approval);
   const navigation = (
     <div className="-mx-1 overflow-x-auto px-1 pb-1">
-      <div role="tablist" aria-label="Pending requests" className="flex w-max min-w-full gap-2">
+      <div role="tablist" aria-label="Needs Attention" className="flex w-max min-w-full gap-2">
         {visible.map(item => (
           <button
             key={approvalItemKey(item)}
@@ -196,7 +196,7 @@ export function PendingToolApprovalsDialog({
   if (selected.approval.type === 'manual') {
     const action = selected.approval;
     return (
-      <Dialog isOpen onClose={close} title="Pending requests" maxWidth="md">
+      <Dialog isOpen onClose={close} title="Needs Attention" maxWidth="md">
         {navigation}
         <p className="mt-3 text-sm font-medium">{task?.ticketLabel || selected.ticketId} {task?.title || selected.title}</p>
         {action.userInputRequest ? <NativeUserInputCard key={approvalItemKey(selected)} request={action.userInputRequest}

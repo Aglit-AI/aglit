@@ -1,4 +1,5 @@
 .home-landing-hero {
+  position: relative;
   width: calc(100% + 2rem);
   color: #111217;
 }
@@ -273,3 +274,31 @@
   .home-hero-terrain { animation: none; }
   .home-page .home-hero-action-button { transition: none; }
 }
+
+.home-landing-brand img{max-width:100px;height:auto}
+.home-page .home-hero-console-button{background:#151619;border-color:#151619;color:#fff}
+.home-page .home-hero-console-button:hover{background:#30323a}
+@media(max-width:700px){.home-hero-navigation{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.home-next-section{display:grid;place-items:center;width:38px;height:38px;grid-column:1/-1;justify-self:center;border:1px solid #c9d5e5;border-radius:50%;background:#fff;color:#223b65;transition:background .2s, transform .2s}
+.home-next-section:hover{transform:translateY(3px);background:#e9f1ff}
+.home-next-section:focus-visible{outline:2px solid #2563eb;outline-offset:3px}
+.home-hero-next{position:absolute;z-index:2;left:calc(50% - 19px);bottom:calc(53px + env(safe-area-inset-bottom))}
+#try-aglit{scroll-margin-top:24px}
+.home-try-title{max-width:16ch;font-weight:700;font-size:clamp(33px,5.2vw,67px);letter-spacing:-.055em;line-height:1.02;text-wrap:balance}
+#try-aglit .home-hero-command{margin:0;width:100%;min-width:0}
+.home-footer-spacer{height:calc(57px + env(safe-area-inset-bottom));flex:none}
+.home-page .aglit-home-footer{background:#08090c;color:white;border-color:#ffffff24;padding:8px 0 max(8px,env(safe-area-inset-bottom))}
+.home-page .aglit-home-footer .home-page__footer,.home-page .aglit-home-footer a{color:#e4e7ef}
+.home-page .aglit-home-footer a[aria-label]{width:27px;height:27px;background:#1d212a;border-color:#ffffff2c}
+.home-page .aglit-home-footer a:hover{color:white;text-decoration:underline}
+@media(max-width:767px){
+  .home-footer-spacer{height:calc(74px + env(safe-area-inset-bottom))}
+  .home-page .aglit-home-footer .home-page__footer{grid-template-columns:auto minmax(0,1fr);gap:5px}
+  .home-page .aglit-home-footer .home-page__footer>p{text-align:left;font-size:10px}
+  .home-page .aglit-home-footer .home-page__footer>div:nth-child(2){justify-content:flex-end;gap:4px}
+  .home-page .aglit-home-footer .home-page__footer>div:last-child{grid-column:1/-1}
+  .home-page .aglit-home-footer .home-page__footer>div:last-child a{font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){.home-next-section{transition:none}}
+
+@media(max-width:767px){.home-hero-next{bottom:calc(76px + env(safe-area-inset-bottom))}}

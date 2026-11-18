@@ -2,7 +2,6 @@ import { publicWebUrl } from '../publicWebEnvironment';
 import { AuthenticationDialogHeader } from '../../../shared-ui/src/components/AuthenticationDialogHeader';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import {
-  type CSSProperties,
   type FormEvent,
   Suspense,
   lazy,
@@ -39,7 +38,7 @@ import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.j
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeTeamPreview } from './HomeTeamPreviews';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
-import { HomeHeroInstallCommand, HomeHeroNavigation, HomeSandboxDownload } from '../components/HomeHeroActions';
+import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection, HomeSandboxDownload } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   APP_ORIGIN,
@@ -610,6 +609,7 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 }
 
 const HomeProductTour = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeProductTour })));
+const HomeSandboxPreview = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeSandboxPreview })));
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
@@ -1670,6 +1670,7 @@ function MarketingHomePage() {
     trackEvent('request_demo_click', {
       surface: 'marketing_try_demo_ineligible',
     });
+    setIsDemoModalOpen(true);
     setDemoModalMode('request');
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
@@ -1908,20 +1909,14 @@ function MarketingHomePage() {
             <div className="home-hero-copy">
               <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
               <p className="home-hero-description">
-                <Link to="/docs" className="block underline underline-offset-4 hover:decoration-2">
-                  Connect your devices so agentic swarms can build, test, and run work where it belongs.
-                </Link>
+                Create virtual employees and connect your devices so agentic swarms can build, test, and run work where it belongs.
               </p>
               <HomeHeroInstallCommand />
-              {useDevHero && (
-                <a href="#example-workflow" className="mt-5 inline-flex rounded-xl bg-neutral-900 px-5 py-3 text-sm font-semibold text-white">
-                  See the workflow
-                </a>
-              )}
             </div>
             <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
             <HomeHeroTerrain />
           </div>
+          {useDevHero && <HomeNextSection id="example-workflow" label="Process Supervision" className="home-hero-next" />}
         </section>
 
         {useDevHero && <Suspense fallback={null}><HomeProductTour /></Suspense>}
@@ -2065,37 +2060,6 @@ function MarketingHomePage() {
           </section>
         )}
 
-        <section className="home-platforms w-full max-w-[1600px]">
-          <div className="home-platforms-copy">
-            <div className="home-section-index">
-              DEVICE SUPPORT <span>006</span>
-            </div>
-            <small>CONNECT YOUR DEVICES</small>
-            <h2>{productIntro.platformTitle}</h2>
-            <p>
-              {productIntro.platformDescription}
-            </p>
-          </div>
-          <div className="home-platforms-deck" aria-label="Supported computers">
-            {[
-              ['01', 'Apple Silicon Mac', 'MAC APPS + BROWSER', '⌘'],
-              ['02', 'Windows 11 Pro', 'WINDOWS APPS + BROWSER', '⊞'],
-            ].map(([index, name, detail, mark], platformIndex) => (
-              <article key={name} style={{ '--platform-index': platformIndex } as CSSProperties}>
-                <header>
-                  <span>{index}</span>
-                  <i /> SUPPORTED
-                </header>
-                <div className="home-platforms-mark">{mark}</div>
-                <div>
-                  <strong>{name}</strong>
-                  <small>{detail}</small>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-
         {!useDevHero && (
           <section className="home-system-map w-full max-w-[1600px]">
             <div className="home-system-map-copy">
@@ -2128,26 +2092,40 @@ function MarketingHomePage() {
         {!useDevHero && <HomeOperationsSections />}
 
         {useDevHero && (
-          <div className="grid w-full max-w-6xl gap-4 px-4 pb-20 pt-10 sm:grid-cols-2 sm:px-6">
-            <section id="request-a-demo" aria-labelledby="home-request-demo-title"
-              className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
-              <h2 id="home-request-demo-title" className="text-2xl font-semibold tracking-tight md:text-3xl">Request a Demo</h2>
-              <p className="text-neutral-600">See how Aglit fits your devices, team, and workflows.</p>
-              <button type="button" onClick={openRequestDemoFlow}
-                className="mt-auto rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-800">
-                Request a Demo
-              </button>
-            </section>
-            <section id="enterprise-solutions" aria-labelledby="home-enterprise-title"
-              className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
-              <h2 id="home-enterprise-title" className="text-2xl font-semibold tracking-tight md:text-3xl">Custom Enterprise Solutions</h2>
-              <p className="text-neutral-600">Tell us about your deployment, security requirements, and workflows.</p>
-              <button type="button" onClick={openRequestDemoFlow}
-                className="mt-auto rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-950 hover:bg-neutral-100">
-                Talk to us
-              </button>
-            </section>
-          </div>
+          <section id="try-aglit" aria-labelledby="try-aglit-title" className="w-full max-w-6xl px-4 pb-20 pt-10 sm:px-6">
+            <h2 id="try-aglit-title" className="home-try-title">Put your first virtual employee to work.</h2>
+            <p className="mb-7 mt-3 max-w-xl text-neutral-600">Choose where your employee works and what it can access.</p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid min-w-0 gap-4 rounded-2xl border border-black/10 bg-white p-6 md:col-span-2 md:grid-cols-[1fr_1.2fr] md:items-center md:p-8">
+                <div>
+                  <h3 className="text-2xl font-semibold tracking-tight">Set up a virtual employee</h3>
+                  <p className="mt-2 text-neutral-600">Install the Aglit CLI, then connect an employee to your devices, from laptops and desktops to connected 3D printers.</p>
+                  <Link to="/docs" className="mt-3 inline-block text-sm font-semibold underline underline-offset-4">Read the setup docs</Link>
+                </div>
+                <HomeHeroInstallCommand />
+              </div>
+              <div className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
+                <h3 className="text-2xl font-semibold tracking-tight">Try Aglit in a sandbox</h3>
+                <p className="text-neutral-600">Prefer to start with limited access? Give your employee a separate workspace with the apps and files it needs.</p>
+                <HomeSandboxDownload />
+                <details id="download-sandbox" className="w-full min-w-0">
+                  <summary className="cursor-pointer text-sm font-semibold">Preview sandboxed computers</summary>
+                  <div className="home-product-tour home-tour-sandbox-inset">
+                    <Suspense fallback={null}><HomeSandboxPreview /></Suspense>
+                  </div>
+                </details>
+              </div>
+              <div id="request-a-demo" className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
+                <h3 id="enterprise-solutions" className="text-2xl font-semibold tracking-tight">Request a custom demo</h3>
+                <p className="text-neutral-600">Tell us what you want to run and what your team needs from an enterprise deployment.</p>
+                <Link to="/docs#self-hosting" className="text-sm font-semibold underline underline-offset-4">Self-hosting guide</Link>
+                <button type="button" onClick={openRequestDemoFlow}
+                  className="mt-auto rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-950 hover:bg-neutral-100">
+                  Talk to us
+                </button>
+              </div>
+            </div>
+          </section>
         )}
 
       </main>
@@ -2377,7 +2355,7 @@ function MarketingHomePage() {
         </div>
       )}
 
-      {!isSignInPage && <Footer />}
+      {!isSignInPage && <><div className="home-footer-spacer" aria-hidden="true" /><Footer fixed homepage /></>}
     </div>
   );
 }

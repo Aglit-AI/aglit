@@ -1,5 +1,7 @@
 import { Bot, ChevronDown, RefreshCw } from 'lucide-react';
 
+export const employeeSelectorTriggerClassName = 'relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-full border border-neutral-200 bg-white px-4 py-1.5 text-left text-neutral-950 transition-colors duration-200 hover:border-neutral-300 hover:bg-neutral-50 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/20';
+
 export function EmployeeSelectorTriggerContent({ label, open, loading = false }: {
   label: string;
   open: boolean;

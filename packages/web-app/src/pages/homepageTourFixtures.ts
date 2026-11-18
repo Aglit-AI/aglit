@@ -22,6 +22,6 @@ export const tourTask = {
 };
 
 export const tourNotifications = [
-  { id: 'proof', title: 'Checkout proof is ready', description: 'Maya attached a preview and checklist.', time: 'Now' },
-  { id: 'approval', title: 'Approval requested', description: 'Maya wants to open the release preview.', time: '2 min ago' },
+  { id: 'proof', title: '✅ Maya finished todo (QA-42)', description: 'Verify the release preview: Screenshot attached.', time: 'now' },
+  { id: 'approval', title: '⚠️ Maya needs approval (QA-42)', description: 'Open the release preview.\nnorthline.example/checkout', time: '2m ago' },
 ] as const;
