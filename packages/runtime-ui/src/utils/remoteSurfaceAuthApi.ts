@@ -127,16 +127,16 @@ const requestRemoteSurfaceAuthEndpoint = async (
       (window as any).__AGLIT_NATIVE_REVERIFICATION_DEVICE__ === options.deviceId) {
     options = { ...options, pairDevice: true, includeRemoteSessionToken: false };
   }
+  const includeRemoteSessionToken =
+    options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
+  const establishedSessionRead =
+    endpoint === RuntimeApiEndpoint.CHECK_AUTH &&
+    includeRemoteSessionToken &&
+    !options.pairDevice &&
+    !options.resetChallenge &&
+    Boolean(getRemoteSessionToken());
   const authSignal = createRemoteSurfaceAuthSignal(options.timeoutMs);
   try {
-    const includeRemoteSessionToken =
-      options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
-    const establishedSessionRead =
-      endpoint === RuntimeApiEndpoint.CHECK_AUTH &&
-      includeRemoteSessionToken &&
-      !options.pairDevice &&
-      !options.resetChallenge &&
-      Boolean(getRemoteSessionToken());
     const requestEndpoint = establishedSessionRead
       ? RuntimeApiEndpoint.CHECK_ESTABLISHED_REMOTE_AUTH
       : endpoint;
@@ -173,13 +173,18 @@ const requestRemoteSurfaceAuthEndpoint = async (
       throw error;
     }
     const body = (error as { body?: unknown }).body;
+    const payload = body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as RemoteSurfaceAuthPayload)
+      : null;
+    // The encrypted channel redacts unsigned error details. A 401 on the
+    // established-session endpoint still means the saved session cannot be used.
+    // Let bootstrap retry without it and require the device's verification.
     return {
       ok: false,
       status,
-      payload:
-        body && typeof body === 'object' && !Array.isArray(body)
-          ? (body as RemoteSurfaceAuthPayload)
-          : null,
+      payload: establishedSessionRead && status === 401 && !payload?.reason
+        ? { ...payload, reason: 'invalid_session' }
+        : payload,
     };
   } finally {
     authSignal.cleanup();
