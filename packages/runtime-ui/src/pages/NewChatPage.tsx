@@ -5114,8 +5114,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         />
                       }
                       deviceSelectorHostRef={setDeviceSelectorHost}
-                      deviceSelector={nativePeer && !participantPrimaryStream ? (
-                        <AssignedStreamDeviceSelector devices={[]} selectedId={nativePeer.deviceId}
+                      deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
+                        <AssignedStreamDeviceSelector devices={[]} selectedId={nativePeer?.deviceId}
                           onSelect={() => {}} error={null} />
                       ) : undefined}
                       key={projectScopeKey}
