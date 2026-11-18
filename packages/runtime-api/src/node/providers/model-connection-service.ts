@@ -28,7 +28,11 @@ export type NativeConsumerVoiceBinding = {
   open(options: { voice: string; signal: AbortSignal; handlers: VoiceUpstreamHandlers }): VoiceUpstream;
 };
 export type ModelCredentialInfo = { email: string | null; location: string; kind?: 'oauth' | 'api_key' };
-export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type ModelAccountQuotaSnapshot = {
+  windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
+  checkedAt: number;
+};
+export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   nativeVoiceConnection?(): Promise<string | null>;

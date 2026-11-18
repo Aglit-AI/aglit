@@ -91,6 +91,7 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
         connectionId: account.id, name: account.name, providers: [...new Set(account.models.map(model => model.provider))],
         available: account.available && (account.expiresAt ?? Infinity) > Date.now(),
         ...(account.id.startsWith('local:custom:') ? { models: account.models.map(model => ({ id: model.id, name: model.name })) } : {}),
+        ...(account.quota ? { quota: account.quota } : {}),
       })) };
   }
   if (operation === 'voice_profiles') return { action: 'model_proxy', voice_profiles: listConsumerVoiceProfiles(owner) };

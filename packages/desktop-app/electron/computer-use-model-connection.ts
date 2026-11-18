@@ -9,7 +9,7 @@ import os from 'node:os';
 import { modelCredentialEmail } from './model-credential-info';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import type { LocalModelConnection, ModelAccountQuotaSnapshot } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
@@ -118,8 +118,10 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       try { const claims = JSON.parse(Buffer.from(binding.apiKey.split('.')[1], 'base64url').toString('utf8'));
         if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) expiresAt = claims.exp * 1000;
       } catch { /* Claims only determine skipping, never admission. */ }
+      let quota: ModelAccountQuotaSnapshot | undefined;
+      const available = models.length > 0 && await codexAccountQuotaAvailable(binding, assertOwner, sample => { quota = sample; });
       return { ownerId, id: accountId, revision: createHash('sha256').update(binding.apiKey).digest('hex'),
-        available: models.length > 0 && await codexAccountQuotaAvailable(binding, assertOwner), expiresAt, models: models.map(value => value.id) };
+        available, expiresAt, quota, upstreamAccountId: binding.upstreamAccountId, models: models.map(value => value.id) };
   };
   const account = await readAccount();
   const voiceCredential = await freshCredential();
@@ -141,12 +143,14 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   finally { voiceCredential.fill(0); }
   await assertOwner();
   const infoBytes = await readCredential();
-  let email: string | null = null, accountKey: string | undefined;
+  let email: string | null = null, accountKey: string | undefined, quota: ModelAccountQuotaSnapshot | undefined;
   try { const auth = JSON.parse(infoBytes.toString('utf8')); email = modelCredentialEmail(auth);
     accountKey = require('@aglit-ai/runtime-api/provider/model-account-identity').modelAccountKey(ownerId,'codex',auth);
+    if (auth?.tokens?.account_id === account.upstreamAccountId) quota = account.quota;
   } finally { infoBytes.fill(0); }
   return { credentialInfo: { email, location: file }, account_key:accountKey, id: imported?.id ?? 'local:codex', name: imported?.name ?? 'Local Codex account', kind: 'local', available: models.length > 0 && account.available && (account.expiresAt ?? Infinity) > Date.now(),
     accountRevision: account.revision, expiresAt: account.expiresAt, native_voice: nativeVoice,
+    ...(quota ? { quota } : {}),
     models: models.map(value => ({ ...value, provider: 'codex' })),
     async readCredential(model) {
       await assertOwner(); const binding = await readBinding(); const account = await readAccount();
@@ -156,12 +160,13 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     async dispatch(request, signal) {
       await assertOwner();
       if (!models.some(value => value.id === request.model) || signal.aborted) throw Error('Model unavailable for this account');
-      if (!(await readAccount()).available) throw Error('Model account quota unavailable');
+      const current = await readAccount();
+      if (!current.available) throw Error('Model account quota unavailable');
       const transport = createLiteLLMAccountTransport({ ownerId, accountId, provider: 'codex',
         python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner, readBinding });
       try {
         const result = await transport.dispatch(Buffer.from(JSON.stringify(request)), signal);
-        if (result.response.status === 429) invalidateCodexAccountQuota(ownerId, accountId);
+        if (result.response.status === 429) invalidateCodexAccountQuota(ownerId, accountId, current.upstreamAccountId);
         // Return failures to the owning pool so it can rotate before exposing a stream.
         return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };
       } catch (error) { transport.close(); throw error; }

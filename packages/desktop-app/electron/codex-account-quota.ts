@@ -1,23 +1,52 @@
 import { createHash } from 'node:crypto';
 
-// Native-only admission state. No credentials or upstream payloads are retained.
-const quota = new Map<string, { available: boolean; until: number; pending?: Promise<boolean> }>();
-const keyFor = (ownerId: string, accountId: string) => createHash('sha256').update(JSON.stringify([ownerId, accountId])).digest('hex');
+import type { ModelAccountQuotaSnapshot } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 
-export function invalidateCodexAccountQuota(ownerId: string, accountId: string): void {
-  quota.set(keyFor(ownerId, accountId), { available: false, until: Date.now() + 60000 });
+type Entry = {
+  available: boolean;
+  until: number;
+  binding?: string;
+  sample?: ModelAccountQuotaSnapshot;
+  pending?: Promise<void>;
+};
+
+// Native-only admission state and bounded quota aggregates.
+const quota = new Map<string, Entry>();
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const keyFor = (ownerId: string, accountId: string) => digest(JSON.stringify([ownerId, accountId]));
+
+export function invalidateCodexAccountQuota(ownerId: string, accountId: string, upstreamAccountId?: string): void {
+  const key = keyFor(ownerId, accountId);
+  const binding = upstreamAccountId === undefined ? undefined : digest(upstreamAccountId);
+  const current = quota.get(key);
+  if (binding !== undefined && current && current.binding !== binding) return;
+  quota.set(key, { available: false, binding, until: Date.now() + 60000 });
 }
 
 /** A reset estimate, refreshed token or model catalog never establishes quota. */
-export async function codexAccountQuotaAvailable(binding: { ownerId: string; accountId: string; apiKey: string; upstreamAccountId?: string }, assertOwner: () => Promise<unknown>): Promise<boolean> {
+export async function codexAccountQuotaAvailable(
+  binding: { ownerId: string; accountId: string; apiKey: string; upstreamAccountId?: string },
+  assertOwner: () => Promise<unknown>,
+  observe?: (sample: ModelAccountQuotaSnapshot) => void
+): Promise<boolean> {
   await assertOwner();
-  const key = keyFor(binding.ownerId, binding.accountId), cached = quota.get(key);
-  if (cached?.pending) {
-    const available = await cached.pending; await assertOwner();
-    return quota.get(key) === cached && available;
+  const key = keyFor(binding.ownerId, binding.accountId);
+  const bindingKey = digest(binding.upstreamAccountId ?? '');
+  const cached = quota.get(key);
+  const current = (entry: Entry) => {
+    if (quota.get(key) !== entry) return false;
+    if (entry.sample && observe) observe({ checkedAt: entry.sample.checkedAt, windows: entry.sample.windows.map(window => ({ ...window })) });
+    return entry.available;
+  };
+  if (cached && (cached.binding === bindingKey || cached.binding === undefined)) {
+    if (cached.pending) {
+      await cached.pending;
+      await assertOwner();
+      return current(cached);
+    }
+    if (cached.until > Date.now()) return current(cached);
   }
-  if (cached && cached.until > Date.now()) return cached.available;
-  const entry = { available: false, until: 0, pending: undefined as Promise<boolean> | undefined };
+  const entry: Entry = { available: false, until: 0, binding: bindingKey };
   if (quota.size >= 128 && !quota.has(key)) quota.delete(quota.keys().next().value!);
   quota.set(key, entry);
   entry.pending = (async () => {
@@ -28,14 +57,14 @@ export async function codexAccountQuotaAvailable(binding: { ownerId: string; acc
         headers: { authorization: 'Bearer ' + binding.apiKey,
           ...(binding.upstreamAccountId ? { 'ChatGPT-Account-ID': binding.upstreamAccountId } : {}) },
       });
-      if (!response.ok) { await response.body?.cancel(); return false; }
+      if (!response.ok) { await response.body?.cancel(); return; }
       const reader = response.body?.getReader();
-      if (!reader) return false;
+      if (!reader) return;
       const chunks: Uint8Array[] = []; let size = 0;
       try {
         for (;;) {
           const part = await reader.read(); if (part.done) break;
-          size += part.value.byteLength; if (size > 65536) return false;
+          size += part.value.byteLength; if (size > 65536) return;
           chunks.push(part.value);
         }
       } finally { await reader.cancel().catch(() => undefined); }
@@ -44,16 +73,28 @@ export async function codexAccountQuotaAvailable(binding: { ownerId: string; acc
       const windows = [limit?.primary_window, limit?.secondary_window].filter(Boolean);
       available = limit?.allowed === true && limit.limit_reached === false && windows.length > 0 &&
         windows.every(window => typeof window.used_percent === 'number' && Number.isFinite(window.used_percent) && window.used_percent >= 0 && window.used_percent < 100);
+      const checkedAt = Date.now();
+      const sample: ModelAccountQuotaSnapshot['windows'] = [];
+      for (const window of windows) {
+        const usedPercent = window.used_percent, windowSeconds = window.limit_window_seconds;
+        if (typeof usedPercent !== 'number' || !Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100 ||
+            !Number.isSafeInteger(windowSeconds) || windowSeconds <= 0) continue;
+        const rawReset = window.reset_at;
+        const resetAt = Number.isSafeInteger(rawReset) && rawReset > 0
+          ? rawReset < 10000000000 ? rawReset * 1000 : rawReset : undefined;
+        sample.push({ usedPercent, windowSeconds,
+          ...(resetAt !== undefined && resetAt <= 8640000000000000 ? { resetAt } : {}) });
+      }
+      if (sample.length) entry.sample = { checkedAt, windows: sample };
     } catch { /* Unknown quota stays out of rotation; never probe with inference. */ }
     finally {
       entry.available = available;
       entry.until = Date.now() + (available ? 30000 : 60000);
       entry.pending = undefined;
     }
-    return available;
   })();
-  const available = await entry.pending;
+  await entry.pending;
   await assertOwner();
-  // A concurrent quota failure supersedes an older successful status request.
-  return quota.get(key) === entry && available;
+  // A concurrent quota failure or account switch supersedes an older provider response.
+  return current(entry);
 }
