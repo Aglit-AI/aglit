@@ -73,11 +73,12 @@ async function readDeviceEmployeeId(device: TeamDevice, signal: AbortSignal) {
 }
 
 async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: boolean, signal: AbortSignal) {
-  let incomplete = false;
+  const unavailableSources: string[] = [];
   const rows: SourcedPassword[] = [];
   for (let start = 0; start < devices.length; start += 4) {
     signal.throwIfAborted();
-    const results = await Promise.allSettled(devices.slice(start, start + 4).map(async device => {
+    const batch = devices.slice(start, start + 4);
+    const results = await Promise.allSettled(batch.map(async device => {
       const employeeId = await readDeviceEmployeeId(device, signal);
       const result = await readSource({
         employeeId, deviceId: device.deviceId, teamId,
@@ -86,15 +87,15 @@ async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: b
         ...row, canEdit: canEdit && row.canEdit,
       }));
     }));
-    for (const result of results) {
+    results.forEach((result, index) => {
       if (result.status === 'fulfilled') rows.push(...result.value);
-      else incomplete = true;
-    }
+      else unavailableSources.push(batch[index].deviceName);
+    });
   }
   signal.throwIfAborted();
   rows.sort((a, b) => a.website.localeCompare(b.website) || a.username.localeCompare(b.username) ||
     (a.source ?? '').localeCompare(b.source ?? ''));
-  return { rows, incomplete };
+  return { rows, incomplete: unavailableSources.length > 0, unavailableSources };
 }
 
 export async function listTeamPasswords(
@@ -121,7 +122,7 @@ export async function listAgentPasswords(target: PasswordSource, signal: AbortSi
     const peers = devices.filter(device => device.deviceId !== current.deviceId &&
       (device.employeeTeam?.id ?? device.teamId) === current.teamId);
     const shared = await readTeamDevices(current.teamId, peers, true, signal);
-    return { rows: [...current.rows, ...shared.rows], incomplete: shared.incomplete };
+    return { ...shared, rows: [...current.rows, ...shared.rows] };
   } catch {
     signal.throwIfAborted();
     return { rows: current.rows, incomplete: true };
