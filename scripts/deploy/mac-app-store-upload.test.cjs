@@ -26,7 +26,7 @@ function fixture(t,options={}){
   const data=options.duplicates?[row(),row()]:rows;
   return {data,links:options.paginated?{next:'https://api.appstoreconnect.apple.com/v1/next'}:{},meta:{paging:{total:data.length}}};
  };
- const args={candidate,directory,account,request,verify:async()=>{checks++;if(options.changedCustody)throw Error('changed custody');},authorize:async()=>({authorized:!options.deny,compileOnly:!!options.compileOnly})};
+ const args={candidate,directory,account,request,verify:async()=>{checks++;if(options.changedCustody)throw Error('changed custody');}};
  return {args,get posts(){return posts},get checks(){return checks},get reads(){return reads},row};
 }
 test('missing version: fresh app and zero inventory, one durable MANUAL POST and exact readback',async t=>{
@@ -37,11 +37,16 @@ test('missing version: fresh app and zero inventory, one durable MANUAL POST and
  assert.equal(JSON.parse(fs.readFileSync(path.join(f.args.directory,'version-prepared.json'))).versionId,'version-1');
  await prepareStoreVersion(f.args);assert.equal(f.posts,1);
 });
+test('device-owned upload prepares its version without the retired cloud lease callback',async t=>{
+ const f=fixture(t);delete f.args.authorize;
+ assert.deepEqual(await prepareStoreVersion(f.args),{versionId:'version-1',releaseType:'MANUAL'});
+ assert.equal(f.posts,1);
+});
 for(const hold of ['MANUAL','AFTER_APPROVAL'])test('existing '+hold+' hold is preserved without POST',async t=>{
  const f=fixture(t,{existing:hold});assert.equal((await prepareStoreVersion(f.args)).releaseType,hold);assert.equal(f.posts,0);
  assert(!fs.existsSync(path.join(f.args.directory,'version-create-intent.json')));
 });
-for(const option of ['readFailure','deny','compileOnly','wrongApp','duplicates','paginated','changedCustody'])test(option+' cannot create intent or POST',async t=>{
+for(const option of ['readFailure','wrongApp','duplicates','paginated','changedCustody'])test(option+' cannot create intent or POST',async t=>{
  const f=fixture(t,{[option]:true});await assert.rejects(prepareStoreVersion(f.args));assert.equal(f.posts,0);
  assert(!fs.existsSync(path.join(f.args.directory,'version-create-intent.json')));
 });
@@ -67,7 +72,7 @@ test('normal producer prepares only after build-only exit and before upload',()=
  const s=fs.readFileSync(path.join(__dirname,'../../packages/host-app/scripts/package-mac-store.cjs'),'utf8');
  const prepared=s.indexOf('await uploader.prepareStoreVersion(');
  assert(prepared>s.indexOf('if(buildOnly){'));assert(prepared<s.indexOf('uploadedBuild=await uploader.upload('));
- assert(s.includes('need(process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)'));
+ assert(!s.includes('AGLIT_PIPELINE_RELEASE_AUTHORIZATION'));
  assert(s.includes("require('./mac-store-review.cjs').appleRequest"));
 });
 

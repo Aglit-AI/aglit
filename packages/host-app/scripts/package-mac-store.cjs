@@ -115,8 +115,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  // producer. Keep signing/artifact custody and all review/publication gates.
  await uploader.prepareStoreVersion({candidate:saved.candidate,directory:work,
   account:{issuerId:value.appStoreConnect.issuerId,keyId:value.appStoreConnect.keyId},
-  verify,request:require('./mac-store-review.cjs').appleRequest(value.appStoreConnect,key.bytes),
-  authorize:async()=>{need(process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION);const permission=await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();need(permission?.authorized===true);return permission;}});
+  verify,request:require('./mac-store-review.cjs').appleRequest(value.appStoreConnect,key.bytes)});
 
  const request=async route=>{await custody();const result=await appleRequest(route);await custody();return result;};
  const command=async validate=>{await verify();await uploader.runAltool(saved.candidate,value.appStoreConnect,validate);await verify();};
