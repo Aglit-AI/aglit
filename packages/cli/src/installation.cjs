@@ -463,6 +463,8 @@ function start() {
   for (const key of Object.keys(env)) if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'SERVER_PORT', 'ELECTRON_BRIDGE_PORT'].includes(key)) delete env[key];
   if (environment.identity) for (const key of ['REMOTE_ACCESS_SERVER_PORT', 'REMOTE_CHAT_PORT', 'REMOTE_WEBHOOK_PORT', 'PUBLIC_API_URL']) delete env[key];
   Object.assign(env, { AGLIT_USER_DATA_PATH: profile, AGLIT_ELECTRON_USER_DATA_PATH: profile, ...(environment.identity ? {AGLIT_DESKTOP_ENVIRONMENT: environment.name} : {}) });
+  // The verified packaged Staging profile needs production mode for its private route.
+  if (process.platform === 'win32' && environment.name === 'staging' && environment.identity) env.NODE_ENV = 'production';
   const privateOrigin = environments.stagingPrivateOrigin(environment.name, process.env.AGLIT_PRIVATE_TAILSCALE_ORIGIN);
   if (privateOrigin) env.AGLIT_PRIVATE_TAILSCALE_ORIGIN = privateOrigin;
   const log = fs.openSync(path.join(root, 'runtime.log'), 'a', 0o600);
