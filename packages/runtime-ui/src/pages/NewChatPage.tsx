@@ -4933,6 +4933,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
         >
             <section
               data-aglit-mobile-stream-surface="true"
+              data-aglit-dim-desktop-stream={
+                !isElectronDesktopContext() &&
+                !isMobileEmbeddedNewChat &&
+                !isMobileNativeRuntimeView() &&
+                !isRemoteLaunchedDesktopView &&
+                !fullscreenLiveStreamId
+                  ? 'true'
+                  : undefined
+              }
               className={`aglit-new-chat-desktop-frame ${isMobileNativeRuntimeView() ? 'is-native-mini-computer' : ''} relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 rightChatPanelOpen
                   ? `is-chat-open${showConversationTextOnly || (pendingSubmission && !pendingSubmission.windowed) ? ' is-chat-only' : ''}`
