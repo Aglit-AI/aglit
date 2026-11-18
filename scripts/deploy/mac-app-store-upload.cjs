@@ -29,9 +29,12 @@ async function admitStore(request,candidate,releaseTypes=['MANUAL','AFTER_APPROV
 
 // Version creation is metadata preparation only. Never attach a build, submit
 // review or change an existing publication hold. An intent is a no-replay fence.
-async function prepareStoreVersion({candidate,directory,account,request,verify,authorize}){
+// The device-owned Pipeline admits the upload command. Its private source,
+// native-input and signed-artifact custody is checked by verify before every
+// request; the retired cloud resource lease is not a second command authority.
+async function prepareStoreVersion({candidate,directory,account,request,verify}){
  need(candidate&&Object.keys(candidate).sort().join(',')==='appId,build,bundleId,file,sha256,sourceCommit,version'&&candidate.appId===appId&&candidate.bundleId===bundleId&&/^[a-f0-9]{40}$/.test(candidate.sourceCommit)&&/^[a-f0-9]{64}$/.test(candidate.sha256)&&/^\d+\.\d+\.\d+$/.test(candidate.version)&&/^[1-9][0-9]{0,3}$/.test(candidate.build)&&path.isAbsolute(candidate.file)&&candidate.file.endsWith('.pkg'));
- need(account&&Object.keys(account).sort().join(',')==='issuerId,keyId'&&/^[a-f0-9-]{36}$/i.test(account.issuerId)&&/^[A-Z0-9]{10}$/.test(account.keyId)&&typeof verify==='function'&&typeof authorize==='function'&&typeof request==='function');
+ need(account&&Object.keys(account).sort().join(',')==='issuerId,keyId'&&/^[a-f0-9-]{36}$/i.test(account.issuerId)&&/^[A-Z0-9]{10}$/.test(account.keyId)&&typeof verify==='function'&&typeof request==='function');
  files.directory(directory,true);
  const intentFile=path.join(directory,'version-create-intent.json'),receiptFile=path.join(directory,'version-prepared.json');
  const binding={kind:'aglit-mac-store-version-preparation-v1',candidate,account,platform:'MAC_OS',releaseType:'MANUAL'};
@@ -58,8 +61,7 @@ async function prepareStoreVersion({candidate,directory,account,request,verify,a
  if(row){if(intent)return finish(row);need(!receipt);return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};}
  need(!intent&&!receipt); // Unknown previous POST is status-only, never replayed.
  need(!files.read(path.join(directory,'upload-intent.json'))); // An uncertain upload is never repaired by creating another version.
- const permission=await authorize();need(permission?.authorized===true&&permission.compileOnly!==true);
- row=await observe(); // Fresh zero rows after authorization, before intent.
+ row=await observe(); // Fresh zero rows and artifact custody before intent.
  if(row)return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};
  await verify();
  files.exclusive(intentFile,bytes); // fsync before the only external POST.
