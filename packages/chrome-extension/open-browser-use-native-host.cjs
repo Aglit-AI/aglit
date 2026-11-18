@@ -71,7 +71,7 @@ function isMacChrome(executable) {
   // alone must not let a replacement executable become the original browser.
   if(fs.realpathSync(executable)!==executable)return false;
   execFileSync('/usr/bin/codesign',['--verify','--strict','-R',
-    'anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
+    '=anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
     executable],{stdio:'pipe',timeout:3000});
   return true;
 }
