@@ -19,9 +19,6 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
 
   const list = el('ul', undefined, 'team-folder-list');
   const actions = el('div', undefined, 'team-pool-actions');
-  const refresh = el('button', 'Refresh folders');
-  refresh.type = 'button';
-  append(actions, refresh);
   const add = el('details');
   const form = el('form', undefined, 'access-add');
   const label = el('label', 'Folder name');
@@ -43,7 +40,7 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
   const roster = new Map(team.agents.map(device => [device.deviceId, device.name]));
   const setBusy = (value: boolean) => {
     busy = value;
-    refresh.disabled = create.disabled = name.disabled = value;
+    create.disabled = name.disabled = value;
     for (const button of list.querySelectorAll('button')) button.disabled = value;
   };
   const chooseDevice = async (source?: string) => {
@@ -109,8 +106,6 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
       if (current()) setBusy(false);
     }
   }
-  const refreshFolders = () => perform(async () => { await load(); return undefined; });
-  refresh.onclick = () => { void refreshFolders(); };
   form.onsubmit = event => {
     event.preventDefault();
     const folderName = name.value.trim();
@@ -132,5 +127,5 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
       return 'Folder registered for team sync.';
     });
   };
-  void refreshFolders();
+  void perform(async () => { await load(); return undefined; });
 }
