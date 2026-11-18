@@ -49,9 +49,16 @@ export function nativeWorkspaceHandler(storage: FileStorageManager, streaming: b
         } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
         res.json({ status: response.status, headers, bodyBase64: Buffer.concat(chunks).toString('base64') });
       }
-    } catch {
-      // Do not leak peer response bodies, account tokens or challenge material.
-      if (!res.headersSent) res.status(503).json({ error: 'native_peer_unavailable' }); else res.destroy();
+    } catch (error) {
+      // Closed diagnostics only: never peer response bodies, tokens or codes.
+      const message = error instanceof Error ? error.message : '';
+      const reason = error instanceof Error && error.name === 'TimeoutError' ? 'inventory_timeout'
+        : (error as {code?: unknown})?.code === 'MODEL_AUTHENTICATION_REQUIRED' ? 'device_verification_required'
+        : message === 'Original native account changed' ? 'owner_changed'
+        : message.startsWith('Private device authentication denied') ? 'peer_authentication_denied'
+        : message.startsWith('Private device request unauthorized') ? 'peer_unauthorized' : 'peer_request_failed';
+      console.warn('[NativeWorkspace] Request failed', { reason });
+      if (!res.headersSent) res.status(503).json({ error: 'native_peer_unavailable', reason }); else res.destroy();
     } finally { res.removeListener('close', close); abort.abort(); }
   };
 }

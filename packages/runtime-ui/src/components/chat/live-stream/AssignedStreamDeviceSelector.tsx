@@ -41,7 +41,8 @@ export function AssignedStreamDeviceSelector({
   return (
     <div className="flex min-w-0 items-center gap-2">
       {screens.length > 0 ? (
-        <AssignedDevicePicker devices={screens} selectedId={effectiveSelectedId} onSelect={selectDevice}>
+        <AssignedDevicePicker devices={screens} selectedId={effectiveSelectedId} onSelect={selectDevice}
+          notice={workspace.error ?? error} onRetry={workspace.peer ? undefined : workspace.retry} pending={workspace.switching}>
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
               platform={normalizeDesktopPlatform(selected?.platform)}
@@ -62,7 +63,6 @@ export function AssignedStreamDeviceSelector({
         </AssignedDevicePicker>
       ) : <CurrentDevicePill device={currentDevice ?? { displayName: 'Current device' }} />}
       {workspace.switching ? <span role="status" className="text-xs text-neutral-500">Connecting…</span> : null}
-      {workspace.error ? <span role="alert" className="max-w-48 text-xs text-red-700">{workspace.error}</span> : null}
       {peripherals.length > 0 ? (
         <div className="text-xs text-neutral-900">
           <button ref={peripheralsAnchor} type="button" onClick={() => setPeripheralsOpen(open => !open)}
