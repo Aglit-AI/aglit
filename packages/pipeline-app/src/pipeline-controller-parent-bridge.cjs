@@ -89,11 +89,29 @@ function createControllerParentBridge(options){
       (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0);
   }catch{return false;}
  }
- function recoverableExternalAgent(owner){
-  const row=readExternalOwner(owner);
+ function recoverableExternalAgent(row){
   return row?.kind==='agent'&&row.request?.kind==='agent'&&row.executionStarted===true&&
    (['running','interrupted'].includes(row.status)&&row.closureConfirmed!==true||row.custodyReleasePending===true)&&
    (!row.task||row.task.runId===row.id);
+ }
+ async function fencedExternalAgentClosed(owner,row){
+  const reference=owner.reference,request=reference.request;
+  if(row?.kind!=='agent'||request?.kind!=='agent'||row.task||reference.task||row.repair||
+     row.executionStarted!==false||row.status!=='failed'||row.closureConfirmed!==true||row.custodyReleasePending!==true||
+     typeof row.completedAt!=='string'||row.pipelineId!==request.pipelineId||row.runId!==request.runId||
+     row.nodeKey!==request.nodeKey||row.sourceAttemptId!==request.sourceAttemptId||
+     row.authorizationId!==request.authorizationId||row.sourceCommit!==request.sourceCommit||
+     row.configRevision!==request.configRevision||row.sourceDeviceId!==reference.authorization.sourceDeviceId||
+     row.targetDeviceId!==reference.authorization.targetDeviceId)return false;
+  const adapter=options.agentAdapter;
+  if(!adapter?.readUnstartedAdmissionFence)return false;
+  try{
+   const completedAt=await invoke(adapter.readUnstartedAdmissionFence.bind(adapter),{
+    admissionKey:row.id,pipelineId:request.pipelineId,runId:request.runId,
+    commandId:request.nodeKey,sourceCommit:request.sourceCommit,configRevision:request.configRevision,
+   });
+   return completedAt===row.completedAt&&hash(readExternalOwner(owner))===hash(row);
+  }catch{return false;}
  }
  async function observe(owner){
   const reference=owner.reference;
@@ -163,16 +181,19 @@ function createControllerParentBridge(options){
      attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
      close:()=>{if(!closedExternalCommand(owner))throw Error('Original terminal native receipt changed');},
     });
-    else if(recoverableExternalAgent(owner))custodyHandles.push({
-     attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
-     close:()=>{
-      // The original task runtime still owns execution. Keep the external
-      // attempt active until its exact task returns a durable closure receipt.
-      const actual=readExternalOwner(owner);
-      if(actual?.kind!=='agent'||actual.task?.runId!==owner.attemptId||actual.closureConfirmed!==true||
-         !['succeeded','failed','interrupted'].includes(actual.status))throw Error('Original agent closure remains unconfirmed');
-     },
-    });
+    else{
+     const row=readExternalOwner(owner);
+     if(recoverableExternalAgent(row)||await fencedExternalAgentClosed(owner,row))custodyHandles.push({
+      attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
+      close:async()=>{
+       // The original task or its exact absent-run fence must prove closure.
+       const actual=readExternalOwner(owner);
+       if(actual?.kind==='agent'&&actual.task?.runId===owner.attemptId&&actual.closureConfirmed===true&&
+          ['succeeded','failed','interrupted'].includes(actual.status))return;
+       if(!await fencedExternalAgentClosed(owner,actual))throw Error('Original agent closure remains unconfirmed');
+      },
+     });
+    }
     continue;
    }
    const selected=bind(handles.get(match[0]),match[0]);

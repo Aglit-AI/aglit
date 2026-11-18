@@ -16,14 +16,20 @@ function createTaskAdmissionFence(database, transaction) {
       SELECT RAISE(ABORT, 'Task admission cancelled before enqueue');
     END;
   `))();
-  const read = database.prepare('SELECT run_id AS runId, binding, created_at AS createdAt FROM task_runtime_admission_fences WHERE run_id = ?');
+  const read = database.prepare(`
+    SELECT run_id AS runId, binding, created_at AS createdAt FROM task_runtime_admission_fences AS fence
+    WHERE run_id = ? AND NOT EXISTS (SELECT 1 FROM task_runtime_runs WHERE id = fence.run_id)
+  `);
   const existingRun = database.prepare('SELECT id FROM task_runtime_runs WHERE id = ?');
   const insert = database.prepare('INSERT INTO task_runtime_admission_fences(run_id, binding, created_at) VALUES (?, ?, ?)');
-  const fence = transaction((input) => {
+  function validate(input) {
     if (!input || typeof input.runId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.runId) ||
         typeof input.binding !== 'string' || !input.binding || input.binding.length > 2048) {
       throw Error('Exact bounded admission fence required');
     }
+  }
+  const fence = transaction((input) => {
+    validate(input);
     // An admitted run wins the race. Its original task/worker owns cancellation.
     if (existingRun.get(input.runId)) return null;
     const previous = read.get(input.runId);
@@ -34,6 +40,13 @@ function createTaskAdmissionFence(database, transaction) {
     insert.run(input.runId, input.binding, Date.now());
     return read.get(input.runId);
   });
-  return { fence };
+  return {
+    fence,
+    read(input) {
+      validate(input);
+      const row = read.get(input.runId);
+      return row?.binding === input.binding ? row : null;
+    },
+  };
 }
 module.exports = { createTaskAdmissionFence };

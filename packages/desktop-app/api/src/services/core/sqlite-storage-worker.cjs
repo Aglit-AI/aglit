@@ -897,6 +897,9 @@ function executeTaskRuntime(action, payload) {
   if (action === 'run.fence-unstarted-admission') {
     return taskAdmissionFences.fence(payload);
   }
+  if (action === 'run.read-admission-fence') {
+    return taskAdmissionFences.read(payload);
+  }
   if (action === 'run.enqueue') {
     return runTransaction(() => {
       const taskId = String(payload.taskId);

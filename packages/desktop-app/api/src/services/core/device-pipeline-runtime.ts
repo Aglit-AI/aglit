@@ -169,6 +169,7 @@ export function getDevicePipelineRuntime(): Service {
       start: input => agentRuntime().start(input),
       recoverAdmission: input => agentRuntime().recoverAdmission(input),
       cancelUnstartedAdmission: input => agentRuntime().cancelUnstartedAdmission(input),
+      readUnstartedAdmissionFence: input => agentRuntime().readUnstartedAdmissionFence(input),
       poll: reference => agentRuntime().poll(reference),
       notifyRepair: input => agentRuntime().notifyRepair(input),
     },
