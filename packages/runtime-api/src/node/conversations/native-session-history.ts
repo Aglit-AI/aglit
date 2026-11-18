@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { CodexHistory, validateCodexHistoryBinding, type CodexHistoryBinding, type CodexHistoryOwner } from '../../../provider/codex-history.cjs';
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '../../../provider/history-import/import-provider-codex.cjs';
+import { discoverExternalProviderHistory } from '../../../provider/history-import/external-provider-history.cjs';
 import { getLocalSessionDeviceId, patchSessionConfigFile, ensureSessionConfigFile } from './session-config-utils';
 import { replaceJsonFileDurably } from '../approvals/native-mcp-durable-json';
 import { fenceToolUseWrite } from '../approvals/native-mcp-approval-projection';
@@ -566,6 +567,108 @@ async function readNativeThreadBinding(scope: NativeSessionHistoryScope, threadI
   });
 }
 
+// One original-owner import pass at a time. Imported native threads become the
+// continuation authority; later inventory must never rewrite their history.
+const externalImports = new Map<string, { checkedAt: number; retryAfter: Map<string, number>; pending?: Promise<void> }>();
+async function importExternalProviderHistories(storage: FileStorageManager, employeeId: string): Promise<void> {
+  const installed = await bindings.getInstalledEmployeeScope(getLocalSessionDeviceId());
+  if (installed?.employeeId !== employeeId) return;
+  const profileRoot = await canonicalDirectoryAsync(storage.userDataPath);
+  if (profileRoot !== await fs.promises.realpath(bindings.getUserDataPath())) throw scopeDenied('Original runtime profile required');
+  const originalDeviceId = getLocalSessionDeviceId();
+  const admitted = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId);
+  const key = JSON.stringify([profileRoot, employeeId, originalDeviceId, admitted.namespace]);
+  const previous = externalImports.get(key);
+  if (previous?.pending) return previous.pending;
+  if (previous && Date.now() - previous.checkedAt < 60000) return;
+  const pass = { checkedAt: Date.now(), retryAfter: previous?.retryAfter ?? new Map<string, number>(), pending: undefined as Promise<void> | undefined };
+  externalImports.set(key, pass);
+  pass.pending = (async () => {
+    const userHome = await canonicalDirectoryAsync(os.homedir());
+    const excludeKeys = new Set([...pass.retryAfter].filter(([, after]) => after > Date.now()).map(([id]) => id));
+    const { candidates } = await discoverExternalProviderHistory(userHome, { excludeKeys });
+    let attempts = 0;
+    for (const candidate of candidates) {
+      if (attempts >= 4) break;
+      const current = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId);
+      if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
+          getLocalSessionDeviceId() !== originalDeviceId) throw scopeDenied('Native import owner changed');
+      const sourceSessionId = 'external-' + digest(key + ':' + candidate.key).slice(0, 48);
+      const sessionPath = storage.getFullFilePath(['agents', employeeId, 'sessions', sourceSessionId]);
+      // Leave room for ordinary chats within the catalogue's bounded home inventory.
+      const homes = await fs.promises.readdir(path.dirname(sessionPath)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return []; throw error;
+      });
+      if (!homes.includes(sourceSessionId) && homes.length >= 500) break;
+      await fs.promises.mkdir(sessionPath, { recursive: true, mode: 0o700 });
+      await canonicalDirectoryAsync(sessionPath);
+      const configFile = path.join(sessionPath, 'session-config.json');
+      const provenance = { provider: candidate.provider, sourcePath: candidate.sourcePath, key: candidate.key };
+      const prior = await readConfigAsync(configFile);
+      if (prior && (prior.employeeId !== employeeId || prior.deviceId !== originalDeviceId ||
+          JSON.stringify(prior.externalProviderImport) !== JSON.stringify(provenance)))
+        throw scopeDenied('External import identity changed');
+      // Resume/continuation is exclusively native after the first successful import.
+      if (prior?.nativeCodexHistory) { pass.retryAfter.set(candidate.key, Infinity); continue; }
+      attempts++;
+      pass.retryAfter.set(candidate.key, Date.now() + 5 * 60000);
+      const createdAt = candidate.startedAt;
+      await ensureSessionConfigFile(configFile, {
+        sessionId: sourceSessionId, employeeId, deviceId: originalDeviceId,
+        createdAt, agentName: 'Assistant', externalProviderImport: provenance,
+        nativeHistoryAccountNamespace: admitted.namespace,
+      }, () => null);
+      const scope = await admitNativeSessionHistory(storage, employeeId, sourceSessionId);
+      const snapshotRoot = path.join(sessionPath, 'external-history');
+      await fs.promises.mkdir(snapshotRoot, { recursive: true, mode: 0o700 });
+      await canonicalDirectoryAsync(snapshotRoot);
+      for (const [name, bytes] of Object.entries(candidate.files)) {
+        const file = path.join(snapshotRoot, name);
+        try { await fs.promises.writeFile(file, bytes, { flag: 'wx', mode: 0o600 }); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      }
+      const sourcePath = candidate.sourceFormat === 'grok' ? snapshotRoot : path.join(snapshotRoot, 'transcript.jsonl');
+      const parts = await Promise.all((candidate.sourceFormat === 'grok' ? ['summary.json', 'updates.jsonl'] : ['transcript.jsonl'])
+        .map(name => fs.promises.readFile(path.join(snapshotRoot, name))));
+      const plan = { kind: 'aglit-offline-codex-import-plan-v1', owner: {
+        deviceId: scope.originalDeviceId, employeeId, accountNamespace: scope.accountNamespace,
+        profileRoot: scope.profileRoot, employeeRoot: scope.employeeRoot,
+      }, entries: [{ sourcePath, sourceFormat: candidate.sourceFormat,
+        sourceSha256: digest(candidate.sourceFormat === 'grok' ? Buffer.concat([parts[0], Buffer.from([0]), parts[1]]) : parts[0]),
+        targetHome: scope.originalCodexHome, cwd: scope.employeeRoot, startedAt: createdAt,
+      }] };
+      const planPath = path.join(sessionPath, 'native-history-import-plan.json');
+      await fenceToolUseWrite(planPath, () => replaceJsonFileDurably(planPath, JSON.stringify(plan)));
+      const pythonHome = bindings.getBundledPythonHomePath();
+      if (!pythonHome) throw Error('Bundled history converter is unavailable');
+      const converterRoot = bindings.getHistoryConverterRoot();
+      try {
+        await withColdCodexHistoryHome(scope.originalCodexHome, async () => {
+          await scope.assertCurrent();
+          if (bindings.hasLiveHistoryOwner(sourceSessionId, employeeId, scope.originalCodexHome))
+            throw Error('Original native chat is already active');
+          await closeReader(scope.originalCodexHome);
+          const result = await installOwnerPlan({
+            planPath, python: path.join(pythonHome, process.platform === 'win32' ? 'python.exe' : 'bin/python3.11'),
+            codex: nativeHistoryExecutable(), converterPath: path.join(converterRoot, 'import-provider-codex.py'),
+            upstream: path.join(converterRoot, 'upstream'),
+            authorize: async () => { await scope.assertCurrent(); return { ...plan.owner, admittedTargetHomes: [scope.originalCodexHome] }; },
+          });
+          const receipt = typeof result.entries[0]?.receiptPath === 'string' ? readConfig(result.entries[0].receiptPath) : null;
+          if (!receipt?.nativeBindingVerified) throw Error('Native import binding was not verified');
+          await persistNativeSessionHistory(storage, scope, validateCodexHistoryBinding(receipt.binding, scope));
+        });
+        pass.retryAfter.set(candidate.key, Infinity);
+      } catch {
+        // One incompatible source must not hide other providers or native chats.
+        // Retain its exact snapshot/plan for a same-owner retry; never delete a rollout.
+        await scope.assertCurrent();
+      }
+    }
+  })().finally(() => { pass.pending = undefined; });
+  return pass.pending;
+}
+
 /** Bounded discovery inside one already admitted legacy chat, never a provider's personal home. */
 function legacyGrokSession(scope: NativeSessionHistoryScope): string | null {
   const root = path.join(scope.sessionPath, '.grok-home', 'sessions');
@@ -712,6 +815,10 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
       !Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100)
     throw Error('Invalid native recent chat page');
+  // Discovery uses only the native installation's own employee and OS-user homes.
+  // Preserve existing native history availability when a provider is unavailable.
+  void importExternalProviderHistories(storage, employeeId).catch(() => undefined);
+  options.signal?.throwIfAborted();
   const root = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false });
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
@@ -813,6 +920,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               select: selectedBinding?.threadId === summary.id });
             summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
               nativeSourceSessionId: scope.sourceSessionId,
+              ...(metadata.externalProviderImport ? { importedFromProvider: metadata.externalProviderImport.provider } : {}),
               nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
               nativeHistoryReadOnly: !canResumeNativeHistory(scope, metadata.nativeCodexHistory?.threadId === summary.id),
               ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
