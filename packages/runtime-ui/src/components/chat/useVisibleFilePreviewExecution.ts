@@ -42,7 +42,9 @@ export function useVisibleFilePreviewExecution(
   );
   const employeeId = typeof execution.metadata?.employeeId === 'string' ? execution.metadata.employeeId : '';
   const id = execution.id;
-  const key = JSON.stringify([employeeId, sessionId, id]);
+  const deviceId = typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined;
+  const pending = isToolExecutionPendingOrExecuting(execution);
+  const key = JSON.stringify([employeeId, deviceId, sessionId, id]);
   const action = execution.arguments?.action;
   const toolName = execution.toolName ?? execution.toolId;
   const needsFileRequest = enabled && !execution.fullToolData &&
@@ -89,30 +91,41 @@ export function useVisibleFilePreviewExecution(
   const needsCompactResult = enabled && !execution.fullToolData &&
     execution.metadata?.projectionTruncated === true;
   const needsResult = needsCompactResult || needsFileRequest || needsFileResult || needsVisualResult || needsViewedResult ||
-    needsTerminalOrWaitAudit(execution) ||
+    (enabled && needsTerminalOrWaitAudit(execution)) ||
     (enabled && needsNativeLifecycleAudit(execution));
 
   useEffect(() => {
-    if (!needsResult || !employeeId || !sessionId || !id || !previewRef.current) {
-      setHydrated(null);
+    setHydrated(null);
+    // An audit can contain only the request while execution is still running.
+    // Restart this effect on completion instead of caching that incomplete audit.
+    if (pending || !needsResult || !employeeId || !sessionId || !id || !previewRef.current) {
       return;
     }
     let disposed = false;
     let visible = typeof IntersectionObserver === 'undefined';
     let started = false;
     let inFlight = false;
+    let attempts = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelRetry = () => {
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      retryTimer = undefined;
+    };
     const hydrate = async () => {
-      if (disposed || started || !visible) return;
+      if (disposed || started || inFlight || !visible) return;
+      cancelRetry();
       started = true;
-      const tools = useSessionConversationStore.getState().getConversation(sessionId, {
-        employeeId,
-        deviceId: typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined,
-      })?.toolExecutions;
-      const index = tools?.findIndex(tool => tool.id === id) ?? -1;
-      // Use the existing history window contract; never scan unrelated executions.
-      if (!tools || index < 0) return;
       inFlight = true;
+      attempts += 1;
+      let complete = false;
       try {
+        const tools = useSessionConversationStore.getState().getConversation(sessionId, {
+          employeeId,
+          deviceId,
+        })?.toolExecutions;
+        const index = tools?.findIndex(tool => tool.id === id) ?? -1;
+        // Use the existing history window contract; never scan unrelated executions.
+        if (!tools || index < 0) return;
         const { getRuntimeAPI } = await import('../../api/runtime-api');
         if (disposed || !visible) return;
         const response = await getRuntimeAPI().getChat(sessionId, employeeId, {
@@ -121,23 +134,30 @@ export function useVisibleFilePreviewExecution(
           includeFullToolData: true,
           toolExecutionLimit: 1,
           toolExecutionOffset: tools.length - 1 - index,
-        }, typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined);
+        }, deviceId);
         const conversation = (response.conversation ?? response.chat) as SessionConversation | undefined;
         const full = conversation?.toolExecutions?.find(tool => tool.id === id);
-        if (!disposed && visible && response.success && full && (full.result != null || full.fullToolData)) {
-          setHydrated({ key, execution: resolveToolDetailExecution(full) ?? full });
+        const resolved = full ? resolveToolDetailExecution(full) ?? full : undefined;
+        if (!disposed && visible && response.success && resolved &&
+          !isToolExecutionPendingOrExecuting(resolved) && resolved.result != null) {
+          complete = true;
+          setHydrated({ key, execution: resolved });
         }
       } catch (error) {
         console.warn('[ToolPreview] Failed to hydrate visible result:', error);
       } finally {
         inFlight = false;
-        if (!visible) started = false;
+        if (!complete) started = false;
+        if (!disposed && visible && !complete && attempts < 4) {
+          retryTimer = setTimeout(() => { retryTimer = undefined; void hydrate(); }, 250 * 2 ** (attempts - 1));
+        }
       }
     };
     if (typeof IntersectionObserver === 'undefined') {
       void hydrate();
       return () => {
         disposed = true;
+        cancelRetry();
       };
     }
     const observer = new IntersectionObserver(entries => {
@@ -149,15 +169,18 @@ export function useVisibleFilePreviewExecution(
         // Full audit responses can be large. Retain them only while painted;
         // the compact history and saved audit remain available for re-entry.
         setHydrated(null);
+        cancelRetry();
+        attempts = 0;
         if (!inFlight) started = false;
       }
     });
     observer.observe(previewRef.current);
     return () => {
       disposed = true;
+      cancelRetry();
       observer.disconnect();
     };
-  }, [employeeId, execution.timestamp, id, key, needsResult, sessionId]);
+  }, [deviceId, employeeId, execution.timestamp, id, key, needsResult, pending, sessionId]);
 
   return {
     previewRef,
