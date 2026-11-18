@@ -7,6 +7,7 @@ import { dispatchToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { container } from 'tsyringe';
 import { getToolSchema, type CallToolResult } from '@aglit-ai/types';
 import { projectModelFacingToolSchema } from '@aglit-ai/runtime-api/provider/tool-schema';
+import { objectToolParameters } from '@aglit-ai/runtime-api/provider/response-tools';
 import { listSchemaActionNames } from '../../utils/tool-action-allowlist';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
@@ -33,10 +34,13 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
       if (exactSchemas && !actions?.length) return [];
       return [{ type: 'function', name: tool.id,
         description: tool.description || tool.shortDescription || tool.id,
-        inputSchema: projectModelFacingToolSchema({
+        // Codex's native serializer can erase composite root schemas before the
+        // gateway sees them. Adapt the shared projection before registration;
+        // the owning executor still validates the exact selected action.
+        inputSchema: objectToolParameters(projectModelFacingToolSchema({
           inputSchema: tool.inputSchema, actions, actionInputSchemas: exactSchemas,
           frameworkParams: { requiredParams: ['x_aglit_ai_tool_reason'] },
-        }) }];
+        })) }];
     }) }];
   const nativeMemoryBackend = await ensureCodexNativeMemoryBackend(
     container.resolve<FileStorageManager>('StorageManager')).catch(() => undefined);
