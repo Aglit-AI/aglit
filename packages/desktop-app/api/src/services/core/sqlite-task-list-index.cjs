@@ -100,12 +100,23 @@ module.exports = function createTaskListIndex(database) {
       const search = query.search.toLowerCase().trim();
       // A ticket lookup must resolve its task, not a newer task whose description
       // mentions that ticket. Keep resolution inside the authorized snapshot.
-      const exact = database
+      const current = database
         .prepare(
           `SELECT id FROM task_list_index WHERE snapshot = ?
-           AND (lower(id) = ? OR lower(json_extract(value, '$.ticketId')) = ?) LIMIT 1`
+           AND (lower(id) = ? OR lower(trim(json_extract(value, '$.ticketId'))) = ?)
+           ORDER BY CASE WHEN lower(id) = ? THEN 0 ELSE 1 END, id LIMIT 1`
         )
-        .get(snapshot, search, search);
+        .get(snapshot, search, search, search);
+      const exact = current ?? (/^[a-z0-9]+-\d+$/.test(search)
+        ? database.prepare(
+            `SELECT task.id FROM task_list_index AS task WHERE task.snapshot = ?
+             AND json_type(task.value, '$.previousTicketIds') = 'array'
+             AND EXISTS (
+               SELECT 1 FROM json_each(task.value, '$.previousTicketIds') AS alias
+               WHERE alias.type = 'text' AND lower(trim(alias.value)) = ?
+             ) ORDER BY task.id LIMIT 1`
+          ).get(snapshot, search)
+        : undefined);
       where.push(exact ? 'id = ?' : 'instr(search, ?) > 0');
       params.push(exact ? exact.id : search);
     }

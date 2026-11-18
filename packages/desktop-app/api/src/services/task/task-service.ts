@@ -925,6 +925,12 @@ function getTaskTicketId(task: Task): string | null {
   return toTrimmedString((task as Record<string, unknown>).ticketId);
 }
 
+function hasPreviousTaskTicketId(task: Task, ticketId: string): boolean {
+  const previousTicketIds = (task as Record<string, unknown>).previousTicketIds;
+  return Array.isArray(previousTicketIds) &&
+    previousTicketIds.some(value => toTrimmedString(value)?.toUpperCase() === ticketId);
+}
+
 function getTaskTicketNumberFromId(ticketId: string | null | undefined): number | null {
   const normalized = toTrimmedString(ticketId);
   if (!normalized) {
@@ -1612,6 +1618,8 @@ export class TaskService {
       return normalizedTaskId;
     }
 
+    const normalizedTicketId = normalizedTaskId.toUpperCase();
+    let previousTicketTaskId: string | null = null;
     const taskKeys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     for (const key of taskKeys) {
       const localTask = await this.storageManager.get<Task>(TASK_DATABASE, key);
@@ -1623,7 +1631,7 @@ export class TaskService {
       if (
         localTaskId === normalizedTaskId ||
         matchesLegacyImportedTaskId(localTaskId, normalizedTaskId) ||
-        getTaskTicketId(localTask) === normalizedTaskId ||
+        getTaskTicketId(localTask)?.toUpperCase() === normalizedTicketId ||
         getTaskChatSessionId(localTask) === normalizedTaskId
       ) {
         return localTaskId ?? normalizedTaskId;
@@ -1636,9 +1644,13 @@ export class TaskService {
       if (toTrimmedString(importSource?.taskId) === normalizedTaskId) {
         return localTaskId ?? normalizedTaskId;
       }
+      // A previous label is a fallback after all current identities have been checked.
+      if (!previousTicketTaskId && hasPreviousTaskTicketId(localTask, normalizedTicketId)) {
+        previousTicketTaskId = localTaskId;
+      }
     }
 
-    return normalizedTaskId;
+    return previousTicketTaskId ?? normalizedTaskId;
   }
 
   async resolveTaskBySessionId(sessionId: string): Promise<Task | null> {
@@ -1947,28 +1959,15 @@ export class TaskService {
   }
 
   async resolveTaskByTicketId(ticketId: string): Promise<Task | null> {
-    const normalizedTicketId = toTrimmedString(ticketId);
+    const normalizedTicketId = toTrimmedString(ticketId)?.toUpperCase();
     if (!normalizedTicketId) {
       return null;
     }
     const localTasks = await this.listLocalTasks();
     return (
-      localTasks.find(task => getTaskTicketId(task) === normalizedTicketId) ??
-      localTasks.find(task => {
-        const record = task as Record<string, unknown>;
-        const previousTicketIds = Array.isArray(record.previousTicketIds)
-          ? record.previousTicketIds
-              .filter((value): value is string => typeof value === 'string')
-              .map(value => value.trim())
-          : [];
-        if (
-          getTaskTicketId(task) !== normalizedTicketId &&
-          !previousTicketIds.includes(normalizedTicketId)
-        ) {
-          return false;
-        }
-        return true;
-      }) ?? null
+      localTasks.find(task => getTaskTicketId(task)?.toUpperCase() === normalizedTicketId) ??
+      localTasks.find(task => hasPreviousTaskTicketId(task, normalizedTicketId)) ??
+      null
     );
   }
 
