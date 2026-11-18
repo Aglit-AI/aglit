@@ -9,6 +9,7 @@ type Reference = components['schemas']['TeamAccountPoolReference'];
 type Snapshot = components['schemas']['TeamAccountPoolSnapshot'];
 type Detection = {
   connectionId: string; name: string; providers: string[]; available: boolean;
+  email?: string;
   models?: { id: string; name: string }[];
   quota?: {
     checkedAt: number;
@@ -31,7 +32,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   const includes = ({ connectionId }: { connectionId: string }) => connectionId.startsWith('local:custom:') === custom;
   const title = custom ? 'Custom Models' : 'Model Account Pool';
   host.classList.add('team-account-pool');
-  const { element: el, append } = managementComponents(host);
+  const { element: el, append, confirmDialog } = managementComponents(host);
   const client = createDesktopPublicApiClient();
   const status = el('p', 'Loading ' + title + '…');
   status.setAttribute('role', 'status');
@@ -49,9 +50,12 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   const actions = el('div', undefined, 'team-pool-actions');
   const save = el('button', custom ? 'Save shared models' : 'Save account pool', 'primary');
   const refresh = el('button', custom ? 'Refresh models' : 'Refresh accounts');
-  save.type = refresh.type = 'button';
+  const detect = el('button', 'Show detected accounts');
+  detect.type = save.type = refresh.type = 'button';
+  detect.hidden = true;
+  detect.setAttribute('aria-expanded', 'false');
   save.hidden = true;
-  append(actions, save, refresh);
+  append(actions, save, refresh, detect);
   append(host, el('h3', title), status, list, pagination, actions);
   const editor = el('details', undefined, 'team-custom-model-editor');
   const editorForm = el('form');
@@ -91,6 +95,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   let selected = new Map<string, Reference>();
   let busy = true;
   let page = 0;
+  let showDetected = false;
   let refreshRequired = false;
   const current = () => !signal.aborted && host.isConnected;
   const canManage = () => Boolean(snapshot?.canManage && team.canManage);
@@ -99,6 +104,9 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       snapshot.accounts.some(account => includes(account) && !selected.has(key(account))));
   const updateActions = () => {
     save.hidden = !canManage();
+    detect.hidden = custom || !canManage();
+    detect.disabled = busy;
+    for (const button of list.querySelectorAll<HTMLButtonElement>('.team-pool-remove')) button.disabled = busy || refreshRequired || dirty();
     save.disabled = busy || refreshRequired || !dirty() || !team.agents.length;
     refresh.disabled = busy || dirty() && !refreshRequired;
     for (const input of list.querySelectorAll('input')) input.disabled = busy || refreshRequired;
@@ -113,7 +121,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       const visible = new Map<string, Detection | undefined>();
       for (const account of registered) visible.set(account.connectionId, undefined);
       for (const account of inventory.get(device.deviceId) ?? []) {
-        if (includes(account) && (canManage() || visible.has(account.connectionId))) visible.set(account.connectionId, account);
+        if (includes(account) && (visible.has(account.connectionId) || canManage() && (custom || showDetected))) visible.set(account.connectionId, account);
       }
       return [...visible].map(([connectionId, detection]) => ({ device, connectionId, detection }));
     });
@@ -161,7 +169,8 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         append(container, input);
       }
       const copy = el('span');
-      append(copy, el('strong', detection?.name || fallbackName), el('small', description));
+      const label = custom ? detection?.name || fallbackName : detection?.email || 'Email unavailable';
+      append(copy, el('strong', label), el('small', description));
       if (!custom && detection?.quota) {
         for (const window of detection.quota.windows) {
           const remaining = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(100 - window.usedPercent);
@@ -173,10 +182,33 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       }
       append(container, copy);
       append(item, container);
+      if (!custom && canManage() && snapshot?.accounts.some(account => key(account) === referenceKey)) {
+        item.classList.add('team-pool-entry');
+        const remove = el('button', 'Delete', 'team-pool-remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Delete ' + (detection?.email || providers.join(' / ') || 'account') + ' from pool');
+        remove.onclick = async () => {
+          if (busy || dirty() || !current()) return;
+          const revision = snapshot?.revision;
+          const confirmed = await confirmDialog('Delete account from pool?',
+            el('p', 'This stops sharing the account with this team. Its provider sign-in stays on ' + device.name + '.'), 'Delete from pool');
+          if (!confirmed || busy || dirty() || !current() || !snapshot || snapshot.revision !== revision) return;
+          await persistAccounts(snapshot.accounts.filter(account => key(account) !== referenceKey), 'Account deleted from pool.');
+        };
+        append(item, remove);
+      }
       append(accounts, item);
     }
     updateActions();
   }
+
+  detect.onclick = () => {
+    showDetected = !showDetected;
+    detect.setAttribute('aria-expanded', String(showDetected));
+    detect.textContent = showDetected ? 'Hide detected accounts' : 'Show detected accounts';
+    page = 0;
+    renderAccounts();
+  };
 
   previous.onclick = () => { page--; renderAccounts(); };
   nextPage.onclick = () => { page++; renderAccounts(); };
@@ -222,7 +254,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         ? 'Detection unavailable on ' + failures.join(', ') + '. Saved entries are still listed.'
         : list.childElementCount ? ''
         : custom ? 'No custom models are shared with this team.'
-        : canManage() ? 'No provider accounts detected on this team’s computers.' : 'No accounts are shared with this team.';
+        : 'No accounts are shared with this team.';
     } catch {
       if (!current()) return;
       snapshot = undefined;
@@ -235,10 +267,16 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
     }
   }
 
-  save.onclick = async () => {
+  save.onclick = () => {
     if (!snapshot || save.disabled || !current()) return;
+    return persistAccounts([...snapshot.accounts.filter(account => !includes(account)), ...selected.values()],
+      custom ? 'Shared models saved.' : 'Account pool saved.');
+  };
+
+  async function persistAccounts(accounts: Reference[], successMessage: string) {
+    if (!snapshot || busy || refreshRequired || !current()) return;
     const device = team.agents.find(agent => agent.deviceId === team.managerDeviceId) ?? team.agents[0];
-    const accounts = [...snapshot.accounts.filter(account => !includes(account)), ...selected.values()];
+    if (!device) return;
     busy = true;
     status.textContent = 'Saving ' + title + '…';
     updateActions();
@@ -262,7 +300,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       renderAccounts();
       const confirmedKeys = new Set(confirmed.accounts.map(key));
       status.textContent = accounts.length === confirmedKeys.size && accounts.every(account => confirmedKeys.has(key(account)))
-        ? custom ? 'Shared models saved.' : 'Account pool saved.' : 'Team sharing changed. Current entries are shown.';
+        ? successMessage : 'Team sharing changed. Current entries are shown.';
     } catch (error) {
       if (!current()) return;
       refreshRequired = true;
@@ -272,7 +310,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       busy = false;
       if (current()) updateActions();
     }
-  };
+  }
   editorForm.onsubmit = async event => {
     event.preventDefault();
     if (!snapshot || add.disabled || !canManage() || !current() || !team.agents.some(device => device.deviceId === target.value)) return;

@@ -6,7 +6,7 @@ export function modelCredentialEmail(value: unknown): string | null {
   for (const candidate of [auth?.email, auth?.auth?.email, auth?.account?.email]) {
     const found = email(candidate); if (found) return found;
   }
-  for (const token of [auth?.tokens?.id_token, auth?.tokens?.access_token, auth?.auth?.id_token, auth?.auth?.access_token]) {
+  for (const token of [auth?.tokens?.id_token, auth?.tokens?.access_token, auth?.auth?.id_token, auth?.auth?.access_token, auth?.id_token, auth?.access_token, auth?.key]) {
     if (typeof token !== 'string' || token.length > 65536) continue;
     try {
       const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
@@ -15,4 +15,22 @@ export function modelCredentialEmail(value: unknown): string | null {
     } catch { /* Missing identity metadata remains null. */ }
   }
   return null;
+}
+
+/** Query only the issuer of the already-admitted Grok CLI credential. */
+export async function grokCredentialEmail(accessToken: string): Promise<string | null> {
+  try {
+    const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'));
+    if (claims.iss !== 'https://auth.x.ai' || typeof claims.sub !== 'string' || !claims.sub) return null;
+    const response = await fetch('https://auth.x.ai/oauth2/userinfo', {
+      headers: { Authorization: 'Bearer ' + accessToken },
+      redirect: 'error',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) { await response.body?.cancel(); return null; }
+    const identity = await response.json();
+    return identity?.sub === claims.sub && identity.email_verified === true ? modelCredentialEmail(identity) : null;
+  } catch {
+    return null;
+  }
 }

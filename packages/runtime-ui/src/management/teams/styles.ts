@@ -39,6 +39,7 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-account-pool h4{font-size:12px;margin:14px 0 4px;overflow-wrap:anywhere}
 .team-account-pool [role=status]{margin:8px 0}
 .team-pool-account{display:flex;align-items:center;gap:10px;margin:0;padding:7px 0;overflow-wrap:anywhere}
+.team-pool-entry{display:flex;align-items:center;justify-content:space-between;gap:8px}.team-pool-remove{flex:none}
 .team-pool-account input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;padding:0;accent-color:var(--accent)}
 .team-pool-account span,.team-pool-account small{display:block;min-width:0}
 .team-pool-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:10px}
