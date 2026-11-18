@@ -1356,7 +1356,10 @@ export class CodexNativeConversation {
   async synthesizeDeviceSpeech(options: {
     sessionId: string; employeeId: string; text: string; voice: string; signal: AbortSignal;
   }) {
-    if (options.sessionId !== this.options.sessionId || !this.isReadyForVoice(options.employeeId) ||
+    // Speech runs during an admitted tool call; it does not require the
+    // optional resident/ambient-context optimization used by interactive Voice.
+    if (options.sessionId !== this.options.sessionId || options.employeeId !== this.options.employeeId ||
+        this.stopped || this.closing || !this.threadId || !this.nativeChild || !this.nativeChildIsLive?.() ||
         this.voiceLease || this.deviceSpeechActive) throw Error('Native speech owner unavailable or busy');
     this.deviceSpeechActive = true;
     try {
