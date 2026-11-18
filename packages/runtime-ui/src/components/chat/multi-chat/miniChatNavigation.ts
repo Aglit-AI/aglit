@@ -1,4 +1,6 @@
 import { buildRemoteChatReturnRoute } from '../../../utils/remoteChatReturnRoute';
+import { buildAppChatUrl, navigateWithinApp } from '../../../utils/appNavigation';
+import { hasNativeLocalChatRead } from '../../../utils/warmChatRead';
 import { usePageStore } from '../../../stores/pageStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
@@ -42,7 +44,15 @@ const requestDesktopStreamHandoff = (
 };
 
 export function expandMiniChat(chat: MiniChatDescriptor): void {
-  void useWebChatDockStore.getState().viewChatUpdate(chat);
+  const dock = useWebChatDockStore.getState();
+  void dock.viewChatUpdate(chat);
+  // A verified local transcript belongs to the native shell. Sending that shell
+  // to an employee Console URL switches its transport and starts web sign-in.
+  if (hasNativeLocalChatRead(dock.accountScopeKey, chat.deviceId, chat.employeeId, chat.sessionId) &&
+      navigateWithinApp(buildAppChatUrl(chat.employeeId, chat.sessionId))) {
+    usePageStore.getState().setCurrentView('new-chat');
+    return;
+  }
   const desktopSessionId = buildRemoteDesktopStreamSessionId({
     deviceId: chat.deviceId,
     remoteScoped: true,
