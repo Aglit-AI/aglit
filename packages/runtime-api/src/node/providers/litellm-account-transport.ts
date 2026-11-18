@@ -82,6 +82,113 @@ function connection(binding: LiteLLMAccountBinding, scope: { ownerId: string; ac
   return { url: url.href, apiKey: binding.apiKey, upstreamAccountId: binding.upstreamAccountId, credentialKind: binding.credentialKind, models };
 }
 
+type WorkerJob = { chunks: AsyncIterator<Buffer>; done: Promise<number>; cancel(): void };
+const workerEnvironment = (python: string) =>
+  // No ambient API keys, OAuth tokens, proxy configuration or user Python modules.
+  ({ PATH: path.dirname(python), ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) });
+const SHARED_WORKER_IDLE_MS = 10 * 60 * 1000;
+const SHARED_WORKER_LINE_MAX_BYTES = 64 * 1048576;
+
+/** Dedicated interpreter for requests that must flip a process-global SDK switch. */
+function isolatedJob(python: string, envelope: string): WorkerJob {
+  const child = spawn(python, ['-I', '-u', '-c', litellmWorkerSource], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: workerEnvironment(python) });
+  let settle: (code: number) => void = () => {};
+  const done = new Promise<number>(resolve => { settle = resolve; });
+  child.once('error', () => settle(1));
+  child.once('close', code => settle(code ?? 1));
+  child.stdin.on('error', () => { child.kill('SIGKILL'); });
+  child.stdin.end(envelope);
+  return { chunks: child.stdout[Symbol.asyncIterator](), done, cancel: () => { child.kill('SIGKILL'); } };
+}
+
+type SharedWorker = { request(envelope: string): WorkerJob };
+const sharedWorkers = new Map<string, SharedWorker>();
+/** One long-lived LiteLLM interpreter per Python runtime. Importing LiteLLM costs
+ * seconds of CPU and ~200 MB; paying it per model call starved busy devices.
+ * Requests are multiplexed by id; credentials still travel per request on stdin. */
+function sharedWorker(python: string): SharedWorker {
+  const existing = sharedWorkers.get(python);
+  if (existing) return existing;
+  const child = spawn(python, ['-I', '-u', '-c', litellmWorkerSource, 'serve'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: workerEnvironment(python) });
+  type Pending = { push(chunk: Buffer): void; end(code: number): void };
+  const pending = new Map<number, Pending>();
+  let next = 1, buffered: Buffer = Buffer.alloc(0), dead = false, idle: ReturnType<typeof setTimeout> | undefined;
+  const hold = (on: boolean) => {
+    // Never keep a CLI process alive just because an idle worker exists.
+    for (const handle of [child, child.stdin, child.stdout] as unknown as { ref?(): void; unref?(): void }[]) {
+      if (on) handle.ref?.(); else handle.unref?.();
+    }
+  };
+  const fail = () => {
+    if (dead) return;
+    dead = true;
+    if (sharedWorkers.get(python) === worker) sharedWorkers.delete(python);
+    if (idle) clearTimeout(idle);
+    for (const entry of pending.values()) entry.end(1);
+    pending.clear();
+    child.kill('SIGKILL');
+  };
+  const arm = () => {
+    if (pending.size || dead) return;
+    hold(false);
+    if (idle) clearTimeout(idle);
+    idle = setTimeout(() => { if (!pending.size) fail(); }, SHARED_WORKER_IDLE_MS);
+    idle.unref?.();
+  };
+  child.on('error', fail);
+  child.on('close', fail);
+  child.stdin.on('error', fail);
+  child.stdout.on('data', (chunk: Buffer) => {
+    buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk;
+    let split: number;
+    while ((split = buffered.indexOf(10)) >= 0) {
+      const line = buffered.subarray(0, split);
+      buffered = buffered.subarray(split + 1);
+      let frame: { id?: unknown; body?: unknown; end?: unknown };
+      try { frame = JSON.parse(line.toString('utf8')); } catch { fail(); return; }
+      const target = typeof frame?.id === 'number' ? pending.get(frame.id) : undefined;
+      if (!target) continue;
+      if (typeof frame.body === 'string') target.push(Buffer.from(frame.body, 'utf8'));
+      else if (Number.isInteger(frame.end)) { pending.delete(frame.id as number); target.end(frame.end as number); arm(); }
+    }
+    if (buffered.length > SHARED_WORKER_LINE_MAX_BYTES) fail();
+  });
+  const worker: SharedWorker = {
+    request(envelope) {
+      if (dead) throw denied();
+      if (idle) { clearTimeout(idle); idle = undefined; }
+      hold(true);
+      const id = next++;
+      const items: Buffer[] = [];
+      let finished = false, waiting: ((result: IteratorResult<Buffer>) => void) | undefined;
+      let settle: (code: number) => void = () => {};
+      const done = new Promise<number>(resolve => { settle = resolve; });
+      pending.set(id, {
+        push(chunk) { if (waiting) { const wake = waiting; waiting = undefined; wake({ value: chunk, done: false }); } else items.push(chunk); },
+        end(code) {
+          if (finished) return;
+          finished = true; settle(code);
+          if (waiting) { const wake = waiting; waiting = undefined; wake({ value: undefined, done: true }); }
+        },
+      });
+      const chunks: AsyncIterator<Buffer> = {
+        next: () => items.length ? Promise.resolve({ value: items.shift() as Buffer, done: false })
+          : finished ? Promise.resolve({ value: undefined, done: true })
+          : new Promise(resolve => { waiting = resolve; }),
+      };
+      child.stdin.write('{"id":' + id + ',"envelope":' + envelope + '}\n');
+      return { chunks, done, cancel: () => {
+        if (dead || !pending.has(id)) return;
+        child.stdin.write(JSON.stringify({ id, cancel: true }) + '\n');
+        // A wedged worker must never hold a caller: close this request locally.
+        setTimeout(() => { const entry = pending.get(id); if (entry) { pending.delete(id); entry.end(1); arm(); } }, 5000).unref?.();
+      } };
+    },
+  };
+  sharedWorkers.set(python, worker);
+  return worker;
+}
+
 /** One transport per admitted owner/account. OAuth and protected storage remain
  * with the platform. LiteLLM owns provider translation; Codex owns the tool loop.
  * The caller must release in finally after consuming or abandoning the stream.
@@ -147,24 +254,30 @@ export function createLiteLLMAccountTransport(deps: {
         if (lifetime.signal.aborted || signal?.aborted) abort();
         const timeout = setTimeout(abort, 300000);
         stage = 'worker-start';
-        const child = spawn(deps.python, ['-I', '-u', '-c', litellmWorkerSource], {
-          stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
-          // No ambient API keys, OAuth tokens, proxy configuration or user Python modules.
-          env: { PATH: path.dirname(deps.python), ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) },
-        });
-        const terminate = () => { child.kill('SIGKILL'); };
+        const envelope = JSON.stringify({ binding: { provider: deps.provider, model, baseUrl: admitted.url,
+          apiKey: admitted.apiKey, upstreamAccountId: admitted.upstreamAccountId, credentialKind: admitted.credentialKind }, protocol, request: payload });
+        // Codex chat-completions flips a process-global LiteLLM switch, so it keeps a
+        // dedicated interpreter. Everything else shares one warm worker.
+        const job = deps.provider === 'codex' && protocol === 'chat-completions'
+          ? isolatedJob(deps.python, envelope) : sharedWorker(deps.python).request(envelope);
+        const terminate = () => { job.cancel(); };
         controller.signal.addEventListener('abort', terminate, { once: true });
         if (controller.signal.aborted) terminate();
-        let failure: Error | undefined;
         let exitCode: number | null = null;
-        child.on('error', () => { failure = denied(); });
-        child.stdin.on('error', () => { failure = denied(); terminate(); });
-        const exited = new Promise<void>(resolve => child.once('close', code => { exitCode = code; resolve(); }));
+        const exited = job.done.then(code => { exitCode = code; });
+        let verifiedAt = 0;
         const assertCurrent = async () => {
           await live();
           const latest = connection(await deps.readBinding(), deps);
           if (latest.url !== admitted.url || latest.apiKey !== admitted.apiKey || latest.upstreamAccountId !== admitted.upstreamAccountId ||
               latest.models.get(payload.model as string) !== model || controller.signal.aborted) throw denied();
+          verifiedAt = Date.now();
+        };
+        // Streams emit many chunks per second; re-reading protected credentials for
+        // each one burned CPU. The 1s watchdog still aborts on revocation.
+        const recentlyCurrent = async () => {
+          if (controller.signal.aborted) throw denied();
+          if (Date.now() - verifiedAt >= 1000) await assertCurrent();
         };
         let checking = false;
         const watchdog = setInterval(() => { if (!checking) { checking = true;
@@ -177,19 +290,18 @@ export function createLiteLLMAccountTransport(deps: {
           lifetime.signal.removeEventListener('abort', abort);
           signal?.removeEventListener('abort', abort);
           controller.signal.removeEventListener('abort', terminate);
-          await exited;
+          // A cancelled shared request ends promptly; never hang release on a wedged worker.
+          await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10000).unref?.())]);
         };
-        child.stdin.end(JSON.stringify({ binding: { provider: deps.provider, model, baseUrl: admitted.url,
-          apiKey: admitted.apiKey, upstreamAccountId: admitted.upstreamAccountId, credentialKind: admitted.credentialKind }, protocol, request: payload }));
         stage = 'worker-response';
-        const output = child.stdout[Symbol.asyncIterator]();
+        const output = job.chunks;
         let pending = Buffer.alloc(0), split = -1;
         while ((split = pending.indexOf(10)) < 0) {
           const next = await output.next();
           if (next.done || pending.length + next.value.length > 4 * 1048576) throw denied();
           pending = Buffer.concat([pending, next.value]);
         }
-        if (split > 4096 || failure) throw denied();
+        if (split > 4096) throw denied();
         const head = JSON.parse(pending.subarray(0, split).toString('utf8'));
         if (!Number.isInteger(head.status) || head.status < 200 || head.status > 599 ||
             !record(head.headers) || Object.keys(head.headers).some(key => !['content-type', 'retry-after'].includes(key))) throw denied();
@@ -198,11 +310,11 @@ export function createLiteLLMAccountTransport(deps: {
         await assertCurrent();
         const stream = Readable.from((async function* () {
           try {
-            if (initial.length) { await assertCurrent(); yield initial; }
+            if (initial.length) { await recentlyCurrent(); yield initial; }
             for (;;) { const next = await output.next(); if (next.done) break;
-              await assertCurrent(); yield next.value; }
+              await recentlyCurrent(); yield next.value; }
             await exited;
-            if (failure || controller.signal.aborted || head.status < 400 && exitCode !== 0) throw denied();
+            if (controller.signal.aborted || head.status < 400 && exitCode !== 0) throw denied();
           } finally { await release?.(); }
         })());
         const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: head.status, headers: head.headers });
