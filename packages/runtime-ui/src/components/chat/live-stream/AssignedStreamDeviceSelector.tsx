@@ -4,6 +4,7 @@ import { AssignedDeviceIcon, CurrentDevicePill, type CurrentDeviceSummary } from
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { useRef, useState } from 'react';
 import { AnchoredMenu } from '../../AnchoredMenu';
+import { useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 
 export function AssignedStreamDeviceSelector({
   devices,
@@ -18,6 +19,7 @@ export function AssignedStreamDeviceSelector({
   error: string | null;
   currentDevice?: CurrentDeviceSummary;
 }) {
+  const localDeviceId = useNativeLocalDeviceId();
   const [peripheralsOpen, setPeripheralsOpen] = useState(false);
   const peripheralsAnchor = useRef<HTMLButtonElement>(null);
   const screens = devices.filter(device => device.capabilities.includes('screen_view'));
@@ -41,7 +43,10 @@ export function AssignedStreamDeviceSelector({
           )}
           <span className="flex min-w-0 flex-col">
             <span className="text-[10px] font-medium leading-3 text-neutral-500">Device</span>
-            <span className="block min-w-0 max-w-40 truncate text-xs leading-4">{selected?.displayName ?? 'Select device'}</span>
+            <span className="flex min-w-0 max-w-56 items-center gap-1 text-xs leading-4">
+              <span className="truncate">{selected?.displayName ?? 'Select device'}</span>
+              {selected?.deviceId === localDeviceId && localDeviceId ? <span className="shrink-0 text-neutral-500">(This Device)</span> : null}
+            </span>
           </span>
         </AssignedDevicePicker>
       ) : <CurrentDevicePill device={currentDevice ?? { displayName: 'Current device' }} />}
