@@ -331,8 +331,6 @@ export class CodexNativeConversation {
   private sending = false;
   private submitted = new Map<string, string>();
   private reconciled = new Map<string, string>();
-  private finalMessage: string | null = null;
-  private finalMessageIdentity: { itemId: string; threadId: string; turnId: string } | null = null;
   private lifecycleWrite: Promise<unknown> = Promise.resolve();
   private lifecycleTurnId: string | null = null;
   private hookChanges: fs.FSWatcher | null = null;
@@ -626,7 +624,6 @@ export class CodexNativeConversation {
     this.options.input = input;
     this.idle = false;
     this.usage = undefined;
-    this.finalMessage = null;
     this.reattachmentPending = true;
   }
 
@@ -1276,8 +1273,6 @@ export class CodexNativeConversation {
         this.turnId = params.turn.id;
         this.lifecycleTurnId = this.turnId;
         this.persistLifecycle('begin', params.turn.id);
-        this.finalMessage = null;
-        this.finalMessageIdentity = null;
         this.emit({ type: 'turn.started' });
       } else if (message.method === 'item/agentMessage/delta') {
         if (this.turnSubmittedAt !== undefined && typeof params.delta === 'string' && params.delta.length) {
@@ -1295,12 +1290,10 @@ export class CodexNativeConversation {
         this.confirmUserItem(item);
         if (this.voiceTurn && item?.type === 'userMessage') this.emit({ type: 'native.response', message });
         if (item?.type === 'agentMessage') {
-          if (item.phase === 'final_answer') {
-            this.finalMessage = item.text;
-            this.finalMessageIdentity = typeof item.id === 'string' && typeof params.threadId === 'string' && typeof params.turnId === 'string'
-              ? { itemId: item.id, threadId: params.threadId, turnId: params.turnId } : null;
-          }
-          else this.emit({ type: 'native.response', message });
+          // A completed assistant item belongs to this turn, even when a native
+          // goal immediately starts another one. Publish before continuation can
+          // reset turn state; downstream persistence owns reply side effects.
+          this.emit({ type: 'native.response', message });
         } else if (item?.type === 'mcpToolCall') {
           this.pendingMcpCalls.delete(item.id);
           if (this.pendingMcpGeneration) this.persistPendingMcpCalls();
@@ -1436,14 +1429,6 @@ export class CodexNativeConversation {
       if (this.lifecycleTurnId) {
         this.persistLifecycle('set', this.lifecycleTurnId, 'completed');
         await this.lifecycleWrite;
-      }
-      if (this.finalMessage) {
-        this.emit({ type: 'native.response', message: {
-          method: 'item/completed', params: {
-            threadId: this.finalMessageIdentity?.threadId, turnId: this.finalMessageIdentity?.turnId,
-            item: { id: this.finalMessageIdentity?.itemId, type: 'agentMessage', text: this.finalMessage, phase: 'final_answer' },
-          },
-        } });
       }
       if (this.threadId && this.rolloutPath && this.options.historyHome && this.options.memoryTemplate) {
         const completedCount = this.completedTurns.size;
