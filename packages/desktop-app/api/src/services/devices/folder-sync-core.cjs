@@ -7,7 +7,6 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
-const { setTimeout: delay } = require('node:timers/promises');
 const { projectSyncExcludes, ignored } = require('./folder-sync-policy.cjs');
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
@@ -16,6 +15,7 @@ const MAX_RECEIVER_SESSIONS = 4;
 const MAX_SCAN_ENTRIES = 100_000;
 const SCAN_PAUSE_MS = 10;
 const SCAN_BUDGET_MESSAGE = 'Folder scan exceeded the 100,000-entry budget. Exclude large generated directories in .aglitignore or sync a smaller folder.';
+const pauseScan = () => new Promise(resolve => setTimeout(resolve, SCAN_PAUSE_MS));
 const RECEIVER_SESSION_TTL_MS = 600_000;
 // A pending transfer wakes again in 500 ms and the periodic check runs every
 // 30–35 seconds. Allow time for a 60-second private request before reclaiming.
@@ -378,7 +378,7 @@ class FolderSyncCore {
         const {dir,prefix}=directories.pop();
         for await(const entry of await fs.opendir(dir)){
           if(++visited>MAX_SCAN_ENTRIES)throw Error(SCAN_BUDGET_MESSAGE);
-          if(visited%256===0)await delay(SCAN_PAUSE_MS);
+          if(visited%256===0)await pauseScan();
           const name=prefix+entry.name;
           const isDirectory=entry.isDirectory();
           if(ignored(name+(isDirectory?'/':''),excludes))continue;
@@ -400,7 +400,7 @@ class FolderSyncCore {
     const sorted=names.sort();
     // Admit at most four paths at a time; content buffers remain strictly serial.
     for(let offset=0;offset<sorted.length;offset+=4) {
-      if(offset>0&&offset%128===0)await delay(SCAN_PAUSE_MS);
+      if(offset>0&&offset%128===0)await pauseScan();
       const batchStarted=syncEngineTimingEnabled?performance.now():0;
       const admissions=await Promise.allSettled(sorted.slice(offset,offset+4).map(async name=>{
         if(ignored(name,excludes))return null; relative(name);
@@ -491,7 +491,7 @@ class FolderSyncCore {
     const stamp=async()=>{
       try {
         const stat=await fs.lstat(file,{bigint:true});
-        return stat.isFile()?[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':'):null;
+        return stat.isFile()&&typeof stat.ctimeNs==='bigint'?[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':'):null;
       } catch(error) {if(error.code!=='ENOENT')throw error;return null;}
     };
     // A peer exchange can update its receipt without changing the document.
