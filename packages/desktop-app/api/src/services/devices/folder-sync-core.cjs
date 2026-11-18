@@ -345,12 +345,11 @@ class FolderSyncCore {
       if(watchedRoot&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.generation===generation&&watch.scanGeneration===generation)return watch.scanResult;
     }
     const excludes=await syncExcludes(root,folder.excludes);
-    // A linked source can change when its target's name is reported instead.
-    // Reconcile linked inventories on events until dependency tracking is available.
-    let changedNames=watchedRoot&&!watch.inventoryRequired&&!watch.scanHasLinks&&watch.changedPaths.size?[...watch.changedPaths]:null;
-    let hasLinks=false,deferredFetchHead=false;
+    let changedNames=watchedRoot&&!watch.inventoryRequired&&watch.scanLinks&&watch.changedPaths.size?[...watch.changedPaths]:null;
+    let deferredFetchHead=false;
     if(changedNames)for(const name of changedNames){
       relative(name);
+      if(watch.scanLinks.has(name)){changedNames=null;break;}
       const prefix=name+'/';let low=0,high=watch.scanResult.files.length;
       while(low<high){const middle=(low+high)>>>1;if(watch.scanResult.files[middle].path<prefix)low=middle+1;else high=middle;}
       if(watch.scanResult.files[low]?.path.startsWith(prefix)){changedNames=null;break;}
@@ -361,14 +360,22 @@ class FolderSyncCore {
     const inventoryStarted=syncEngineTimingEnabled?performance.now():0;
     let pathAdmissionMs=0,contentReadMs=0;
     // Git ignores describe version control, not the contents of a synced folder.
+    const links=changedNames?watch.scanLinks:new Set();
     const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
         const name=prefix+entry.name; if(ignored(name+(entry.isDirectory()?'/':''),excludes))continue;
-        relative(name); if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/'); else if(entry.isFile()||entry.isSymbolicLink()){hasLinks||=entry.isSymbolicLink();names.push(name);}else throw Error('Unsupported source filesystem entry');
+        relative(name);
+        if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/');
+        else if(entry.isFile()||entry.isSymbolicLink()){
+          if(entry.isSymbolicLink())links.add(name);
+          names.push(name);
+        }else throw Error('Unsupported source filesystem entry');
     }};
-    if(changedNames)names=changedNames;else await walk(root);
+    // Watch events can name a link target instead of the link. Check each
+    // admitted link again through sourceFile without walking unrelated paths.
+    if(changedNames)names=[...changedNames,...links];else await walk(root);
     reportSyncEnginePhase('scan-inventory',inventoryStarted);
     names=[...new Set(changedNames?names:[...names,...knownPaths])];
-    const changed=new Set(changedNames||[]);
+    const changed=new Set(changedNames?names:[]);
     const files=changedNames?watch.scanResult.files.filter(item=>!changed.has(item.path)):[];
     const seen=new Set(files.map(item=>item.path.normalize('NFC').toLowerCase()));
     const sorted=names.sort();
@@ -426,7 +433,7 @@ class FolderSyncCore {
     files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
     const result={files,revision:hash(JSON.stringify(files)),excludes,deferredFetchHead};
     if(!deferredFetchHead&&watch&&this.watches.get(record.employeeId+'/'+folder.id)===watch&&watch.root===root&&watch.policy===policy&&watch.generation===generation) {
-      watch.scanResult=result;watch.scanGeneration=generation;watch.scanKnown=knownSignature;watch.scanHasLinks=hasLinks;
+      watch.scanResult=result;watch.scanGeneration=generation;watch.scanKnown=knownSignature;watch.scanLinks=links;
       watch.changedPaths.clear();watch.inventoryRequired=false;
     }
     return result;
@@ -617,21 +624,32 @@ class FolderSyncCore {
       if(item.versions.length)throw Error('Resolve the '+name+' conflict before synchronizing project content');
       if(item.entry.deleted)continue;
       if(item.entry.size>65536)throw Error(name+' exceeds 64 KB');
-      items.push(item.entry);
-      for(const digest of item.entry.blocks)if(!await this.readBlock(context,digest))missing.push(digest);
+      const chunks=[];
+      for(const digest of item.entry.blocks){
+        const block=await this.readBlock(context,digest);
+        if(block)chunks.push(block);
+        else missing.push(digest);
+      }
+      items.push({entry:item.entry,chunks});
     }
     if(missing.length)return [...new Set(missing)];
     context.excludes=[...record.folder.excludes];
-    for(const entry of items){
-      const text=(await this.fileBytes(context,entry)).toString('utf8');
+    for(const {entry,chunks} of items){
+      if(chunks.some((block,index)=>block.length!==Math.min(BLOCK,entry.size-index*BLOCK)))throw Error('Synchronized block unavailable');
+      const bytes=Buffer.concat(chunks);
+      if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw Error('Synchronized file integrity check failed');
+      const text=bytes.toString('utf8');
       context.excludes.push(...(entry.path==='.aglitignore'?text.split(/\r?\n/):projectSyncExcludes(JSON.parse(text),process.platform)));
     }
     return [];
   }
-  async missingBlock(record,context,index) {
+  async missingBlock(record,context) {
     const configBlocks=await this.configPolicy(record,context);
     if(configBlocks.length)return configBlocks[0];
-    if(index===undefined)index=await this.emptySeedBlockIndex(context);
+    const index=await this.emptySeedBlockIndex(context);
+    return this.missingContentBlock(record,context,index);
+  }
+  async missingContentBlock(record,context,index) {
     const signature=context.document.heads()+'\0'+JSON.stringify(context.excludes??record.folder.excludes);
     let needed=this.neededBlocks.get(context.location.blocks);
     if(needed?.signature!==signature){
@@ -654,7 +672,7 @@ class FolderSyncCore {
     const configBlocks=await this.configPolicy(record,context);
     if(configBlocks.length)return configBlocks;
     const index=await this.emptySeedBlockIndex(context);
-    if(!await this.missingBlock(record,context,index))return [];
+    if(!await this.missingContentBlock(record,context,index))return [];
     const needed=this.neededBlocks.get(context.location.blocks),result=[];
     for(let i=needed.cursor;i<needed.hashes.length&&result.length<256;i++){
       const digest=needed.hashes[i];
@@ -685,17 +703,6 @@ class FolderSyncCore {
     this.blockBytes(blocks);const seen=new Set();
     for(const block of blocks){if(seen.has(block.hash)||!expected.includes(block.hash))throw Error('Unrequested file block');
       seen.add(block.hash);await this.acceptBlock(context,block,block.hash);}
-  }
-  async fileBytes(context,entry) {
-    if(entry.deleted)return null;
-    const chunks=[];
-    for(let index=0;index<entry.blocks.length;index++){
-      const bytes=await this.readBlock(context,entry.blocks[index]);
-      if(!bytes||bytes.length!==Math.min(BLOCK,entry.size-index*BLOCK))throw Error('Synchronized block unavailable');
-      chunks.push(bytes);
-    }
-    const bytes=Buffer.concat(chunks);if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw Error('Synchronized file integrity check failed');
-    return bytes;
   }
   async wireBlock(context,digest) {
     const bytes=await this.readBlock(context,digest);if(!bytes)return null;
@@ -1059,7 +1066,7 @@ class FolderSyncCore {
           if(name){
             const relativeName=String(name).split(path.sep).join('/');
             if(['.aglitignore','.aglit-config'].includes(relativeName))state.inventoryRequired=true;
-            else if(ignored(relativeName,record.folder.excludes))return;
+            else if(ignored(relativeName,(!state.inventoryRequired&&state.scanResult?.excludes)||record.folder.excludes))return;
             else if(state.changedPaths.size<100000)state.changedPaths.add(relativeName);
             else state.inventoryRequired=true;
           }else state.inventoryRequired=true;
