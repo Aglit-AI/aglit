@@ -102,8 +102,10 @@ async function discoverExternalProviderHistory(userHome, { excludeKeys = new Set
     ['omp', '.omp/agent/sessions', 1, name => name.endsWith('.jsonl')],
     ['qwen', '.qwen/projects', 2, name => name.endsWith('.jsonl')],
   ];
-  let budget = 2048, retainedBytes = 0;
+  let retainedBytes = 0;
   for (const [provider, relative, depth, accepts] of specs) {
+    // A large Claude backlog must not prevent discovery of other installed providers.
+    let budget = 340, providerCandidates = 0;
     const root = path.join(userHome, relative);
     try {
       // Validate every parent; realpath of a leaf alone misses symlinked ancestors.
@@ -111,7 +113,7 @@ async function discoverExternalProviderHistory(userHome, { excludeKeys = new Set
       for (const part of relative.split('/')) { parent = path.join(parent, part); await owned(parent, true); }
       const visit = async (directory, level) => {
         for (const entry of await children(directory)) {
-          if (--budget < 0 || candidates.length >= 100) return;
+          if (--budget < 0 || providerCandidates >= 16) return;
           const file = path.join(directory, entry.name);
           if (level > 0 && entry.isDirectory()) {
             if (provider === 'gemini' && level === 1 && entry.name !== 'chats' ||
@@ -139,6 +141,7 @@ async function discoverExternalProviderHistory(userHome, { excludeKeys = new Set
               }
               retainedBytes += Object.values(files).reduce((total, bytes) => total + bytes.length, 0);
               if (retainedBytes > 64 * 1024 * 1024) { budget = 0; return; }
+              providerCandidates++;
               candidates.push({ key, provider, sourcePath: file, sourceFormat: provider === 'gemini' ? 'claude' : provider,
                 startedAt, files });
             } catch { failures.push({ provider, reason: 'unsupported-or-changing-history' }); }

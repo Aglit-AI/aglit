@@ -1,6 +1,7 @@
 import { container } from 'tsyringe';
 import { createNativeSessionHistoryRuntime, NativeHistoryAccessError } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 import { PathManager } from '../../utils/path-manager';
+import { findPython311 } from '../../utils/python-env';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { isSourceDevelopmentSdkRuntime, assertSourceDevelopmentSdkOwner } from '../../../source-development-sdk-operator';
@@ -23,6 +24,7 @@ const history = createNativeSessionHistoryRuntime({
   },
   getUserDataPath: () => PathManager.getUserDataPath(),
   getBundledPythonHomePath: () => PathManager.getBundledPythonHomePath(),
+  getHistoryPythonExecutable: findPython311,
   getHistoryConverterRoot: () => PathManager.getRuntimePath('dist-electron', 'desktop-app', 'scripts', 'history-import'),
   resolveNativeCommand: () => resolveCodexNativeCommand(PathManager.getNodeExecutablePath(), [PathManager.getCodexCliPath(), 'app-server'], process.env),
   isSourceRuntime: isSourceDevelopmentSdkRuntime,

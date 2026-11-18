@@ -65,9 +65,17 @@ test('fixed native paths discover six providers, exclude completed keys and pres
   const again = await discoverExternalProviderHistory(home, { excludeKeys: new Set(first.candidates.map(x => x.key)) });
   assert.equal(again.candidates.length, 0);
   for (const [name, bytes] of Object.entries(sources)) assert.equal(await fs.readFile(path.join(home, name), 'utf8'), bytes);
+  // A backlog from one provider cannot starve the others in a bounded pass.
+  for (let i = 0; i < 24; i++) {
+    const file = path.join(home, '.claude/projects/workspace/' + i.toString(16).padStart(8, '0') + '-1234-4234-8234-123456789abc.jsonl');
+    await fs.writeFile(file, 'claude-backlog'); await fs.utimes(file, new Date(0), new Date(0));
+  }
+  const bounded = await discoverExternalProviderHistory(home);
+  assert.equal(bounded.candidates.filter(x => x.provider === 'claude').length, 16);
+  assert.equal(bounded.candidates.some(x => x.provider === 'qwen'), true);
   const claude = path.join(home, '.claude/projects/workspace/' + id + '.jsonl');
   await fs.utimes(claude, new Date(), new Date());
-  assert.equal((await discoverExternalProviderHistory(home)).candidates.some(x => x.provider === 'claude'), false);
+  assert.equal((await discoverExternalProviderHistory(home)).candidates.some(x => x.sourcePath === claude), false);
   await fs.unlink(claude); await fs.symlink(path.join(home, '.pi/agent/sessions/workspace/test.jsonl'), claude);
-  assert.equal((await discoverExternalProviderHistory(home)).candidates.some(x => x.provider === 'claude'), false);
+  assert.equal((await discoverExternalProviderHistory(home)).candidates.some(x => x.sourcePath === claude), false);
 });
