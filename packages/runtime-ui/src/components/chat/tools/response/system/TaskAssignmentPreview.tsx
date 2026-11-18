@@ -35,10 +35,15 @@ export const isTaskAssignment = (tool: ToolExecutionRecord): boolean =>
       (tool.arguments?.action === 'create' ||
         (tool.arguments?.action === 'run' && !tool.isError && Boolean(assignmentKey(tool))))));
 const assignmentKey = (tool: ToolExecutionRecord): string | undefined => {
-  const reference = record(resolveToolPreviewMetadata(tool)?.employeeTask);
+  const metadata = resolveToolPreviewMetadata(tool);
+  const reference = record(metadata?.employeeTask);
+  const output = extractTypedOutput<Record<string, unknown>>(tool.result, metadata);
+  const auditedTaskId = output?.success === true
+    ? text(record(output.task).id) ?? text(output.taskId)
+    : undefined;
   return (
-    text(record(reference.handoff).task_id) ?? text(record(reference.delegation).employeeTaskId) ??
-    text(localCreationTask(tool)?.id)
+    auditedTaskId ?? text(localCreationTask(tool)?.id) ??
+    text(record(reference.handoff).task_id) ?? text(record(reference.delegation).employeeTaskId)
   );
 };
 
@@ -87,17 +92,17 @@ export function TaskAssignmentPreview({
   const reference = record(meta.employeeTask);
   const handoff = record(reference.handoff);
   const update = isTaskUpdate(args.action);
-  const operationResult = record(record(reference.employee).result ?? extractTypedOutput(result, meta));
+  const operationResult = record(extractTypedOutput(result, meta) ?? record(reference.employee).result);
   const operationTask = record(operationResult.task);
   const manager = text(handoff.manager_name) ?? text(managerName) ?? 'Manager';
   const employee = text(handoff.employee_name) ?? text(reference.employeeDisplayName) ?? 'employee';
-  const title = text(handoff.task_name) ?? text(operationTask.name) ?? text(args.name) ?? 'Task';
+  const title = text(operationTask.name) ?? text(handoff.task_name) ?? text(args.name) ?? 'Task';
   const ticket =
+    text(operationTask.ticketId) ??
     text(record(reference.manager).ticketId) ??
-    text(record(reference.delegation).canonicalTicketId) ??
-    text(operationTask.ticketId);
-  if (args.action === 'create' && typeof args.employee_id !== 'string' &&
-      response && !isError && operationResult.success === true && text(operationTask.id)) {
+    text(record(reference.delegation).canonicalTicketId);
+  if (args.action === 'create' && response && !isError &&
+      operationResult.success === true && text(operationTask.id)) {
     const identity = [ticket, title].filter(Boolean).join(': ');
     return (
       <TaskActivityCard icon={ListTodo} navigation={meta.navigation}>
