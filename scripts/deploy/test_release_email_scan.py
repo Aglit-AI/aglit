@@ -35,6 +35,31 @@ class ReleaseEmailScanTest(unittest.TestCase):
                 with self.assertRaisesRegex(scanner.Rejected, '^email-address$'):
                     scanner.scan_stream(io.BytesIO(data), len(data))
 
+    def test_reviewed_sdk_license_contact_requires_original_member_and_source_bytes(self):
+        here = pathlib.Path(__file__).resolve().parent
+        repo = here.parents[1]
+        spec = importlib.util.spec_from_file_location('mac_sdk', here / 'public_sdk_provenance.py')
+        mac = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mac)
+        blobs = {name: (repo / name).read_bytes() for name in scanner.public_sdk.SOURCE_PATHS}
+        license_path = 'packages/sdk/LICENSE'
+        body = blobs[license_path]
+        address = b'sales@aglit.ai'
+        start = body.index(address)
+        end = start + len(address)
+        source = 'a' * 40
+        mac_proof = mac.Provenance(source, {name: blobs[name] for name in mac.SOURCE_PATHS}, scanner.public_sdk)
+        mac_member = 'Contents/Resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/LICENSE'
+        win_member = 'resources/app.asar.unpacked/node_modules/@aglit-ai/sdk/LICENSE'
+        role = 'sdk-reviewed-license-sales-contact'
+        self.assertEqual(mac_proof.prove(mac_member, body, start, end, 'email-address', 'mac')['role'], role)
+        self.assertEqual(scanner.public_sdk.prove(win_member, 'email-address', body, start, end, source, blobs, 'win'), role)
+        altered = body + b'\n'
+        self.assertIsNone(mac_proof.prove(mac_member, altered, start, end, 'email-address', 'mac'))
+        self.assertIsNone(scanner.public_sdk.prove(win_member, 'email-address', altered, start, end, source,
+                                                   {**blobs, license_path: altered}, 'win'))
+        self.assertIsNone(scanner.public_sdk.prove(win_member, 'email-address', body, start - 1, end, source, blobs, 'win'))
+
 
 if __name__ == '__main__':
     unittest.main()

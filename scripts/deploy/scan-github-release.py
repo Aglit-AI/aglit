@@ -498,7 +498,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 pathlib.Path(__file__).with_name('public_sdk_provenance.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            SDK_PROVENANCE = module.Provenance(source, {name: owned_blobs[name] for name in SDK_SOURCE_PATHS})
+            SDK_PROVENANCE = module.Provenance(source, {name: owned_blobs[name] for name in SDK_SOURCE_PATHS}, public_sdk)
         except Exception:
             raise Rejected('public-sdk-proof-unavailable') from None
     if owned_blobs is not None:

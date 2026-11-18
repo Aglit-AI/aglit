@@ -1,4 +1,4 @@
-"""Three public SDK contact occurrences, derived from the published 0.1.10 SDK.
+"""Public SDK contact occurrences from published or reviewed license sources.
 
 The trusted scanner supplies exact release Git blobs. Only an individual email
 span is proved; the rest of each original member remains subject to scanning.
@@ -103,13 +103,15 @@ def _packet():
 
 
 class Provenance:
-    def __init__(self, source, blobs):
+    def __init__(self, source, blobs, source_provenance):
         _need(type(source) is str and re.fullmatch('[a-f0-9]{40}', source) and
               type(blobs) is dict and set(blobs) == set(SOURCE_PATHS) and
               all(type(body) is bytes and 0 < len(body) <= _MAX_BYTES for body in blobs.values()))
         packet = _packet()
         license = packet['publishedFiles']['LICENSE']
-        _need(len(blobs[SOURCE_PATHS[0]]) == license['bytes'] and _sha(blobs[SOURCE_PATHS[0]]) == license['sha256'])
+        license_source = blobs[SOURCE_PATHS[0]]
+        _need(len(license_source) == license['bytes'] and _sha(license_source) == license['sha256'] or
+              source_provenance.reviewed_license(license_source))
         try:
             metadata = json.loads(blobs[SOURCE_PATHS[1]], object_pairs_hook=_unique)
         except Exception:
@@ -121,6 +123,7 @@ class Provenance:
         # The evidence version identifies the published contact spans, not the bundled SDK.
         # Every allowed byte still requires an exact reviewed source blob and public context.
         self._source, self._blobs, self._packet = source, dict(blobs), packet
+        self._source_provenance = source_provenance
 
     def applies(self, member, platform):
         return platform == 'mac' and type(member) is str and member in _MEMBERS
@@ -134,6 +137,10 @@ class Provenance:
         original = self._blobs[source_path]
         if body != original:
             return None
+        if source_path == SOURCE_PATHS[0] and self._source_provenance.reviewed_license_contact(original, start, end):
+            return {'role': 'sdk-reviewed-license-sales-contact', 'sourceCommit': self._source,
+                    'sourcePath': source_path, 'sourceBlobSha256': _sha(original),
+                    'maskStart': start, 'maskEnd': end}
         for rule in self._packet['rules']:
             context = rule['context'].encode('utf-8')
             if rule['sourcePath'] != source_path or original.count(context) != 1:

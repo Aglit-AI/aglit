@@ -1,4 +1,4 @@
-"""Six public SDK occurrences, bound to exact release Git source bytes.
+"""Public SDK occurrences bound to exact release Git source bytes.
 
 This does not admit a file or an email domain. The scanner continues inspecting
 all original bytes except an individually proved occurrence's exact span.
@@ -33,6 +33,10 @@ _ROLE_SOURCE = {
 _PACKET_SHA256 = '3cdaf3d48ce1ca97ce1fe23f687bd22307252cc931f668a3120807ac3f7b2e1d'
 _MAX_BYTES = 14789
 _MESSAGE = 'public-sdk-source-proof-unavailable'
+# Reviewed license from 50ed14f4376a. The notice is public, and the license
+# itself must match the exact release Git blob before masking its address.
+_REVIEWED_LICENSE_SHA256 = '04ff615ac5457e2851a14d578e371f6f1b0194aeea69209812b9e2ca00e2a698'
+_LICENSE_NOTICE = b'For licensing, contact sales@aglit.ai.'
 
 
 class ProofUnavailable(Exception):
@@ -93,6 +97,17 @@ def applies(name, platform):
     return platform == 'win' and type(name) is str and name in _MEMBERS
 
 
+def reviewed_license(body):
+    return len(body) == 6932 and _sha(body) == _REVIEWED_LICENSE_SHA256
+
+
+def reviewed_license_contact(body, start, end):
+    if not reviewed_license(body) or body.count(_LICENSE_NOTICE) != 1:
+        return False
+    at = body.index(_LICENSE_NOTICE) + len(b'For licensing, contact ')
+    return start == at and end == at + len(b'sales@aglit.ai')
+
+
 def prove(name, category, data, start, end, source_commit, source_blobs, platform):
     """Return one fixed role, or None for an unproved original finding.
 
@@ -114,6 +129,8 @@ def prove(name, category, data, start, end, source_commit, source_blobs, platfor
     original = source_blobs[source_path]
     if data != original:
         return None
+    if source_path == SOURCE_PATHS[0] and reviewed_license_contact(original, start, end):
+        return 'sdk-reviewed-license-sales-contact'
     for role, rule_source, context, offset, size in rules:
         if rule_source != source_path or original.count(context) != 1:
             continue

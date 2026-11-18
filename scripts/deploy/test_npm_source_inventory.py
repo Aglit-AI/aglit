@@ -36,7 +36,8 @@ console.log(JSON.stringify(fixture.exports.inventory(undefined, true).map(name=>
         cls.members = json.loads(result.stdout)
         assert NEW_FILES <= set(cls.members)
 
-    def scan(self, declared, actual=None, private=False, staging=False, bad_pin=False, licensed=False):
+    def scan(self, declared, actual=None, private=False, staging=False, bad_pin=False, licensed=False,
+             license_text=None, readme_text=None):
         manifest = {'name': '@aglit-ai/cli', 'version': '1.2.3'}
         if licensed:
             manifest['license'] = 'SEE LICENSE IN LICENSE'
@@ -52,6 +53,10 @@ console.log(JSON.stringify(fixture.exports.inventory(undefined, true).map(name=>
                 content = b'module.exports = {};\n'
                 if name == 'package/package.json':
                     content = json.dumps(manifest).encode()
+                elif name == 'package/LICENSE' and license_text is not None:
+                    content = license_text
+                elif name == 'package/README.md' and readme_text is not None:
+                    content = readme_text
                 elif name == 'package/README.md':
                     content = (PRIVATE if private else 'Public fixture').encode()
                 elif name == 'package/src/updates.cjs':
@@ -130,6 +135,18 @@ fixture.exports.prepare(fs.realpathSync(process.argv[2]),{bootstrap:true});
         result = self.scan(self.members, private=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('private-identity', result.stderr)
+
+    def test_public_license_contact_is_allowed_only_in_its_notice(self):
+        members = set(self.members) | {'package/LICENSE'}
+        notice = policy.PUBLIC_LICENSE_CONTACT + b'\n'
+        result = self.scan(members, licensed=True, license_text=notice)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for fixture in ({'license_text': notice + b'someone@example.com\n'},
+                        {'license_text': notice, 'readme_text': notice}):
+            with self.subTest(fixture=fixture):
+                result = self.scan(members, licensed=True, **fixture)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('email-address', result.stderr)
 
     def test_staging_runtime_pin_validation_is_unchanged(self):
         result = self.scan(self.members, staging=True)

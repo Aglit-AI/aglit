@@ -69,6 +69,36 @@ function stagingVersion(core, revision, platform, iteration) {
   return core + '-staging.' + revision.slice(0,12) +
     (platform ? '.' + require('./npm-runtime-contract.cjs').platformKey(platform) : iteration === undefined ? '' : '.' + iteration);
 }
+function minifyCli(directory, members, version) {
+  const fromCli = createRequire(path.join(root, 'packages/cli/package.json'));
+  need(fromCli('terser/package.json').version === version, 'RELEASE_CLI_MINIFIER_VERSION');
+  const {minify_sync} = fromCli('terser');
+  for (const name of members.filter(name => name.endsWith('.cjs'))) {
+    const file = path.join(directory, name);
+    const source = fs.readFileSync(file, 'utf8');
+    // Keep module paths, publicly visible properties and execution order.
+    // Reserve the names in the updater predicate checked by the privacy scanner.
+    const {code} = minify_sync(source, {
+      compress: false,
+      mangle: {toplevel: true, reserved: ['need', 'value', 'name']},
+      format: {quote_style: 1, comments: /@license|@preserve|^!/i},
+    });
+    need(typeof code === 'string' && code.length > 0, 'RELEASE_CLI_MINIFIER_OUTPUT');
+    fs.writeFileSync(file, code + '\n');
+  }
+}
+
+function packAndScan(stage, destination, options, manifest, members) {
+  const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', destination], options));
+  need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
+  const artifact = path.join(destination, packed[0].filename);
+  const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {
+    input: JSON.stringify({kind: 'aglit-cli-scan-input-v1', privacyPolicy: privacy.readPolicy(), cliMembers: members.map(name => 'package/' + name).sort()}),
+  }));
+  need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
+  return {artifact, receipt};
+}
+
 function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
@@ -412,11 +442,18 @@ async function main() {
     }
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
-    const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
-    need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
-    const artifact = path.join(directory, packed[0].filename);
-    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify({kind:'aglit-cli-scan-input-v1',privacyPolicy:privacy.readPolicy(),cliMembers:members.map(name=>'package/'+name).sort()})}));
-    need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
+    const original = packAndScan(stage, directory, options, manifest, members);
+    const sourceManifest = JSON.parse(preparation.revision
+      ? run('git', ['show', preparation.revision + ':packages/cli/package.json'], {cwd: root})
+      : fs.readFileSync(path.join(root, 'packages/cli/package.json'), 'utf8'));
+    const minifierVersion = sourceManifest.devDependencies?.terser;
+    if (minifierVersion) {
+      // Preserve byte-for-byte verification for older sources without the pin.
+      // Keep the source scan ahead of transformations that can discard comments.
+      fs.unlinkSync(original.artifact);
+      minifyCli(stage, members, minifierVersion);
+    }
+    const {artifact, receipt} = minifierVersion ? packAndScan(stage, directory, options, manifest, members) : original;
     if(promotionCandidate?.tag==='staging')need(receipt.integrity===promotionCandidate.integrity&&receipt.sha256===promotionCandidate.sha256&&JSON.stringify(manifest.aglitDesktopRuntimeVersions)===JSON.stringify(promotionCandidate.runtimePins)&&JSON.stringify(manifest.aglitDesktopRuntimeEnvironments)===JSON.stringify(promotionCandidate.runtimeEnvironmentPins),'RELEASE_STAGING_ACCEPTED_BYTES_CHANGED');
     manifestForReadback = manifest; receiptForReadback = receipt;
     const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};
