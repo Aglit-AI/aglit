@@ -60,7 +60,7 @@ test('Mac browser identity accepts signed standard installs and rejects replacem
         assert.equal(sandbox.module.exports.browserParent().appId,'com.google.Chrome');
         assert.equal(signatures.length,1);
         assert.equal(signatures[0].at(-1),executable);
-        assert.match(signatures[0][3],/identifier "com.google.Chrome".*EQHXZ8M8AV/);
+        assert.match(signatures[0][3],/^=anchor apple generic and identifier "com.google.Chrome".*EQHXZ8M8AV/);
       }
     }
   }
