@@ -68,6 +68,7 @@ function fixture(statuses, approvedClientId, issuer) {
     },
     './remote-request-scheduling': { remoteRequestPriority: () => ({}), scheduleRemoteAssetRead: (_path, operation) => operation() },
     './remote-read-backoff': { withRemoteReadBackoff: (_key, operation) => operation() },
+    '../utils/restoredChatRead': { SCOPED_CHAT_SESSION_REJECTED: 'scoped_chat_session_rejected' },
   };
   vm.runInNewContext(compiled, {
     exports: api,

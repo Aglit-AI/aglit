@@ -1,5 +1,5 @@
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
-import { shouldRevokeChatRead } from '../../../utils/restoredChatRead';
+import { chatReadReconnectDelay, shouldRevokeChatRead } from '../../../utils/restoredChatRead';
 import {
   Activity,
   type RefObject,
@@ -351,6 +351,9 @@ const MiniChat = memo(function MiniChat({
   >(null);
   const [deniedHydrationScopeKey, setDeniedHydrationScopeKey] = useState<string | null>(null);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
+  const readAttemptRef = useRef(0);
+  const reconnectAttemptRef = useRef<{ scopeKey: string; attempt: number; count: number } | null>(null);
+  const [scheduledReconnect, setScheduledReconnect] = useState<{ scopeKey: string; delayMs: number } | null>(null);
   const deniedAttemptRef = useRef(0);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const [hydrationFailure, setHydrationFailure] = useState<ChatHydrationFailure | null>(null);
@@ -363,14 +366,10 @@ const MiniChat = memo(function MiniChat({
       accountScopeKey,
     }) ? launch : null;
   });
-  const hydrationScopeKey = JSON.stringify([
-    accountScopeKey,
-    authEpoch,
-    chat.deviceId ?? null,
-    chat.sessionId,
-    chat.employeeId,
-    warmHistoryScope.slice(0, -2),
-  ]);
+  const chatReadScopeKey = JSON.stringify([accountScopeKey, authEpoch, chat.deviceId ?? null, chat.sessionId, chat.employeeId]);
+  // Invalidation immediately hides stale history. A rejection from this same
+  // scoped read may still schedule recovery after it revoked that history.
+  const hydrationScopeKey = JSON.stringify([chatReadScopeKey, warmHistoryScope.slice(0, -2)]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
   const hasWarmHistory = warmHistoryScope.endsWith('/1');
   const hasPendingLaunch = Boolean(pendingLaunch);
@@ -384,15 +383,15 @@ const MiniChat = memo(function MiniChat({
   const canReadHistory = isDocumentVisible && (
     hasPendingLaunch || !minimized && (needsHistoryNow || shouldPrefetch)
   );
-  const historyAdmission = useRef<{ scope: string; allowed: boolean; foreground: boolean } | null>(null);
+  const historyAdmission = useRef<{ scope: string; readScope: string; allowed: boolean; foreground: boolean } | null>(null);
   const pendingHistoryRead = useRef<string | null>(null);
   const launchHistoryScopeRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    historyAdmission.current = { scope: hydrationScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
+    historyAdmission.current = { scope: hydrationScopeKey, readScope: chatReadScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
     if (needsHistoryNow) hydrationQueue.prioritize(hydrationScopeKey);
     return () => { historyAdmission.current = null; };
-  }, [hydrationScopeKey, canReadHistory, needsHistoryNow, hydrationQueue]);
-  const hasRenderableConversation = deniedHydrationScopeKey !== hydrationScopeKey && (
+  }, [hydrationScopeKey, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationQueue]);
+  const hasRenderableConversation = deniedHydrationScopeKey !== chatReadScopeKey && (
     hasAuthoritativeConversation ||
     hasWarmHistory ||
     hasPendingLaunch ||
@@ -428,12 +427,36 @@ const MiniChat = memo(function MiniChat({
     }
   }, [chat.sessionId, conversation, pendingLaunch?.clientMessageId]);
 
+  const retryHistory = () => {
+    reconnectAttemptRef.current = null;
+    setScheduledReconnect(null);
+    setHydrationAttempt(attempt => attempt + 1);
+  };
+
   useEffect(() => {
-    if (deniedHydrationScopeKey === hydrationScopeKey &&
+    if (scheduledReconnect?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;
+    const timer = setTimeout(() => {
+      const previous = reconnectAttemptRef.current;
+      reconnectAttemptRef.current = {
+        scopeKey: chatReadScopeKey,
+        attempt: hydrationAttempt + 1,
+        count: previous?.scopeKey === chatReadScopeKey ? previous.count + 1 : 1,
+      };
+      setScheduledReconnect(null);
+      setHydrationAttempt(attempt => attempt + 1);
+    }, scheduledReconnect.delayMs);
+    return () => clearTimeout(timer);
+  }, [scheduledReconnect, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationAttempt]);
+
+  useEffect(() => {
+    if (deniedHydrationScopeKey === chatReadScopeKey &&
       deniedAttemptRef.current === hydrationAttempt) return;
-    if (!canReadHistory || pendingHistoryRead.current === hydrationScopeKey) return;
-    // A new approval still needs a fresh snapshot, even if the card is offscreen.
-    if ((hasAuthoritativeConversation || hasWarmHistory) && !hasPendingApproval) return;
+    if (!canReadHistory || pendingHistoryRead.current === chatReadScopeKey ||
+        scheduledReconnect?.scopeKey === chatReadScopeKey) return;
+    // A new approval or a retry needs a fresh read even if a previous
+    // snapshot was already displayed for this scope.
+    if ((hasAuthoritativeConversation || hasWarmHistory) && !hasPendingApproval &&
+        readAttemptRef.current === hydrationAttempt) return;
     const isCurrentScope = () => historyAdmission.current?.scope === hydrationScopeKey;
     const launchMatchesReadScope = () => {
       const launch = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
@@ -443,12 +466,15 @@ const MiniChat = memo(function MiniChat({
       });
     };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    pendingHistoryRead.current = hydrationScopeKey;
+    pendingHistoryRead.current = chatReadScopeKey;
     void hydrationQueue
       .run(hydrationScopeKey, async () => {
         if (!isCurrentScope() || !historyAdmission.current?.allowed) return null;
         if (launchMatchesReadScope()) launchHistoryScopeRef.current = hydrationScopeKey;
+        readAttemptRef.current = hydrationAttempt;
         setHydrationError(null);
+        const reconnect = reconnectAttemptRef.current;
+        const silentReconnect = reconnect?.scopeKey === chatReadScopeKey && reconnect.attempt === hydrationAttempt;
         // One protected read supplies both authorization and the latest history.
         // Warm history can remain visible while it runs; no second loader replaces it.
         return getRuntimeAPI().getChat(
@@ -458,7 +484,7 @@ const MiniChat = memo(function MiniChat({
             ...INITIAL_CHAT_HISTORY_READ,
           },
           chat.deviceId,
-          { revalidateAuthorization: true, timeoutMs: 15_000 }
+          { revalidateAuthorization: true, timeoutMs: 15_000, ...(silentReconnect ? { silentReconnect } : {}) }
         );
       }, { prefetch: historyAdmission.current?.foreground === false })
       .then(result => {
@@ -489,6 +515,7 @@ const MiniChat = memo(function MiniChat({
         });
         store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
         launchHistoryScopeRef.current = null;
+        reconnectAttemptRef.current = null;
         setDeniedHydrationScopeKey(null);
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const launchStore = useRemoteNewChatLaunchStore.getState();
@@ -502,7 +529,8 @@ const MiniChat = memo(function MiniChat({
         }
       })
       .catch(error => {
-        if (!isCurrentScope()) return;
+        const denied = shouldRevokeChatRead(error);
+        if (!isCurrentScope() && !(denied && historyAdmission.current?.readScope === chatReadScopeKey)) return;
         const retryWhenNearby = () => {
           if (isCurrentScope() && historyAdmission.current?.allowed)
             setHydrationAttempt(attempt => attempt + 1);
@@ -519,9 +547,20 @@ const MiniChat = memo(function MiniChat({
           return;
         }
         launchHistoryScopeRef.current = null;
-        setHydrationFailure({ scopeKey: hydrationScopeKey, reason: classifyChatHydrationFailure(error) });
-        if (chat.deviceId && shouldRevokeChatRead(error)) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
-        setHydrationError(hydrationScopeKey);
+        if (denied) {
+          if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
+          deniedAttemptRef.current = hydrationAttempt;
+          setDeniedHydrationScopeKey(chatReadScopeKey);
+        }
+        const previous = reconnectAttemptRef.current;
+        const delayMs = chatReadReconnectDelay(error, previous?.scopeKey === chatReadScopeKey ? previous.count : 0);
+        if (delayMs !== null) {
+          // Keep this read out of the device queue while the connection recovers.
+          setScheduledReconnect({ scopeKey: chatReadScopeKey, delayMs });
+          return;
+        }
+        setHydrationFailure({ scopeKey: chatReadScopeKey, reason: classifyChatHydrationFailure(error) });
+        setHydrationError(chatReadScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
         // refresh it can come from an unready runtime generation, stale auth binding, or a
         // temporarily incomplete remote index. Keep the persisted descriptor and cached history;
@@ -530,21 +569,9 @@ const MiniChat = memo(function MiniChat({
           sessionId: chat.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
-        const denied = shouldRevokeChatRead(error);
-        if (denied) {
-          deniedAttemptRef.current = hydrationAttempt;
-          setDeniedHydrationScopeKey(hydrationScopeKey);
-        }
-        const retryDelays = denied ? [] : [2000, 10_000];
-        if (hydrationAttempt < retryDelays.length) {
-          retryTimer = setTimeout(
-            retryWhenNearby,
-            retryDelays[hydrationAttempt]
-          );
-        }
       })
       .finally(() => {
-        if (pendingHistoryRead.current === hydrationScopeKey) pendingHistoryRead.current = null;
+        if (pendingHistoryRead.current === chatReadScopeKey) pendingHistoryRead.current = null;
       });
 
     return () => {
@@ -552,10 +579,12 @@ const MiniChat = memo(function MiniChat({
     };
   }, [
     hydrationScopeKey,
+    chatReadScopeKey,
     accountScopeKey,
     deniedHydrationScopeKey,
     hydrationAttempt,
     canReadHistory,
+    scheduledReconnect,
     hasPendingApproval,
     hasAuthoritativeConversation,
     hasWarmHistory,
@@ -761,15 +790,13 @@ const MiniChat = memo(function MiniChat({
         className={`flex min-h-0 flex-1 flex-col bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
       >
-        {hasRenderableConversation && hydrationError === hydrationScopeKey ? (
+        {hasRenderableConversation && hydrationError === chatReadScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
-            title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
-            aria-description={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
-            aria-label={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)
-              ? `${chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)} Retry loading chat.` : undefined}
-            onClick={() => {
-              setHydrationAttempt(attempt => attempt + 1);
-            }}>
+            title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
+            aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
+            aria-label={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)
+              ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)} Retry loading chat.` : undefined}
+            onClick={retryHistory}>
             Couldn't refresh this chat. Retry
           </button>
         ) : null}
@@ -816,19 +843,17 @@ const MiniChat = memo(function MiniChat({
           <div
             className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden p-3 text-sm text-neutral-600"
           >
-            {hydrationError === hydrationScopeKey ? (
+            {hydrationError === chatReadScopeKey ? (
               <>
                 <p role="status">Couldn't load this chat.</p>
                 <button
                   type="button"
                   className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
-                  title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
-                  aria-description={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
-                  aria-label={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)
-                    ? `${chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)} Retry loading chat.` : undefined}
-                  onClick={() => {
-              setHydrationAttempt(attempt => attempt + 1);
-            }}
+                  title={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
+                  aria-description={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)}
+                  aria-label={chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)
+                    ? `${chatHydrationFailureDescription(hydrationFailure, chatReadScopeKey)} Retry loading chat.` : undefined}
+                  onClick={retryHistory}
                 >
                   Retry loading chat
                 </button>

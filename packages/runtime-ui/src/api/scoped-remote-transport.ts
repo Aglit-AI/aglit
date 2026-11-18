@@ -33,6 +33,7 @@ import {
 
 import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
 import { withRemoteReadBackoff } from './remote-read-backoff';
+import { SCOPED_CHAT_SESSION_REJECTED } from '../utils/restoredChatRead';
 
 export function bindScopedRemoteDevicePath(deviceScope: string, path: string, body?: unknown, headers?: Record<string, string>): string {
   const requestUrl = new URL(path, window.location.origin);
@@ -475,7 +476,15 @@ async function requestScopedRemote<T>(
   if (options?.rawResponse) return decoded as T;
   const result = await decoded.json();
   assertAccount();
-  if (!decoded.ok) throw Object.assign(new Error(result?.message || result?.error || `Request failed (${decoded.status})`), { status: decoded.status, body: result });
+  if (!decoded.ok) {
+    // The signed chat read was rejected after a scoped authentication repair.
+    const sessionRejected = decoded.status === 401 && authRecoveryAttempted && options?.protectedChatRead;
+    throw Object.assign(new Error(result?.message || result?.error || `Request failed (${decoded.status})`), {
+      status: decoded.status,
+      body: result,
+      ...(sessionRejected ? { code: SCOPED_CHAT_SESSION_REJECTED } : {}),
+    });
+  }
   const chatRead = options?.protectedChatRead;
   const conversation = (result?.conversation ?? result?.chat) as SessionConversation | undefined;
   const exactChatPath = chatRead && new URL(path, window.location.origin).pathname ===

@@ -3537,7 +3537,12 @@ export class RuntimeAPI {
     employeeId?: string | null,
     options?: GetChatOptions,
     deviceId?: string | null,
-    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number; signal?: AbortSignal }
+    readPolicy?: {
+      revalidateAuthorization?: boolean;
+      silentReconnect?: boolean;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+    }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3649,6 +3654,7 @@ export class RuntimeAPI {
           'GET',
           undefined,
           { sessionId: targetSessionId, cache: 'no-store', timeoutMs, signal: readPolicy.signal,
+            enrollmentOnly: readPolicy.silentReconnect,
             protectedChatRead: { sessionId: targetSessionId, employeeId: normalizedEmployeeId } }
         );
       }
