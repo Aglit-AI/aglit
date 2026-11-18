@@ -8,14 +8,12 @@ import { useWebChatDockStore } from '../../stores/webChatDockStore';
 import { useRemoteRouteStore } from '../../stores/remoteRouteStore';
 import { readActiveChatSnapshot } from '../../utils/activeChatSnapshot';
 import { approvalItemKey, pendingApprovalItems, type ApprovalChatTarget, type PendingApprovalItem } from '../../utils/pendingApprovalGroups';
-import { isApprovalDialogDismissed } from './dialog/useToolApprovalUI';
 import { PendingToolApprovalsDialog } from './PendingToolApprovalsDialog';
 
 /** Own approvals above virtualized chats. Notifications are hints; tools authorize every read. */
 export function WebToolApprovalHost({ accountScopeKey }: { accountScopeKey: string }) {
   const [items, setItems] = useState<PendingApprovalItem[]>([]);
   const [open, setOpen] = useState(false);
-  const seen = useRef(new Set<string>());
   const pendingTargets = useRef(items);
   pendingTargets.current = items;
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -25,11 +23,10 @@ export function WebToolApprovalHost({ accountScopeKey }: { accountScopeKey: stri
   const outsideExpandedChat = items.filter(item => !(routeView === 'chat' &&
     item.sessionId === routeSessionId && item.employeeId === routeEmployeeId && item.deviceId === routeDeviceId));
 
+  const approvalCount = outsideExpandedChat.length;
   useEffect(() => {
-    if (outsideExpandedChat.some(item => !seen.current.has(approvalItemKey(item)) &&
-      !isApprovalDialogDismissed(item.sessionId, item.approval.id))) setOpen(true);
-    for (const item of outsideExpandedChat) seen.current.add(approvalItemKey(item));
-  }, [outsideExpandedChat]);
+    if (approvalCount === 0) setOpen(false);
+  }, [approvalCount]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -118,10 +115,11 @@ export function WebToolApprovalHost({ accountScopeKey }: { accountScopeKey: stri
   }, [accountScopeKey]);
 
   return <>
-    {items.length > 0 && !open ? <button type="button"
-      className="fixed right-4 top-16 z-50 rounded-full border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-950 shadow-md"
-      onClick={() => setOpen(true)}>Needs approval ({items.length})</button> : null}
-    {open && outsideExpandedChat.length > 0 ? <PendingToolApprovalsDialog
+    {approvalCount > 0 && !open ? <button type="button"
+      className="fixed right-4 top-16 z-50 grid size-7 place-items-center rounded-full border border-neutral-300 bg-white text-xs font-semibold tabular-nums text-neutral-950 shadow-md"
+      aria-label={`Pending approvals (${approvalCount})`}
+      onClick={() => setOpen(true)}>{approvalCount}</button> : null}
+    {open && approvalCount > 0 ? <PendingToolApprovalsDialog
       identity={accountScopeKey} items={outsideExpandedChat} onClose={() => setOpen(false)}
       onResolved={resolved => setItems(previous => previous.filter(item => approvalItemKey(item) !== approvalItemKey(resolved)))}
     /> : null}
