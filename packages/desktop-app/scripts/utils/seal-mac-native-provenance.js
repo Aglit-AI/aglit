@@ -16,7 +16,7 @@ function command(program, args) {
 
 // electron-builder re-signs nested helpers after build-info is generated. Bind
 // their final bytes before notarization, then re-seal only the outer resources.
-function sealMacNativeProvenance(appPath, entitlementsPath, keychain) {
+function sealMacNativeProvenance(appPath, entitlementsPath, keychain, sign) {
   command('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
   const signature = command('/usr/bin/codesign', ['-dv', '--verbose=4', appPath]);
   const identity = signature.match(/^Authority=(Developer ID Application: Allen Wang \(JXF6MR68Q8\))$/m)?.[1];
@@ -52,8 +52,10 @@ function sealMacNativeProvenance(appPath, entitlementsPath, keychain) {
   manifest.files = files;
   Object.assign(manifest, buildIdentity);
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  command('/usr/bin/codesign', ['--force', '--options', 'runtime', '--timestamp',
-    '--entitlements', entitlementsPath, ...(keychain ? ['--keychain', keychain] : []), '--sign', identity, appPath]);
+  const args = ['--force', '--options', 'runtime', '--timestamp',
+    '--entitlements', entitlementsPath, ...(keychain ? ['--keychain', keychain] : []), '--sign', identity, appPath];
+  if (sign) sign(args);
+  else command('/usr/bin/codesign', args);
   command('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
   for (const expected of finalFiles) {
     const bytes = fs.readFileSync(path.join(root, expected.path));
