@@ -179,6 +179,13 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime('run.fence-unstarted-admission', input);
   }
 
+  /** Verify a previous cancellation without creating a fence or changing a run. */
+  readUnstartedAdmissionFence(input: { runId: string; binding: string }): Promise<{
+    runId: string; binding: string; createdAt: number;
+  } | null> {
+    return this.storage.taskRuntime('run.read-admission-fence', input);
+  }
+
   async enqueue(input: {
     taskId: string;
     sessionId?: string;

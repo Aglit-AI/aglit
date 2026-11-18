@@ -165,3 +165,86 @@ test('restart reconciles joined external source preparation without a native lau
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(external,'index.json'))).active,[]);
  }finally{await service?.close();f.cleanup();}
 });
+
+test('controller restarts release fenced external agent custody, with no fabricated task', {
+ skip:process.platform!=='darwin',
+}, async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const {createTaskAdmissionFence}=require('../../desktop-app/api/src/services/core/sqlite-task-admission-fence.cjs');
+ for(const when of ['before','after']) await t.test('restart '+when+' cancellation',async()=>{
+  const f=fixture(),id=crypto.randomUUID(),authorizationId=crypto.randomUUID();
+  const sourceDeviceId=crypto.randomUUID(),targetDeviceId=crypto.randomUUID();
+  const verified={scopeKind:'owner-account',targetKeyFingerprint:'c'.repeat(64),sourceKeyFingerprint:'d'.repeat(64),
+   ownerId:'fixture',sourceDeviceId,targetDeviceId};
+  const authorization={id:authorizationId,sourcePipelineId:'pipeline-external',...verified};
+  const request={authorizationId,pipelineId:authorization.sourcePipelineId,runId:crypto.randomUUID(),
+   sourceAttemptId:crypto.randomUUID(),nodeKey:'staging-acceptance',sourceCommit:'a'.repeat(40),
+   configRevision:'b'.repeat(64),kind:'agent',instructionSha256:'e'.repeat(64)};
+  const external=path.join(f.root,'external'),indexFile=path.join(external,'index.json');
+  const rowFile=path.join(external,'receipts',id+'.json');
+  const row={...request,id,request,requestSha256:hash(request),verified,sourceDeviceId,targetDeviceId,
+   status:'interrupted',executionStarted:true,closureConfirmed:false,parentCustodyReference:crypto.randomUUID(),
+   attemptDirectory:path.join(external,'commands',id,crypto.randomUUID())};
+  const attemptKey=hash([authorizationId,request.runId,request.nodeKey,request.sourceAttemptId]);
+  const database=new DatabaseSync(path.join(f.root,'task-runtime.sqlite'));
+  database.exec('CREATE TABLE task_runtime_runs(id TEXT PRIMARY KEY)');
+  const fences=createTaskAdmissionFence(database, fn=>(...args)=>{
+   database.exec('BEGIN IMMEDIATE');
+   try{const result=fn(...args);database.exec('COMMIT');return result;}
+   catch(error){database.exec('ROLLBACK');throw error;}
+  });
+  const selector={runId:id,binding:JSON.stringify([request.pipelineId,request.runId,request.nodeKey,
+   request.sourceCommit,request.configRevision,targetDeviceId,'employee','owner@example.test'])};
+  const identity={admissionKey:id,pipelineId:request.pipelineId,runId:request.runId,
+   commandId:request.nodeKey,sourceCommit:request.sourceCommit,configRevision:request.configRevision};
+  const cancelled=fence=>({status:'cancelled',closureConfirmed:true,completedAt:new Date(fence.createdAt).toISOString()});
+  const adapter={
+   start:async()=>assert.fail('No new task can execute after fencing'),
+   poll:async()=>assert.fail('There is no durable task to poll'),
+   cancelUnstartedAdmission:async input=>{
+    assert.deepEqual(input,identity);
+    return cancelled(fences.fence(selector));
+   },
+   readUnstartedAdmissionFence:async input=>{
+    assert.deepEqual(input,identity);
+    const fence=fences.read(selector);
+    return fence ? cancelled(fence).completedAt : null;
+   },
+  };
+  let service;
+  try{
+   write(path.join(f.root,'state.json'),{version:1,repositories:{},pipelines:{},controllerActivation:f.binding});
+   write(indexFile,{version:1,authorizations:{[authorizationId]:authorization},requests:{[attemptKey]:id},active:[id]});
+   write(rowFile,row);
+   const bridge=createControllerParentBridge({stateRoot:f.root,agentAdapter:adapter});
+   service=createDevicePipelineService(bridge.options);
+   const peer={...verified,authorizationId};
+   let result;
+   if(when==='before'){
+    await service.prepareControllerActivation(f.binding);
+    result=await service.cancelExternalNode(request,peer);
+   }else{
+    const closed={...row,status:'failed',executionStarted:false,closureConfirmed:true,
+     custodyReleasePending:true,completedAt:new Date().toISOString()};
+    write(rowFile,closed);
+    await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+    assert.equal(database.prepare('SELECT count(*) AS count FROM task_runtime_admission_fences').get().count,0);
+    const expected=cancelled(fences.fence(selector)).completedAt;
+    write(rowFile,{...closed,completedAt:new Date(Date.parse(expected)+1).toISOString()});
+    await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+    write(rowFile,{...closed,completedAt:expected,nodeKey:'different-step'});
+    await assert.rejects(service.prepareControllerActivation(f.binding),/Original parent native lease/);
+    write(rowFile,{...closed,completedAt:expected});
+    await service.prepareControllerActivation(f.binding);
+    result=await service.getExternalNodeReceipt(id,peer);
+   }
+   assert.equal(result.status,'failed');
+   assert.equal(result.executionStarted,false);
+   assert.equal(result.closureConfirmed,true);
+   assert.equal(result.task,undefined);
+   assert.deepEqual(JSON.parse(fs.readFileSync(indexFile)).active,[]);
+   assert.equal(JSON.parse(fs.readFileSync(rowFile)).custodyReleasePending,undefined);
+   assert.throws(()=>database.prepare('INSERT INTO task_runtime_runs (id) VALUES (?)').run(id),/cancelled before enqueue/);
+  }finally{await service?.close();database.close();f.cleanup();}
+ });
+});
