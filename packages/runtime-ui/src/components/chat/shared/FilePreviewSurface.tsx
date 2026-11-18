@@ -116,6 +116,9 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   maxHeightClassName = 'max-h-[180px]',
 }: FilePreviewSurfaceProps) {
   const kind = inferPreviewKind(filePath, mimeType);
+  // Unsupported formats still get the shared text preview instead of a dead end.
+  const usesTextPreview =
+    kind === 'text' || kind === 'markdown' || kind === 'unknown' || kind === 'model3d';
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textPreviewState, setTextPreviewState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
     'idle'
@@ -134,7 +137,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   useEffect(() => {
     let isActive = true;
 
-    if (!sourceUrl || (kind !== 'text' && kind !== 'markdown')) {
+    if (!sourceUrl || !usesTextPreview) {
       setTextPreviewState('idle');
       setTextContent(null);
       return () => {
@@ -168,7 +171,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     return () => {
       isActive = false;
     };
-  }, [kind, sourceUrl]);
+  }, [usesTextPreview, sourceUrl]);
 
   useEffect(() => {
     let active = true;
@@ -273,7 +276,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     );
   }
 
-  if (kind === 'markdown' || kind === 'text') {
+  if (usesTextPreview) {
     if (textPreviewState === 'loading')
       return <div className={`${containerClass} p-4 text-sm`}>Loading preview…</div>;
     if (textPreviewState !== 'ready' || textContent === null)

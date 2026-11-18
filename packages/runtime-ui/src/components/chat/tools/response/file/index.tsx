@@ -131,7 +131,7 @@ export const FileViewResponse = memo(
       : null;
     const sourcePreviewKind = sourceUrl ? inferPreviewKind(filePath, mimeType) : 'unknown';
     const hasSourcePreview =
-      Boolean(sourceUrl) && sourcePreviewKind !== 'unknown' && sourcePreviewKind !== 'model3d';
+      Boolean(sourceUrl) && sourcePreviewKind !== 'model3d';
     const hasInlineTextPreview = Boolean(content && !show3dPreview);
     const hasRenderablePreview =
       hasError || show3dPreview || hasSourcePreview || hasInlineTextPreview;
@@ -157,7 +157,12 @@ export const FileViewResponse = memo(
         {sourceUrl &&
         hasSourcePreview &&
         !show3dPreview &&
-        !(content && (sourcePreviewKind === 'text' || (filePath && isTextProofPath(filePath)))) ? (
+        !(
+          content &&
+          (sourcePreviewKind === 'text' ||
+            sourcePreviewKind === 'unknown' ||
+            (filePath && isTextProofPath(filePath)))
+        ) ? (
           <FilePreviewSurface
             filePath={filePath}
             sourceUrl={sourceUrl}
