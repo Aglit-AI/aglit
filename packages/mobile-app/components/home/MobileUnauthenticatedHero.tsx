@@ -81,6 +81,7 @@ export function MobileUnauthenticatedHero({
     return () => {live = false; clearInterval(timer);};
   }, [companyPending, companyStarting]);
   const signInWithCompany = async (id: string) => {
+    if (isSigningIn || companyPending) return;
     setCompanyError(null);
     setCompanyPending(true);
     setCompanyStarting(true);
@@ -134,6 +135,7 @@ export function MobileUnauthenticatedHero({
             <TouchableOpacity
               style={styles.emailButton}
               onPress={onShowEmailLogin}
+              disabled={isSigningIn || companyPending}
               activeOpacity={0.85}
               accessibilityRole="button"
               accessibilityLabel={emailLabel}
@@ -147,8 +149,8 @@ export function MobileUnauthenticatedHero({
 
             {showSocialButtons && hasProvider('google') ? (
               <TouchableOpacity
-                style={[styles.googleButton, isSigningIn && styles.googleButtonDisabled]}
-                disabled={isSigningIn}
+                style={[styles.googleButton, (isSigningIn || companyPending) && styles.googleButtonDisabled]}
+                disabled={isSigningIn || companyPending}
                 onPress={onSignIn}
                 activeOpacity={0.85}
                 accessibilityRole="button"
@@ -189,9 +191,9 @@ export function MobileUnauthenticatedHero({
               <TouchableOpacity
                 style={[
                   styles.appleButton,
-                  (isSigningIn || !isAppleAuthAvailable) && styles.appleButtonDisabled,
+                  (isSigningIn || companyPending || !isAppleAuthAvailable) && styles.appleButtonDisabled,
                 ]}
-                disabled={isSigningIn || !isAppleAuthAvailable}
+                disabled={isSigningIn || companyPending || !isAppleAuthAvailable}
                 onPress={onAppleSignIn}
                 activeOpacity={0.85}
                 accessibilityRole="button"
