@@ -494,6 +494,10 @@ export class RemoteDesktopWebRtcService {
   private readonly explicitProcessStartedAt: boolean;
   private readonly userDataPath: string;
   private readonly storageManager: FileStorageManager;
+  private readonly sessionsMergedFromDisk = new WeakMap<
+    RemoteDesktopWebRtcSession,
+    RemoteDesktopWebRtcSession
+  >();
   private diskSessionCache: {
     loadedAt: number;
     mtimeMs: number;
@@ -1035,10 +1039,12 @@ export class RemoteDesktopWebRtcService {
     const merged = new Map<string, RemoteDesktopWebRtcSession>(this.sessions);
     for (const [sessionId, session] of diskSessions) {
       const existingSession = merged.get(sessionId);
-      merged.set(
-        sessionId,
-        existingSession ? this.mergeSessions(existingSession, session) : session
-      );
+      // Polls reuse the same disk objects until the persisted snapshot changes.
+      // Re-merging one would serialize every signaling event on every poll.
+      if (existingSession && this.sessionsMergedFromDisk.get(session) === existingSession) continue;
+      const synchronized = existingSession ? this.mergeSessions(existingSession, session) : session;
+      this.sessionsMergedFromDisk.set(session, synchronized);
+      merged.set(sessionId, synchronized);
     }
     this.sessions.clear();
     let removedRevoked = false;
