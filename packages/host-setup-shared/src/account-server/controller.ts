@@ -1,4 +1,5 @@
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import {discoverAccountLoginProviders} from './discovery';
 export type AccountServerProvider={id:string;displayName:string;protocol:'oidc'|'native';iconUrl?:string};
 export type AccountServerSelection={origin:string|null;revision:string;workerIdentityPublicKey?:string};
 export type NativeAccountSession={sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string};
@@ -22,13 +23,7 @@ export function createAccountServerController(adapter:{
  let pending=false,error:string|null=null,active=0;const billing=new Map<string,boolean>();
  async function discover(value:string){
   const origin=accountServerOrigin(value,adapter.allowLoopback);
-  const text=await withAccountRequestTimeout(async signal=>{
-   const response=await clientFor(origin).request('/auth/providers',{}, {signal});
-   if(!response.ok)throw Error('The server could not be reached or did not accept discovery.');
-   return response.text();
-  });
-  if(text.length>65536)throw Error('Server discovery was too large.');
-  const data=JSON.parse(text);
+  const data=await withAccountRequestTimeout(signal=>discoverAccountLoginProviders(origin,signal));
   if(data.version!==1||data.deploymentMode!=='self-hosted'||!Array.isArray(data.providers)||data.providers.length>16)throw Error('This endpoint is not an Aglit self-hosted server.');
   const providers:AccountServerProvider[]=data.providers.filter((p:any)=>p.protocol==='oidc'||p.protocol==='native'&&['google','apple'].includes(p.id)).map((p:any)=>{
    if(typeof p.id!=='string'||!/^[a-z][a-z0-9-]{0,47}$/.test(p.id)||typeof p.displayName!=='string'||!p.displayName.trim()||p.displayName.length>80)throw Error('Invalid sign-in provider metadata.');
