@@ -3,31 +3,56 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {createHash} = require('node:crypto');
 const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 
 // Prebundle static workspace contracts without taking React source off Fast Refresh.
 function desktopContractPrebundle(root, reload) {
   const source = path.join(root, 'packages/types/src');
+  const optimizedWorkspaceSources = {
+    '@aglit-ai/runtime-api/provider/codex-voice': ['runtime-api/provider/codex-voice.cjs', 'runtime-api/provider/prompt.cjs'],
+    '@aglit-ai/runtime-api/provider/conversation-history': ['runtime-api/provider/conversation-history.cjs'],
+    '@aglit-ai/runtime-api/provider/employee-profiles': ['runtime-api/provider/employee-profiles.cjs'],
+    '@aglit-ai/runtime-api/provider/teams': ['runtime-api/provider/teams.cjs'],
+    '@aglit-ai/host-setup-shared/desktop-oauth-callback': ['host-setup-shared/src/contracts/desktop-oauth-callback.cjs'],
+    '@aglit-ai/host-setup-shared/customer-host-store': [
+      'host-setup-shared/src/contracts/customer-host-store.cjs',
+      'host-setup-shared/src/contracts/customer-host-stores.json',
+    ],
+  };
+  const linkedFiles = new Set([
+    'types/package.json', 'runtime-api/package.json', 'host-setup-shared/package.json',
+    ...Object.values(optimizedWorkspaceSources).flat(),
+  ].map(file => path.join(root, 'packages', file)));
+  const linkedFingerprint = () => {
+    const hash = createHash('sha256');
+    for (const file of linkedFiles) {
+      hash.update(path.relative(root, file)).update('\0').update(fs.readFileSync(file)).update('\0');
+    }
+    return hash.digest('hex');
+  };
   return {
     name: 'private-desktop-contract-prebundle',
     config(config) {
       const deps = config.optimizeDeps ||= {};
-      // Linked workspace runtime exports are not covered by Vite's lockfile hash.
-      // Refresh on initial lazy startup as well as on source-triggered restarts.
-      deps.force = true;
       deps.exclude = (deps.exclude || []).filter(name => name !== '@aglit-ai/types');
       deps.include = [...new Set([...(deps.include || []), '@aglit-ai/types'])];
+      // The desktop config keys its Types tree separately. Include linked
+      // CommonJS, their relative imports and package exports in Vite's cache key.
+      const transform = (deps.rolldownOptions ||= {}).transform ||= {};
+      (transform.define ||= {}).__AGLIT_PRIVATE_LINKED_DEPS_SHA256__ = JSON.stringify(linkedFingerprint());
+      if (deps.include.some(name => name.startsWith('@aglit-ai/') && name !== '@aglit-ai/types' &&
+          !Object.hasOwn(optimizedWorkspaceSources, name))) deps.force = true;
     },
     configureServer(server) {
-      const {createHash} = require('node:crypto');
       const {build} = require('esbuild');
-      // Compare executable contracts; type-only/identical writes need no restart.
+      // Compare executable contracts and linked dependency inputs before reloading.
       const fingerprint = async () => {
         const result = await build({
           entryPoints: [path.join(source, 'index.ts')], bundle: true, write: false,
           platform: 'browser', format: 'esm', packages: 'external', logLevel: 'silent',
         });
-        return createHash('sha256').update(result.outputFiles[0].contents).digest('hex');
+        return createHash('sha256').update(result.outputFiles[0].contents).update(linkedFingerprint()).digest('hex');
       };
       let currentFingerprint = fingerprint();
       currentFingerprint.catch(error => server.config.logger.error(error.message));
@@ -35,7 +60,8 @@ function desktopContractPrebundle(root, reload) {
       let closed = false;
       let pending = Promise.resolve();
       const changed = (event, file) => {
-        if (!['add', 'change', 'unlink'].includes(event) || !file.startsWith(source + path.sep)) return;
+        if (!['add', 'change', 'unlink'].includes(event) ||
+            (!file.startsWith(source + path.sep) && !linkedFiles.has(file))) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
           pending = pending.catch(() => {}).then(async () => {
@@ -52,7 +78,7 @@ function desktopContractPrebundle(root, reload) {
           }).catch(error => server.config.logger.error(error.message));
         }, 500);
       };
-      server.watcher.add(source);
+      server.watcher.add([source, ...linkedFiles]);
       server.watcher.on('all', changed);
       server.httpServer?.once('close', () => {
         closed = true;
