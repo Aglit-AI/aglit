@@ -4,14 +4,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
+const http = require('node:http');
+const { once } = require('node:events');
 const Module = require('node:module'), ts = require('typescript');
-function fixture(t, status = 'active') {
+function fixture(t, status = 'active', useModelProxy) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-reassignment-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const rows = new Map(), launches = new Map(), events = [];
-  let failActivation = false, authorized = true;
+  const rows = new Map(), launches = new Map(), durableRuns = new Map(), events = [];
+  let failActivation = false, interruptBeforeRun = false, authorized = true, providerAdmission;
   const groups = [], folders = [], records = [];
   const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true };
+  const stateFile = require.resolve('./task-reassignment-state.ts');
+  const stateModule = new Module(stateFile, module); stateModule.filename = stateFile;
+  stateModule.require = name => name.startsWith('@aglit-ai/') ? {} : require(name);
+  stateModule._compile(ts.transpileModule(fs.readFileSync(stateFile, 'utf8'), { compilerOptions }).outputText, stateFile);
   const projectFilename = require.resolve('./task-reassignment-project.ts');
   const projectModule = new Module(projectFilename, module); projectModule.filename = projectFilename;
   projectModule.require = name => {
@@ -28,6 +34,7 @@ function fixture(t, status = 'active') {
   class TaskService {}
   class EmployeeManagementService {}
   class TaskExecutionService {}
+  class DurableTaskRuntimeStore {}
   const service = {
     getTaskForExecution: async id => rows.get(id) ?? null,
     listTaskRuns: async id => [...launches].filter(([, task]) => task === id).map(([runId]) => ({ id: runId, chatSessionId: runId })),
@@ -43,22 +50,24 @@ function fixture(t, status = 'active') {
   loaded.require = name => {
     if (name === 'tsyringe') return { container: { resolve: ctor => {
       if (ctor === TaskService) return service;
+      if (ctor === DurableTaskRuntimeStore) return { get: async id => durableRuns.get(id) ?? null };
       if (ctor === EmployeeManagementService) return { getInstalledEmployee: async () => ({ id: 'destination', name: 'Destination' }) };
       if (ctor === TaskExecutionService) return { runTaskNow: async (id, options) => {
         // Match the durable startup transaction: a staged paused definition cannot launch.
         assert.ok(['active', 'draft'].includes(rows.get(id)?.status),
           'Startup activation requires an active or draft definition');
+        await providerAdmission?.(id, options.runtime.sessionId, options.runtime.runId);
+        if (interruptBeforeRun) { interruptBeforeRun = false; throw Error('Stopped before run creation'); }
         // Simulate the durable runtime's exact-run idempotency, including a lost response.
         launches.set(options.runtime.runId, id);
         events.push('activate');
         if (failActivation) { failActivation = false; throw Error('Lost activation response'); }
+        return options.runtime;
       } };
       throw Error('Unexpected dependency');
     } } };
-    if (name === './task-reassignment-state') return {
-      parseTaskReassignmentHistory: value => value ?? [],
-      withTaskReassignmentActivation: (_root, _task, _session, work) => work(),
-    };
+    if (name === './task-reassignment-state') return stateModule.exports;
+    if (name === '../../runtime/desktop-task-runtime') return { DurableTaskRuntimeStore };
     if (name === './task-reassignment-project') return projectModule.exports;
     if (name === '../task/task-service') return { TaskService };
     if (name === '../agent/employee-management-service') return { EmployeeManagementService };
@@ -103,6 +112,7 @@ function fixture(t, status = 'active') {
       arguments: { session_id: 'original-chat', employee_id: 'source' } } } } };
   const snapshot = { version: 1, requestId, task, sourceEmployeeId: 'source', sourceSessionId: 'original-chat',
     reason: 'Physical phone is attached to destination', history: null,
+    ...(useModelProxy === undefined ? {} : { useModelProxy }),
     todos: { items: [{ id: 'original-todo', content: 'Verify physical phone', type: 'todo', status: 'pending' }] } };
   const input = { version: 1, request_id: requestId, task_id: taskId, employee_id: 'destination' };
   const stageWith = (project, snapshotProject = project) => {
@@ -112,8 +122,12 @@ function fixture(t, status = 'active') {
   };
   const principal = { deviceId: 'source-device', assertCurrent: async () => { if (!authorized) throw Error('revoked'); } };
   const invoke = body => loaded.exports.receiveTaskReassignment({ userDataPath: root }, body, principal);
-  return { invoke, input, stage: stageWith(), stageWith, rows, launches, events, root, principal,
+  return { invoke, input, stage: stageWith(), stageWith, rows, launches, durableRuns, events, root, principal,
     groups, folders, records, projectHelper: projectModule.exports,
+    interruptBeforeRun: () => { interruptBeforeRun = true; },
+    probeProvider: probe => { providerAdmission = probe; },
+    admitProvider: (task, session, run) => stateModule.exports.assertIncomingTaskActivated(root, task, session, run),
+    readReceipt: () => JSON.parse(fs.readFileSync(path.join(root, 'task-reassignments', 'incoming', requestId + '.json'))),
     config: () => JSON.parse(fs.readFileSync(path.join(root, 'agents', 'destination', 'sessions', requestId, 'session-config.json'))),
     loseActivation: () => { failActivation = true; }, revoke: () => { authorized = false; } };
 }
@@ -138,6 +152,16 @@ test('chat setup waits for the first snapshot of the selected synced project', a
   assert.deepEqual(await select(), { groupId, directory: '' });
 });
 
+test('stage persists only the explicit model transport preference across devices', async t => {
+  for (const preference of [true, false, undefined]) {
+    const f = fixture(t, 'active', preference);
+    assert.equal((await f.invoke(f.stage)).status, 'staged');
+    assert.deepEqual(f.config().providerSettings,
+      preference === undefined ? undefined : { useModelProxy: preference });
+  }
+  const invalid = fixture(t, 'active', 'true');
+  await assert.rejects(invalid.invoke(invalid.stage), /Invalid employee chat task snapshot/);
+});
 test('stage persists the original identity and open todos without starting a provider', async t => {
   const f = fixture(t);
   assert.equal((await f.invoke({ ...f.input, operation: 'preflight' })).status, 'ready');
@@ -158,6 +182,68 @@ test('active work is paused while staged and admitted only after ownership cutov
   assert.equal(f.rows.get(f.input.task_id).status, 'active');
   assert.deepEqual([...f.launches.keys()], [f.input.request_id]);
 });
+test('the admitted exact task can launch through a new localhost HTTP request', async t => {
+  const f = fixture(t);
+  const server = http.createServer((req, res) => {
+    try {
+      const [task, session, run] = req.url.slice(1).split('/');
+      f.admitProvider(task, session, run);
+      res.end();
+    } catch (error) {
+      res.statusCode = 409;
+      res.end(error.message);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const request = (task, session, run) => fetch(`http://127.0.0.1:${server.address().port}/${task}/${session}${run ? '/' + run : ''}`, { method: 'POST' });
+  const { task_id: task, request_id: session } = f.input;
+  await f.invoke(f.stage);
+  assert.equal((await request(task, session)).status, 409);
+  f.probeProvider(async (taskId, sessionId, runId) => {
+    assert.deepEqual([taskId, sessionId, runId], [task, session, session]);
+    assert.equal((await request(taskId, sessionId)).status, 409);
+    assert.equal((await request(taskId, sessionId, 'unrelated-run')).status, 409);
+    const admitted = await request(taskId, sessionId, runId);
+    assert.equal(admitted.status, 200, await admitted.text());
+    assert.equal((await request('unrelated-task', sessionId, runId)).status, 409);
+  });
+  assert.equal((await f.invoke({ ...f.input, operation: 'activate' })).status, 'activated');
+  assert.deepEqual([...f.launches.keys()], [session]);
+  assert.equal((await request(task, session)).status, 200);
+});
+
+test('activation recovers an interrupted start and its exact durable enqueue', async t => {
+  const f = fixture(t);
+  const { task_id: task, request_id: session } = f.input;
+  await f.invoke(f.stage);
+  f.interruptBeforeRun();
+  const activation = { ...f.input, operation: 'activate' };
+  await assert.rejects(f.invoke(activation), /Stopped before run creation/);
+  assert.equal(f.readReceipt().status, 'activating');
+  assert.equal(f.readReceipt().activationRunId, session);
+  assert.equal((await f.invoke({ ...f.input, operation: 'status' })).status, 'staged');
+  assert.equal((await f.invoke(f.stage)).status, 'staged');
+  assert.equal(f.launches.size, 0);
+  f.durableRuns.set(session, { taskId: task, sessionId: session, state: 'waiting' });
+  assert.equal((await f.invoke(activation)).status, 'activated');
+  assert.equal((await f.invoke(activation)).status, 'activated');
+  assert.deepEqual([...f.launches.keys()], [session]);
+});
+
+test('activation retains an already finished run and refuses a foreign durable run', async t => {
+  const f = fixture(t);
+  const { task_id: task, request_id: session } = f.input;
+  await f.invoke(f.stage);
+  f.durableRuns.set(session, { taskId: 'different-task', sessionId: session, state: 'failed' });
+  const activation = { ...f.input, operation: 'activate' };
+  await assert.rejects(f.invoke(activation), /Activation run identity changed/);
+  f.durableRuns.set(session, { taskId: task, sessionId: session, state: 'failed' });
+  assert.equal((await f.invoke(activation)).status, 'activated');
+  assert.equal(f.launches.size, 0);
+});
+
 test('draft transfers remain drafts without launching a provider', async t => {
   const f = fixture(t, 'draft'); await f.invoke(f.stage);
   await f.invoke({ ...f.input, operation: 'activate' });

@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import type { TaskReassignmentActivity } from '@aglit-ai/types';
 import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
@@ -18,16 +17,20 @@ export type TaskReassignment = {
 
 export function readTaskReassignmentConfig(sessionPath: string): {
   history: TaskReassignmentActivity[];
+  useModelProxy?: boolean;
   origin?: ReassignmentTarget & { requestId: string };
 } {
   try {
     const raw = fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8');
     const { value: config } = parseSessionConfigPayload<{
       taskReassignmentHistory?: unknown;
+      providerSettings?: { useModelProxy?: unknown };
       reassignedFrom?: ReassignmentTarget & { requestId: string };
     }>(raw);
+    const useModelProxy = config?.providerSettings?.useModelProxy;
     return {
       history: parseTaskReassignmentHistory(config?.taskReassignmentHistory),
+      ...(typeof useModelProxy === 'boolean' ? { useModelProxy } : {}),
       origin: config?.reassignedFrom,
     };
   } catch (error) {
@@ -98,11 +101,7 @@ export function taskReassignmentTarget(root: string, taskId: string, source?: Re
 export function isReassignedSourceChat(root: string, taskId: string, scope: ReassignmentTarget): boolean {
   return taskReassignmentTarget(root, taskId, scope) !== null;
 }
-const activation = new AsyncLocalStorage<string>();
-export function withTaskReassignmentActivation<T>(root: string, taskId: string, sessionId: string, work: () => Promise<T>) {
-  return activation.run(JSON.stringify([root, taskId, sessionId]), work);
-}
-export function assertIncomingTaskActivated(root: string, taskId: string, sessionId: string) {
+export function assertIncomingTaskActivated(root: string, taskId: string, sessionId: string, runId?: string) {
   const file = path.join(root, 'task-reassignments', 'incoming', id(sessionId) + '.json');
   try {
     const stat = fs.lstatSync(file);
@@ -110,21 +109,23 @@ export function assertIncomingTaskActivated(root: string, taskId: string, sessio
       throw Error('Invalid incoming task fence');
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (value.taskId !== taskId || value.requestId !== sessionId) throw Error('Incoming task fence identity changed');
-    if (value.status !== 'activated' && activation.getStore() !== JSON.stringify([root, taskId, sessionId]))
+    if (value.status !== 'activated' &&
+        (value.version !== 1 || value.status !== 'activating' || value.originalStatus !== 'active' ||
+         value.activationRunId !== sessionId || value.activationRunId !== runId))
       throw Error('Task snapshot is staged; source ownership has not been transferred yet');
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
-export function assertTaskNotReassigning(root: string, taskId: string, sessionId?: string) {
-  if (sessionId) assertIncomingTaskActivated(root, taskId, sessionId);
+export function assertTaskNotReassigning(root: string, taskId: string, sessionId?: string, runId?: string) {
+  if (sessionId) assertIncomingTaskActivated(root, taskId, sessionId, runId);
   const value = readTaskReassignment(root, taskId);
   if (value) throw Object.assign(Error('Task execution moved or is moving to another employee. Use its reassigned task/chat.'), {
     code: 'task_reassigned', destination: value.destination,
   });
 }
-export function assertSessionNotReassigning(root: string, sessionPath: string) {
+export function assertSessionNotReassigning(root: string, sessionPath: string, runId?: string) {
   const file = path.join(sessionPath, 'session-config.json');
   let config: { taskId?: string };
   try { config = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
-  if (config.taskId) assertTaskNotReassigning(root, config.taskId, path.basename(sessionPath));
+  if (config.taskId) assertTaskNotReassigning(root, config.taskId, path.basename(sessionPath), runId);
 }

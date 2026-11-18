@@ -18,11 +18,13 @@ function fixture(t, project) {
   class FileStorageManager {} class EmployeeManagementService {} class TaskService {} class TaskExecutionService {} class PausedToolService {}
   const filename = require.resolve('./task-reassignment.ts');
   const loaded = new Module(filename, module); loaded.filename = filename; loaded.paths = module.paths;
+  const receipts = new Map();
+  let useModelProxy;
   const state = {
-    readTaskReassignment: () => journal && structuredClone(journal),
+    readTaskReassignment: (_root, id) => structuredClone(id === 'task' ? journal : receipts.get(id)),
     writeTaskReassignment: async (_root, value) => { journal = structuredClone(value); writes.push(journal.status); },
     taskReassignmentPath: (_root, id) => path.join(directory, id + '.json'),
-    readTaskReassignmentConfig: () => ({ history: [] }),
+    readTaskReassignmentConfig: () => ({ history: [], useModelProxy }),
     taskReassignmentActivity: value => ({ id: value.requestId }),
   };
   loaded.require = name => {
@@ -46,7 +48,7 @@ function fixture(t, project) {
     if (name.endsWith('/canonical-chat-scope')) return {};
     if (name.endsWith('/session-config-utils')) return { getLocalSessionDeviceId: () => 'source-device' };
     if (name.endsWith('/session-path-resolver')) return { resolveSessionPath: () => source };
-    if (name === '../chat/chat-orchestrator-service') return { hasProviderInvocationOwnerForSession: () => writer,
+    if (name === '../chat/chat-orchestrator-service') return { hasProviderInvocationOwnerForSession: sessionId => writer || sessionId === 'blocked-chat',
       releaseProviderInvocationsForSession: async (_session, options) => { assert.equal(options.pausedByUser, false); } };
     if (name === '../provider/user-model-connections') return { currentModelOwner: async () => ({ ownerId: 'owner', sessionId: 'session' }) };
     if (name === '../provider/codex-session-history') return { prepareNativeSessionHistory: async () => { nativeReads++; return { binding: missingHistory ? null : { threadId: 'original-thread' } }; } };
@@ -67,7 +69,15 @@ function fixture(t, project) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText, filename);
   const advance = () => loaded.exports.advanceTaskReassignment({ userDataPath: root }, journal);
-  return { advance, task, requests, writes, root, source,
+  const recover = () => loaded.exports.recoverTaskReassignments({ userDataPath: root });
+  const addBlockedSibling = () => {
+    const recoveryDirectory = path.join(root, 'task-reassignments', 'outgoing');
+    fs.mkdirSync(recoveryDirectory, { recursive: true });
+    for (const id of ['blocked', journal.taskId]) fs.writeFileSync(path.join(recoveryDirectory, id + '.json'), '');
+    receipts.set('blocked', { ...journal, taskId: 'blocked', sourceSessionId: 'blocked-chat' });
+  };
+  return { advance, recover, addBlockedSibling, task, requests, writes, root, source,
+    setModelProxy: use => { useModelProxy = use; },
     get journal() { return journal; }, retry: () => { journal.retryAt = 0; },
     liveWriter: value => { writer = value; }, approval: value => { pendingApproval = value; },
     loseStage: () => { failStage = true; }, loseActivation: () => { failActivate = true; },
@@ -79,6 +89,16 @@ test('a live source writer is never exported and approvals remain on the source'
   assert.equal(f.nativeReads, 0); assert.equal(f.requests.length, 0);
   f.liveWriter(false); f.approval(true); await assert.rejects(f.advance(), /pending tool approvals/);
   assert.equal(f.requests.length, 0); assert.equal(f.journal.status, 'pending');
+});
+test('a permanently releasing source cannot starve a later pending transfer', async t => {
+  const f = fixture(t);
+  f.addBlockedSibling();
+  await f.recover();
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.journal.status, 'pending');
+  await f.recover();
+  assert.equal(f.journal.status, 'completed');
+  assert.deepEqual(f.requests.map(request => request.operation), ['stage', 'activate']);
 });
 test('a lost stage response retries exactly the same snapshot despite later metadata changes', async t => {
   const f = fixture(t); f.loseStage(); await assert.rejects(f.advance(), /Lost stage/);
@@ -107,9 +127,11 @@ test('activation failure retains committed ownership and retries activation with
 test('the immutable task snapshot and destination operations retain the same project identity', async t => {
   const project = { groupId: '0fb5a39d-5ad8-4e8a-9a31-4e7759234dce', teamId: 'team', directory: 'packages/app' };
   const f = fixture(t, project);
+  f.setModelProxy(true);
   await f.advance();
   assert.equal(f.journal.status, 'completed');
   assert.deepEqual(f.requests.map(request => request.project), [project, project]);
   const snapshot = JSON.parse(require('node:zlib').gunzipSync(Buffer.from(f.requests[0].bundle, 'base64')));
   assert.deepEqual(snapshot.project, project);
+  assert.equal(snapshot.useModelProxy, true);
 });

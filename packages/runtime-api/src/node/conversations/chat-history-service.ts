@@ -6390,6 +6390,7 @@ export async function updateSessionTitle(
 export interface SessionProviderSettingsPayload {
   chatProvider?: ProviderModelSettings['chatProvider'] | null;
   chatModel?: string | null;
+  useModelProxy?: boolean;
   reasoningEffort?: ProviderModelSettings['reasoningEffort'] | null;
   visionProvider?: ProviderModelSettings['visionProvider'] | null;
   visionModel?: string | null;
@@ -6425,6 +6426,9 @@ export async function updateSessionProviderSettings(
     }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'chatModel')) {
       nextProviderSettings.chatModel = providerSettings.chatModel ?? null;
+    }
+    if (typeof providerSettings.useModelProxy === 'boolean') {
+      nextProviderSettings.useModelProxy = providerSettings.useModelProxy;
     }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'reasoningEffort')) {
       nextProviderSettings.reasoningEffort = providerSettings.reasoningEffort ?? null;
