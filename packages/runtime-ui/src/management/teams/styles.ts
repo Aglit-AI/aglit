@@ -70,19 +70,19 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 }
 .team-account-pool ul{list-style:none;padding:0;margin:0}
 .team-account-pool h4{font-size:12px;margin:14px 0 4px;overflow-wrap:anywhere}
-.team-account-pool [role=status]{margin:8px 0}
+.team-account-pool [role=status]{margin:8px 0}.team-account-pool [role=status]:empty{display:none}
+.team-settings-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.team-settings-heading h3{margin:0}
+.team-settings-heading button{margin:0}
 .team-pool-account{display:flex;align-items:center;gap:10px;margin:0;padding:7px 0;overflow-wrap:anywhere}
-.team-pool-entry{display:flex;align-items:center;justify-content:space-between;gap:8px}.team-pool-remove{flex:none}
-.team-pool-account input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;padding:0;accent-color:var(--accent)}
+.team-pool-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)}.team-pool-row-action{flex:none}
 .team-pool-account span,.team-pool-account small{display:block;min-width:0}
 .team-pool-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:10px}
 .team-roster .team-folder-list{list-style:none;padding:0;margin:0}
 .team-folder-list li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--line)}
 .team-folder-list small{display:block}
-.team-custom-model-editor{margin-top:10px}
-.team-custom-model-editor form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:8px 12px;margin-top:8px;align-items:end}
-.team-custom-model-editor form label{margin:0}
-.team-custom-model-editor form input,.team-custom-model-editor form select{display:block;width:100%;box-sizing:border-box}
-.team-custom-model-editor [role=status]{margin:0;grid-column:1/-1}
+.team-custom-model-form{display:grid;gap:12px}.team-custom-model-form label{display:grid;gap:5px;margin:0;font-weight:550}
+.team-custom-model-form input,.team-custom-model-form select{width:100%;box-sizing:border-box;margin:0}
+.team-custom-model-form small{color:var(--muted);font-weight:400}.team-custom-model-form [role=alert]{margin:0;color:#a12424}.team-custom-model-form [role=alert]:empty{display:none}
 .team-create{background:#000!important;color:#fff!important;border-color:#000!important}.team-create:hover{background:#222!important}
 `;

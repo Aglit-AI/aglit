@@ -21,6 +21,13 @@ const key = ({ deviceId, connectionId }: Reference) => JSON.stringify([deviceId,
 const maxAccounts = 128;
 const accountsPerPage = 8;
 
+function saveError(error: unknown, fallback: string) {
+  if (!(error instanceof Error)) return fallback;
+  return /^(?:model|team) account pool changed/i.test(error.message)
+    ? 'Team settings changed. Review the latest entries and try again.'
+    : error.message;
+}
+
 function quotaWindowLabel(seconds: number) {
   for (const [duration, unit] of [[86400, 'd'], [3600, 'h'], [60, 'm']] as const) {
     if (seconds % duration === 0) return seconds / duration + unit;
@@ -47,68 +54,32 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   pageStatus.setAttribute('aria-live', 'polite');
   previous.type = nextPage.type = 'button';
   append(pagination, previous, pageStatus, nextPage);
-  const actions = el('div', undefined, 'team-pool-actions');
-  const save = el('button', 'Save shared models', 'primary');
-  const refresh = el('button', 'Refresh models');
-  const addAccount = el('button', 'Add Account', 'primary');
-  addAccount.type = save.type = refresh.type = 'button';
-  addAccount.hidden = save.hidden = true;
-  append(actions, ...(custom ? [save, refresh] : [addAccount]));
-  append(host, el('h3', title), status, list, pagination, actions);
-  const editor = el('details', undefined, 'team-custom-model-editor');
-  const editorForm = el('form');
-  const target = el('select');
-  target.required = true;
-  for (const device of team.agents) {
-    const option = el('option', device.name);
-    option.value = device.deviceId;
-    option.selected = device.deviceId === team.managerDeviceId;
-    append(target, option);
-  }
-  const endpoint = el('input');
-  endpoint.type = 'url';
-  endpoint.required = true;
-  endpoint.placeholder = 'http://127.0.0.1:8000';
-  const model = el('input');
-  model.required = true;
-  model.maxLength = 128;
-  const name = el('input');
-  name.maxLength = 200;
-  const field = (text: string, control: HTMLElement) => {
-    const label = el('label', text);
-    append(label, control);
-    return label;
-  };
-  const add = el('button', 'Add model', 'primary');
-  add.type = 'submit';
-  const formStatus = el('p');
-  formStatus.setAttribute('role', 'status');
-  append(editorForm, field('Team computer', target), field('Loopback endpoint URL', endpoint),
-    field('Model ID', model), field('Display name (optional)', name), add, formStatus);
-  append(editor, el('summary', 'Add custom model'), editorForm);
-  if (custom && team.agents.length) append(host, editor);
+  const header = el('div', undefined, 'team-settings-heading');
+  const addButton = el('button', custom ? 'Add Model' : 'Add Account', 'primary');
+  addButton.type = 'button';
+  addButton.hidden = true;
+  append(header, el('h3', title), addButton);
+  append(host, header, status, list, pagination);
 
   let snapshot: Snapshot | undefined;
   let inventory = new Map<string, Detection[]>();
-  let selected = new Map<string, Reference>();
   let busy = true;
   let page = 0;
-  let refreshRequired = false;
   const current = () => !signal.aborted && host.isConnected;
   const canManage = () => Boolean(snapshot?.canManage && team.canManage);
-  const dirty = () => snapshot !== undefined &&
-    (snapshot.accounts.filter(includes).length !== selected.size ||
-      snapshot.accounts.some(account => includes(account) && !selected.has(key(account))));
   const updateActions = () => {
-    save.hidden = !canManage();
-    addAccount.hidden = custom || !team.canManage || snapshot?.canManage === false;
-    addAccount.disabled = busy;
-    for (const button of list.querySelectorAll<HTMLButtonElement>('.team-pool-remove')) button.disabled = busy || refreshRequired || dirty();
-    save.disabled = busy || refreshRequired || !dirty() || !team.agents.length;
-    refresh.disabled = busy || dirty() && !refreshRequired;
-    for (const input of list.querySelectorAll('input')) input.disabled = busy || refreshRequired;
-    editor.hidden = !canManage();
-    target.disabled = endpoint.disabled = model.disabled = name.disabled = add.disabled = busy || refreshRequired || dirty();
+    addButton.hidden = !team.canManage || snapshot?.canManage === false || !team.agents.length;
+    addButton.disabled = busy;
+    for (const button of list.querySelectorAll<HTMLButtonElement>('.team-pool-row-action')) button.disabled = busy;
+  };
+  const showDialog = (dialog: HTMLDialogElement, focus: HTMLElement) => {
+    const root = host.getRootNode();
+    append(root instanceof ShadowRoot ? root : host.ownerDocument.body, dialog);
+    const clear = () => { dialog.remove(); signal.removeEventListener('abort', clear); };
+    signal.addEventListener('abort', clear, { once: true });
+    dialog.addEventListener('close', clear, { once: true });
+    dialog.showModal();
+    focus.focus();
   };
 
   function renderAccounts() {
@@ -146,26 +117,8 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       }) ?? [];
       const models = custom ? detection?.models?.map(value => value.id) ?? [] : providers;
       const description = [...new Set(models), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
-      const item = el('li');
-      const canSelect = custom && canManage();
-      const container = el(canSelect ? 'label' : 'div', undefined, 'team-pool-account');
-      if (canSelect) {
-        const input = el('input');
-        input.type = 'checkbox';
-        input.checked = selected.has(referenceKey);
-        input.onchange = () => {
-          const otherAccounts = snapshot?.accounts.filter(account => !includes(account)).length ?? 0;
-          if (input.checked && selected.size + otherAccounts >= maxAccounts) {
-            input.checked = false;
-            status.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
-            return;
-          }
-          if (input.checked) selected.set(referenceKey, reference);
-          else selected.delete(referenceKey);
-          updateActions();
-        };
-        append(container, input);
-      }
+      const item = el('li', undefined, 'team-pool-entry');
+      const container = el('div', undefined, 'team-pool-account');
       const copy = el('span');
       const label = custom ? detection?.name || fallbackName : detection?.email || 'Email unavailable';
       append(copy, el('strong', label), el('small', description));
@@ -180,30 +133,39 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       }
       append(container, copy);
       append(item, container);
-      if (!custom && canManage() && snapshot?.accounts.some(account => key(account) === referenceKey)) {
-        item.classList.add('team-pool-entry');
-        const remove = el('button', 'Delete', 'team-pool-remove');
-        remove.type = 'button';
-        remove.setAttribute('aria-label', 'Delete ' + (detection?.email || providers.join(' / ') || 'account') + ' from pool');
-        remove.onclick = async () => {
-          if (busy || dirty() || !current()) return;
-          const revision = snapshot?.revision;
-          const confirmed = await confirmDialog('Delete account from pool?',
-            el('p', 'This stops sharing the account with this team. Its provider sign-in stays on ' + device.name + '.'), 'Delete from pool');
-          if (!confirmed || busy || dirty() || !current() || !snapshot || snapshot.revision !== revision) return;
-          await persistAccounts(snapshot.accounts.filter(account => key(account) !== referenceKey), 'Account deleted from pool.');
+      if (canManage() && snapshot) {
+        const shared = snapshot.accounts.some(account => key(account) === referenceKey);
+        const action = el('button', shared ? 'Delete' : 'Share', 'team-pool-row-action');
+        action.type = 'button';
+        action.setAttribute('aria-label', (shared ? 'Delete ' : 'Share ') + label);
+        action.onclick = async () => {
+          if (busy || !current() || !snapshot) return;
+          const base = snapshot;
+          if (shared) {
+            const noun = custom ? 'model' : 'account';
+            const confirmed = await confirmDialog('Remove ' + noun + ' from team?',
+              el('p', 'This stops sharing the ' + noun + ' with this team.'), 'Remove');
+            if (!confirmed || busy || !current() || snapshot !== base) return;
+            await persistAccounts(base.accounts.filter(account => key(account) !== referenceKey),
+              custom ? 'Model removed.' : 'Account removed.');
+          } else if (base.accounts.length >= maxAccounts) {
+            status.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
+          } else {
+            await persistAccounts([...base.accounts, reference], 'Model shared.');
+          }
         };
-        append(item, remove);
+        append(item, action);
       }
       append(accounts, item);
     }
     updateActions();
   }
 
-  addAccount.onclick = async () => {
+  addButton.onclick = async () => {
     if (busy || !current()) return;
-    if (!snapshot || refreshRequired) await load();
+    if (!snapshot) await load();
     if (!snapshot || !canManage() || !current()) return;
+    if (custom) { openModelEditor(); return; }
     const base = snapshot;
     const existing = new Set(base.accounts.map(key));
     const choices = new Map<string, Reference>();
@@ -252,18 +214,11 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         picker.disabled = submit.disabled = true;
         const added = await persistAccounts([...base.accounts, account], 'Account added to pool.');
         if (dialog.open) dialog.close();
-        if (!added && current()) addAccount.focus();
+        if (!added && current()) addButton.focus();
       };
       append(content, form);
     } else append(content, el('p', 'No additional model accounts were detected on this team’s computers.'), dialogActions(cancel));
-    const root = host.getRootNode();
-    const dialogParent = root instanceof ShadowRoot ? root : host.ownerDocument.body;
-    append(dialogParent, dialog);
-    const clear = () => { dialog.remove(); signal.removeEventListener('abort', clear); };
-    signal.addEventListener('abort', clear, { once: true });
-    dialog.addEventListener('close', clear, { once: true });
-    dialog.showModal();
-    (choices.size ? picker : cancel).focus();
+    showDialog(dialog, choices.size ? picker : cancel);
   };
 
   previous.onclick = () => { page--; renderAccounts(); };
@@ -271,7 +226,6 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
 
   async function load() {
     busy = true;
-    refreshRequired = false;
     status.textContent = 'Loading ' + title + '…';
     updateActions();
     try {
@@ -279,7 +233,6 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
       if (!current()) return;
       snapshot = next;
-      selected = new Map(next.accounts.filter(includes).map(account => [key(account), account]));
       inventory = new Map();
       renderAccounts();
       const devices = canManage() ? team.agents
@@ -316,21 +269,15 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       snapshot = undefined;
       inventory.clear();
       renderAccounts();
-      status.textContent = title + ' unavailable. ' + (custom ? 'Refresh to retry.' : 'Use Add Account to retry.');
+      status.textContent = title + ' unavailable.';
     } finally {
       busy = false;
       if (current()) updateActions();
     }
   }
 
-  save.onclick = () => {
-    if (!snapshot || save.disabled || !current()) return;
-    return persistAccounts([...snapshot.accounts.filter(account => !includes(account)), ...selected.values()],
-      custom ? 'Shared models saved.' : 'Account pool saved.');
-  };
-
   async function persistAccounts(accounts: Reference[], successMessage: string) {
-    if (!snapshot || busy || refreshRequired || !current()) return;
+    if (!snapshot || busy || !current()) return;
     const device = team.agents.find(agent => agent.deviceId === team.managerDeviceId) ?? team.agents[0];
     if (!device) return;
     busy = true;
@@ -343,7 +290,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         args: { action: 'model_proxy', model_action: 'team_pool_replace', team_id: team.teamId,
           expected_revision: snapshot.revision, accounts },
         persistExecution: true,
-        x_aglit_ai_tool_reason: custom ? 'Save shared custom models for the team' : 'Save the team model account pool',
+        x_aglit_ai_tool_reason: custom ? 'Update the team’s custom models' : 'Update the team model account pool',
       });
       if (!current()) return;
       if (!result.success || result.isError || result.deferred)
@@ -352,7 +299,6 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
       if (!current()) return;
       snapshot = confirmed;
-      selected = new Map(confirmed.accounts.filter(includes).map(account => [key(account), account]));
       renderAccounts();
       const confirmedKeys = new Set(confirmed.accounts.map(key));
       const matches = accounts.length === confirmedKeys.size && accounts.every(account => confirmedKeys.has(key(account)));
@@ -360,59 +306,110 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       return matches;
     } catch (error) {
       if (!current()) return;
-      refreshRequired = true;
-      status.textContent = (error instanceof Error ? error.message : 'The save could not be confirmed.') +
-        (custom ? ' Refresh before saving again.' : ' Use Add Account to reload the pool.');
+      await load();
+      if (current()) status.textContent = saveError(error, 'Couldn’t confirm the change.');
     } finally {
       busy = false;
       if (current()) updateActions();
     }
   }
-  editorForm.onsubmit = async event => {
-    event.preventDefault();
-    if (!snapshot || add.disabled || !canManage() || !current() || !team.agents.some(device => device.deviceId === target.value)) return;
-    const modelId = model.value.trim();
-    let url: URL;
-    try {
-      url = new URL(endpoint.value.trim());
-      if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-          url.username || url.password || url.hash || url.search || !modelId) throw Error('Invalid endpoint or model.');
-    } catch {
-      formStatus.textContent = 'Enter a loopback endpoint URL and a model ID.';
-      return;
+  function openModelEditor() {
+    const { dialog, content } = dialogFrame('Add Model');
+    dialog.setAttribute('aria-label', 'Add Model');
+    const form = el('form', undefined, 'team-custom-model-form');
+    const target = el('select');
+    target.required = true;
+    for (const device of team.agents) {
+      const option = el('option', device.name);
+      option.value = device.deviceId;
+      if (device.deviceId === team.managerDeviceId) option.selected = true;
+      append(target, option);
     }
-    busy = true;
-    updateActions();
-    formStatus.textContent = 'Adding custom model…';
-    try {
-      const deviceId = target.value;
-      const result = await executeTool({
-        toolName: 'p1_system', deviceId,
-        args: { action: 'model_proxy', model_action: 'team_custom_model_save', team_id: team.teamId,
-          endpoint_url: url.href, model_id: modelId, ...(name.value.trim() ? { name: name.value.trim() } : {}),
-          expected_revision: snapshot.revision },
-        persistExecution: true, x_aglit_ai_tool_reason: 'Add a custom model for the selected team',
-      });
-      if (!current()) return;
-      if (!result.success || result.isError || result.deferred)
-        throw Error(result.error || 'The model could not be confirmed.');
-      await load();
-      if (!current()) return;
-      if (!snapshot || !inventory.get(deviceId)?.some(entry =>
-        selected.has(key({ deviceId, connectionId: entry.connectionId })) && entry.models?.some(value => value.id === modelId))) {
-        throw Error('The model could not be confirmed in the team inventory.');
+    const endpoint = el('input');
+    endpoint.type = 'url';
+    endpoint.required = true;
+    endpoint.placeholder = 'http://127.0.0.1:8000';
+    const model = el('input');
+    model.required = true;
+    model.maxLength = 128;
+    const name = el('input');
+    name.maxLength = 200;
+    const field = (text: string, control: HTMLElement, hint?: string) => {
+      const label = el('label', text);
+      append(label, control);
+      if (hint) append(label, el('small', hint));
+      return label;
+    };
+    const cancel = el('button', 'Cancel');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+    const save = el('button', 'Save', 'primary');
+    save.type = 'submit';
+    const error = el('p');
+    error.setAttribute('role', 'alert');
+    append(form, field('Computer', target), field('Endpoint URL', endpoint, 'Use a localhost address on the selected computer.'),
+      field('Model ID', model), field('Display name (optional)', name), error, dialogActions(cancel, save));
+    append(content, form);
+    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (busy || !current()) return;
+      const modelId = model.value.trim();
+      let url: URL;
+      try {
+        url = new URL(endpoint.value.trim());
+        if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+            url.username || url.password || url.hash || url.search || !modelId) throw Error('Invalid endpoint or model.');
+      } catch {
+        error.textContent = 'Enter a localhost URL and a model ID.';
+        return;
       }
-      endpoint.value = model.value = name.value = '';
-      formStatus.textContent = 'Custom model added.';
-    } catch (error) {
+      const deviceId = target.value;
+      if (!team.agents.some(device => device.deviceId === deviceId)) return;
+      if (!snapshot) await load();
       if (!current()) return;
-      refreshRequired = true;
-      formStatus.textContent = (error instanceof Error ? error.message : 'Couldn’t add this model.') + ' Refresh before retrying.';
-    } finally {
-      busy = false;
-      if (current()) updateActions();
-    }
-  };
-  refresh.onclick = () => { if (!busy) { formStatus.textContent = ''; void load(); } };
+      if (!snapshot || !canManage()) {
+        error.textContent = 'Team model settings are unavailable.';
+        return;
+      }
+      busy = true;
+      updateActions();
+      target.disabled = endpoint.disabled = model.disabled = name.disabled = cancel.disabled = save.disabled = true;
+      save.textContent = 'Saving…';
+      error.textContent = '';
+      try {
+        const result = await executeTool({
+          toolName: 'p1_system', deviceId,
+          args: { action: 'model_proxy', model_action: 'team_custom_model_save', team_id: team.teamId,
+            endpoint_url: url.href, model_id: modelId, ...(name.value.trim() ? { name: name.value.trim() } : {}),
+            expected_revision: snapshot.revision },
+          persistExecution: true, x_aglit_ai_tool_reason: 'Add a custom model for the selected team',
+        });
+        if (!current()) return;
+        if (!result.success || result.isError || result.deferred)
+          throw Error(result.error || 'The model could not be confirmed.');
+        await load();
+        if (!current()) return;
+        const registered = new Set(snapshot?.accounts.map(key));
+        if (!inventory.get(deviceId)?.some(entry =>
+          registered.has(key({ deviceId, connectionId: entry.connectionId })) && entry.models?.some(value => value.id === modelId))) {
+          throw Error('The model could not be confirmed in the team inventory.');
+        }
+        status.textContent = 'Model added.';
+        dialog.close();
+        addButton.focus();
+      } catch (failure) {
+        if (!current()) return;
+        await load();
+        if (current()) error.textContent = saveError(failure, 'Couldn’t add this model.');
+      } finally {
+        busy = false;
+        if (current()) updateActions();
+        target.disabled = endpoint.disabled = model.disabled = name.disabled = cancel.disabled = save.disabled = false;
+        save.textContent = 'Save';
+      }
+    };
+    showDialog(dialog, endpoint);
+  }
   void load();
 }
