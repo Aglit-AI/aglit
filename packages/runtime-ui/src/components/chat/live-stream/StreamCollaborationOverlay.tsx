@@ -1,3 +1,4 @@
+import { StreamParticipantCursor } from './StreamParticipantCursor';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { StreamCollaborationState, StreamPoint } from '../../../../../desktop-app/shared/remote-media/streamCollaboration';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
@@ -84,11 +85,10 @@ export function StreamCollaborationOverlay({state, send, surface, video, drawing
         {state.strokes.map(line=><polyline key={line.id} points={line.points.map(p=>`${p.x*1000},${p.y*1000}`).join(' ')}
           fill="none" stroke={color(line.viewerId)} strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round"/>)}
       </svg>
-      {state.viewers.filter(viewer=>viewer.id!==state.selfId && viewer.point).map(viewer=><div key={viewer.id} className="absolute left-0 top-0"
-        style={{transform:`translate(${viewer.point!.x*rect.width}px,${viewer.point!.y*rect.height}px)`,color:color(viewer.id)}}>
-        <svg width="18" height="22" viewBox="0 0 18 22"><path d="M1 1 L16 14 L9 15 L6 21 Z" fill="currentColor" stroke="white" strokeWidth="1.5"/></svg>
-        <span className="absolute left-3 top-5 max-w-[240px] truncate rounded px-2 py-1 text-[11px] font-medium text-white shadow" style={{background:color(viewer.id)}}>{viewer.email ?? 'Local viewer'}</span>
-      </div>)}
+      {state.viewers.filter(viewer=>viewer.id!==state.selfId && viewer.point).map(viewer=>(
+        <StreamParticipantCursor key={viewer.id} label={viewer.email ?? 'Local viewer'} color={color(viewer.id)}
+          style={{transform:`translate(${viewer.point!.x*rect.width}px,${viewer.point!.y*rect.height}px)`}} />
+      ))}
     </div>
   </>;
 }
