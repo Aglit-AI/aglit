@@ -96,22 +96,19 @@ export function ApprovalRequestFallback({
   nativeComputer?: boolean;
   actionLabel?: string | null;
 }): React.ReactElement {
-  // Native scripts and protected payloads can contain credential literals. Only
-  // present the saved routing fields; never parse code to guess an exact target.
+  // Native scripts and protected payloads can contain credential literals. Show
+  // the supplied title and routing fields; never parse code to guess a target.
   const safeArgs = nativeComputer
     ? Object.fromEntries(Object.entries(args).filter(([key]) =>
         ['action', 'device_id', 'app_id', 'window_id', 'target_variable', 'stream_id', 'response'].includes(key)))
     : args;
-  const argumentRows = buildSafeApprovalRequestRows(safeArgs).slice(0, 10).map(row =>
-    nativeComputer && row.label === 'Action' && actionLabel?.trim()
-      ? { ...row, value: actionLabel.trim() }
-      : row
-  );
+  const argumentRows = buildSafeApprovalRequestRows(safeArgs).slice(0, 10);
+  const requestTitle = nativeComputer && typeof args.title === 'string' ? args.title.trim() : '';
+  const hasNativeTarget = ['app_id', 'window_id', 'target_variable', 'stream_id'].some(key => safeArgs[key]);
+  const nativeRows = argumentRows.filter(row => row.label !== 'Action');
   const rows =
     nativeComputer
-      ? [...argumentRows, ...(!['app_id', 'window_id', 'target_variable', 'stream_id'].some(key => safeArgs[key])
-          ? [{ label: 'Target', value: 'No exact app or window target was supplied in this request.' }]
-          : [])]
+      ? nativeRows
       : argumentRows.length > 0
       ? argumentRows
       : reason?.trim()
@@ -120,15 +117,44 @@ export function ApprovalRequestFallback({
 
   return (
     <div className="space-y-1">
-      {previewUnavailable ? (
+      {previewUnavailable && !nativeComputer ? (
         <div className="flex items-center gap-1.5 rounded-md bg-neutral-100 px-2 py-1.5 text-[10px] leading-[14px] text-neutral-600" role="status">
           <ImageOff size={12} aria-hidden="true" />
           No screenshot attached to this request.
         </div>
       ) : null}
-      <ToolPreviewHeader title="Request details" />
-      {rows.length > 0 ? <KeyValueGrid rows={rows} /> : (
-        <p className="text-[10px] leading-[14px] text-neutral-600">No additional request details were provided.</p>
+      {nativeComputer ? (
+        <div className="min-w-0 space-y-2 text-[10px] leading-[14px]">
+          <div className="min-w-0 space-y-1">
+            <p className="text-neutral-500">Requested action</p>
+            <p className="whitespace-pre-wrap break-words text-[11px] font-medium leading-4 text-neutral-950">
+              {requestTitle || actionLabel?.trim() || 'Computer automation'}
+            </p>
+          </div>
+          {!hasNativeTarget ? (
+            <p className="break-words rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-amber-950" role="status">
+              <span className="font-medium">App or window not specified.</span>{' '}
+              The target cannot be confirmed from this request.
+            </p>
+          ) : null}
+          {rows.length > 0 ? (
+            <dl className="min-w-0 space-y-1.5 border-t border-neutral-200 pt-2">
+              {rows.map(row => (
+                <div key={row.label} className="min-w-0">
+                  <dt className="text-neutral-500">{row.label === 'App Id' ? 'App' : row.label === 'Window Id' ? 'Window' : row.label === 'Target Variable' ? 'Saved target' : row.label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-neutral-800 [overflow-wrap:anywhere]">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <ToolPreviewHeader title="Request details" />
+          {rows.length > 0 ? <KeyValueGrid rows={rows} /> : (
+            <p className="text-[10px] leading-[14px] text-neutral-600">No additional request details were provided.</p>
+          )}
+        </>
       )}
     </div>
   );
