@@ -33,7 +33,7 @@ DEVELOPER_DIR alone does not override an inherited desktop SDKROOT. Verify a rea
 arm64 iOS15.1 object/archive with the device archive inspector; preserve failed
 native cohorts and their process evidence. No simulator component is required.
 
-Manually starting builds, packaging, signing or deployments requires Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
+Authorized local Dev work includes the focused Dev builds, compilation and guarded reloads needed to implement and verify the requested change; do not ask Allen for separate permission for those steps. Preserve resource admission, original profiles, active work and native approvals. Staging builds and releases must continue through the registered Pipelines; this Dev exception does not authorize manual Staging packaging, signing, publication or deployment. Other release operations retain their explicit authorization requirements.
 
 ## Recover the existing local Dev runtime
 
