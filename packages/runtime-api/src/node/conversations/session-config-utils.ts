@@ -172,22 +172,29 @@ export const ensureSessionConfigFile = async (
   update: (current: Record<string, unknown>) => Record<string, unknown>
 ): Promise<boolean> => {
   let created = false;
-  await enqueueSessionConfigWrite(configPath, () => fenceToolUseWrite(configPath, async () => {
-    let current: Record<string, unknown> | null = null;
-    try {
-      current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
-      if (!current || typeof current !== 'object' || Array.isArray(current)) {
-        throw new Error('Session config must be an object');
+  await enqueueSessionConfigWrite(configPath, async () => {
+    const prepare = async () => {
+      let current: Record<string, unknown> | null = null;
+      try {
+        current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+        if (!current || typeof current !== 'object' || Array.isArray(current)) {
+          throw new Error('Session config must be an object');
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    const { workspaceId: _retiredWorkspaceId, ...next } = current ? { ...current, ...update(current) } : initial;
-    if (!current || JSON.stringify(current) !== JSON.stringify(next)) {
-      await writeSessionConfigFileUnlocked(configPath, next);
-    }
-    created = current === null;
-  }));
+      const { workspaceId: _retiredWorkspaceId, ...next } = current ? { ...current, ...update(current) } : initial;
+      return { current, next, changed: !current || JSON.stringify(current) !== JSON.stringify(next) };
+    };
+    // Already initialized reads need no approval mutation lease. Re-read any
+    // actual write under the fence so another process's edits survive.
+    if (!(await prepare()).changed) return;
+    await fenceToolUseWrite(configPath, async () => {
+      const prepared = await prepare();
+      if (prepared.changed) await writeSessionConfigFileUnlocked(configPath, prepared.next);
+      created = prepared.current === null;
+    });
+  });
   return created;
 };
 
@@ -196,20 +203,27 @@ export const patchSessionConfigFile = async (
   configPath: string,
   patch: (current: Record<string, unknown>) => Record<string, unknown> | null
 ): Promise<void> =>
-  enqueueSessionConfigWrite(configPath, () => fenceToolUseWrite(configPath, async () => {
-    let current: Record<string, unknown>;
-    try {
-      current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw error;
-    }
-    if (!current || typeof current !== 'object' || Array.isArray(current)) {
-      throw new Error('Session config must be an object');
-    }
-    const fields = patch(current);
-    if (fields) await writeSessionConfigFileUnlocked(configPath, { ...current, ...fields });
-  }));
+  enqueueSessionConfigWrite(configPath, async () => {
+    const prepare = async () => {
+      let current: Record<string, unknown>;
+      try {
+        current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+      if (!current || typeof current !== 'object' || Array.isArray(current)) {
+        throw new Error('Session config must be an object');
+      }
+      const fields = patch(current);
+      return fields ? { ...current, ...fields } : null;
+    };
+    if (!await prepare()) return;
+    await fenceToolUseWrite(configPath, async () => {
+      const next = await prepare();
+      if (next) await writeSessionConfigFileUnlocked(configPath, next);
+    });
+  });
 
 export const repairSessionConfigFileSync = (
   configPath: string,
