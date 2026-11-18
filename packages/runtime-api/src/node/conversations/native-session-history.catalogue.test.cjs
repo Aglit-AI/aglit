@@ -48,6 +48,7 @@ test('employee pages merge original SQL homes, apply authorization before offset
   let taskTitle = 'Canonical task title';
   let sourceReassigned = false;
   const runtime = module.exports.createNativeSessionHistoryRuntime({ getUserDataPath: () => profile,
+    getInstalledEmployeeScope: async () => null,
     getTaskTitle: async id => id === 'task-a' ? taskTitle : undefined,
     isReassignedSourceChat: (_storage, id, scope) => sourceReassigned && id === 'task-a' &&
       scope.sessionId === 'a' && scope.deviceId === 'device' && scope.employeeId === 'employee',

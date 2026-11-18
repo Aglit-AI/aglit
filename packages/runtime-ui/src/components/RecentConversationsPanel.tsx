@@ -1385,20 +1385,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
   }, [fetchSummaries, includeRecentHistory, requestedLimit, sseConnected]);
 
-  // Fallback polling also discovers new chats when no known session is running.
+  // Native CLI files and background imports do not emit live chat events.
+  // Keep a slower inventory refresh even while SSE is connected.
   React.useEffect(() => {
-    if (!includeRecentHistory || sseConnected) {
+    if (!includeRecentHistory) {
       return;
     }
     let cancelled = false;
     let timer: number | undefined;
-    let failureDelay = 5000;
+    const refreshDelay = sseConnected ? 15000 : 5000;
+    let failureDelay = refreshDelay;
     const refresh = async () => {
       if (cancelled) return;
       if (isPageActiveForRecentConversationPolling() && !historyFetchInFlightRef.current) {
         try {
           const success = await fetchSummaries(requestedLimit, 0, { force: true });
-          failureDelay = success ? 5000 : Math.min(failureDelay * 2, 60000);
+          failureDelay = success ? refreshDelay : Math.min(failureDelay * 2, 60000);
         } catch {
           failureDelay = Math.min(failureDelay * 2, 60000);
         }

@@ -36,6 +36,7 @@ export interface NativeHistoryRuntimeBindings {
   }): boolean;
   getUserDataPath(): string;
   getBundledPythonHomePath(): string | null | undefined;
+  getHistoryPythonExecutable?(): string | undefined;
   getHistoryConverterRoot(): string;
   resolveNativeCommand(): { command: string; args: string[] };
   isSourceRuntime(): boolean;
@@ -587,8 +588,15 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
     const userHome = await canonicalDirectoryAsync(os.homedir());
     const excludeKeys = new Set([...pass.retryAfter].filter(([, after]) => after > Date.now()).map(([id]) => id));
     const { candidates } = await discoverExternalProviderHistory(userHome, { excludeKeys });
+    // Give each installed provider a turn before consuming one provider's backlog.
+    const ordinals = new Map<string, number>();
+    const ordered = candidates.map(candidate => {
+      const ordinal = ordinals.get(candidate.provider) ?? 0;
+      ordinals.set(candidate.provider, ordinal + 1);
+      return { candidate, ordinal };
+    }).sort((a, b) => a.ordinal - b.ordinal);
     let attempts = 0;
-    for (const candidate of candidates) {
+    for (const { candidate } of ordered) {
       if (attempts >= 4) break;
       const current = await nativeHistoryOwner(storage, employeeId, profileRoot, originalDeviceId);
       if (current.namespace !== admitted.namespace || current.evidence !== admitted.evidence ||
@@ -597,7 +605,7 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
       const sessionPath = storage.getFullFilePath(['agents', employeeId, 'sessions', sourceSessionId]);
       // Leave room for ordinary chats within the catalogue's bounded home inventory.
       const homes = await fs.promises.readdir(path.dirname(sessionPath)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return []; throw error;
+        if (error.code === 'ENOENT') return [] as string[]; throw error;
       });
       if (!homes.includes(sourceSessionId) && homes.length >= 500) break;
       await fs.promises.mkdir(sessionPath, { recursive: true, mode: 0o700 });
@@ -617,7 +625,7 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
         sessionId: sourceSessionId, employeeId, deviceId: originalDeviceId,
         createdAt, agentName: 'Assistant', externalProviderImport: provenance,
         nativeHistoryAccountNamespace: admitted.namespace,
-      }, () => null);
+      }, () => ({}));
       const scope = await admitNativeSessionHistory(storage, employeeId, sourceSessionId);
       const snapshotRoot = path.join(sessionPath, 'external-history');
       await fs.promises.mkdir(snapshotRoot, { recursive: true, mode: 0o700 });
@@ -639,17 +647,19 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
       }] };
       const planPath = path.join(sessionPath, 'native-history-import-plan.json');
       await fenceToolUseWrite(planPath, () => replaceJsonFileDurably(planPath, JSON.stringify(plan)));
-      const pythonHome = bindings.getBundledPythonHomePath();
-      if (!pythonHome) throw Error('Bundled history converter is unavailable');
-      const converterRoot = bindings.getHistoryConverterRoot();
       try {
+        const pythonHome = bindings.getBundledPythonHomePath();
+        const python = bindings.getHistoryPythonExecutable?.() ?? (pythonHome
+          ? path.join(pythonHome, process.platform === 'win32' ? 'python.exe' : 'bin/python3.11') : undefined);
+        if (!python) throw Error('Qualified history converter is unavailable');
+        const converterRoot = bindings.getHistoryConverterRoot();
         await withColdCodexHistoryHome(scope.originalCodexHome, async () => {
           await scope.assertCurrent();
           if (bindings.hasLiveHistoryOwner(sourceSessionId, employeeId, scope.originalCodexHome))
             throw Error('Original native chat is already active');
           await closeReader(scope.originalCodexHome);
           const result = await installOwnerPlan({
-            planPath, python: path.join(pythonHome, process.platform === 'win32' ? 'python.exe' : 'bin/python3.11'),
+            planPath, python,
             codex: nativeHistoryExecutable(), converterPath: path.join(converterRoot, 'import-provider-codex.py'),
             upstream: path.join(converterRoot, 'upstream'),
             authorize: async () => { await scope.assertCurrent(); return { ...plan.owner, admittedTargetHomes: [scope.originalCodexHome] }; },
@@ -658,8 +668,14 @@ async function importExternalProviderHistories(storage: FileStorageManager, empl
           if (!receipt?.nativeBindingVerified) throw Error('Native import binding was not verified');
           await persistNativeSessionHistory(storage, scope, validateCodexHistoryBinding(receipt.binding, scope));
         });
+        await patchSessionConfigFile(configFile, () => ({ externalProviderImportFailure: null }));
         pass.retryAfter.set(candidate.key, Infinity);
-      } catch {
+      } catch (error) {
+        // Keep the bounded failure on its private source record so an unavailable
+        // converter is diagnosable without exposing transcript content in the catalogue.
+        await patchSessionConfigFile(configFile, () => ({ externalProviderImportFailure: {
+          at: new Date().toISOString(), reason: error instanceof Error ? error.message.slice(0, 2048) : 'Unknown failure',
+        } }));
         // One incompatible source must not hide other providers or native chats.
         // Retain its exact snapshot/plan for a same-owner retry; never delete a rollout.
         await scope.assertCurrent();
@@ -817,7 +833,9 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
     throw Error('Invalid native recent chat page');
   // Discovery uses only the native installation's own employee and OS-user homes.
   // Preserve existing native history availability when a provider is unavailable.
-  void importExternalProviderHistories(storage, employeeId).catch(() => undefined);
+  void importExternalProviderHistories(storage, employeeId).catch(error => {
+    console.warn('[NativeHistory] External discovery failed:', error instanceof Error ? error.message : 'Unknown failure');
+  });
   options.signal?.throwIfAborted();
   const root = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false });
   let entries: fs.Dirent[];

@@ -82,7 +82,7 @@ function getBundledPython311(): string | undefined {
  * Returns the path to the Python executable, or undefined if not found.
  * Accepts 3.11 or 3.12 for ML package compatibility.
  */
-function findPython311(): string | undefined {
+export function findPython311(): string | undefined {
   // First, try bundled Python (preferred)
   const bundled = getBundledPython311();
   if (bundled) {
