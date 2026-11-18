@@ -5,6 +5,7 @@ import type {
   WebSocket as WorkerWebSocket,
 } from '@cloudflare/workers-types';
 import type { PushNotificationAuditRecord } from '@aglit-ai/types';
+import { NotificationHistoryIndex, parseNotificationHistoryCursor, type NotificationHistoryScope } from './notification-history-index';
 
 const RETENTION_MS = 10 * 60_000;
 const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60_000;
@@ -87,11 +88,14 @@ export class UserNotificationEventState {
   private listeners = new Set<(event: PushNotificationAuditRecord) => void>();
   private liveAttentionIds = new Set<string>();
   private historyLoaded = false;
+  private readonly notificationHistory: NotificationHistoryIndex;
 
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: { PUSH_DEVICES?: KVNamespace } = {}
-  ) {}
+  ) {
+    this.notificationHistory = new NotificationHistoryIndex(ctx.storage.sql);
+  }
 
   private async loadHistory(): Promise<void> {
     if (this.historyLoaded) return;
@@ -102,6 +106,7 @@ export class UserNotificationEventState {
       // which an overlapping old Worker version can still prune or delete.
       this.auditHistory =
         (await this.ctx.storage.get<PushNotificationAuditRecord[]>('audit')) ?? this.history;
+      for (const record of this.auditHistory) this.notificationHistory.record(record);
       this.historyLoaded = true;
     });
   }
@@ -111,16 +116,20 @@ export class UserNotificationEventState {
     if (url.pathname === '/history' && request.method === 'GET') {
       const userId = url.searchParams.get('userId');
       const limit = Number(url.searchParams.get('limit') ?? 50);
-      if (!userId || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      const scope = url.searchParams.get('scope') ?? 'all';
+      if (!userId || !Number.isInteger(limit) || limit < 1 || limit > 100 || !['participants', 'all'].includes(scope)) {
         return new Response('Invalid history query', { status: 400 });
       }
       // Only the authenticated Worker can reach this private binding. It derives
       // both the object name and this legacy migration scope from the principal.
       await this.loadHistory();
       await this.ctx.blockConcurrencyWhile(() => this.importLegacyHistory(userId));
-      return Response.json({
-        notifications: this.retained().slice(-limit).reverse(),
-      });
+      const before = url.searchParams.get('before');
+      try { parseNotificationHistoryCursor(before); } catch {
+        return new Response('Invalid history cursor', { status: 400 });
+      }
+      this.notificationHistory.prune(new Date(Date.now() - AUDIT_RETENTION_MS).toISOString());
+      return Response.json(this.notificationHistory.list(limit, scope as NotificationHistoryScope, before));
     }
     if (url.pathname === '/attention' && request.method === 'POST') {
       const record = (await request.json().catch(() => null)) as PushNotificationAuditRecord | null;
@@ -138,6 +147,7 @@ export class UserNotificationEventState {
         return new Response('Invalid notification event', { status: 400 });
       }
       await this.ctx.blockConcurrencyWhile(async () => {
+        this.notificationHistory.record(record);
         if (this.auditHistory.some(event => event.id === record.id)) return;
         this.auditHistory = [...this.retained(), record].slice(-100);
         await this.ctx.storage.put('audit', this.auditHistory);
@@ -286,8 +296,11 @@ export class UserNotificationEventState {
       })
     );
     const merged = new Map(this.retained().map(record => [record.id, record]));
-    for (const record of records)
-      if (record && !merged.has(record.id)) merged.set(record.id, record);
+    for (const record of records) {
+      if (!record) continue;
+      this.notificationHistory.record(record);
+      if (!merged.has(record.id)) merged.set(record.id, record);
+    }
     this.auditHistory = [...merged.values()]
       .filter(record => Date.parse(record.createdAt) >= Date.now() - AUDIT_RETENTION_MS)
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
@@ -300,6 +313,7 @@ export class UserNotificationEventState {
   async alarm(): Promise<void> {
     await this.loadHistory();
     await this.ctx.blockConcurrencyWhile(async () => {
+      this.notificationHistory.prune(new Date(Date.now() - AUDIT_RETENTION_MS).toISOString());
       this.auditHistory = this.retained();
       this.history = this.recent();
       if (this.history.length) await this.ctx.storage.put('events', this.history);

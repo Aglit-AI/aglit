@@ -1,4 +1,6 @@
 import { buildNativeChatSessionLink, readChatSessionTarget } from '@aglit-ai/types';
+import { parseNotificationHistoryCursor } from './notification-history-index';
+import { persistNotificationAuditRecord } from './notification-history-delivery';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
@@ -16,7 +18,6 @@ import type { EnrolledTeamEnv } from './enrolled-team';
 import { enrolledComputerIdentity } from './computer-identity';
 
 import {
-  NOTIFICATION_AUDIT_FALLBACK_PREFIX,
   type NotificationEventEnv,
   notificationEventStub,
   notificationEventStream,
@@ -88,8 +89,6 @@ type PushDeviceEntry = {
 
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const PUSH_NOTIFICATION_PREFERENCES_PREFIX = 'push-preferences:';
-const PUSH_NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
-const PUSH_NOTIFICATION_AUDIT_LIMIT = 100;
 const PUSH_DELIVERY_HEARTBEAT_MS = 5 * 60_000;
 const PRIVATE_PUSH_TITLE = 'Aglit AI';
 const PRIVATE_PUSH_BODY = 'Open Aglit to view this notification.';
@@ -331,6 +330,10 @@ const projectNotificationAttention = (
     payload.type !== 'task_created' &&
     payload.type !== 'task_updated' &&
     payload.type !== 'session_completed' &&
+    payload.type !== 'agent_message' &&
+    payload.type !== 'session_error' &&
+    payload.type !== 'todo_completed' &&
+    payload.type !== 'todo_cancelled' &&
     payload.type !== 'task_clarification_required' &&
     payload.type !== 'tool_approval_required'
   )
@@ -388,48 +391,7 @@ const persistPushNotificationAuditRecord = async (
     attempts,
     ...(attention ? { attention } : {}),
   };
-  const prefix = `${PUSH_NOTIFICATION_AUDIT_PREFIX}${recipientUserId}:`;
-  const reverseTimestamp = String(Number.MAX_SAFE_INTEGER - Date.parse(createdAt)).padStart(
-    16,
-    '0'
-  );
-  const stream = notificationEventStub(env, recipientUserId);
-  if (stream) {
-    // A stream outage must not cause the sender to repeat already-delivered OS pushes.
-    try {
-      const response = await stream.fetch('https://notification-events.internal/events', {
-        method: 'POST',
-        body: JSON.stringify(record),
-        signal: AbortSignal.timeout(
-          5_000
-        ) as unknown as import('@cloudflare/workers-types').AbortSignal,
-      });
-      if (!response.ok) throw new Error(`Notification stream publish failed (${response.status})`);
-      return;
-    } catch (error) {
-      console.warn('[Push] Notification stream publish failed', error);
-    }
-  }
-
-  // Compatibility/outage path only. Mark new fallback records so a recovered
-  // object imports them on the next authenticated history read.
-  await pushDevices.put(`${prefix}${reverseTimestamp}:${id}`, JSON.stringify(record), {
-    expirationTtl: 30 * 24 * 60 * 60,
-  });
-  if (stream) {
-    await pushDevices.put(`${NOTIFICATION_AUDIT_FALLBACK_PREFIX}${recipientUserId}`, id, {
-      expirationTtl: 30 * 24 * 60 * 60,
-    });
-  }
-
-  const listed = await pushDevices.list({
-    prefix,
-    limit: PUSH_NOTIFICATION_AUDIT_LIMIT + 25,
-  });
-  const expiredKeys = listed.keys.slice(PUSH_NOTIFICATION_AUDIT_LIMIT);
-  if (expiredKeys.length > 0) {
-    await Promise.all(expiredKeys.map(entry => pushDevices.delete(entry.name)));
-  }
+  await persistNotificationAuditRecord({ ...env, PUSH_DEVICES: pushDevices }, recipientUserId, record);
 };
 
 const isAPNsEnvironment = (value: unknown): value is APNsEnvironment =>
@@ -1015,15 +977,25 @@ export const createPushNotificationManagementWorker = (
       if (!userId) {
         return c.json({ success: false, error: 'Missing authentication data' }, 403);
       }
-      const requestedLimit = Number.parseInt(c.req.query('limit') ?? '50', 10);
-      const limit = Number.isFinite(requestedLimit)
-        ? Math.min(Math.max(requestedLimit, 1), PUSH_NOTIFICATION_AUDIT_LIMIT)
-        : 50;
+      const query = new URL(c.req.url).searchParams;
+      const limit = Number(query.get('limit') ?? 50);
+      const scope = query.get('scope') ?? 'all';
+      const before = query.get('before');
+      if ([...query.keys()].some(key => !['limit', 'scope', 'before'].includes(key)) ||
+          ['limit', 'scope', 'before'].some(key => query.getAll(key).length > 1) ||
+          !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+          !['participants', 'all'].includes(scope))
+        return c.json({ success: false, error: 'Invalid notification history query' }, 400);
+      try { parseNotificationHistoryCursor(before); } catch {
+        return c.json({ success: false, error: 'Invalid notification cursor' }, 400);
+      }
       const history = notificationEventStub(c.env as NotificationEventEnv, userId);
       if (history) {
         const target = new URL('https://notification-events.internal/history');
         target.searchParams.set('userId', userId);
         target.searchParams.set('limit', String(limit));
+        target.searchParams.set('scope', scope);
+        if (before) target.searchParams.set('before', before);
         try {
           const response = await history.fetch(target.toString(), {
             method: 'GET',
@@ -1035,32 +1007,16 @@ export const createPushNotificationManagementWorker = (
             throw new Error(`Notification history unavailable (${response.status})`);
           const result = (await response.json()) as {
             notifications: PushNotificationAuditRecord[];
+            nextCursor: string | null;
           };
-          return c.json({ success: true, notifications: result.notifications });
+          return c.json({ success: true, notifications: result.notifications, nextCursor: result.nextCursor });
         } catch (error) {
-          console.warn('[Push] Notification history unavailable; using legacy history', error);
+          console.warn('[Push] Indexed notification history unavailable', error);
+          return c.json({ success: false, error: 'Notification history temporarily unavailable' }, 503);
         }
       }
-      const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
-      const prefix = `${PUSH_NOTIFICATION_AUDIT_PREFIX}${userId}:`;
-      const listed = await pushDevices.list({ prefix, limit });
-      const records = (
-        await Promise.all(
-          listed.keys.map(async entry => {
-            const stored = await pushDevices.get(entry.name);
-            if (!stored) return null;
-            try {
-              return JSON.parse(stored) as PushNotificationAuditRecord;
-            } catch {
-              return null;
-            }
-          })
-        )
-      ).filter((record): record is PushNotificationAuditRecord => record !== null);
-      return c.json({
-        success: true,
-        notifications: records,
-      });
+      // Never present a truncated legacy page as a complete indexed history.
+      return c.json({ success: false, error: 'Notification history unavailable' }, 503);
     } catch (error) {
       console.error('❌ [Push] Notification audit read error:', error);
       return c.json({ success: false, error: 'Failed to read notification audit log' }, 500);
