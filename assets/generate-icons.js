@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run on macOS: node assets/generate-icons.js. icon.png is the approved original.
+// Run on macOS: node assets/generate-icons.js. icon.svg is the editable master.
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -11,7 +11,7 @@ const { environmentAppIcon } = require('../packages/mobile-app/scripts/environme
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const glyphSource = path.join(root, 'packages/types/assets/branding/icon-transparent.png');
-const surfaceMark = path.join(root, 'packages/types/assets/branding/surface-laptop.png');
+const surfaceMark = source;
 const surfaceDirectories = ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store'];
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 async function png(file, size, input = source) {
@@ -91,6 +91,13 @@ async function syncSharedBranding(notificationIcon) {
 }
 async function main() {
   if (process.platform !== 'darwin') throw new Error('macOS iconutil is required to regenerate the complete icon set');
+  const artwork = await fs.readFile(path.join(__dirname, 'icons/icon.svg'), 'utf8');
+  await sharp(Buffer.from(artwork)).png().toFile(source);
+  // Template/status icons use the same chevron in a single OS-tinted color.
+  const mark = artwork.match(/<g id="mark"[\s\S]*?<\/g>/)[0].replace('fill="#fff"', 'fill="#000"');
+  await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${mark}</svg>`))
+    .png().toFile(glyphSource);
+  await fs.copyFile(source, path.join(root, 'packages/types/assets/branding/surface-laptop.png'));
   for (const size of sizes) await png(`assets/icons/icon-${size}x${size}.png`, size);
   await png('assets/icons/icon.ico.png', 256);
   await png('assets/icons/linux-icon.png', 512);
@@ -105,7 +112,7 @@ async function main() {
   for (const size of [16, 32, 48, 128]) await png(`packages/chrome-extension/icons/icon-${size}x${size}.png`, size);
   await png('packages/mobile-app/assets/icon.png', 1024);
   // iOS and Android adaptive launchers apply their own corner masks.
-  const opaqueIcon = await sharp(source).flatten({ background: '#ffffff' }).png().toBuffer();
+  const opaqueIcon = await sharp(source).flatten({ background: '#000000' }).removeAlpha().png().toBuffer();
   for (const file of [
     'packages/mobile-app/assets/icon-ios.png',
     'packages/mobile-app/ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png',
@@ -113,14 +120,14 @@ async function main() {
     await fs.writeFile(path.join(root, file), opaqueIcon);
   }
   await sharp(opaqueIcon).resize(684, 684).extend({
-    top: 170, bottom: 170, left: 170, right: 170, background: '#ffffff',
+    top: 170, bottom: 170, left: 170, right: 170, background: '#000000',
   }).png().toFile(path.join(root, 'packages/mobile-app/assets/adaptive-icon.png'));
   for (const [density, scale] of [['mdpi', 1], ['hdpi', 1.5], ['xhdpi', 2], ['xxhdpi', 3], ['xxxhdpi', 4]]) {
     const directory = path.join(root, `packages/mobile-app/android/app/src/main/res/mipmap-${density}`);
     await sharp(source).resize(48 * scale, 48 * scale).webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher.webp'));
     // Adaptive masks keep the artwork within the central 72dp safe area.
     await sharp(opaqueIcon).resize(72 * scale, 72 * scale).extend({
-      top: 18 * scale, bottom: 18 * scale, left: 18 * scale, right: 18 * scale, background: '#ffffff',
+      top: 18 * scale, bottom: 18 * scale, left: 18 * scale, right: 18 * scale, background: '#000000',
     }).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher_foreground.webp'));
   }
   // OS status icons require a monochrome silhouette of the same artwork.
