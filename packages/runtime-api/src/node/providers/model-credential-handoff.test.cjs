@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {transformSync}=require('esbuild');
 const moduleFixture={exports:{}};
 vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname,'model-connection-service.ts'),'utf8'),{loader:'ts',format:'cjs'}).code,
- {module:moduleFixture,exports:moduleFixture.exports,Buffer,Date,Response,AbortSignal,require(id){return id==='./local-model-pools'?{localModelPools:()=>[]}:require(id)}});
+ {module:moduleFixture,exports:moduleFixture.exports,Buffer,Date,Response,AbortSignal,require(id){return require(id)}});
 const {ModelConnectionService}=moduleFixture.exports;
 const credentialPath=fs.readFileSync(path.join(__dirname,'../../../../types/schema/runtime-api.openapi.yaml'),'utf8')
  .split('\n').find(line=>line.startsWith('  /models/credentials: '));

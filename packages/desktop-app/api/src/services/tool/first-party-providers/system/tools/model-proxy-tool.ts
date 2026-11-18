@@ -9,8 +9,12 @@ import { currentModelOwner, userModelConnections } from '../../../../provider/us
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import { getAppBaseUrl } from '../../../../../config/remote-config';
 import { prepareSelectedUserModelConnection } from '../../../../provider/model-connection-broker';
+import { projectPreferencePrincipal } from '../../../../provider/project-preference-resolution';
+import { readTeamAccountPool, teamPoolHost } from '../../../../provider/team-model-account-pool';
+
 
 const fields: Record<string, string[]> = {
+  team_pool_inventory: ['team_id'], team_pool_replace: ['team_id','accounts','expected_revision'],
   voice_profiles: [], connect_voice: ['provider','browser_profile'], disconnect_voice: ['connection_id'], select_voice: ['connection_id'],
   catalog: ['employee_id','use_model_proxy','connection_id','local_only'],
   select: ['employee_id','provider','model_id','use_model_proxy','connection_id'],
@@ -48,9 +52,9 @@ async function discover(url: string) {
 
 /** UI and agents share this owner-scoped implementation. No endpoint secrets
  * enter the tool contract; the local endpoint owns authentication. */
-async function performModelProxy(args: Record<string, any>) {
+async function performModelProxy(args: Record<string, any>, context?: Parameters<typeof projectPreferencePrincipal>[1]) {
   const operation = args.model_action;
-  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover','voice_profiles'].includes(operation)) throw Error('Read-only model action required');
+  if (args.action === 'model_proxy_read' && !['list','credentials','catalog','discover','voice_profiles','team_pool_inventory'].includes(operation)) throw Error('Read-only model action required');
   const allowed = fields[operation];
   const metadata = ['action','model_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'];
   if (!allowed || Object.keys(args).some(key => !metadata.includes(key) && !allowed.includes(key)))
@@ -61,6 +65,32 @@ async function performModelProxy(args: Record<string, any>) {
     const current = await currentModelOwner(storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Model account changed');
   };
+  if (operation === 'team_pool_inventory' || operation === 'team_pool_replace') {
+    const teamId = args.team_id;
+    if (typeof teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(teamId)) throw Error('Team required');
+    const caller = projectPreferencePrincipal(owner, context);
+    const { deviceId, pool } = await teamPoolHost(storage, caller.token, teamId);
+    if (operation === 'team_pool_replace') {
+      if (!pool.canManage || !Number.isSafeInteger(args.expected_revision) || !Array.isArray(args.accounts))
+        throw Error('Current team administrator and pool revision required');
+      const result = await readTeamAccountPool(caller.token, teamId, {
+        expectedRevision: args.expected_revision, accounts: args.accounts,
+      });
+      return { action: 'model_proxy', team_pool: result };
+    }
+    await prepareSelectedUserModelConnection(storage);
+    const service = await userModelConnections(storage, pool.canManage && caller.ownerId === owner.ownerId ? undefined : owner.email);
+    const assigned = pool.accounts.filter(ref => ref.deviceId === deviceId).map(ref => ref.connectionId);
+    const detected = pool.canManage || assigned.length ? await service.detectedAccounts(pool.canManage ? undefined : assigned) : [];
+    const current = await teamPoolHost(storage, caller.token, teamId);
+    const currentIds = new Set(current.pool.accounts.filter(ref => ref.deviceId === deviceId).map(ref => ref.connectionId));
+    return { action: 'model_proxy', team_pool_inventory: detected
+      .filter(account => account.models.length && (current.pool.canManage || currentIds.has(account.id)))
+      .map(account => ({
+        connectionId: account.id, name: account.name, providers: [...new Set(account.models.map(model => model.provider))],
+        available: account.available && (account.expiresAt ?? Infinity) > Date.now(),
+      })) };
+  }
   if (operation === 'voice_profiles') return { action: 'model_proxy', voice_profiles: listConsumerVoiceProfiles(owner) };
   if (operation === 'connect_voice') {
     const connected = await connectConsumerVoiceAccount(storage, owner, { provider: args.provider, profileId: args.browser_profile }, assertOwner);
@@ -170,10 +200,10 @@ async function performModelProxy(args: Record<string, any>) {
 
 // Serialize registry read/modify/write operations to preserve simultaneous UI and agent saves.
 let pending: Promise<unknown> = Promise.resolve();
-export function manageModelProxy(args: Record<string, any>) {
+export function manageModelProxy(args: Record<string, any>, context?: Parameters<typeof projectPreferencePrincipal>[1]) {
   // Reads validate their original account independently and do not mutate registry state.
-  if (args.action === 'model_proxy_read') return performModelProxy(args).then(result => ({...result,action:args.action}));
-  const result = pending.then(async () => ({...await performModelProxy(args),action:args.action}));
+  if (args.action === 'model_proxy_read') return performModelProxy(args, context).then(result => ({...result,action:args.action}));
+  const result = pending.then(async () => ({...await performModelProxy(args, context),action:args.action}));
   pending = result.catch(() => undefined);
   return result;
 }

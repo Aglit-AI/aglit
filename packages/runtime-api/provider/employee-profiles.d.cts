@@ -13,6 +13,7 @@ export class EmployeeProfileStore<Profile extends { id: string } = EmployeeProfi
   readonly records: ReadonlyMap<string, Profile>;
   load(): Promise<void>;
   save(profile: Profile): Promise<Profile>;
+  updateMany(transform: (profile: Profile) => Profile | Promise<Profile>): Promise<void>;
   remove(id: string, fallback?: Profile): Promise<boolean>;
 }
 

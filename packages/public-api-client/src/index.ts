@@ -748,6 +748,9 @@ const routeSpecOverrides: RouteSpecOverrides = {
       reason: (input as PublicApiJoinRequestRejectInput).reason,
     }),
   },
+  '/team/account-pool': {
+    buildQuery: input => 'expectedRevision' in input ? {} : { teamId: input.teamId },
+  },
   '/subscriptions/checkout': {
     buildJsonBody: input => input as PublicApiSubscriptionCheckoutInput,
   },
@@ -845,6 +848,7 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
   const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
+  if (path === '/team/account-pool') return 'expectedRevision' in input ? 'POST' : 'GET';
   const pathKeys = new Set(
     [...generated.pathTemplate.matchAll(/:([^/]+)/g)].map(match => match[1])
   );

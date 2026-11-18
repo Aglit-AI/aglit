@@ -96,15 +96,12 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   return { view, connectionId: selection.connection_id };
 }
 function validateModelCommand(command, id, values) {
-  const allowed = {list:['json'],import:['home','name','json'],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],setup:[],choose:[],pool:['name','connections'],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
+  const allowed = {list:['json'],import:['home','name','json'],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],setup:[],choose:[],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
   if (!Object.hasOwn(allowed,command) || Object.keys(values).some(key=>!allowed[command].includes(key)) ||
-      (!['prefer','remove','pool','login','login-status','import'].includes(command) && id) || (['prefer','remove','pool','login','login-status','import'].includes(command) && !id)) throw Error('Invalid model command or options');
+      (!['prefer','remove','login','login-status','import'].includes(command) && id) || (['prefer','remove','login','login-status','import'].includes(command) && !id)) throw Error('Invalid model command or options');
   if(command==='import'&&(id!=='codex'||typeof values.home!=='string'||!require('node:path').isAbsolute(values.home)||values.home.length>4096||/[\x00-\x1f\x7f]/.test(values.home)||typeof values.name!=='string'||!values.name.trim()||values.name.length>100||/[\x00-\x1f\x7f]/.test(values.name)))throw Error('Use aglit models import codex --home ABSOLUTE_PROVIDER_HOME --name NAME');
   if(['login','login-status'].includes(command)&&(id!=='copilot'||command==='login-status'&&!/^[a-f0-9-]{36}$/.test(values.attempt??'')))throw Error('Use aglit models login copilot or aglit models login-status copilot --attempt ATTEMPT_ID');
   if(values.reauth!==undefined&&values.reauth!==true)throw Error('Use --reauth only to explicitly replace the Copilot login');
-  if (command === 'pool' && (!/^[A-Za-z0-9._-]{1,80}$/.test(id) || !values.name?.trim() || values.name.length > 100 ||
-      typeof values.connections !== 'string' || values.connections.length > 6400 || !values.connections.split(',').every(value => /^local:[A-Za-z0-9._:-]{1,180}$/.test(value) && !value.startsWith('local:pool:'))))
-    throw Error('Use aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B');
   if (command === 'register' && (!/^[A-Za-z0-9._:-]{1,180}$/.test(values.device || '') || !/^[a-f0-9]{64}$/.test(values.fingerprint || '')))
     throw Error('Use --device DEVICE_ID and --fingerprint with the endpoint SHA-256 fingerprint');
   if (Boolean(values.challenge) !== Boolean(values.code) || values.code && !/^[0-9]{4,12}$/.test(values.code) ||
@@ -121,8 +118,6 @@ async function modelCommand(control, command, id, values, question, selectChoice
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(values.model || '') || values.connection && !/^[A-Za-z0-9._:-]{1,200}$/.test(values.connection)) throw Error('Use aglit models test --model MODEL_ID [--connection CONNECTION_ID]');
     return control('models-test', { model_id: values.model, ...(values.connection ? { connection_id: values.connection } : {}), ...(values.harness ? { harness: 'true' } : {}) });
   }
-  if (command === 'pool') return control('models-pool-save', { pool_id: 'local:pool:' + id, name: values.name,
-    connection_ids: JSON.stringify(values.connections.split(',')) });
   if (command === 'register') {
     if (!values.device || !values.fingerprint || id) throw Error('Use aglit models register --device DEVICE_ID --fingerprint SHA256 [--name NAME]');
     if (Boolean(values.challenge) !== Boolean(values.code) || values.code && !/^[0-9]{4,12}$/.test(values.code)) throw Error('Supply both --challenge and a numeric --code');

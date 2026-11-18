@@ -293,7 +293,6 @@ Aglit discovers a signed-in Codex account from the usual local Codex home.
 **Account pools**
 
 ```sh
-aglit models pool work --name "Work accounts" --connections local:ACCOUNT_A,local:ACCOUNT_B
 ```
 
 Use the local connection IDs from `aglit models accounts`. Pool members

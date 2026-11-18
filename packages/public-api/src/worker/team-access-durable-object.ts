@@ -7,6 +7,7 @@ import {
   TeamPolicyError,
   type InvitationConversationOperation,
   type TeamRealtimeVoicePreferenceOperation,
+  type TeamAccountPoolOperation,
   type TeamTaskIdOperation,
 } from './team-access-state';
 
@@ -23,6 +24,16 @@ export class TeamAccessDurableObject extends DurableObject {
 
   fetch(request: Request) {
     return this.policyState.fetch(request);
+  }
+
+  async accountPool(team: TeamDefinition, operation: TeamAccountPoolOperation) {
+    try {
+      return { ok: true as const, value: await this.policyState.accountPool(team, operation) };
+    } catch (error) {
+      if (error instanceof TeamPolicyError)
+        return { ok: false as const, status: error.status, message: error.message };
+      throw error;
+    }
   }
 
   async taskIds(team: TeamDefinition, operation: TeamTaskIdOperation) {

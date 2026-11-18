@@ -11,6 +11,7 @@ import { teamManagementShell } from '../../management/teams';
 import { mountPasswordList } from './password-list';
 import { listTeamPasswords, revealSettingsPassword, updateSettingsPassword } from './password-settings-source';
 import { teamManagementBrowser } from '../../management/teams/browser';
+import { mountTeamAccountPool } from './TeamAccountPoolSettings';
 import { pipelineShell } from '../../management/pipelines';
 import { pipelineBrowser } from '../../management/pipelines/browser';
 import { mountPipelineRemote } from '../../management/pipelines/remote-browser.mjs';
@@ -71,6 +72,12 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
     const controller = new AbortController();
     let teamView: AbortController | undefined;
     let selected: string | null = null;
+    let navigationFocus: { selected: string | null; previous: string | null } | undefined;
+    const selectTeam = (id: string | null) => {
+      navigationFocus = { selected: id, previous: selected };
+      selected = id;
+      refresh();
+    };
     const status = root.querySelector('#sync-state')!;
     const refresh = () => {
       if (!active) return;
@@ -80,8 +87,9 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       const current = () => active && !viewSignal.aborted;
       status.textContent = 'Loading teams…';
       root.querySelector('#message')!.textContent = '';
-      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: id => { selected = id; refresh(); }, connect: (id, name) => setEnrollingTeam({ id, name }),
+      void teamManagementBrowser(components, root, getRemotePublicApiAuthHeaders, '/api' + GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'].pathTemplate, current, viewSignal, { selected, select: selectTeam, connect: (id, name) => setEnrollingTeam({ id, name }),
         connectionWarning: id => warningsRef.current.get(id),
+        mountAccountPool: mountTeamAccountPool,
         mountPasswords: (host, team, signal, onCount) => mountPasswordList(host, {
           sharedOnly: true, signal, onCount,
           load: requestSignal => listTeamPasswords(team.teamId, team.agents, team.canManage, requestSignal),
@@ -108,17 +116,32 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
             x_aglit_ai_tool_reason: 'Create the requested team on the selected computer' });
           if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Team setup needs approval or could not be confirmed. Check the original action before retrying.');
           return (result.data as { team_id: string }).team_id;
-        } }, createTeamAccessClient).catch(error => {
+        } }, createTeamAccessClient).then(() => {
+        if (!current() || !navigationFocus) return;
+        const { selected: detail, previous } = navigationFocus;
+        navigationFocus = undefined;
+        if (detail) {
+          root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+          return;
+        }
+        const previousRow = [...root.querySelectorAll<HTMLElement>('summary[data-team-id]')]
+          .find(row => row.dataset.teamId === previous && !row.closest('details')?.hidden);
+        (previousRow ?? root.querySelector<HTMLElement>('[aria-label="Find access"]'))?.focus();
+      }).catch(error => {
         if (current()) root.querySelector('#message')!.textContent = error instanceof Error ? error.message : 'Unable to load teams.';
       }).finally(() => {
         if (current()) status.textContent = '';
       });
     };
-    (root.querySelector('#team-back') as HTMLAnchorElement).onclick = event => { event.preventDefault(); selected = null; refresh(); };
+    (root.querySelector('#team-back') as HTMLAnchorElement).onclick = event => {
+      event.preventDefault();
+      selectTeam(null);
+    };
     window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, () => {
       teamView?.abort();
       root.querySelector('#teams')?.replaceChildren();
       selected = null;
+      navigationFocus = undefined;
       refresh();
     }, { signal: controller.signal });
     refresh();

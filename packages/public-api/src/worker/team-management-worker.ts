@@ -1,7 +1,10 @@
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { accountTeamDirectory, accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
-import { requestTeamPolicy, requestTeamTaskIds, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicyView } from './team-access-state';
+import {
+  isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
+  type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
+} from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
 import type { GmailSendEnv } from './gmail-send-service';
@@ -68,6 +71,81 @@ teamManagementApp.get('/api/team/access', async c => {
   }
   return c.json({ teams, partial, coverage: 'account_teams' as const });
 });
+const validTeamPoolIdentity = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+const validTeamPoolRevision = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+function readTeamPoolReferences(value: unknown): TeamAccountPoolReference[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_TEAM_POOL_ACCOUNTS) return;
+  const accounts: TeamAccountPoolReference[] = [];
+  const keys = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Object.keys(item).sort().join(',') !== 'connectionId,deviceId' ||
+        !validTeamPoolIdentity(item.deviceId) || typeof item.connectionId !== 'string' ||
+        !/^local:(?!pool:|team-pool:)[A-Za-z0-9._:-]{1,180}$/.test(item.connectionId)) return;
+    const key = JSON.stringify([item.deviceId, item.connectionId]);
+    if (keys.has(key)) return;
+    keys.add(key);
+    accounts.push({ deviceId: item.deviceId, connectionId: item.connectionId });
+  }
+  return accounts;
+}
+
+teamManagementApp.get('/api/team/account-pool', async c => {
+  const params = new URL(c.req.url).searchParams;
+  const teamId = params.get('teamId');
+  if (!validTeamPoolIdentity(teamId) || [...params.keys()].length !== 1)
+    return c.json({ error: 'Invalid team account pool selector' }, 400);
+  const team = await teamDefinition(c.env, teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
+  const { email } = getTeamManagementActor(c)!;
+  return c.json(await requestTeamAccountPool(c.env, team, { action: 'read', email }));
+});
+
+teamManagementApp.post('/api/team/account-pool', async c => {
+  const origin = c.req.header('Origin');
+  const auth = (c as import('hono').Context).get('authContext') as { source?: string } | undefined;
+  if ((origin || auth?.source === 'session') && origin !== new URL(c.req.url).origin)
+    return c.json({ error: 'Same-origin team account pool update required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 49152) return c.json({ error: 'Team account pool update too large' }, 400);
+  let body: Record<string, unknown>;
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid team account pool update' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return c.json({ error: 'Invalid team account pool update' }, 400);
+  const { teamId, expectedRevision, deviceId, sourceRevision } = body;
+  const importing = body.action === 'import';
+  const keys = Object.keys(body).sort().join(',');
+  const accounts = readTeamPoolReferences(body.accounts);
+  if (!validTeamPoolIdentity(teamId) || !validTeamPoolRevision(expectedRevision) || !accounts ||
+      keys !== (importing ? 'accounts,action,deviceId,expectedRevision,sourceRevision,teamId' : 'accounts,expectedRevision,teamId'))
+    return c.json({ error: 'Invalid team account pool update' }, 400);
+
+  const actor = getTeamManagementActor(c)!;
+  const team = await teamDefinition(c.env, teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
+  const access = await requestTeamPolicy<TeamPolicyView>(c.env, team, { action: 'view', email: actor.email });
+  if (!access.canManage) return c.json({ error: 'Accepted team administrator required' }, 403);
+  if (importing && (!validTeamPoolIdentity(deviceId) || !validTeamPoolRevision(sourceRevision) ||
+      !accounts.length || accounts.some(account => account.deviceId !== deviceId)))
+    return c.json({ error: 'Import requires accounts from one original computer' }, 400);
+  if (importing && team.ownerUserId !== actor.userId)
+    return c.json({ error: 'Original computer owner required for account pool import' }, 403);
+  const devices = [...new Set(accounts.map(account => account.deviceId))];
+  if (devices.some(id => !team.deviceIds.includes(id)))
+    return c.json({ error: 'Pool accounts must belong to current team computers' }, 409);
+  for (let start = 0; start < devices.length; start += 8) {
+    const enrolled = await Promise.all(devices.slice(start, start + 8).map(id =>
+      enrolledComputerIdentity(c.env, id, { requireEnabled: true })));
+    if (enrolled.some(identity => !identity || identity.ownerUserId !== team.ownerUserId))
+      return c.json({ error: 'Pool accounts require an enrolled team computer' }, 403);
+  }
+  const operation = importing
+    ? { action: 'import' as const, deviceId: deviceId as string, sourceRevision: sourceRevision as number }
+    : { action: 'replace' as const };
+  return c.json(await requestTeamAccountPool(c.env, team, { ...operation, email: actor.email, expectedRevision, accounts }));
+});
+
 teamManagementApp.post('/api/team/enrollment', async c => {
   if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin enrollment required' }, 403);
   const text = await c.req.text();
