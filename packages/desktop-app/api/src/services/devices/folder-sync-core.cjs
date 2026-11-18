@@ -438,7 +438,7 @@ class FolderSyncCore {
           try{content=await streamRegular(file, block => { blocks.push(hash(block)); });}
           catch(error){if(!fetchHeadChanged(name,file,error))throw error;deferredFetchHead=true;continue;}
           if(syncEngineTimingEnabled)contentReadMs+=performance.now()-readStarted;
-          item={signature,file:{path:name,...content,blocks,executable:(stat.mode&0o111)!==0}};
+          item={signature,resolved:file,file:{path:name,...content,blocks,executable:(stat.mode&0o111)!==0}};
           this.cache.set(key,item);
         }
         files.push(item.file);
@@ -785,9 +785,20 @@ class FolderSyncCore {
       await this.persist(context);return;
     }
     const {document,receipt,root}=context;
-    const watch=this.watches.get(record.employeeId+'/'+record.folder.id),generation=watch?.generation,heads=document.heads();
-    let unchanged=!initial&&!receipt.initializing&&watch?.signature===hash(JSON.stringify(record))&&watch.appliedGeneration===generation&&watch.appliedHeads===heads;
-    if(unchanged){const stat=await fs.lstat(root);unchanged=stat.isDirectory()&&!stat.isSymbolicLink()&&stat.dev===watch.device&&stat.ino===watch.inode&&watch.generation===generation&&this.watches.get(record.employeeId+'/'+record.folder.id)===watch;}
+    const watchKey=record.employeeId+'/'+record.folder.id;
+    const watch=this.watches.get(watchKey),generation=watch?.generation,heads=document.heads();
+    const watchCurrent=()=>watch?.generation===generation&&this.watches.get(watchKey)===watch;
+    const excludes=context.excludes??record.folder.excludes;
+    const matchingWatch=!initial&&!receipt.initializing&&watch?.root===root&&watch.signature===hash(JSON.stringify(record));
+    const matchingScan=matchingWatch&&watch.scanGeneration===generation&&watch.scanResult?.excludes&&isDeepStrictEqual(watch.scanResult.excludes,excludes);
+    let unchanged=matchingWatch&&watch.appliedGeneration===generation&&watch.appliedHeads===heads;
+    let scannedFiles;
+    if(unchanged||matchingScan){
+      const stat=await fs.lstat(root);
+      const valid=stat.isDirectory()&&!stat.isSymbolicLink()&&stat.dev===watch.device&&stat.ino===watch.inode&&watchCurrent();
+      unchanged=unchanged&&valid;
+      if(valid&&matchingScan&&!unchanged)scannedFiles=new Map(watch.scanResult.files.map(file=>[file.path,file]));
+    }
     // An unchanged manifest under the same live filesystem generation needs no
     // path walk. Receipt and peer-confirmation updates still run below.
     const entries=unchanged?[]:document.entries(),folded=new Map(),conflicts=unchanged?[...(receipt.conflict_paths||[])]:[];
@@ -795,7 +806,7 @@ class FolderSyncCore {
       const known=new Set(entries.map(item=>item.entry.path));
       for(const name of Object.keys(receipt.files))if(!known.has(name))entries.push({entry:{path:name,size:0,hash:'',blocks:[],executable:false,deleted:true},versions:[]});
     }
-    const priorNames=new Map(Object.entries(receipt.files).map(([name,value])=>[name.normalize('NFC').toLowerCase(),{name,hash:value}]));
+    const priorNames=new Map(entries.length?Object.entries(receipt.files).map(([name,value])=>[name.normalize('NFC').toLowerCase(),{name,hash:value}]):[]);
     for(const {entry}of entries){relative(entry.path);if(ignored(entry.path,context.excludes??record.folder.excludes)||entry.deleted)continue;
       const normalized=entry.path.normalize('NFC').toLowerCase();if(folded.has(normalized)&&folded.get(normalized)!==entry.path)throw Error('Names conflict across operating systems');folded.set(normalized,entry.path);
     }
@@ -804,6 +815,13 @@ class FolderSyncCore {
       if(versions.length){for(const version of versions)await this.recover(context,name,version);conflicts.push(name);continue;}
       const alias=folded.get(name.normalize('NFC').toLowerCase());
       if(entry.deleted&&alias&&alias!==name){delete receipt.files[name];delete receipt.executables[name];continue;}
+      // Leave an already applied regular file alone when the live watch still
+      // covers the scan that verified it. Links and all writes need fresh guards.
+      if(scannedFiles&&watchCurrent()&&!watch.scanLinks?.has(name)&&!entry.deleted&&receipt.files[name]===entry.hash){
+        const scanned=scannedFiles.get(name),cached=this.cache.get(root+'\0'+name);
+        if(scanned&&cached?.file===scanned&&cached.resolved===path.join(root,...name.split('/'))&&
+          scanned.hash===entry.hash&&scanned.executable===entry.executable)continue;
+      }
       // A source checkout keeps its internal links. Replicas materialize their
       // contents, but remote edits must never replace a link or write its target.
       if(record.folder.role==='share'){
@@ -1127,8 +1145,9 @@ class FolderSyncCore {
       if(!record.folder.enabled||this.layoutErrors.has(record.employeeId+'/'+record.folder.id))continue;
       const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
       const retryDue=(receipt.retry_at||0)<=this.now();
-      // File events must not bypass the cooldown for an over-budget folder.
-      if((retryDue||receipt.status!=='limited'&&this.dirty.has(key))&&!this.jobs.has(key)&&this.jobs.size<2){
+      // File events should wake healthy folders, but cannot bypass a failure cooldown.
+      const dirty=this.dirty.has(key)&&receipt.status!=='limited'&&receipt.status!=='blocked';
+      if((retryDue||dirty)&&!this.jobs.has(key)&&this.jobs.size<2){
         this.dirty.delete(key);this.tickCursor=(index+1)%records.length;
         // Preserve the existing two-transfer cap while rotating ready projects.
         // A large or unavailable project cannot hold the scheduler's other slot.
