@@ -2215,6 +2215,18 @@ paths:
                 properties:
                   deviceId: { type: string }
                   teamId: { type: string }
+                  supportsAdd: { type: boolean }
+                  files:
+                    type: array
+                    maxItems: 128
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name, size]
+                      properties:
+                        id: { type: string, pattern: '^[a-f0-9]{64}$' }
+                        name: { type: string, maxLength: 200 }
+                        size: { type: integer, minimum: 1, maximum: 65536 }
                   passwords:
                     type: array
                     items:
@@ -2235,7 +2247,7 @@ paths:
         - { name: teamId, in: query, schema: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' } }
       operationId: changeAgentPasswordSettings
       tags: [Agents]
-      summary: Reveal one password or update an existing shared password
+      summary: Reveal, add or update credentials and transfer private credential files
       x-remote-access: true
       security: [{ oauth: [] }]
       requestBody:
@@ -2245,20 +2257,34 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [action, id]
+              required: [action]
               properties:
-                action: { type: string, enum: [reveal, update] }
+                action: { type: string, enum: [reveal, update, create_credential, upload_file, download_file] }
                 id: { type: string, pattern: '^[a-f0-9]{64}$' }
+                website: { type: string, minLength: 1, maxLength: 300 }
+                username: { type: string, maxLength: 300 }
                 password: { type: string, format: password, writeOnly: true, minLength: 1, maxLength: 8192 }
-              if:
-                properties:
-                  action: { const: update }
-              then: { required: [password] }
-              else:
-                not: { required: [password] }
+                name: { type: string, minLength: 1, maxLength: 200 }
+                content: { type: string, format: byte, writeOnly: true, minLength: 1, maxLength: 87384 }
+              oneOf:
+                - properties: { action: { const: reveal } }
+                  required: [id]
+                  not: { anyOf: [{ required: [password] }, { required: [website] }, { required: [username] }, { required: [name] }, { required: [content] }] }
+                - properties: { action: { const: update } }
+                  required: [id, password]
+                  not: { anyOf: [{ required: [website] }, { required: [username] }, { required: [name] }, { required: [content] }] }
+                - properties: { action: { const: create_credential } }
+                  required: [website, username, password]
+                  not: { anyOf: [{ required: [id] }, { required: [name] }, { required: [content] }] }
+                - properties: { action: { const: upload_file } }
+                  required: [name, content]
+                  not: { anyOf: [{ required: [id] }, { required: [password] }, { required: [website] }, { required: [username] }] }
+                - properties: { action: { const: download_file } }
+                  required: [id]
+                  not: { anyOf: [{ required: [password] }, { required: [website] }, { required: [username] }, { required: [name] }, { required: [content] }] }
       responses:
         '200':
-          description: Requested password revealed or updated
+          description: Protected credential or file action completed
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
@@ -2271,6 +2297,8 @@ paths:
                 properties:
                   success: { const: true }
                   password: { type: string }
+                  name: { type: string }
+                  content: { type: string, format: byte }
         '400': { description: Invalid input }
         '403': { description: Original employee device owner required }
         '404': { description: Password no longer available }
@@ -3973,6 +4001,10 @@ paths:
                       model: { type: [string, 'null'] }
                       useModelProxy: { type: boolean }
                       connectionId: { type: [string, 'null'], maxLength: 200 }
+                      voiceConnectionId:
+                        type: [string, 'null']
+                        maxLength: 200
+                        description: The original-device voice account explicitly selected by the owner. Availability is reported on that account.
                   catalog:
                     oneOf:
                       - type: 'null'

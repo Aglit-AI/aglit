@@ -8,7 +8,7 @@ const ts = require('typescript');
 
 // Compile the real store with only identity/transport boundaries replaced.
 // Files and the owner-private credential reader/writer remain real.
-function load(filename, replacements = {}) {
+function load(filename, replacements = {}, globals = {}) {
   const exports = {};
   const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
@@ -17,7 +17,7 @@ function load(filename, replacements = {}) {
     if (Object.hasOwn(replacements, name)) return replacements[name];
     if (require('node:module').isBuiltin(name)) return require(name);
     throw Error('Unexpected dependency: ' + name);
-  }, process, Buffer, AbortSignal }, { filename });
+  }, process, Buffer, AbortSignal, ...globals }, { filename });
   return exports;
 }
 function fixture(t) {
@@ -170,4 +170,105 @@ test('owner settings edit preserves the grant and rejects a stale team', async t
   assert.deepEqual([...records.values()], [grant]);
   assert.equal((await api.readLocalSharedDeviceCredential(storage, ownerSettings,
     'example.test', 'team', 'one')).password, 'fixture-updated');
+});
+
+test('protected settings creates an exact team grant and refuses duplicates and stale teams', async t => {
+  const { api, storage, context } = fixture(t);
+  const viewer = { employeeId: context.employeeId, userId: 'owner' };
+  const assertOwner = async () => {};
+  await assert.rejects(api.createSharedPassword(storage, viewer, 'example.test', 'fixture', 'different-team',
+    'synthetic credential', assertOwner), /scope changed/);
+  await api.createSharedPassword(storage, viewer, 'example.test', 'fixture', 'team', 'synthetic credential', assertOwner);
+  await assert.rejects(api.createSharedPassword(storage, viewer, 'example.test', 'fixture', 'team',
+    'replacement fixture', assertOwner), /already exists/);
+  const read = await api.readLocalSharedDeviceCredential(storage, viewer, 'example.test', 'team', 'fixture');
+  assert.equal(read.password, 'synthetic credential');
+});
+
+test('protected file upload stores only safe metadata, validates size and enforces owner and team download', async t => {
+  const { api, storage, records, context, directory, changeOwner } = fixture(t);
+  const viewer = { employeeId: context.employeeId, userId: 'owner' };
+  const payload = Buffer.from([0, 1, 2, 3, 255]).toString('base64');
+  const assertOwner = async () => {};
+  await assert.rejects(api.createSharedCredentialFile(storage, viewer, 'team', 'large.bin',
+    Buffer.alloc(api.maxSharedCredentialFileBytes + 1).toString('base64'), assertOwner), /Invalid shared file/);
+  await assert.rejects(api.createSharedCredentialFile(storage, viewer, 'team', 'rejected.bin', payload,
+    async () => { throw Error('Protected viewer revoked'); }), /Protected viewer revoked/);
+  await api.createSharedCredentialFile(storage, viewer, 'team', 'fixture.bin', payload, assertOwner);
+  await assert.rejects(api.createSharedCredentialFile(storage, viewer, 'team', 'fixture.bin', payload, assertOwner), /already exists/);
+  const [id, metadata] = [...records.entries()][0];
+  assert.equal(metadata.content, undefined);
+  assert.equal(JSON.stringify(await api.listSharedCredentialFiles(storage, viewer, 'team')).includes(payload), false);
+  const file = await api.readSharedCredentialFile(storage, viewer, 'team', id);
+  assert.equal(file.name, 'fixture.bin');
+  assert.equal(file.content, payload);
+  assert.equal(fs.statSync(path.join(directory, 'credentials/shared-credential-files', id + '.json')).mode & 0o777, 0o600);
+  await assert.rejects(api.readSharedCredentialFile(storage, viewer, 'another-team', id), /scope changed/);
+  changeOwner();
+  await assert.rejects(api.readSharedCredentialFile(storage, viewer, 'team', id), /Authenticated credential owner required/);
+});
+
+test('concurrent new credentials cannot overflow the original listing capacity', async t => {
+  const { api, storage, records, context } = fixture(t);
+  for (let i = 0; i < 127; i++) records.set('existing-' + i, { ownerId: 'unrelated-owner' });
+  const viewer = { employeeId: context.employeeId, userId: 'owner' };
+  const outcomes = await Promise.allSettled(['one', 'two'].map(username =>
+    api.createSharedPassword(storage, viewer, 'example.test', username, 'team', 'synthetic value', async () => {})));
+  assert.equal(outcomes.filter(value => value.status === 'fulfilled').length, 1);
+  assert.equal(outcomes.find(value => value.status === 'rejected').reason.message, 'Shared credential limit reached');
+  assert.equal(records.size, 128);
+  assert.equal((await api.listLocalCredentials(storage, viewer, undefined, undefined, true)).credentials.length, 1);
+});
+
+test('protected settings mutations require both original viewer and current team administration', async () => {
+  const writes = [];
+  let canManage = false;
+  let listedDeviceId = 'device';
+  let roleChecks = 0;
+  const original = { ownerId: 'owner', role: 'fixture' };
+  const { createAgentPasswordSettingsHandlers } = load(path.join(__dirname, '../../routers/agent-password-settings-handlers.ts'), {
+    '@aglit-ai/runtime-api/node/conversations/session-config-utils': { getLocalSessionDeviceId: () => 'device' },
+    '../middleware/native-history-routing': { isNativeHistoryIpcRequest: () => false },
+    '../services/provider/installed-desktop-owner': { readInstalledDesktopOwner: async () => null },
+    '../services/provider/computer-use-history-owner': { readComputerUseHistoryOwner: async () => original },
+    '../services/provider/user-model-connections': { currentModelOwner: async () => ({ ownerId: 'owner', token: 'fixture' }) },
+    '../config/remote-config': { getPublicApiBaseUrl: () => 'https://fixture.example.test' },
+    '../utils/public-api-client': { createBearerAuthHeaders: () => ({ Authorization: 'Bearer synthetic' }) },
+    '../services/devices/team-device-credentials': {
+      maxSharedCredentialFileBytes: 65536, listLocalCredentials: async () => ({ team_id: 'team', credentials: [] }),
+      listSharedCredentialFiles: async () => [], createSharedPassword: async () => { writes.push('credential'); },
+      createSharedCredentialFile: async () => { writes.push('upload'); },
+      readSharedCredentialFile: async () => { writes.push('download'); return { name: 'fixture.txt', content: 'AA==' }; },
+    },
+    '../services/tool/first-party-providers/system/tools/passwords-tool': { normalizeWebsite: value => value.trim().toLowerCase() },
+  }, { URL, fetch: async url => {
+    assert.equal(url.href, 'https://fixture.example.test/api/team/access');
+    roleChecks++;
+    return { ok: true, json: async () => ({ teams: [{ teamId: 'team', canManage, agents: [{ deviceId: listedDeviceId }] }] }) };
+  } });
+  const handlers = createAgentPasswordSettingsHandlers({ userDataPath: '/fixture' });
+  const request = async (body, deviceId = 'device', teamId = 'team') => {
+    const req = { params: { employeeId: 'employee' }, query: { teamId }, body,
+      authorizedAgentSettingsScope: { employeeId: 'employee', primaryLaptopDeviceId: deviceId, assertCurrent: async () => {} } };
+    const res = { code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+    await handlers.action(req, res);
+    return res;
+  };
+  const create = { action: 'create_credential', website: 'example.test', username: 'fixture', password: 'synthetic credential' };
+  const upload = { action: 'upload_file', name: 'fixture.txt', content: 'AA==' };
+  const download = { action: 'download_file', id: 'a'.repeat(64) };
+  assert.equal((await request(create, 'other-device')).code, 403);
+  assert.equal((await request(create, 'device', 'another-team')).code, 403);
+  assert.equal(roleChecks, 0);
+  for (const input of [create, upload, download]) assert.equal((await request(input)).code, 403);
+  assert.deepEqual(writes, []);
+  canManage = true;
+  listedDeviceId = 'removed-device';
+  assert.equal((await request(upload)).code, 403);
+  listedDeviceId = 'device';
+  assert.equal((await request({ ...upload, name: '../fixture.txt' })).code, 400);
+  assert.equal((await request(create)).code, 200);
+  assert.equal((await request(upload)).code, 200);
+  assert.equal((await request(download)).body.content, 'AA==');
+  assert.deepEqual(writes, ['credential', 'upload', 'download']);
 });

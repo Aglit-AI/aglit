@@ -141,9 +141,9 @@ export async function shareVerifiedRemoteDesktopPin(storage: FileStorageManager,
 }
 
 async function saveCredential(storage: FileStorageManager, current: Awaited<ReturnType<typeof scope>>,
-  grant: Grant, password: string, mode?: WriteMode) {
+  grant: Grant, password: string, mode?: WriteMode, assertOwner?: () => Promise<void>) {
   const key = grantKey(grant.ownerId, grant.teamId, grant.service, grant.username);
-  return withCredentialWrite(key, async () => {
+  return withCredentialWrite(database, () => withCredentialWrite(key, async () => {
     await current.assertCurrent();
     const existing = await storage.get<Grant>(database, key);
     if (existing && (existing.ownerId !== grant.ownerId || existing.teamId !== grant.teamId ||
@@ -152,14 +152,91 @@ async function saveCredential(storage: FileStorageManager, current: Awaited<Retu
       throw Error('Credential sharing grant changed');
     if (mode === 'create' && existing) throw Error('Credential already exists; use update');
     if (mode === 'update' && !existing) throw Error('Credential does not exist; use create');
+    if (!existing && (await storage.list(database)).length >= 128) throw Error('Shared credential limit reached');
     await current.assertCurrent();
+    await assertOwner?.();
     writePrivateCredentialFile(credentialPath(grant.ownerId, grant.teamId, grant.service, grant.username),
       { version: 1, ...grant, password } satisfies SavedCredential);
     await current.assertCurrent();
     await storage.put(database, key, grant);
     await current.assertCurrent();
     return { team_id: grant.teamId, source_device_id: grant.deviceId, requires_source_online: true };
+  }));
+}
+
+/** Protected Settings input uses the same owner/device/team grant as imported credentials. */
+export async function createSharedPassword(storage: FileStorageManager, context: ToolExecutionContext,
+  service: string, username: string, expectedTeamId: string, password: string, assertOwner: () => Promise<void>) {
+  const current = await scope(storage, context, true);
+  if (current.team.teamId !== expectedTeamId) throw Error('Shared password scope changed');
+  return saveCredential(storage, current, {
+    ownerId: current.owner.ownerId, teamId: current.team.teamId, deviceId: current.deviceId,
+    service, username: isDeviceCredentialService(service) ? undefined : username,
+  }, password, 'create', assertOwner);
+}
+
+const fileDatabase = 'security/team-credential-files';
+export const maxSharedCredentialFileBytes = 64 * 1024;
+type FileGrant = { ownerId: string; teamId: string; deviceId: string; name: string; size: number };
+type SavedFile = FileGrant & { version: 1; content: string };
+const fileKey = (file: FileGrant) =>
+  createHash('sha256').update(JSON.stringify([file.ownerId, file.teamId, file.deviceId, file.name])).digest('hex');
+const filePath = (id: string) =>
+  path.join(PathManager.getUserDataPath(), 'credentials', 'shared-credential-files', id + '.json');
+
+function ownsSharedFile(current: Awaited<ReturnType<typeof scope>>, grant: FileGrant, id: string) {
+  return grant.ownerId === current.owner.ownerId && grant.teamId === current.team.teamId &&
+    grant.deviceId === current.deviceId && id === fileKey(grant);
+}
+
+export async function listSharedCredentialFiles(storage: FileStorageManager, context: ToolExecutionContext,
+  expectedTeamId: string) {
+  const current = await scope(storage, context, true);
+  if (current.team.teamId !== expectedTeamId) throw Error('Shared file scope changed');
+  const keys = await storage.list(fileDatabase);
+  if (keys.length > 128) throw Error('Bounded shared file listing required');
+  const files: { id: string; name: string; size: number }[] = [];
+  for (const id of keys) {
+    const grant = await storage.get<FileGrant>(fileDatabase, id);
+    if (grant && ownsSharedFile(current, grant, id)) files.push({ id, name: grant.name, size: grant.size });
+  }
+  await current.assertCurrent();
+  return files.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function createSharedCredentialFile(storage: FileStorageManager, context: ToolExecutionContext,
+  expectedTeamId: string, name: string, content: string, assertOwner: () => Promise<void>) {
+  const current = await scope(storage, context, true);
+  if (current.team.teamId !== expectedTeamId) throw Error('Shared file scope changed');
+  const bytes = Buffer.from(content, 'base64');
+  const size = bytes.length;
+  const valid = size > 0 && size <= maxSharedCredentialFileBytes && bytes.toString('base64') === content;
+  bytes.fill(0);
+  if (!valid) throw Error('Invalid shared file');
+  const grant = { ownerId: current.owner.ownerId, teamId: current.team.teamId, deviceId: current.deviceId, name, size };
+  const id = fileKey(grant);
+  return withCredentialWrite(fileDatabase, async () => {
+    if (await storage.get<FileGrant>(fileDatabase, id)) throw Error('Shared file already exists');
+    if ((await storage.list(fileDatabase)).length >= 128) throw Error('Shared file limit reached');
+    await current.assertCurrent();
+    await assertOwner();
+    writePrivateCredentialFile(filePath(id), { version: 1, ...grant, content } satisfies SavedFile);
+    await current.assertCurrent();
+    await storage.put(fileDatabase, id, grant);
   });
+}
+
+export async function readSharedCredentialFile(storage: FileStorageManager, context: ToolExecutionContext,
+  expectedTeamId: string, id: string) {
+  const current = await scope(storage, context, true);
+  if (current.team.teamId !== expectedTeamId) throw Error('Shared file scope changed');
+  const grant = await storage.get<FileGrant>(fileDatabase, id);
+  if (!grant || !ownsSharedFile(current, grant, id)) return null;
+  const file = readPrivateCredentialFile<SavedFile>(filePath(id));
+  if (!file || file.version !== 1 || !ownsSharedFile(current, file, id) || file.size !== grant.size ||
+      typeof file.content !== 'string') return null;
+  await current.assertCurrent();
+  return { name: file.name, content: file.content };
 }
 
 /** Metadata only, restricted to this owner's grants on this original device. */
