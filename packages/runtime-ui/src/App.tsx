@@ -326,9 +326,12 @@ function RemoteScopedApp() {
 
   return (
     <>
-      {remote.accountScopeEmail && (!isStandaloneServer() || remote.hasResolvedDeviceContext)
+      {remote.status !== 'needs_2fa' && remote.accountScopeEmail &&
+          (!isStandaloneServer() || remote.hasResolvedDeviceContext)
         ? <AppShell remoteScoped={true} /> : bootstrapFallback}
-      {retainedChatDock}
+      <React.Activity mode={remote.status === 'needs_2fa' ? 'hidden' : 'visible'}>
+        {retainedChatDock}
+      </React.Activity>
     </>
   );
 }
