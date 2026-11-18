@@ -263,11 +263,18 @@ body,
 }
 
 .aglit-count-badge {
-  background: rgb(255 255 255 / 0.96);
-  box-shadow:
-    0 0 0 1px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.38),
-    0 0 12px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.3);
-  color: rgb(10 10 10 / 0.96);
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #000;
+  color: #fff;
+  box-shadow: none;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .settings-section-shell {

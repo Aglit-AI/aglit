@@ -5,6 +5,8 @@ import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
+import { deriveSessionActivityState, useSessionStreamingStore } from '@/stores/sessionStreamingStore';
+import { CountBadge } from '../CountBadge';
 
 import React, { useCallback, useRef } from 'react';
 
@@ -57,10 +59,12 @@ export function EmployeePageHeader({
   onNewTask,
   newTaskHref,
   reviewSummary,
-  todoCount = 0,
   chatMode,
 }: EmployeePageHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
+  const activeChatCount = useSessionStreamingStore(state => Object.values(state.activeSessions)
+    .filter(row => (!recentChatDeviceId || !row.deviceId || row.deviceId === recentChatDeviceId) &&
+      deriveSessionActivityState(row).isRunActive).length);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
@@ -143,7 +147,6 @@ export function EmployeePageHeader({
               <span className="aglit-remote-new-chat-label">New Chat</span>
             </a>
           ) : null}
-          <ApprovalOversightLauncher deviceId={recentChatDeviceId} />
           {onNewTask || newTaskHref ? (
             <a
               href={newTaskHref ?? '#'}
@@ -173,13 +176,14 @@ export function EmployeePageHeader({
                 ref={chatsMenuRef}
                 type="button"
                 onClick={onToggleChats}
-                className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
-                aria-label="Chat"
+                className={`aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
+                aria-label={activeChatCount ? `Chat, ${activeChatCount} active` : 'Chat'}
                 aria-expanded={chatsOpen}
                 aria-haspopup="dialog"
                 title="Chat"
               >
                 <MessageCircle className="h-4 w-4" />
+                <CountBadge count={activeChatCount} className="absolute -right-1 -top-1" />
               </button>
               <AnchoredMenu
                 isOpen={Boolean(chatsOpen && chatsPanel)}
@@ -228,13 +232,9 @@ export function EmployeePageHeader({
               title="Tasks"
             >
               <ListTodo className="h-4 w-4" />
-              {todoCount > 0 ? (
-                <span className="aglit-remote-header-todo-count aglit-count-badge absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none">
-                  {todoCount > 9 ? '9+' : todoCount}
-                </span>
-              ) : null}
             </a>
           ) : null}
+          <ApprovalOversightLauncher deviceId={recentChatDeviceId} />
           <button
             type="button"
             onClick={() => {
