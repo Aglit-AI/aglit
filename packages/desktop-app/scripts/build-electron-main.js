@@ -343,8 +343,12 @@ async function build() {
       external: externalModules,
     });
     if (sourceApi) await require('./source-api-esbuild-plugin.cjs').recordSourceApiInputs(esbuild, mainBuild, packageDir, externalModules);
-    const mutableRuntimeImports = Object.values(mainBuild.metafile.outputs).flatMap(output =>
-      output.imports.filter(value => value.external && value.path.startsWith('@aglit-ai/runtime-api')));
+    // Only source-profile main shares the identity module initialized by its
+    // external source API. Controllers, workers and sealed releases stay bundled.
+    const mutableRuntimeImports = Object.entries(mainBuild.metafile.outputs).flatMap(([file, output]) =>
+      output.imports.filter(value => value.external && value.path.startsWith('@aglit-ai/runtime-api') &&
+        !(sourceApi && path.basename(file) === 'main.js' &&
+          value.path === '@aglit-ai/runtime-api/node/conversations/session-config-utils')));
     if (mutableRuntimeImports.length)
       throw new Error('Shared runtime modules must be bundled into the selected generation');
     assertNoPrivateManagedData(mainBuild.metafile);
