@@ -439,11 +439,20 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     set(state => ({ viewedUpdates: {}, viewedUpdateEpoch: state.viewedUpdateEpoch + 1 })),
   refreshViewedUpdate: async chat => {
     const epoch = get().viewedUpdateEpoch;
+    const key = viewedUpdateScopeKey(chat);
     const { getRuntimeAPI } = await import('../api/runtime-api');
     const result = await getRuntimeAPI().getChatViewedUpdate(requireViewedUpdateScope(chat));
     if (get().viewedUpdateEpoch !== epoch) throw new Error('Participant changed');
+    const current = get().viewedUpdates[key];
+    // A read started before the acknowledgement can return after it. The same
+    // revision cannot become unread again for this participant.
+    if (current?.viewed && !result.viewed &&
+        current.participantKey === result.participantKey &&
+        current.latestRevision === result.latestRevision) {
+      return current;
+    }
     set(state => ({
-      viewedUpdates: { ...state.viewedUpdates, [viewedUpdateScopeKey(chat)]: result },
+      viewedUpdates: { ...state.viewedUpdates, [key]: result },
     }));
     return result;
   },

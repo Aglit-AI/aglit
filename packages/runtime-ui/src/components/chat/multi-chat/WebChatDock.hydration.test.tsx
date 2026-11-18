@@ -13,7 +13,7 @@ const mockViewedUpdate = jest.fn((_chat: unknown, enabled: boolean) =>
   enabled ? { viewed: false } : null);
 const mockDockState = {
   accountScopeKey: 'email:allen@aglit.ai',
-  updateChat: jest.fn(), removeAutomaticChat: mockRemove,
+  openChat: jest.fn(), updateChat: jest.fn(), removeAutomaticChat: mockRemove,
   viewChatUpdate: jest.fn(), acknowledgeChatReveal: jest.fn(),
 };
 jest.mock('../../../stores/webChatDockStore', () => ({
@@ -76,8 +76,13 @@ jest.mock('../live-stream/useAssignedStreamDevices', () => ({
 jest.mock('../dialog/ChatDialog', () => ({ ChatDialog: () => <div>Loaded conversation</div> }));
 jest.mock('../live-stream/CollapsedStreamPreview', () => ({ CollapsedStreamPreview: () => null }));
 jest.mock('./CompactChatHeader', () => ({
-  CompactChatHeader: ({ attention }: { attention: string | null }) =>
-    <header data-attention={attention}>Task chat</header>,
+  CompactChatHeader: ({ attention, onRestore }: { attention: string | null; onRestore?: () => void }) =>
+    <header
+      data-attention={attention}
+      role={onRestore ? 'button' : undefined}
+      aria-label={onRestore ? 'Restore chat' : undefined}
+      onClick={onRestore}
+    >Task chat</header>,
 }));
 jest.mock('./miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
 
@@ -92,6 +97,26 @@ it('refreshes unread attention for a minimized chat without loading its transcri
   expect(mockViewedUpdate).toHaveBeenCalledWith(minimizedChat, true);
   expect(screen.getByText('Task chat').getAttribute('data-attention')).toBe('reply');
   expect(mockRead).not.toHaveBeenCalled();
+});
+
+it('clears the dark border and acknowledges the reply once when restoring a minimized chat', async () => {
+  const item = { ...chat, minimized: true, openReason: 'explicit' as const };
+  const props = { onClose: jest.fn(), onExpand: jest.fn() };
+  const view = render(<WebChatDock {...props} chats={[item]} />);
+  const card = screen.getByRole('article', { name: 'Task chat' });
+  expect(card.classList.contains('border-neutral-950')).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Restore chat' }));
+  expect(mockDockState.viewChatUpdate).toHaveBeenCalledTimes(1);
+  expect(mockDockState.viewChatUpdate).toHaveBeenCalledWith(item);
+
+  view.rerender(<WebChatDock {...props} chats={[{ ...item, minimized: false }]} />);
+  await act(async () => observers.filter(observer => !observer.disconnected && observer.targets.length).forEach(observer =>
+    observer.callback(
+      [{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
+      {} as IntersectionObserver
+    )));
+  expect(card.classList.contains('border-neutral-950')).toBe(false);
 });
 
 it('keeps saved positions visible and offers retry after a failed authorization read', () => {

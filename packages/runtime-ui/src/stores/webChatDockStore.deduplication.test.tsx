@@ -1,4 +1,13 @@
-import { type MiniChatDescriptor, useWebChatDockStore } from './webChatDockStore';
+import { type MiniChatDescriptor, useWebChatDockStore, viewedUpdateScopeKey } from './webChatDockStore';
+
+const mockGetViewedUpdate = jest.fn();
+const mockUpdateViewedUpdate = jest.fn();
+jest.mock('../api/runtime-api', () => ({
+  getRuntimeAPI: () => ({
+    getChatViewedUpdate: mockGetViewedUpdate,
+    updateChatViewedUpdate: mockUpdateViewedUpdate,
+  }),
+}));
 
 jest.mock('../config/api-auth-storage', () => ({
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:test-credentials-changed',
@@ -11,9 +20,33 @@ const chat: MiniChatDescriptor = {
 };
 
 beforeEach(() => {
+  jest.resetAllMocks();
   localStorage.clear();
   useWebChatDockStore.setState({ accountScopeKey: null, chats: [], viewedUpdates: {}, chatRevealRequest: null });
   useWebChatDockStore.getState().setAccountScope('email:allen@aglit.ai');
+});
+
+it('keeps a confirmed read when an earlier refresh returns the same unread reply', async () => {
+  const unread = { participantKey: 'viewer', latestRevision: 'reply-1', viewed: false, closed: false, canClose: true };
+  const viewed = { ...unread, viewed: true };
+  mockGetViewedUpdate.mockResolvedValueOnce(unread);
+  mockUpdateViewedUpdate.mockResolvedValueOnce(viewed);
+  const store = useWebChatDockStore.getState();
+  await store.refreshViewedUpdate(chat);
+
+  let finishRefresh!: (receipt: typeof unread) => void;
+  mockGetViewedUpdate.mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve; }));
+  const staleRefresh = store.refreshViewedUpdate(chat);
+  await expect(store.viewChatUpdate(chat)).resolves.toBe(true);
+  finishRefresh(unread);
+  await staleRefresh;
+
+  const receipt = () => useWebChatDockStore.getState().viewedUpdates[viewedUpdateScopeKey(chat)];
+  expect(receipt()).toEqual(viewed);
+  const newReply = { ...unread, latestRevision: 'reply-2' };
+  mockGetViewedUpdate.mockResolvedValueOnce(newReply);
+  await store.refreshViewedUpdate(chat);
+  expect(receipt()).toEqual(newReply);
 });
 
 it('retains the task binding when a bulk open repeats a chat without task metadata', () => {

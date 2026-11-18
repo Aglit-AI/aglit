@@ -1648,7 +1648,7 @@ function ResolvedRemoteChatPage({
     sessionIdParam,
     floatingChatViewport,
   ]);
-  const compactViewedUpdate = useChatViewedUpdate(compactDockChat);
+  useChatViewedUpdate(compactDockChat);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);
   }, []);
@@ -6671,7 +6671,6 @@ function ResolvedRemoteChatPage({
                 <div className="shrink-0">
                   <CompactChatHeader
                     chat={compactDockChat}
-                    attention={compactViewedUpdate && !compactViewedUpdate.viewed ? 'reply' : null}
                     active={
                       deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {})
                         .isRunActive ||

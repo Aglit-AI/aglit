@@ -728,7 +728,7 @@ const MiniChat = memo(function MiniChat({
       ref={articleRef}
       onClickCapture={event => {
         const target = event.target as HTMLElement;
-        if (target.closest('button')) return;
+        if (minimized || target.closest('button')) return;
         void useWebChatDockStore.getState().viewChatUpdate(chat);
       }}
       tabIndex={-1}
@@ -740,7 +740,7 @@ const MiniChat = memo(function MiniChat({
         minimized
           ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
           : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
-      } ${attention && attention !== 'input' ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
+      } ${minimized && attention && attention !== 'input' ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
       aria-label={renderedChat.title || 'Open chat'}
     >
       <CompactChatHeader
