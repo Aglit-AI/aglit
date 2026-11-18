@@ -100,7 +100,7 @@ const persistDockScrollLeft = (scrollLeft: number, accountScopeKey: string | nul
 };
 
 const DOCK_SCROLL_SETTLE_MS = 120;
-const NEW_CHAT_HISTORY_RETRY_DELAYS_MS = [1_000, 2_500];
+const NEW_CHAT_HISTORY_RETRY_DELAYS_MS = [1_000, 2_500, 5_000, 10_000];
 
 export const isMissingMiniChatConversationError = (error: unknown): boolean => {
   const status =
@@ -353,7 +353,11 @@ const MiniChat = memo(function MiniChat({
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const readAttemptRef = useRef(0);
   const reconnectAttemptRef = useRef<{ scopeKey: string; attempt: number; count: number } | null>(null);
-  const [scheduledReconnect, setScheduledReconnect] = useState<{ scopeKey: string; delayMs: number } | null>(null);
+  const [historyRetry, setHistoryRetry] = useState<{
+    scopeKey: string;
+    delayMs: number;
+    reconnect: boolean;
+  } | null>(null);
   const deniedAttemptRef = useRef(0);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const [hydrationFailure, setHydrationFailure] = useState<ChatHydrationFailure | null>(null);
@@ -429,30 +433,32 @@ const MiniChat = memo(function MiniChat({
 
   const retryHistory = () => {
     reconnectAttemptRef.current = null;
-    setScheduledReconnect(null);
+    setHistoryRetry(null);
     setHydrationAttempt(attempt => attempt + 1);
   };
 
   useEffect(() => {
-    if (scheduledReconnect?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;
+    if (historyRetry?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;
     const timer = setTimeout(() => {
-      const previous = reconnectAttemptRef.current;
-      reconnectAttemptRef.current = {
-        scopeKey: chatReadScopeKey,
-        attempt: hydrationAttempt + 1,
-        count: previous?.scopeKey === chatReadScopeKey ? previous.count + 1 : 1,
-      };
-      setScheduledReconnect(null);
+      if (historyRetry.reconnect) {
+        const previous = reconnectAttemptRef.current;
+        reconnectAttemptRef.current = {
+          scopeKey: chatReadScopeKey,
+          attempt: hydrationAttempt + 1,
+          count: previous?.scopeKey === chatReadScopeKey ? previous.count + 1 : 1,
+        };
+      }
+      setHistoryRetry(null);
       setHydrationAttempt(attempt => attempt + 1);
-    }, scheduledReconnect.delayMs);
+    }, historyRetry.delayMs);
     return () => clearTimeout(timer);
-  }, [scheduledReconnect, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationAttempt]);
+  }, [historyRetry, chatReadScopeKey, canReadHistory, needsHistoryNow, hydrationAttempt]);
 
   useEffect(() => {
     if (deniedHydrationScopeKey === chatReadScopeKey &&
       deniedAttemptRef.current === hydrationAttempt) return;
     if (!canReadHistory || pendingHistoryRead.current === chatReadScopeKey ||
-        scheduledReconnect?.scopeKey === chatReadScopeKey) return;
+        historyRetry?.scopeKey === chatReadScopeKey) return;
     // A new approval or a retry needs a fresh read even if a previous
     // snapshot was already displayed for this scope.
     if ((hasAuthoritativeConversation || hasWarmHistory) && !hasPendingApproval &&
@@ -465,7 +471,6 @@ const MiniChat = memo(function MiniChat({
         employeeId: chat.employeeId, accountScopeKey,
       });
     };
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let handledRead = false;
     pendingHistoryRead.current = chatReadScopeKey;
     void hydrationQueue
@@ -534,10 +539,6 @@ const MiniChat = memo(function MiniChat({
         const denied = shouldRevokeChatRead(error);
         if (!isCurrentScope() && !(denied && historyAdmission.current?.readScope === chatReadScopeKey)) return;
         handledRead = true;
-        const retryWhenNearby = () => {
-          if (isCurrentScope() && historyAdmission.current?.allowed)
-            setHydrationAttempt(attempt => attempt + 1);
-        };
         const status = (error as { status?: number } | null)?.status;
         const launchRetryDelay = NEW_CHAT_HISTORY_RETRY_DELAYS_MS[hydrationAttempt];
         if (launchRetryDelay !== undefined && !hasAuthoritativeConversation && !hasWarmHistory &&
@@ -546,7 +547,7 @@ const MiniChat = memo(function MiniChat({
           // The send can clear the marker before a history read started during
           // launch returns. Retry the read, never the already-dispatched message.
           launchHistoryScopeRef.current = hydrationScopeKey;
-          retryTimer = setTimeout(retryWhenNearby, launchRetryDelay);
+          setHistoryRetry({ scopeKey: chatReadScopeKey, delayMs: launchRetryDelay, reconnect: false });
           return;
         }
         launchHistoryScopeRef.current = null;
@@ -559,7 +560,7 @@ const MiniChat = memo(function MiniChat({
         const delayMs = chatReadReconnectDelay(error, previous?.scopeKey === chatReadScopeKey ? previous.count : 0);
         if (delayMs !== null) {
           // Keep this read out of the device queue while the connection recovers.
-          setScheduledReconnect({ scopeKey: chatReadScopeKey, delayMs });
+          setHistoryRetry({ scopeKey: chatReadScopeKey, delayMs, reconnect: true });
           return;
         }
         setHydrationFailure({ scopeKey: chatReadScopeKey, reason: classifyChatHydrationFailure(error) });
@@ -582,10 +583,6 @@ const MiniChat = memo(function MiniChat({
               historyAdmission.current.allowed) setHydrationAttempt(attempt => attempt + 1);
         }
       });
-
-    return () => {
-      if (retryTimer) clearTimeout(retryTimer);
-    };
   }, [
     hydrationScopeKey,
     chatReadScopeKey,
@@ -593,7 +590,7 @@ const MiniChat = memo(function MiniChat({
     deniedHydrationScopeKey,
     hydrationAttempt,
     canReadHistory,
-    scheduledReconnect,
+    historyRetry,
     hasPendingApproval,
     hasAuthoritativeConversation,
     hasWarmHistory,
