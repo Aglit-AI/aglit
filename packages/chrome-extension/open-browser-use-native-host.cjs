@@ -63,6 +63,18 @@ function frames(stream, receive, fail) {
   });
   stream.on('error',fail);
 }
+function isMacChrome(executable) {
+  const suffix='Google Chrome.app/Contents/MacOS/Google Chrome';
+  if(![path.join('/Applications',suffix),path.join(os.homedir(),'Applications',suffix)].includes(executable))
+    return false;
+  // Chrome supports both system-wide and per-user installation. A pathname
+  // alone must not let a replacement executable become the original browser.
+  if(fs.realpathSync(executable)!==executable)return false;
+  execFileSync('/usr/bin/codesign',['--verify','--strict','-R',
+    'anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
+    executable],{stdio:'pipe',timeout:3000});
+  return true;
+}
 function browserParent() {
   if(process.platform==='win32') {
     return windowsCall('browser-parent',process.ppid);
@@ -72,7 +84,7 @@ function browserParent() {
     const uid=Number(execFileSync('/bin/ps',['-p',String(pid),'-o','uid='],{encoding:'utf8',timeout:1500}).trim());
     if(uid!==process.getuid())throw Error('Original browser OS user changed');
     const command=execFileSync('/bin/ps',['-p',String(pid),'-o','comm='],{encoding:'utf8',timeout:1500}).trim();
-    if(process.platform==='darwin' && command==='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+    if(process.platform==='darwin' && isMacChrome(command))
       return {pid,appId:'com.google.Chrome',appName:'Google Chrome'};
     if(process.platform==='linux' && /\/(?:google-chrome|chrome)$/.test(command))
       return {pid,appId:'google-chrome',appName:'Google Chrome'};
@@ -109,7 +121,7 @@ async function resolveConnection(userData) {
   if(browserUid!==process.getuid())throw Error('Original browser OS user changed');
   const executable=execFileSync('/bin/ps',['-p',String(value.browserPid),'-o','comm='],{encoding:'utf8',timeout:1500}).trim();
   if(process.platform==='darwin' && (value.browser.appId!=='com.google.Chrome' ||
-      executable!=='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') ||
+      !isMacChrome(executable)) ||
     process.platform==='linux' && (value.browser.appId!=='google-chrome' || !/\/(?:google-chrome|chrome)$/.test(executable)))
     throw Error('Original native browser identity changed');
   const transportRoot=socketRoot(userData);
