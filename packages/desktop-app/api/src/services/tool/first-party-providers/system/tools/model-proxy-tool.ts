@@ -86,10 +86,12 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
     const current = await teamPoolHost(storage, caller.token, teamId);
     const currentIds = new Set(current.pool.accounts.filter(ref => ref.deviceId === deviceId).map(ref => ref.connectionId));
     return { action: 'model_proxy', team_pool_inventory: detected
-      .filter(account => account.models.length && (current.pool.canManage || currentIds.has(account.id)))
+      .filter(account => currentIds.has(account.id) || current.pool.canManage && account.models.length)
       .map(account => ({
         connectionId: account.id, name: account.name, providers: [...new Set(account.models.map(model => model.provider))],
         available: account.available && (account.expiresAt ?? Infinity) > Date.now(),
+        ...(account.credentialInfo?.email && !account.id.startsWith('local:custom:')
+          ? { email: account.credentialInfo.email } : {}),
         ...(account.id.startsWith('local:custom:') ? { models: account.models.map(model => ({ id: model.id, name: model.name })) } : {}),
         ...(account.quota ? { quota: account.quota } : {}),
       })) };
