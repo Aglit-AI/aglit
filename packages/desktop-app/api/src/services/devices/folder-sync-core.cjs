@@ -7,11 +7,15 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
+const { setTimeout: delay } = require('node:timers/promises');
 const { projectSyncExcludes, ignored } = require('./folder-sync-policy.cjs');
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
 const MAX_RECEIVER_SESSIONS = 4;
+const MAX_SCAN_ENTRIES = 100_000;
+const SCAN_PAUSE_MS = 10;
+const SCAN_BUDGET_MESSAGE = 'Folder scan exceeded the 100,000-entry budget. Exclude large generated directories in .aglitignore or sync a smaller folder.';
 const RECEIVER_SESSION_TTL_MS = 600_000;
 // A pending transfer wakes again in 500 ms and the periodic check runs every
 // 30–35 seconds. Allow time for a 60-second private request before reclaiming.
@@ -183,6 +187,7 @@ class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, layout, now = Date.now}) {
     this.layout=layout;this.projectSources=new Map();this.layoutErrors=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
+    this.savedDocuments=new WeakMap();
     this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
   }
   locations(employeeId,folderId) {
@@ -361,26 +366,41 @@ class FolderSyncCore {
     let pathAdmissionMs=0,contentReadMs=0;
     // Git ignores describe version control, not the contents of a synced folder.
     const links=changedNames?watch.scanLinks:new Set();
-    const walk=async (dir,prefix='')=>{for(const entry of await fs.readdir(dir,{withFileTypes:true})) {
-        const name=prefix+entry.name; if(ignored(name+(entry.isDirectory()?'/':''),excludes))continue;
-        relative(name);
-        if(entry.isDirectory())await walk(path.join(dir,entry.name),name+'/');
-        else if(entry.isFile()||entry.isSymbolicLink()){
-          if(entry.isSymbolicLink())links.add(name);
-          names.push(name);
-        }else throw Error('Unsupported source filesystem entry');
-    }};
     // Watch events can name a link target instead of the link. Check each
     // admitted link again through sourceFile without walking unrelated paths.
-    if(changedNames)names=[...changedNames,...links];else await walk(root);
+    if(changedNames)names=[...changedNames,...links];
+    else {
+      // Stream one directory at a time so a wide tree cannot allocate an
+      // unbounded listing and a deep tree cannot exhaust directory handles.
+      const directories=[{dir:root,prefix:''}];
+      let visited=0;
+      while(directories.length){
+        const {dir,prefix}=directories.pop();
+        for await(const entry of await fs.opendir(dir)){
+          if(++visited>MAX_SCAN_ENTRIES)throw Error(SCAN_BUDGET_MESSAGE);
+          if(visited%256===0)await delay(SCAN_PAUSE_MS);
+          const name=prefix+entry.name;
+          const isDirectory=entry.isDirectory();
+          if(ignored(name+(isDirectory?'/':''),excludes))continue;
+          relative(name);
+          if(isDirectory)directories.push({dir:path.join(dir,entry.name),prefix:name+'/'});
+          else if(entry.isFile()||entry.isSymbolicLink()){
+            if(entry.isSymbolicLink())links.add(name);
+            names.push(name);
+          }else throw Error('Unsupported source filesystem entry');
+        }
+      }
+    }
     reportSyncEnginePhase('scan-inventory',inventoryStarted);
     names=[...new Set(changedNames?names:[...names,...knownPaths])];
+    if(names.length>MAX_SCAN_ENTRIES)throw Error(SCAN_BUDGET_MESSAGE);
     const changed=new Set(changedNames?names:[]);
     const files=changedNames?watch.scanResult.files.filter(item=>!changed.has(item.path)):[];
     const seen=new Set(files.map(item=>item.path.normalize('NFC').toLowerCase()));
     const sorted=names.sort();
     // Admit at most four paths at a time; content buffers remain strictly serial.
     for(let offset=0;offset<sorted.length;offset+=4) {
+      if(offset>0&&offset%128===0)await delay(SCAN_PAUSE_MS);
       const batchStarted=syncEngineTimingEnabled?performance.now():0;
       const admissions=await Promise.allSettled(sorted.slice(offset,offset+4).map(async name=>{
         if(ignored(name,excludes))return null; relative(name);
@@ -465,10 +485,24 @@ class FolderSyncCore {
     this.locks.set(key,operation);try{return await operation;}finally{if(this.locks.get(key)===operation)this.locks.delete(key);}
   }
   async persist(context) {
-    const bytes=context.document.save();
-    const capacity=await fs.statfs(context.location.state);
-    if(capacity.bavail*capacity.bsize<bytes.length+256*1024*1024)throw Error('Insufficient disk headroom for synchronization state');
-    await atomic(path.join(context.location.state,'document.automerge'),bytes);
+    const {document,location}=context;
+    const file=path.join(location.state,'document.automerge');
+    const heads=document.heads(),previous=this.savedDocuments.get(document);
+    const stamp=async()=>{
+      try {
+        const stat=await fs.lstat(file,{bigint:true});
+        return stat.isFile()?[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':'):null;
+      } catch(error) {if(error.code!=='ENOENT')throw error;return null;}
+    };
+    // A peer exchange can update its receipt without changing the document.
+    // Reuse only the exact file we successfully wrote for these heads.
+    if(!previous?.stamp||previous.heads!==heads||previous.stamp!==await stamp()){
+      const bytes=document.save();
+      const capacity=await fs.statfs(location.state);
+      if(capacity.bavail*capacity.bsize<bytes.length+256*1024*1024)throw Error('Insufficient disk headroom for synchronization state');
+      await atomic(file,bytes);
+      this.savedDocuments.set(document,{heads,stamp:await stamp()});
+    }
     await atomic(context.location.receipt,JSON.stringify(context.receipt));
   }
   async capture(record,context,resolvePaths=[]) {
@@ -1092,7 +1126,9 @@ class FolderSyncCore {
       const index=(start+offset)%records.length,record=records[index];
       if(!record.folder.enabled||this.layoutErrors.has(record.employeeId+'/'+record.folder.id))continue;
       const key=record.employeeId+'/'+record.folder.id,receipt=await json(this.locations(record.employeeId,record.folder.id).receipt,{});
-      if((this.dirty.has(key)||(receipt.retry_at||0)<=this.now())&&!this.jobs.has(key)&&this.jobs.size<2){
+      const retryDue=(receipt.retry_at||0)<=this.now();
+      // File events must not bypass the cooldown for an over-budget folder.
+      if((retryDue||receipt.status!=='limited'&&this.dirty.has(key))&&!this.jobs.has(key)&&this.jobs.size<2){
         this.dirty.delete(key);this.tickCursor=(index+1)%records.length;
         // Preserve the existing two-transfer cap while rotating ready projects.
         // A large or unavailable project cannot hold the scheduler's other slot.
