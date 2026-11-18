@@ -528,7 +528,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         icon.setAttribute('aria-hidden', 'true');
         pairing.prepend(icon, ' ');
         pairingActions.set(pairing, team.agents);
-        append(computersPanel, pairing);
+        card.insertBefore(pairing, tabList);
       }
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
@@ -641,6 +641,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
       }
     };
     search.oninput = filter; filter();
+  }
+  if (navigation?.mountPasswords) {
+    window.addEventListener('aglit:team-device-verified', () => {
+      void load().catch(error => {
+        if (current()) message.textContent = error instanceof Error ? error.message : 'Unable to refresh team access.';
+      });
+    }, { signal });
   }
   await load();
 }

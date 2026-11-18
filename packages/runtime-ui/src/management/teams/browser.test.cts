@@ -182,6 +182,35 @@ test('the team 2FA action only appears when a computer needs browser verificatio
   assert.equal(button.hidden, true);
 });
 
+test('team verification refreshes the password list and preserves its selected tab', async t => {
+  const team = { teamId: 'demo', teamName: 'Demo Team', canManage: true, members: [],
+    agents: [{ deviceId: 'computer', name: 'Agle' }] };
+  const dom = browserFixture(t, async () => Response.json({ partial: false, teams: [team] }));
+  const { document } = dom.window;
+  let pairingRequired = true;
+  let mounted = 0;
+  let refreshed!: () => void;
+  const afterVerification = new Promise<void>(resolve => { refreshed = resolve; });
+  await teamManagementBrowser(managementComponents, document, () => ({}), '/api/team/access',
+    () => true, undefined, { selected: 'demo', select() {}, connect() {},
+      connectionWarning: () => pairingRequired ? TEAM_PAIRING_REQUIRED_WARNING : undefined,
+      mountPasswords() {
+        if (++mounted === 2) queueMicrotask(refreshed);
+        return { clear() {} };
+      },
+    }, createTeamAccessClient);
+  document.querySelector<HTMLButtonElement>('#team-tab-passwords')!.click();
+  const pairing = document.querySelector<HTMLButtonElement>('.team-pairing-action')!;
+  assert.equal(pairing.hidden, false);
+  assert.ok(pairing.compareDocumentPosition(document.querySelector('[role=tablist]')!) &
+    dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  pairingRequired = false;
+  dom.window.dispatchEvent(new dom.window.Event('aglit:team-device-verified'));
+  await afterVerification;
+  assert.equal(document.querySelector('#team-tab-passwords')?.getAttribute('aria-selected'), 'true');
+  assert.equal(document.querySelector<HTMLButtonElement>('.team-pairing-action')?.hidden, true);
+});
+
 test('collapsed teams show the shared password count and Team Edit uses the same list', async t => {
   const team = { teamId: 'team', teamName: 'Release Team', canManage: true, members: [], agents: [] };
   const dom = browserFixture(t, async () => Response.json({ partial: false, teams: [team] }));
