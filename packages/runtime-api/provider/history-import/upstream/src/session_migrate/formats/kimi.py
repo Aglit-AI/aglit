@@ -77,7 +77,7 @@ def serialize(
         records.append(
             {
                 "type": "context.append_message",
-                "employeeId": "main",
+                "agentId": "main",
                 "message": message,
                 "time": next_time(event),
             }
@@ -186,7 +186,7 @@ def serialize(
             records.append(
                 {
                     "type": "context.apply_compaction",
-                    "employeeId": "main",
+                    "agentId": "main",
                     "summary": event.text,
                     "compactedCount": 0,
                     "time": next_time(event),
