@@ -89,6 +89,8 @@ async function retireLegacyAdmissionHolds(service: Service): Promise<void> {
 export function getDevicePipelineRuntime(): Service {
   if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
+  let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
+  const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   const developmentProfile = sourceDevelopmentProfile();
   if (developmentProfile) {
     // Native custody checks and source preparation may block for seconds on
@@ -112,6 +114,12 @@ export function getDevicePipelineRuntime(): Service {
         nodeEnvironment: localNodeEnvironment,
         admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
         externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
+        agentAdapter: {
+          getStepNotificationScope: () => agentRuntime().getStepNotificationScope(),
+          notifyStepCompleted: input => agentRuntime().notifyStepCompleted(input),
+          start: async () => { throw Error('Source development agent execution is unavailable'); },
+          poll: async () => { throw Error('Source development agent execution is unavailable'); },
+        },
         onError,
       },
     });
@@ -124,8 +132,6 @@ export function getDevicePipelineRuntime(): Service {
     sourceDevelopmentRuntime = true;
     return runtime;
   }
-  let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
-  const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   // Preserve the original Computer Use queue. Other app profiles own their
   // own queue; Staging must never claim the production worker's SQLite lease.
   const storage = container.resolve<FileStorageManager>('StorageManager');
@@ -166,6 +172,8 @@ export function getDevicePipelineRuntime(): Service {
     agentAdapter: {
       tracksSubmission: true,
       getRepairScope: () => agentRuntime().getRepairScope(),
+      getStepNotificationScope: () => agentRuntime().getStepNotificationScope(),
+      notifyStepCompleted: input => agentRuntime().notifyStepCompleted(input),
       start: input => agentRuntime().start(input),
       recoverAdmission: input => agentRuntime().recoverAdmission(input),
       cancelUnstartedAdmission: input => agentRuntime().cancelUnstartedAdmission(input),
