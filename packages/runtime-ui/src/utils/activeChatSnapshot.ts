@@ -33,7 +33,7 @@ export async function readActiveChatSnapshot(
           .map(line => line.slice(5).trimStart()).join('\n');
         if (!data) continue;
         const event = await decode(JSON.parse(data)) as { type?: string; sessions?: ActiveSession[] };
-        if (event?.type === 'sessions' && Array.isArray(event.sessions)) return event.sessions.filter(isWorkingChat);
+        if (event?.type === 'sessions' && Array.isArray(event.sessions)) return event.sessions.filter(session => session.hasPendingApproval || isWorkingChat(session));
       }
     }
   } finally {

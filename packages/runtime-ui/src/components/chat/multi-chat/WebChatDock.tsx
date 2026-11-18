@@ -379,7 +379,7 @@ const MiniChat = memo(function MiniChat({
     // launch hands off to history. Account or chat revocation changes this key.
     if (hasWarmHistory || hasPendingLaunch) presentedScopeRef.current = hydrationScopeKey;
   }, [hasWarmHistory, hasPendingLaunch, hydrationScopeKey]);
-  const needsHistoryNow = isRuntimeInRange || hasPendingLaunch || hasPendingApproval;
+  const needsHistoryNow = isRuntimeInRange || hasPendingLaunch;
   const canReadHistory = isDocumentVisible && (
     hasPendingLaunch || !minimized && (needsHistoryNow || shouldPrefetch)
   );
@@ -709,7 +709,7 @@ const MiniChat = memo(function MiniChat({
 
   const shouldActivateRuntimeSurface =
     !minimized && (hasActiveVoice || hasPendingLaunch ||
-      (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
+      (isDocumentVisible && isRuntimeInRange));
   // Suspend live effects in a background tab while retaining visible dialog state.
   const shouldMountRuntimeSurface = shouldActivateRuntimeSurface ||
     (!minimized && (runtimeOpenedInViewport || (isDocumentVisible && shouldPrefetch)));
