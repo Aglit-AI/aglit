@@ -30,9 +30,9 @@ function ensurePackageDependencies(directory,{nativeIos=false}={}){
 
  for(const cwd of directories){
   const installArgs=[
-   // Desktop bundles model-proxy source through relative imports. Prepare that
-   // build-only workspace closure without adding it to packaged production deps.
-    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...','--filter','@aglit-ai/server...']:[])]),...(mobile?[nativeIos?'--node-linker=hoisted':'--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--public-hoist-pattern=smol-toml']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone',...(desktop?['--prod=false']:[])]:[])];
+   // Desktop bundles Public API and model-proxy source through relative imports.
+   // Install their workspace dependencies without adding them to the packaged app.
+    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...','--filter','@aglit-ai/server...','--filter','@aglit-ai/public-api...']:[])]),...(mobile?[nativeIos?'--node-linker=hoisted':'--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--public-hoist-pattern=smol-toml']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone',...(desktop?['--prod=false']:[])]:[])];
   // The mobile predicate above already requires Darwin and admitted normal CD.
   // Other platforms and direct/manual installs retain their original command.
   const command=[pnpm.executable,...pnpm.args,...installArgs];
