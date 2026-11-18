@@ -15,7 +15,6 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { agentKeys } from '../useAgents';
-import { readDocumentVisibility, subscribeToDocumentVisibility } from '../useDocumentVisibility';
 import { sessionEventsManager } from './sessionEventsManager';
 
 const isRemoteSessionDebugLoggingEnabled = (() => {
@@ -190,7 +189,6 @@ class SSESubscriptionManager {
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
   private localStoppedSessions: Map<string, { employeeId?: string; stoppedAt: number }> = new Map();
   private localPendingTurns = new Map<string, { startedAt: number; previous?: ActiveSession }>();
-  private visibilityHandler: (() => void) | null = null;
   private pageHideHandler: (() => void) | null = null;
   private pageShowHandler: (() => void) | null = null;
   private focusHandler: (() => void) | null = null;
@@ -216,39 +214,28 @@ class SSESubscriptionManager {
       this.handleSessionEvent(sessionId);
     });
 
-    // Handle page visibility changes - Safari/iOS suspends SSE connections when app
-    // goes to background. Reconnect when page becomes visible to ensure fresh data.
+    // Switching web tabs should keep the lightweight chat feed alive. An actual
+    // page lifecycle exit or native app background still releases its connection.
     if (typeof window !== 'undefined' && typeof document !== 'undefined' && !this.isElectron) {
       this.clientActive = this.computeIsClientActive();
 
       const updateClientActivity = (forceInactive: boolean = false) => {
         const nextActive = forceInactive ? false : this.computeIsClientActive();
-        if (this.clientActive === nextActive) {
-          return;
-        }
-
+        const wasActive = this.clientActive;
         this.clientActive = nextActive;
         if (!nextActive) {
-          debugLog('⏸️ [SSEManager] Client became inactive, disconnecting active sessions stream');
-          this.disconnect();
+          if (wasActive) this.disconnect();
           return;
         }
 
+        if (document.visibilityState === 'hidden' || !this.listeners.size || this.isConnecting) return;
         const now = Date.now();
-        if (now - this.lastVisibilityChange < 2000) {
-          return;
-        }
+        const stale = this.connectionState !== 'connected' || now - this.lastEventTime >= this.INACTIVITY_TIMEOUT_MS;
+        if (!stale || (wasActive && now - this.lastVisibilityChange < 2000)) return;
         this.lastVisibilityChange = now;
-
-        if (this.listeners.size > 0) {
-          debugLog('👁️ [SSEManager] Client became active, forcing SSE reconnect...');
-          this.forceReconnect();
-        }
+        this.forceReconnect();
       };
 
-      this.visibilityHandler = () => {
-        updateClientActivity(false);
-      };
       this.pageHideHandler = () => {
         updateClientActivity(true);
       };
@@ -262,9 +249,7 @@ class SSESubscriptionManager {
         updateClientActivity(false);
       };
 
-      // Use the same bounded background-automation lease as the rendered chat surface.
-      // Otherwise the dock is active while its only attention transport stays disconnected.
-      subscribeToDocumentVisibility(this.visibilityHandler);
+      document.addEventListener('visibilitychange', this.focusHandler);
       window.addEventListener('pagehide', this.pageHideHandler);
       window.addEventListener('pageshow', this.pageShowHandler);
       window.addEventListener('focus', this.focusHandler);
@@ -276,9 +261,6 @@ class SSESubscriptionManager {
   }
 
   private computeIsClientActive(): boolean {
-    if (!readDocumentVisibility()) {
-      return false;
-    }
     if (typeof window !== 'undefined') {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       if (typeof mobileState === 'string' && mobileState !== 'active') {
@@ -538,7 +520,8 @@ class SSESubscriptionManager {
     this.resetRetryState();
 
     // Small delay to let cleanup complete, then reconnect
-    setTimeout(() => {
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
       if (this.listeners.size > 0) {
         this.connect();
       }
