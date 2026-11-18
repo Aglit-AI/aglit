@@ -2264,7 +2264,8 @@ export class PushNotificationService {
     // Speech is attention, not a completed-task handoff. Keep it out of the
     // completion proof gate and completion dedupe reservation.
     const isSpeak = options?.attentionKind === 'speak';
-    const replyEvent = !isSpeak ? options?.replyEvent : undefined;
+    // Native commentary carries a durable item identity just like a final reply.
+    const replyEvent = options?.replyEvent;
     const notificationType = isSpeak || replyEvent ? 'task_updated' : 'session_completed';
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
     const taskPublicId = options?.taskTicketId?.trim();
