@@ -95,7 +95,7 @@ test('moving a computer uses its displayed source and refreshes the destination 
   assert.equal(document.querySelector('dialog'), null);
 });
 
-test('team pages stay separate from expanded rosters and the edit link', async t => {
+test('team pages paginate and open selected teams from the row', async t => {
   const teams = Array.from({ length: 9 }, (_, index) => ({
     teamId: 'team-' + index, teamName: 'Team ' + index,
     agents: [{ deviceId: 'computer', name: 'Demo AI' }],
@@ -110,13 +110,14 @@ test('team pages stay separate from expanded rosters and the edit link', async t
   const next = document.querySelector<HTMLButtonElement>('[aria-label="Team pages"] button:last-child')!;
   next.click();
   const details = document.querySelector<HTMLDetailsElement>('.team-list details:not([hidden])')!;
-  assert.match(details.querySelector('summary')!.textContent ?? '', /Team 8\(Edit\)/);
+  assert.match(details.querySelector('summary')!.textContent ?? '', /Team 8/);
+  assert.equal(details.querySelector('summary a'), null);
   details.open = true;
   assert.deepEqual([...details.querySelectorAll('h3')].map(heading => heading.textContent), ['AI Team', 'Human Team']);
   assert.deepEqual([...details.querySelectorAll('li')].map(item => item.textContent), ['Demo AI', 'member@example.com']);
   assert.ok(details.querySelector('[role=switch]'));
   assert.doesNotMatch(details.textContent ?? '', /Manage team access/);
-  details.querySelector<HTMLAnchorElement>('summary a')!.click();
+  details.querySelector('summary')!.click();
   assert.equal(selected, 'team-8');
 });
 
