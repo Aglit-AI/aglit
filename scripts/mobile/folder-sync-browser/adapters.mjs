@@ -90,6 +90,10 @@ export function filesystem(call) {
       for (const name of entries) { const value = await stat(path.join(file, name)); result.push({ name, ...value }); }
       return result;
     },
+    async *opendir(file) {
+      const { entries } = await io('list', { path: file });
+      for (const name of entries) yield { name, ...await stat(path.join(file, name)) };
+    },
     writeFile: async (file, data, options) => {
       const bytes = typeof data === 'string' ? Buffer.from(data) : data;
       await io('create', { path: file, exclusive: options?.flag === 'wx' });
