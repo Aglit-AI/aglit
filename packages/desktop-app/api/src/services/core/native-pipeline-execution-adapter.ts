@@ -60,7 +60,7 @@ export function createNativePipelineExecutionAdapter(options: {
     const inventory = await resolveOwnerPipelineEndpoints(storage(), [getLocalSessionDeviceId(), employee.primaryLaptopDeviceId]);
     const platform = inventory.devices.find(device => device.deviceId === employee.primaryLaptopDeviceId)?.platform.toLowerCase();
     if (platform === 'darwin' || platform === 'macos' || platform === 'mac') return 'darwin';
-    if (platform === 'win32' || platform === 'windows') return 'win32';
+    if (platform === 'win32' || platform === 'windows' || platform === 'win') return 'win32';
     if (platform === 'linux') return 'linux';
     throw Error('The enrolled Pipeline runner platform is unavailable.');
   }
@@ -101,7 +101,7 @@ export function createNativePipelineExecutionAdapter(options: {
     let targetDeviceId = employee?.primaryLaptopDeviceId;
     if (!targetDeviceId) {
       const inventory = await resolveOwnerPipelineEndpoints(store, [sourceDeviceId]);
-      const aliases: Record<string, Platform> = { darwin:'darwin', macos:'darwin', mac:'darwin', win32:'win32', windows:'win32', linux:'linux' };
+      const aliases: Record<string, Platform> = { darwin:'darwin', macos:'darwin', mac:'darwin', win32:'win32', windows:'win32', win:'win32', linux:'linux' };
       const candidates = inventory.devices.filter(value => value.deviceId !== sourceDeviceId && aliases[value.platform.toLowerCase()] === platform);
       if (candidates.length !== 1) throw Error(candidates.length ?
         'Multiple native runners match this platform; assign runner.employeeId in the repository Pipeline' :
