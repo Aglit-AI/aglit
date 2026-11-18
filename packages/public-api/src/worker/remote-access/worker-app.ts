@@ -1201,16 +1201,20 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
         catalogPolicy = await teamAccess.devices(ids);
       };
-      const authorizeDevice = async (deviceId: string): Promise<boolean> => {
+      const authorizeDevice = async (
+        deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
+      ): Promise<boolean> => {
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
-        const owned = await loadOwned();
-        const identity = await enrolledComputerIdentity(env, deviceId);
+        const [owned, identity] = await Promise.all([
+          loadOwned(), enrolledComputerIdentity(env, deviceId),
+        ]);
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         const shared = !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId])).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
-        const record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
+        const record = registeredDevice ??
+          await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
         const allowed = Boolean(device && device.enabled !== false && !isHiddenHostRuntimeTarget(device));
         decisions.set(deviceId, allowed);
@@ -1255,7 +1259,18 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           ...sharedRecords.map(scopedRemoteDeviceToDeviceRegistration)
             .filter((candidate): candidate is DeviceRegistration => Boolean(candidate))]);
         await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
-        for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
+        const sharedById = new Map(sharedRecords.map(record => [record.deviceId, record]));
+        // A page bootstrap checks the full roster. Overlap independent KV reads
+        // within bounded batches while retaining the original candidate order.
+        for (let offset = 0; offset < candidates.length; offset += 8) {
+          const batch = candidates.slice(offset, offset + 8);
+          const allowed = await Promise.all(batch.map(({ deviceId }) =>
+            authorizeDevice(deviceId, sharedById.get(deviceId))
+          ));
+          for (const [index, { deviceId }] of batch.entries()) {
+            if (allowed[index]) visible.push(devices.get(deviceId)!);
+          }
+        }
       }
       if (deviceId && !visible.some(device => remoteDeviceIdsMatch(device.deviceId, deviceId))) visible.unshift(devices.get(deviceId)!);
       visible = orderDevicesByHealthAndRecency(visible);
