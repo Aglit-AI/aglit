@@ -1,4 +1,5 @@
 import { RuntimeApiEndpoint, type OpenAiCodexRealtimeVoice } from '@aglit-ai/types';
+import { codexVoiceWireName } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { RuntimeAPI } from '../api/runtime-api';
 
 export type CodexVoiceScope = {
@@ -6,6 +7,11 @@ export type CodexVoiceScope = {
   sessionId: string;
   runtimeDeviceId?: string | null;
 };
+
+/** Mobile accepts the Codex enum. The broker retains the selected provider account. */
+export function codexVoiceTransportPreset(voice: string): OpenAiCodexRealtimeVoice {
+  return codexVoiceWireName(voice === 'Kore' ? 'maple' : voice === 'Puck' ? 'breeze' : voice) as OpenAiCodexRealtimeVoice;
+}
 
 /** One captured chat target for this call; changing the UI never retargets cleanup. */
 export function createCodexVoiceTransport(

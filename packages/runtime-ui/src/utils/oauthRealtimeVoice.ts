@@ -5,14 +5,13 @@ import {
   RealtimeVoiceSession,
   selectProviderRealtimeVoice,
   type ProviderModelSettings,
-  type OpenAiCodexRealtimeVoice,
   type RealtimeVoiceEvent,
   type RealtimeVoicePeer,
 } from '@aglit-ai/types';
 import type { PrivateNativeRuntimeBridge } from '../../../host-setup-shared/src/contracts/private-native-runtime';
 import { getRemotePublicApiAuthHeaders } from '../config/api-auth-storage';
 import { runtimeAPI } from '../api/runtime-api';
-import { createCodexVoiceTransport, type CodexVoiceScope } from './codexVoiceTransport';
+import { codexVoiceTransportPreset, createCodexVoiceTransport, type CodexVoiceScope } from './codexVoiceTransport';
 
 export type { RealtimeVoiceEvent } from '@aglit-ai/types';
 
@@ -29,7 +28,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
     const { voice } = selectProviderRealtimeVoice(settings);
     const native = (window as unknown as { aglitNativeRuntime?: PrivateNativeRuntimeBridge }).aglitNativeRuntime;
     const callId = native ? crypto.randomUUID() : null;
-    const transport = scope && !native ? createCodexVoiceTransport(scope, voice as OpenAiCodexRealtimeVoice, runtimeAPI.requestEndpoint) : null;
+    const transport = scope && !native ? createCodexVoiceTransport(scope, codexVoiceTransportPreset(voice), runtimeAPI.requestEndpoint) : null;
     let nativeStopped = false;
     const stopNative = () => {
       if (nativeStopped) return;
@@ -92,7 +91,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
         });
         return client.invoke(
           '/models/voice/realtime',
-          { sdp, voice: voice as OpenAiCodexRealtimeVoice },
+          { sdp, voice: codexVoiceTransportPreset(voice) },
           { signal }
         );
       },

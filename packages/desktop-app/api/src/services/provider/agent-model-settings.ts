@@ -3,7 +3,8 @@ import { container } from 'tsyringe';
 import type { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resolveUserModelConnectionId } from './model-connection-broker';
-import { userModelConnections } from './user-model-connections';
+import { currentModelOwner, userModelConnections } from './user-model-connections';
+import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { isNativeCodexConnection } from './native-codex-connection';
 import { readCustomerModelCatalog } from './customer-model-catalog';
 import { validateModelOperation } from '../../routers/model-connections-router';
@@ -19,6 +20,7 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
   await prepareSelectedUserModelConnection(storageManager);
   let proxyingEnabled = false;
   let accounts: RuntimeApi.ModelConnectionSnapshot['connections'] | undefined;
+  let voiceConnectionId: string | null = null;
   let selectedConnectionId: string | null = typeof query.connectionId === 'string'
     ? query.connectionId : settings?.chatEndpointId || null;
   let catalog = hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog();
@@ -27,6 +29,8 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
     const snapshot = await (await userModelConnections(storageManager)).snapshot(undefined, undefined, { localOnly: options.localOnly });
     proxyingEnabled = snapshot.proxying_enabled;
     accounts = snapshot.connections;
+    const owner = await currentModelOwner(storageManager);
+    voiceConnectionId = await selectedConsumerVoiceConnection(storageManager, owner);
     const eligible = accounts.filter(account => account.available && account.models.length);
     const preferred = eligible.filter(account => !settings?.chatProvider || account.models.some(model => model.provider === settings.chatProvider));
     const requested = selectedConnectionId || preferred.find(account => account.id === snapshot.selection.connection_id)?.id || preferred[0]?.id || snapshot.selection.connection_id;
@@ -39,7 +43,7 @@ export async function readAgentModelCatalog(storageManager: FileStorageManager,e
   }
   const provider=settings?.chatProvider??null;
   await assertCurrent();
-  return ({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId}});
+  return ({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId,voiceConnectionId}});
 }
 export async function saveAgentModelSelection(storageManager:FileStorageManager,employeeId:string,input:any,assertCurrent:()=>Promise<unknown>,nativeScope:boolean) {
   validateModelOperation('updateAgentModelSelection',input);

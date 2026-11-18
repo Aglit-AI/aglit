@@ -13,3 +13,14 @@ test('provider mismatch, missing or unavailable account cannot advertise voice',
 });
 test('an inherited provider follows the actual selected account',()=>assert.equal(available(catalog,undefined),true));
 test('invalid discovery is a retryable failure instead of an access decision',()=>assert.throws(()=>available({success:false},'grok'),/catalog unavailable/));
+test('the saved voice account is independent of the text provider and connection', () => {
+  const voice = { id: 'local:voice:gemini:original', available: true, native_voice: true, models: [] };
+  const accounts = [...catalog.accounts, voice];
+  const settings = { connectionId: 'text-pool', voiceConnectionId: voice.id };
+  assert.equal(available({ ...catalog, accounts, settings }, 'codex', 'text-pool'), true);
+  assert.equal(available({ ...catalog, accounts, settings }, 'grok', 'grok'), true);
+});
+test('an unavailable selected voice account cannot advertise or fall back to the text account', () => {
+  const settings = { ...catalog.settings, voiceConnectionId: 'local:voice:gemini:original' };
+  assert.equal(available({ ...catalog, settings }, 'grok'), false);
+});

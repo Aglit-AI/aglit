@@ -31,3 +31,43 @@ test('native speaking follows received audio through transcript completion and s
  level=.2;await sample();session.stop();assert.deepEqual(speaking(),[true,false,true,false]);
 });
 
+
+test('voice sends the gathered SDP in the one-shot offer', async () => {
+  const module = { exports: {} };
+  vm.runInNewContext(source, {
+    module, exports: module.exports, AbortController, console,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+  });
+  const peer = {
+    iceGatheringState: 'gathering',
+    localDescription: { type: 'offer', sdp: 'initial offer' },
+    addTrack() {},
+    createDataChannel: () => ({ readyState: 'connecting', close() {}, send() {} }),
+    createOffer: async () => ({ type: 'offer', sdp: 'initial offer' }),
+    setLocalDescription: async () => {},
+    setRemoteDescription: async () => {},
+    getReceivers: () => [],
+    getStats: async () => new Map(),
+    close() {},
+  };
+  const offers = [];
+  const session = new module.exports.RealtimeVoiceSession(() => {}, {
+    nativeConversation: true,
+    capture: async () => ({ getTracks: () => [{ stop() {} }] }),
+    createPeer: () => peer,
+    createOutput: () => ({ pause() {}, remove() {}, setStream() {}, play: async () => {} }),
+    answerOffer: async sdp => { offers.push(sdp); return { sdp: 'answer' }; },
+  });
+  try {
+    const started = session.start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(offers, []);
+    peer.localDescription = { type: 'offer', sdp: 'offer with ICE candidates' };
+    peer.iceGatheringState = 'complete';
+    peer.onicegatheringstatechange();
+    await started;
+    assert.deepEqual(offers, ['offer with ICE candidates']);
+  } finally {
+    session.stop();
+  }
+});

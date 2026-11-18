@@ -68,8 +68,8 @@ export class ModelConnectionService {
     if (connectionId?.startsWith('local:voice:')) { await this.deps.prepareNativeVoice?.(connectionId); await this.deps.assertOwner(); }
     const assertVoicePreference = async () => { if ((await this.deps.nativeVoiceConnection?.() ?? null) !== voicePreference) throw unavailable(); };
     const state = await this.state();
-    const local = await this.local();
     const requested = connectionId ?? state.preferred_connection_id;
+    const local = await this.local(requested?.startsWith('local:') ? requested : undefined);
     if (requested?.startsWith('account:')) {
       const account = flattenModelConnections(local.map(value => this.accountView(value))).find(value => value.id === requested);
       if (!account?.available || !account.routing_connection_id) throw unavailable();
@@ -92,7 +92,7 @@ export class ModelConnectionService {
         await assertVoicePreference();
         const currentState = await this.state();
         if (currentState.preferred_connection_id !== state.preferred_connection_id) throw unavailable();
-        const current = (await this.local()).find(value => value.id === accountId);
+        const current = (await this.local(accountId)).find(value => value.id === accountId);
         if (!current || !nativeVoiceAccountAvailable(current) || !current.readNativeVoice ||
             model && !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
         const binding = await current.readNativeVoice(); await this.deps.assertOwner();
@@ -111,7 +111,7 @@ export class ModelConnectionService {
       await this.deps.assertOwner();
       const currentState = await this.state();
       if (currentState.preferred_connection_id !== state.preferred_connection_id) throw unavailable();
-      const current = (await this.local()).find(value => value.id === accountId);
+      const current = (await this.local(accountId)).find(value => value.id === accountId);
       if (!current || !nativeVoiceAccountAvailable(current) || !current.readCredential ||
           !current.models.some(value => value.id === model.id && value.provider === model.provider)) throw unavailable();
       const binding = await current.readCredential(model.id);

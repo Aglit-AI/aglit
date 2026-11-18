@@ -2882,6 +2882,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionId: actualSessionId,
         });
         if (directCodexConnectionId) additionalEnv.AGLIT_MODEL_CONNECTION_ID = directCodexConnectionId;
+        const voiceConnectionId = selectedConnection?.routing_connection_id;
+        if (voiceConnectionId?.startsWith('local:') && !voiceConnectionId.startsWith('local:team-pool:'))
+          additionalEnv.AGLIT_REALTIME_MODEL_CONNECTION_ID = voiceConnectionId;
         if (sessionAutoApproveTools === true) {
           additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
         }

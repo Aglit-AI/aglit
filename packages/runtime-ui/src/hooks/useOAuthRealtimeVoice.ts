@@ -8,6 +8,7 @@ import type {
   UseVoiceServiceResult,
 } from './voiceControls';
 import { selectProviderRealtimeVoice, type ProviderModelSettings } from '@aglit-ai/types';
+import { codexVoiceTransportPreset } from '../utils/codexVoiceTransport';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
 
 // Stop the previous microphone synchronously before opening another chat's call.
@@ -228,7 +229,7 @@ export function useOAuthRealtimeVoice(
           await next.start({
             employeeId: callbacks.current.employeeId,
             sessionId,
-            voice,
+            voice: codexVoiceTransportPreset(voice),
             title: starting.agentName,
             // The native shell selects the remote device; deviceId here is a microphone ID.
           });
