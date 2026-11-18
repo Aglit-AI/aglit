@@ -4,6 +4,8 @@ Connect your devices to Aglit so AI can work across them. Start with a laptop
 or desktop, then connect phones and use compatible integrations to control
 equipment such as 3D printers and robots.
 
+The CLI is distributed under the [Aglit License](./LICENSE). Use of Aglit customer applications and services is also subject to the [Aglit Terms of Service](https://aglit.ai/terms/).
+
 ## Initialize a device
 
 ### Install Aglit

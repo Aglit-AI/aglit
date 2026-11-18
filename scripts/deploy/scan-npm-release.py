@@ -40,6 +40,7 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _TEAM,)
 _SERVER = {'package/src/server.cjs', 'package/src/server-deploy.cjs', 'package/src/server-kubernetes.cjs', 'package/src/server-local-testing.cjs', 'package/src/server-env.cjs', 'package/src/server-managed.cjs', 'package/src/server-tsidp.cjs'}
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _SERVER,)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
+MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 
 
 # Permit only the public company email inside its exact publisher check.
@@ -138,6 +139,8 @@ def main():
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
+        scanner.need(manifest.get('license') != 'SEE LICENSE IN LICENSE' or
+                     'package/LICENSE' in members, 'npm-license-missing')
         if _INSTALLERS <= members:
             scanner.need(manifest.get('aglitCliVendorBundle') == 1, 'npm-vendor-metadata')
             source = Path(__file__).with_name('customer-cli-bootstrap-vendors.json')

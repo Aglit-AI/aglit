@@ -5467,14 +5467,27 @@ export const en = {
       legal: {
         terms: {
           backToAglit: 'Back to Aglit',
-          lastUpdated: 'Last Updated: {{date}}',
+          lastUpdated: 'Version {{date}}',
           title: 'Terms of Service',
           subtitle:
-            'By accessing or using Aglit AI, including our managed device services, you agree to these terms, which are designed to set expectations and protect the safety of your systems when working with powerful AI agents.',
+            'These Terms govern your use of Aglit AI, Inc.’s websites, customer apps and services, including managed device services.',
           sections: {
             acceptance: {
               title: '1. Acceptance of Terms',
-              body: 'By accessing, downloading, installing, or using Aglit AI, including any managed services we provide for customer-owned devices, you agree to be bound by these Terms of Service. If you do not agree, you must not use the site, software, or managed service.',
+              body: 'By accepting these Terms or using Aglit after receiving notice of them, you agree to these Terms. If you accept for an organization, you represent that you can bind it. A signed agreement with Aglit controls where it expressly covers the same services and conflicts with these Terms.',
+            },
+            license: {
+              title: '2. Aglit License and accounts',
+              fullText: 'Read the Aglit License',
+              body: 'The Aglit License grants limited rights to use covered first-party software. Use official apps and the CLI within your plan, device permissions and written agreements. Each account is for one named person. Each person who needs paid access must have their own assigned seat or subscription under the applicable plan or written agreement. Keep credentials private and use only accounts, devices and data you are authorized to access. The SDK has separate commercial-use conditions under the Aglit License. Production or other commercial self-hosting requires a written license from Aglit. Third-party software and model providers are governed by their own terms.',
+            },
+            billing: {
+              title: '3. Plans and billing',
+              body: 'The purchase screen shows the current price, currency, billing interval, trial terms, renewal date or timing, and how to cancel. Web Pro, where offered, is US$5 per named user per month. Your plan covers the named account across authorized devices. Store pricing and availability may vary by country and platform. Model-provider usage is billed separately. Paid subscriptions renew automatically under the terms presented at checkout until canceled. Manage or cancel through the original billing provider before renewal. Refunds are governed by that provider’s terms and applicable law.',
+            },
+            automation: {
+              title: '4. Acceptable use and automation',
+              body: 'Without written permission from Aglit, do not use bots, scripts, browser automation, screen scraping or AI agents to operate or extract data through Aglit’s interactive web, desktop or mobile interfaces. You may use documented APIs, SDKs, tools and built-in automation within their applicable license terms, permissions and limits. Do not share, lend, sell or transfer an account or its sign-in credentials, use a shared login, or rotate accounts or seats among people to avoid paying for seats. This covers passwords, passkeys, access tokens and active sessions. Organizations may reassign seats through an authorized administrative process where their written agreement allows it. Do not bypass access controls or approvals, evade usage limits, interfere with the service or access systems or data without authorization.',
             },
             criticalWarnings: {
               title: 'Critical Warnings',
@@ -5495,20 +5508,27 @@ export const en = {
               },
             },
             disclaimer: {
-              title: '2. Disclaimer of Warranties',
-              body: 'Aglit AI is provided as-is without warranties of any kind, including implied warranties of merchantability, fitness for a particular purpose, or non-infringement. We do not warrant that the software will be error-free or uninterrupted.',
+              title: '5. Disclaimer of Warranties',
+              body: 'To the maximum extent permitted by law, Aglit provides the software, services and agent outputs “as is” and “as available” and disclaims express, implied and statutory warranties, including merchantability, fitness for a particular purpose, title and noninfringement. Aglit does not warrant that the services, agent outputs or third-party integrations will be accurate, secure, uninterrupted or error-free.',
             },
             limitation: {
-              title: '3. Limitation of Liability',
-              body: 'To the full extent permitted by law, Aglit AI Inc. is not liable for any direct, indirect, incidental, special, consequential, or exemplary damages arising from the use of the software. Our total liability is limited to fees paid in the preceding 12 months.',
+              title: '6. Limitation of Liability',
+              body: 'To the maximum extent permitted by law, Aglit, its affiliates and its licensors have no liability to you for damages or losses arising out of or relating to the software, services or these Terms.',
+              excludedDamages: 'Independently of that exclusion, to the maximum extent permitted by law, Aglit, its affiliates and its licensors are not liable for incidental, consequential, indirect, special, exemplary or punitive damages, or for loss of data, profits or revenue, business interruption, or the costs of restoring data or obtaining substitute services.',
+              aggregateLimit: 'To the extent any monetary liability remains and a cap is permitted by law, the combined total for Aglit, its affiliates and licensors across all related claims under these Terms and the Aglit License is capped at the fees you actually paid for the affected software or service in the 12 months before the first event giving rise to the claim. The cap has no minimum amount.',
+              applicability: 'These protections apply across legal theories, including contract, tort (including ordinary negligence), and statutory claims, even if Aglit was advised of the potential loss or a limited remedy fails of its essential purpose. Each protection applies independently to the extent permitted by law.',
+            },
+            mandatoryRights: {
+              title: 'Mandatory rights',
+              body: 'These Terms preserve non-waivable consumer rights and liability that applicable law prohibits limiting, including liability for fraud, willful misconduct, or any other cause for which the law prohibits exclusion or a cap.',
             },
             responsibilities: {
-              title: '4. User Responsibilities',
+              title: '7. User Responsibilities',
               intro: 'You agree to:',
               items: {
                 backups: 'Maintain recent backups of important data.',
                 monitorActions:
-                  'Review and monitor agent actions, especially those that affect your systems.',
+                  'You are responsible for the tasks and permissions you give agents, the devices and accounts you connect, and your decisions to use agent outputs. Keep permissions scoped to the work, verify results before relying on them, and require human review and authorization before sensitive or irreversible actions.',
                 providerCredits:
                   'Monitor usage with your LLM provider and ensure sufficient credits for agent activity.',
                 safeguardSecrets: 'Safeguard credentials, API keys, and sensitive information.',
@@ -5516,19 +5536,19 @@ export const en = {
               },
             },
             indemnification: {
-              title: '5. Indemnification',
-              body: 'You agree to indemnify and hold harmless Aglit AI Inc., its officers, employees, and partners from any claims, losses, or damages arising out of your use of the software or the actions of agents you configure.',
+              title: '8. Indemnification',
+              body: 'If you use Aglit for business, to the extent permitted by law, you agree to defend and indemnify Aglit, its affiliates, officers and employees against third-party claims and reasonable legal costs arising from your unlawful use, material breach of these Terms or infringement by content you provide, to the extent caused by you or those acting on your behalf. Aglit will provide reasonable notice and cooperation. A settlement imposing liability or obligations on Aglit requires its written consent.',
             },
             termination: {
-              title: '6. Termination',
-              body: 'We may suspend or terminate access to Aglit AI at any time if you violate these terms or misuse the platform.',
+              title: '9. Termination',
+              body: 'Aglit may suspend or terminate affected access for a material breach, unlawful use, nonpayment or an urgent security risk. Aglit will provide any notice, cure period and remedies required by law or written agreement. Provisions concerning rights, payment obligations already accrued, liability and disputes survive as applicable.',
             },
             changes: {
-              title: '7. Changes to Terms',
-              body: 'We may update these terms periodically. Continued use after changes take effect constitutes acceptance of the revised terms.',
+              title: '10. Changes to Terms',
+              body: 'Aglit will post each revised version and provide notice of material changes as required by law. Changes apply prospectively. When applicable law or an agreement requires fresh consent, Aglit will request it before the revised Terms apply.',
             },
             dataUsage: {
-              title: '8. Data Usage and Service Improvement',
+              title: '11. Data Usage and Service Improvement',
               intro: 'To improve our services and enhance agent capabilities, we may:',
               items: {
                 anonymizedData:
@@ -5542,11 +5562,11 @@ export const en = {
                 'You may opt out of certain data collection for training purposes in your account settings. Note that opting out may limit some personalization features.',
             },
             governingLaw: {
-              title: '9. Governing Law',
-              body: 'These terms are governed by the laws of the State of California, USA, without regard to conflict-of-law principles.',
+              title: '12. Governing Law',
+              body: 'California law governs these Terms, subject to mandatory protections in your jurisdiction. If any provision is unenforceable, the remaining provisions continue to apply.',
             },
             contact: {
-              title: '10. Contact',
+              title: '13. Contact',
               prefix: 'Questions about these terms? Reach us at',
               suffix: '.',
             },

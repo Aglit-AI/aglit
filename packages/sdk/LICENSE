@@ -1,57 +1,129 @@
-Aglit AI Commercial License
-Version 1.0, January 2026
+Aglit License
+Version 2026-11-17
 
-Copyright (c) 2026 Aglit AI
+Copyright (c) 2024–2026 Aglit AI, Inc. All rights reserved.
 
-================================================================================
-NON-COMMERCIAL USE (Free)
-================================================================================
+1. Scope and precedence
 
-Permission is hereby granted, free of charge, to any individual or organization
-obtaining a copy of this software and associated documentation files (the
-"Software"), to use, copy, modify, and distribute the Software for
-NON-COMMERCIAL purposes only, subject to the following conditions:
+This license covers first-party software and documentation that Aglit AI, Inc.
+("Aglit") distributes under it. A signed agreement with Aglit controls to the
+extent it expressly covers the same software or service and conflicts with
+this license. The Aglit Terms of Service (https://aglit.ai/terms/) govern use of
+Aglit's hosted services and customer applications. Separately licensed material
+remains governed by its own notices and terms. Previously granted rights in
+earlier releases remain subject to the terms under which they were granted.
 
-1. The above copyright notice and this license shall be included in all copies
-   or substantial portions of the Software.
+2. What you may do
 
-2. "Non-Commercial" means personal use, educational use, academic research, or
-   use by non-profit organizations for non-commercial purposes. This includes:
-   - Personal projects and learning
-   - Academic research and coursework
-   - Open source projects that are not monetized
-   - Internal evaluation and testing
+Customer applications and CLI. You may install and use official Aglit
+applications and the CLI for authorized personal or internal business use
+within the scope of your plan or written agreement. Each account is for one
+named person. Each person who needs paid access must have a separately
+assigned seat or subscription under the applicable plan or written agreement.
+You may use your own account on authorized devices subject to account and
+device permissions and applicable platform terms.
 
-================================================================================
-COMMERCIAL USE (Subscription Required)
-================================================================================
+SDK. You may use, copy, modify and distribute the SDK for noncommercial
+purposes, including learning, noncommercial research and internal evaluation,
+provided that you include this license and the applicable copyright notices
+with any copies or substantial portions. Commercial use, including production
+use by a business or work for a commercial client, requires a current Aglit
+subscription for each person using the SDK or a written license covering that
+use. A subscription permits internal commercial use of the SDK. Commercial
+redistribution, embedding the SDK in a product distributed to others, and
+providing the SDK as a service require written permission from Aglit.
 
-For any Commercial Use of this Software, a valid Aglit AI subscription is
-required. "Commercial Use" includes, but is not limited to:
+Self-hosted server. You may run the officially distributed server for private,
+nonproduction evaluation. Production or other commercial deployment requires
+an applicable written license from Aglit. The availability of evaluation
+mode and the presence or absence of a signed license file do not expand your
+license rights. Individual Pro subscriptions do not include enterprise
+self-hosting.
 
-1. Use by any for-profit company or organization
-2. Use in products or services that are sold or generate revenue
-3. Use in internal business operations of a for-profit entity
-4. Use by contractors or consultants on behalf of commercial clients
-5. Integration into commercial software or platforms
-6. Use to provide commercial services to third parties
+Repository and other source. Access to Aglit's proprietary source repository
+and materials outside the grants above is limited to authorized users acting
+within the scope of Aglit's written permission. A customer subscription does
+not grant source access or redistribution rights.
 
-To obtain a commercial license, please visit: https://aglit.ai/pricing
-or contact: licensing@aglit.ai
+3. Restrictions
 
-================================================================================
-GENERAL TERMS
-================================================================================
+The grants are nonexclusive and nontransferable and last while you comply
+with their terms. Except as expressly permitted by this license, a separate
+applicable license, written permission from Aglit, or applicable law, you
+may not redistribute, sublicense, resell, host for third parties, modify,
+reverse engineer, or disclose Aglit's proprietary software or source, or
+remove its notices. Protect any nonpublic source and documentation from
+unauthorized access and disclosure.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Do not use bots, scripts, browser automation, screen scraping, or AI agents
+to operate or extract data through Aglit's interactive web, desktop, or
+mobile interfaces without Aglit's written permission. You may use documented
+APIs, SDKs, tools and built-in automation within the scope of your license,
+permissions and applicable terms. Do not share, lend, sell or transfer an
+account or its credentials, use a shared login, or rotate an account or seat
+among people to avoid purchasing seats. This includes sharing passwords,
+passkeys, access tokens or active sessions. Organizations may reassign a seat
+through an authorized administrative process where their written agreement
+allows it. Do not bypass access controls or approval checks or evade usage
+limits.
 
-Unauthorized commercial use of this Software constitutes a violation of this
-license and may result in legal action.
+4. Termination
 
-For questions about licensing, contact: licensing@aglit.ai
+Aglit may suspend or terminate this license for material breach, including
+unauthorized access, disclosure or distribution, subject to any notice or
+cure rights required by law or written agreement. On termination, stop the
+affected use and delete copies for which your license has ended, except
+copies retained as required by law. Sections 1 and 3 through 6 survive termination.
+
+5. Warranty and liability
+
+Warranty disclaimer. To the maximum extent permitted by law, Aglit provides
+the software, services and agent outputs "as is" and "as available" and
+disclaims express, implied and statutory warranties, including
+merchantability, fitness for a particular purpose, title and
+noninfringement. Aglit gives no assurance of accuracy, security,
+uninterrupted operation, or successful execution. Any express warranty in a
+signed agreement applies within its stated scope.
+
+Agent actions. You are responsible for the tasks and permissions you give
+agents, the devices and accounts you connect, and your decisions to use
+agent outputs. Use only systems and data you may access. Maintain backups,
+review outcomes before relying on them, and require human review and
+authorization before sensitive or irreversible actions. Third-party models,
+integrations and services are governed by their providers' terms.
+
+Exclusion of liability. To the maximum extent permitted by law, Aglit, its
+affiliates and its licensors have no liability to you for damages or losses
+arising out of or relating to the software, services or this license.
+
+Excluded damages. Independently of the exclusion above, to the maximum
+extent permitted by law, Aglit, its affiliates and its licensors are not
+liable for incidental, consequential, indirect, special, exemplary or
+punitive damages, or for loss of data, profits or revenue, business
+interruption, or the costs of restoring data or obtaining substitute
+services.
+
+Aggregate limit. To the extent any monetary liability remains and a cap is
+permitted by law, the combined total for Aglit, its affiliates and licensors
+across all related claims under this license and the Terms of Service is
+capped at the fees you actually paid for the affected software or service in
+the 12 months before the first event giving rise to the claim. The cap has
+no minimum amount.
+
+Application. These protections apply across legal theories, including
+contract, tort (including ordinary negligence), and statutory claims, even
+if Aglit was advised of the potential loss or a limited remedy fails of its
+essential purpose. Each protection applies independently to the extent
+permitted by law.
+
+Mandatory rights. Nothing in this license limits non-waivable consumer
+rights or liability that applicable law prohibits limiting, including
+liability for fraud, willful misconduct, or any other cause for which the
+law prohibits exclusion or a cap.
+
+6. General
+
+California law governs, subject to any mandatory protections of the
+jurisdiction where you reside. If any provision is unenforceable, the
+remaining provisions continue to apply. All rights not expressly granted are
+reserved. For licensing, contact sales@aglit.ai.

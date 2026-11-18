@@ -29,15 +29,17 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createRequire}=require('node:module'),file=process.argv[1],fixture={exports:{}};
 vm.runInNewContext(fs.readFileSync(file,'utf8')+'\nmodule.exports.inventory=sourceFiles;',
  {module:fixture,exports:fixture.exports,__dirname:path.dirname(file),__filename:file,process,Buffer,console,require:createRequire(file)});
-console.log(JSON.stringify(fixture.exports.inventory().map(name=>'package/'+name).sort()));
+console.log(JSON.stringify(fixture.exports.inventory(undefined, true).map(name=>'package/'+name).sort()));
 '''
         result = subprocess.run(['node', '-e', script, str(HERE / 'npm-package-release.cjs')],
                                 capture_output=True, text=True, timeout=15, check=True)
         cls.members = json.loads(result.stdout)
         assert NEW_FILES <= set(cls.members)
 
-    def scan(self, declared, actual=None, private=False, staging=False, bad_pin=False):
+    def scan(self, declared, actual=None, private=False, staging=False, bad_pin=False, licensed=False):
         manifest = {'name': '@aglit-ai/cli', 'version': '1.2.3'}
+        if licensed:
+            manifest['license'] = 'SEE LICENSE IN LICENSE'
         if staging:
             manifest.update(version='1.2.3-staging.012345abcdef.darwin-arm64',
                             bin={'aglit-staging': 'bin/aglit.cjs'}, os=['darwin'], cpu=['arm64'],
@@ -85,9 +87,17 @@ fixture.exports.prepare(fs.realpathSync(process.argv[2]),{bootstrap:true});
             source = HERE.parents[1] / 'packages/cli/src/management.cjs'
             self.assertEqual((Path(directory) / 'src/management.cjs').read_bytes(), source.read_bytes())
 
+    def test_license_reference_requires_the_license_in_the_archive(self):
+        legacy = policy.MEMBERS
+        result = self.scan(legacy, licensed=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('npm-license-missing', result.stderr)
+        result = self.scan(legacy | {'package/LICENSE'}, licensed=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_prior_screen_control_cohort_without_management_remains_accepted(self):
         self.assertIn('package/src/management.cjs', self.members)
-        result = self.scan(set(self.members) - {'package/src/management.cjs'})
+        result = self.scan(policy.MEMBERS | policy._STAGING_RECOVERY | policy._SCREEN_CONTROL)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_all_preexisting_closed_cohorts_remain_accepted(self):

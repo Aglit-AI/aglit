@@ -1,6 +1,6 @@
 # `@aglit-ai/sdk`
 
-MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
+SDK for building against the Aglit AI desktop API and tool runtime. The [Aglit License](./LICENSE) permits noncommercial use. Internal commercial use requires an active Aglit subscription for each person using the SDK or a written license. For commercial redistribution or licensing, contact [sales@aglit.ai](mailto:sales@aglit.ai).
 
 - Requires the Aglit AI desktop app/API running locally
 - Type-safe `fetch` wrapper for the desktop API

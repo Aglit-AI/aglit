@@ -224,7 +224,11 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
       if (generation === scope.current) setError('Checkout is currently unavailable. Please try again shortly.');
     } finally { if (generation === scope.current) setBusy(false); }
   };
-  const storeActions = <button className={planAction + ' bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>;
+  const storeActions = <div className="space-y-2">
+    <p className="font-medium">US$5 per person per month</p>
+    {!releasePolicy.paidAccessEnabled ? <p className="text-xs leading-5 text-neutral-600">Anywhere Access is currently available without a subscription.</p> : null}
+    <button className={planAction + ' bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>
+  </div>;
   const billingPeriod = catalog?.billingPeriod === 'year' ? 'year' : 'month';
   const managementStore = status?.store === 'stripe' ? undefined : status?.store ?? (mac ? 'apple' : native?.windowsStoreBilling ? 'microsoft' : undefined);
   return <section className={planCard + ' border-sky-200 bg-sky-50'} aria-label={subscriptionCopy.title}>
