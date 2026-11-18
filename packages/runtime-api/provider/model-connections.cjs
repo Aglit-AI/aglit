@@ -9,8 +9,9 @@ function selectModelConnection(connections, preferred, model) {
       : { status: 'preferred-unavailable', connection_id: null };
   }
   const available = connections.filter(eligible);
-  available.sort((a,b) => Number(a.kind !== 'local') - Number(b.kind !== 'local') ||
-    Number(a.id.startsWith('local:team-pool:')) - Number(b.id.startsWith('local:team-pool:')) || a.id.localeCompare(b.id));
+  const isTeamPool = connection => (connection.source_connection_id ?? connection.id).startsWith('local:team-pool:');
+  available.sort((a, b) => Number(!isTeamPool(a)) - Number(!isTeamPool(b)) ||
+    Number(a.kind !== 'local') - Number(b.kind !== 'local') || a.id.localeCompare(b.id));
   return available.length ? { status: 'selected', connection_id: available[0].id }
     : { status: 'setup-required', connection_id: null };
 }

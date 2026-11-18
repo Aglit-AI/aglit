@@ -79,17 +79,45 @@ test('interactive model selection can show local accounts while peer discovery i
   assert.equal(result.connectionId, pool.id);
   assert.equal(promptCount, 2);
 });
-test('Codex import and proxying use explicit native actions without credential inputs',async()=>{
+test('Codex import uses its explicit native action and retired proxy toggles stay unavailable',async()=>{
  const calls=[];const control=async(...args)=>{calls.push(args);return{}};
  await modelCommand(control,'import','codex',{home:'/private/codex-brian',name:'Brian'});
- await modelCommand(control,'proxying','on',{});
- assert.deepEqual(calls,[['models-import',{provider_id:'codex',home:'/private/codex-brian',name:'Brian'}],['models-proxying',{enabled:'true'}]]);
+ await assert.rejects(modelCommand(control,'proxying','on',{}));
+ assert.deepEqual(calls,[['models-import',{provider_id:'codex',home:'/private/codex-brian',name:'Brian'}]]);
  for(const values of [{home:'relative',name:'Brian'},{home:'/private/home',name:'Brian',token:'no'},{home:'/private/home',name:'\nBrian'}])
   await assert.rejects(modelCommand(control,'import','codex',values));
- await assert.rejects(modelCommand(control,'proxying','true',{}));assert.equal(calls.length,2);
+ await assert.rejects(modelCommand(control,'proxying','true',{}));assert.equal(calls.length,1);
 });
 test('models setup invokes native activation rather than saving only a preference',async()=>{
  const calls=[];const view={connections:[{id:'local:codex',kind:'local',available:true,models:[{provider:'codex',id:'gpt-test'}]}],selection:{status:'selected',connection_id:'local:codex'}};
  const result=await modelCommand(async(action,fields)=>{calls.push([action,fields]);return action==='models-list'?view:{useModelProxy:true}},'setup',undefined,{});
  assert.equal(result.useModelProxy,true);assert.deepEqual(calls,[['models-list',undefined],['models-setup',{connection_id:'local:codex'}]]);
+});
+
+test('provider-specific CLI defaults use the team pool while preserving an explicit saved account', async () => {
+  const account = { id: 'local:codex', kind: 'local', available: true, models: [{ id: 'model', provider: 'codex' }] };
+  const pool = { ...account, id: 'local:team-pool:fixture' };
+  for (const preferred of [null, account.id]) {
+    const selected = preferred ?? pool.id;
+    const calls = [];
+    const result = await chooseModelConnection(async action => {
+      calls.push(action);
+      assert.equal(action, 'models-list');
+      return { connections: [account, pool], preferred_connection_id: preferred,
+        selection: { status: 'selected', connection_id: selected } };
+    }, { provider: 'codex' });
+    assert.equal(result.connectionId, selected);
+    assert.deepEqual(calls, ['models-list']);
+  }
+});
+
+test('an unavailable saved connection does not switch to the team pool during provider-specific CLI setup', async () => {
+  const pool = { id: 'local:team-pool:fixture', kind: 'local', available: true, models: [{ id: 'model', provider: 'codex' }] };
+  const calls = [];
+  await assert.rejects(chooseModelConnection(async action => {
+    calls.push(action);
+    return { connections: [pool], preferred_connection_id: 'local:missing',
+      selection: { status: 'preferred-unavailable', connection_id: null } };
+  }, { provider: 'codex' }), /saved model connection is unavailable/);
+  assert.deepEqual(calls, ['models-list']);
 });
