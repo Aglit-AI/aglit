@@ -415,6 +415,8 @@ const mergeTaskDefinitionWithSessionSummary = (
     toolExecutionCount: sessionSummary.toolExecutionCount ?? taskSummary.toolExecutionCount,
     hasErrors: taskSummary.hasErrors || sessionSummary.hasErrors,
     hasPendingApproval: taskSummary.hasPendingApproval || sessionSummary.hasPendingApproval,
+    awaitingUserMessage: sessionSummary.awaitingUserMessage,
+    pausedAction: sessionSummary.pausedAction,
     preview: preferTaskDefinition
       ? (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview) ||
         preferredLatestMessage ||
