@@ -12,7 +12,7 @@ import { validateModelOperation } from './model-connections-router';
 /** Local settings use the same original-window admission as Anywhere Access.
  * No employee/tool request or remote request can mint that desktop receipt. */
 export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
-  if (RUNTIME_API_ROUTE_DEFS.getLocalModelHostSettings?.desktopSettingsOnly !== true || RUNTIME_API_ROUTE_DEFS.publishLocalModelEndpoint?.desktopSettingsOnly !== true || RUNTIME_API_ROUTE_DEFS.saveLocalModelAccountPool?.desktopSettingsOnly !== true)
+  if (RUNTIME_API_ROUTE_DEFS.getLocalModelHostSettings?.desktopSettingsOnly !== true || RUNTIME_API_ROUTE_DEFS.publishLocalModelEndpoint?.desktopSettingsOnly !== true)
     throw Error('Original Desktop model settings admission metadata is unavailable');
   const preparedService=async()=>{await prepareSelectedUserModelConnection(storage);return userModelConnections(storage)};
   const router = new BaseRouter({ prefix: 'models', executionScopeDefault: 'local-control' });
@@ -24,12 +24,6 @@ export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
       catch {res.status(409).json({error:'Model proxy settings changed; refresh and retry'});}
     }});
   }
-  router.registerRoute({ path: '/local-pool', method: 'PUT', handler: async (req,res) => {
-    try { validateModelOperation('saveLocalModelAccountPool', req.body); }
-    catch { res.status(400).json({error:'Invalid model account pool'}); return; }
-    try { res.json(await (await preparedService()).savePool(req.body)); }
-    catch (error) { res.status(/^Model connections changed/.test(error instanceof Error ? error.message : '') ? 409 : 403).json({error:'Model account pool changed or is unavailable'}); }
-  } });
   router.registerRoute({ path: '/local-settings', method: 'GET', handler: async (_req,res) => {
     try {
       const service = await preparedService();

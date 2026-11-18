@@ -140,11 +140,6 @@ stateful Responses continuations remain on their original account.
 Create, select and test a pool through the existing local CLI control channel:
 
 ```sh
-aglit models pool personal --name 'Personal accounts' --connections local:ACCOUNT_A,local:ACCOUNT_B
-aglit models prefer local:pool:personal
-aglit models test --connection local:pool:personal --model MODEL_ID
-aglit models test --connection local:pool:personal --model MODEL_ID --harness
-aglit models publish --connection local:pool:personal --model MODEL_ID
 ```
 
 Pool membership is persisted in the existing owner SQLite settings with revision

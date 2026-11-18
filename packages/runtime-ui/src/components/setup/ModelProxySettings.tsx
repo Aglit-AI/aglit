@@ -98,7 +98,7 @@ export function ModelProxySettings({ dialogZIndex, onSettingsChange }: { standal
   const remoteHosts=snapshot?.connections.filter(value=>value.kind==='remote')??[];
   const employeeOptions=remoteHosts.map(value=>({id:value.id,name:value.name,available:value.available}));
   const selectedSnapshot=host==='local'?snapshot:hostSnapshot;
-  const hostAccounts=selectedSnapshot?.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:pool:'))??[];
+  const hostAccounts=selectedSnapshot?.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:'))??[];
   const hostName=host==='local'?(employees.find(value=>value.deviceId===currentDeviceId)?.deviceName||'this employee'):employeeOptions.find(value=>value.id===host)?.name||'the selected employee';
   const connections = snapshot?.connections.filter(connection=>connection.kind==='local'&&connection.available) ?? [];
   const proxySettingsSupported=typeof snapshot?.proxying_enabled==='boolean';

@@ -5,12 +5,14 @@ import { appStyle, navigationStyle, teamLayoutStyle } from './styles';
 /** Rendered only after the public API has authenticated the session. */
 export function teamManagementShell(nonce: string): string {
   return managementDocument(nonce, {
-    title: 'Aglit Teams', favicon: 'teams', breadcrumbs: true,
-    headingHtml: '<a id="team-back" href="#" hidden>All Teams</a><span id="team-breadcrumb-separator" class="breadcrumb-separator" aria-hidden="true" hidden>/</span><span id="team-title" aria-current="page">All Teams</span>',
+    title: 'Aglit Teams', favicon: 'teams',
+    headingHtml: '<span id="team-title">All Teams</span>',
     descriptionHtml: '',
     refreshHtml: '',
     initialStatus: 'Loading teams…',
-    bodyClass: 'access-page', bodyHtml: '<div id="teams"></div>', style: appStyle + navigationStyle + teamLayoutStyle,
+    bodyClass: 'access-page',
+    bodyHtml: '<a id="team-back" class="team-back-control" href="#" hidden><span aria-hidden="true">←</span> Back to all teams</a><div id="teams"></div>',
+    style: appStyle + navigationStyle + teamLayoutStyle,
     script: '',
   });
 }

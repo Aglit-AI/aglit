@@ -8,7 +8,7 @@ function load(file,imports={}){
   {module,exports:module.exports,Buffer,Date,Response,AbortSignal,require(id){return id in imports?imports[id]:require(id)}});
  return module.exports;
 }
-const {ModelConnectionService}=load('model-connection-service.ts',{'./local-model-pools':{localModelPools:()=>[]}});
+const {ModelConnectionService}=load('model-connection-service.ts',{});
 function fixture(){
  let authorized=true,remoteCalls=0;const dispatched=[];
  const accounts=['a','b'].map(id=>({id:'local:'+id,name:id,kind:'local',available:true,

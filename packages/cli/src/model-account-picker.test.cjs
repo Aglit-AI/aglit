@@ -19,13 +19,13 @@ test('a single account skips the account prompt and adding remains available wit
 });
 
 test('CLI defaults the Account step to the shared pool and preserves a saved account',async()=>{
- const pool={...account('remote:agle:pool','remote'),source_connection_id:'local:pool:codex',name:'Codex accounts'};
+ const pool={...account('remote:agle:pool','remote'),source_connection_id:'local:team-pool:codex',name:'Codex accounts'};
  const individual=account('local:b','local');
  for (const [preferred,expected] of [[null,pool.id],[individual.id,individual.id]]) {
   const p=prompts(['codex',expected,'model']); const ui=await createUi(true,p);
   const selected=await ui.modelConnection([individual,pool],preferred);
   assert.equal(p.seen[1].initialValue,expected);
-  assert.equal(p.seen[1].options.find(option=>option.value===pool.id).label,'Pool (Rotate across accounts)');
+  assert.equal(p.seen[1].options.find(option=>option.value===pool.id).label,'Team Account Pool');
   assert.equal(selected.connectionId,expected);
  }
 });

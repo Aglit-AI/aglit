@@ -1,43 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
-import { ModelConnectionService, type LocalModelConnection } from './model-connection-service';
-import { modelConnectionStore } from './model-connection-store';
 import { createModelAccountPool } from './model-account-pool';
-
-test('persisted owner pools: CAS, selection, publication, failover and removal', async () => {
-  const database = new DatabaseSync(':memory:');
-  const state = (action: string, payload: any) => Promise.resolve(modelConnectionStore(database, action, payload,
-    fn => () => { database.exec('BEGIN IMMEDIATE'); try { const result = fn(); database.exec('COMMIT'); return result; } catch (error) { database.exec('ROLLBACK'); throw error; } }));
-  const seen: string[] = [];
-  let owner = true;
-  const assertOwner = async () => { if (!owner) throw Error('revoked'); };
-  const account = (id: string): LocalModelConnection => ({ id, name: id, kind: 'local', available: true, accountRevision: '1',
-    models: [{ id: 'shared-model', name: 'Model', provider: 'openai' }],
-    async dispatch() { seen.push(id); return { response: new Response(id === 'local:first' ? 'expired' : 'POOL_OK', { status: id === 'local:first' ? 401 : 200 }), release: async () => {} }; } });
-  const local = async () => [account('local:first'), account('local:second')];
-  const service = () => new ModelConnectionService({ ownerId: 'owner', scopeId: 'signed-in-session', assertOwner, state, local,
-    remote: async () => { throw Error('no remote endpoints'); } });
-  try {
-    const saved = await service().savePool({ id: 'local:pool:main', name: 'My accounts', connection_ids: ['local:first', 'local:second'], expected_revision: 0 });
-    assert.equal(saved.pools.length, 1); assert.equal(saved.connections.find(value => value.id === 'local:pool:main')?.models.length, 1);
-    assert.equal(saved.selection.status, 'choice-required');
-    await assert.rejects(service().savePool({ id: 'local:pool:other', name: 'Stale', connection_ids: ['local:first'], expected_revision: 0 }), /changed/);
-    await assert.rejects(service().savePool({ id: 'local:pool:nested', name: 'Nested', connection_ids: ['local:pool:main'], expected_revision: 1 }));
-    const preferred = await service().prefer('local:pool:main', saved.revision);
-    assert.equal(preferred.selection.connection_id, 'local:pool:main');
-    const published = await service().publish({ connection_id: 'local:pool:main', model_id: 'shared-model', published: true, expected_revision: preferred.revision });
-    assert.equal((await service().catalog()).data[0].id, 'shared-model');
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await service().dispatch({ model: 'shared-model', input: 'hello' } as any, new AbortController().signal, true);
-      try { assert.equal(await result.response.text(), 'POOL_OK'); } finally { await result.release(); }
-    }
-    assert.deepEqual(seen, ['local:first', 'local:second', 'local:second']);
-    const removed = await service().remove('local:pool:main', published.revision);
-    assert.equal(removed.pools.length, 0); assert.equal(removed.serving_enabled, false); assert.equal(removed.preferred_connection_id, null);
-    owner = false; await assert.rejects(service().snapshot());
-  } finally { database.close(); }
-});
 
 test('cooldowns, credential revisions and stateful continuations cannot cross accounts', async () => {
   let now = 1000, revision = '1'; const seen: string[] = [];

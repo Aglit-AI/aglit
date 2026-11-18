@@ -829,6 +829,16 @@ export class EmployeeManagementService {
   }
 
 
+  async migrateModelPoolSelections(poolIds: string[], teamPoolId: string, assertOwner: () => Promise<void>): Promise<void> {
+    const previous = new Set(poolIds);
+    await this.profiles.updateMany(async agent => {
+      await assertOwner();
+      const settings = agent.providerSettings;
+      if (agent.deletedAt || !settings?.chatEndpointId || !previous.has(settings.chatEndpointId)) return agent;
+      return { ...agent, providerSettings: { ...settings, chatEndpointId: teamPoolId, useModelProxy: true } };
+    });
+  }
+
   // Update an existing agent configuration
   async updateAgent(employeeId: string, updates: Partial<AgentConfig>, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
     const existingAgent = await this.getRawAgentById(employeeId);

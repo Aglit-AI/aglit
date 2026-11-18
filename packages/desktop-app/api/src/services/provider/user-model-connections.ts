@@ -15,6 +15,7 @@ import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/provid
 import { getVenvPythonPath } from '../../utils/python-env';
 import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 
+import { createTeamPoolConnection, migrateTeamAccountPool } from './team-model-account-pool';
 import {currentApplicationAuthorization} from '../user/account-server-service';
 
 export async function currentModelOwner(storage: FileStorageManager) {
@@ -45,6 +46,23 @@ export async function userModelConnections(storage: FileStorageManager, expected
   const installed=await employees.getInstalledEmployeeScope(getLocalSessionDeviceId());
   const employee=installed?await employees.getAgent(installed.employeeId,{skipProviderHydration:true}):null;
   await assertOwner();
+  if (!expectedEmail) await migrateTeamAccountPool(storage, owner, assertOwner, async (poolIds, poolId) => {
+    await employees.migrateModelPoolSelections(poolIds, poolId, assertOwner);
+    const system = container.resolve(SystemSettingsService);
+    const settings = await system.getSettings();
+    const current = settings.providerSettings?.chatEndpointId;
+    if (current && poolIds.includes(current)) {
+      await assertOwner();
+      await system.updateSettings({ providerSettings: { ...settings.providerSettings, chatEndpointId: poolId, useModelProxy: true } });
+    }
+  });
+  const local = async (connectionIds?: readonly string[], codexModel?: string) => {
+    await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
+    const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
+    const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
+      readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
+    return [...accounts, ...endpoints];
+  };
   return new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     state: (action,payload) => storage.modelConnections(action,payload),
     dispatchCredential: async (body, signal, readBinding) => {
@@ -60,12 +78,13 @@ export async function userModelConnections(storage: FileStorageManager, expected
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
-    local: async (connectionIds, codexModel) => {
-      await restoreConsumerVoiceAccounts(storage, owner, assertOwner);
-      const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
-      const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
-        readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
-      return [...accounts,...endpoints];
+    local,
+    teamPool: async connectionId => {
+      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId }); }
+      catch (error) {
+        if (connectionId) throw error;
+        return undefined;
+      }
     },
     remote: async (endpoint,path,body,signal,authentication) => {
       await assertOwner();

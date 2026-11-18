@@ -17,7 +17,7 @@ type Catalog = { models: { id: string; name: string; provider: string }[]; defau
 type Account = RuntimeApi.ModelConnectionSnapshot['connections'][number];
 
 const isAccountPool = (account: Account): boolean =>
-  (account.source_connection_id ?? account.id).startsWith('local:pool:');
+  (account.source_connection_id ?? account.id).startsWith('local:team-pool:');
 
 function defaultAccountPool(accounts: Account[], provider: string | null): Account | undefined {
   const pools = accounts.filter(account => isAccountPool(account) &&
@@ -168,7 +168,7 @@ export function ProviderModelSelector({ employeeId, provider, model, onChange, c
         {[...new Map([...(account ? [account] : []), ...accountOptions].map(value => [value.id, value])).values()]
           .filter(value => value.models.some(model => model.provider === provider))
           .map(value => <option key={value.id} value={value.id}>{isAccountPool(value)
-            ? `Pool (Rotate across accounts)${providerPools.length > 1 ? ` · ${value.name}` : ''}`
+            ? `Team Account Pool${providerPools.length > 1 ? ` · ${value.name}` : ''}`
             : value.name}</option>)}
       </select>
     </label>

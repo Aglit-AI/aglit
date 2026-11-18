@@ -16,28 +16,29 @@ vm.runInNewContext(transformSync(source, { loader: 'ts', format: 'cjs' }).code, 
 });
 const { modelConnectionStore } = storeModule.exports;
 
-test('model pools retain one account per scheduled task run and ordinary chat', t => {
+test('migration replaces a saved pool preference and retires owner pool storage atomically', t => {
   const database = new DatabaseSync(':memory:');
   t.after(() => database.close());
   const ownerId = 'fixture-owner';
-  const poolId = 'local:pool:codex';
-  const firstAccount = 'local:codex:a';
-  const secondAccount = 'local:codex:b';
-  const call = (action, payload) => modelConnectionStore(database, action, { ownerId, ...payload }, fn => fn);
-  call('save-pool', {
-    expected_revision: 0,
-    pool: { id: poolId, name: 'Codex', connection_ids: [firstAccount, secondAccount] },
+  const previousId = 'local:pool:codex';
+  const teamPoolId = 'local:team-pool:' + 'a'.repeat(32);
+  const call = (action, payload) => modelConnectionStore(database, action, { ownerId, ...payload }, fn => () => {
+    database.exec('BEGIN IMMEDIATE');
+    try { const result = fn(); database.exec('COMMIT'); return result; }
+    catch (error) { database.exec('ROLLBACK'); throw error; }
   });
-
-  const taskId = '403dffa3-0353-4d2f-a214-d0870b9b519d';
-  const runId = '43f7c31d-8f1e-4367-a163-bd3249aac5ae';
-  const secondRunId = 'c483bf03-c7de-46fb-8ff7-972aa04233f2';
-  const pin = (sessionId, accountId) => call('pin-pool-account', { poolId, sessionId, accountId }).pool_account_id;
-
-  const sessionId = 'task-' + taskId + '-' + runId;
-  assert.equal(pin(sessionId, firstAccount), firstAccount);
-  assert.equal(pin(sessionId, secondAccount), firstAccount);
-  assert.equal(pin('task-' + taskId + '-' + secondRunId, secondAccount), secondAccount);
-  assert.equal(pin(taskId, secondAccount), secondAccount);
-  assert.throws(() => pin('task-' + taskId + '-invalid', firstAccount), /Invalid pool session/);
+  const legacy = { ...call('read', {}), revision: 3, preferred_connection_id: previousId,
+    pools: [{ id: previousId, name: 'Codex', connection_ids: ['local:codex:a'] }],
+    published_models: [{ connection_id: previousId, model_id: 'gpt-test' }],
+  };
+  database.prepare('INSERT INTO model_connection_settings VALUES (?, ?, ?)').run(ownerId, 3, JSON.stringify(legacy));
+  database.exec('CREATE TABLE model_pool_sessions (owner_id TEXT)');
+  assert.throws(() => call('finish-team-pool-migration', { expected_revision: 2, teamPoolId }), /changed/);
+  assert.equal(call('read', {}).pools.length, 1);
+  const migrated = call('finish-team-pool-migration', { expected_revision: 3, teamPoolId });
+  assert.equal(migrated.preferred_connection_id, teamPoolId);
+  assert.equal(migrated.pools, undefined);
+  assert.equal(migrated.published_models.length, 0);
+  assert.equal(database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'model_pool_sessions'").get(), undefined);
+  assert.equal(call('finish-team-pool-migration', { expected_revision: 4, teamPoolId }).revision, 4);
 });

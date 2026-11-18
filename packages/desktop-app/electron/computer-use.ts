@@ -200,9 +200,9 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     await prepareComputerUseModelConnections(storage);
     await restoreComputerUseCopilotAccounts(storage);
     const owner = await currentModelOwner(storage);
-    const saved = await storage.modelConnections<{ preferred_connection_id: string | null; pools?: { id: string; connection_ids: string[] }[] }>('read', { ownerId: owner.ownerId });
+    const saved = await storage.modelConnections<{ preferred_connection_id: string | null }>('read', { ownerId: owner.ownerId });
     const selected = saved.preferred_connection_id;
-    if (selected?.startsWith('local:copilot:') || saved.pools?.some(pool => pool.id === selected && pool.connection_ids.some(id => id.startsWith('local:copilot:'))))
+    if (selected?.startsWith('local:copilot:'))
       await restoreComputerUseCopilot(storage);
   });
   const modelService = async () => { await prepareComputerUseModelConnections(storage); await restoreComputerUseCopilotAccounts(storage); return userModelConnections(storage); };
@@ -465,12 +465,6 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
           return { model: input.model_id, connection_id: input.connection_id || null, provider_status: result.response.status, reply_verified: true, completed };
         } finally { await result.release(); }
       }
-      case 'models-pool-save': {
-        const service = await modelService(), view = await service.snapshot();
-        const request = { id: input.pool_id, name: input.name, connection_ids: JSON.parse(input.connection_ids), expected_revision: view.revision };
-        validateModelOperation('saveLocalModelAccountPool', request);
-        return service.savePool(request);
-      }
       case 'models-register': {
         const service = await modelService(), view = await service.snapshot();
         const request = { device_id: input.device_id, name: input.name, identity_fingerprint: input.identity_fingerprint, ...(input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : {}), expected_revision: view.revision };
@@ -486,7 +480,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         validateModelOperation('setModelConnectionPreference', request); const result = await service.prefer(request.connection_id, request.expected_revision); await prepareUserModelConnectionBroker(storage); return result;
       }
       case 'models-remove': {
-        if (!/^(?:remote:[A-Za-z0-9._:-]{1,180}|local:pool:[A-Za-z0-9._-]{1,80})$/.test(input.connection_id ?? '')) throw Error('Remote model connection or account pool required');
+        if (!/^(?:remote:[A-Za-z0-9._:-]{1,180})$/.test(input.connection_id ?? '')) throw Error('Remote model connection required');
         const service = await modelService(), view = await service.snapshot(); return service.remove(input.connection_id, view.revision);
       }
       case 'models-publish': {

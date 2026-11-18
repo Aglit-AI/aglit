@@ -59,7 +59,7 @@ test('interactive setup preselects the saved provider and lets the user change i
 
 test('interactive model selection can show local accounts while peer discovery is pending', async () => {
   const local = { id: 'local:codex', kind: 'local', available: true, models: [{ provider: 'codex', id: 'model' }] };
-  const pool = { ...local, id: 'remote:peer:pool', kind: 'remote', source_connection_id: 'local:pool:codex' };
+  const pool = { ...local, id: 'remote:peer:pool', kind: 'remote', source_connection_id: 'local:team-pool:codex' };
   const view = connections => ({ connections, selection: { status: 'choice-required' } });
   let finishDiscovery;
   const discovery = new Promise(resolve => { finishDiscovery = resolve; });

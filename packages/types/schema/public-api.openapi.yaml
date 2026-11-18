@@ -35,6 +35,7 @@ x-aglit-public-api-client:
     - /_sites/context
     - /api/team/access
     - /api/team/setup
+    - /api/team/account-pool
     - /api/team/enrollment
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
@@ -582,6 +583,72 @@ paths:
         '401': {description: Authentication required}
         '403': {description: Accepted team membership required}
         '503': {description: Computer identity unavailable}
+  /api/team/account-pool:
+    get:
+      operationId: team_account_pool
+      summary: Read account references shared with this team
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+      responses:
+        '200':
+          description: Current Team Account Pool for an accepted member
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamAccountPoolSnapshot' }
+        '400': { description: Invalid team selector }
+        '401': { description: Human authentication required }
+        '403': { description: Accepted team membership required }
+        '503': { description: Team account pool storage unavailable }
+    post:
+      operationId: update_team_account_pool
+      summary: Replace the team's account references or import one original computer's saved pool
+      description: Current team administrators can replace account references. An administrator who owns the original enrolled computer can import its saved pool. Replaying the same import does not restore removed entries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [teamId, expectedRevision, accounts]
+                  properties:
+                    teamId: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    accounts:
+                      type: array
+                      maxItems: 128
+                      uniqueItems: true
+                      items: { $ref: '#/components/schemas/TeamAccountPoolReference' }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, deviceId, expectedRevision, sourceRevision, accounts]
+                  properties:
+                    action: { type: string, const: import }
+                    teamId: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+                    deviceId: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    sourceRevision: { type: integer, minimum: 0 }
+                    accounts:
+                      type: array
+                      minItems: 1
+                      maxItems: 128
+                      uniqueItems: true
+                      items: { $ref: '#/components/schemas/TeamAccountPoolReference' }
+      responses:
+        '200':
+          description: Current account references and pool revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamAccountPoolSnapshot' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Human authentication required }
+        '403': { description: Accepted team administrator and enrolled team computers required }
+        '409': { description: Stale revision or changed team assignment }
+        '503': { description: Team account pool storage unavailable }
   /api/team/access:
     get:
       operationId: team_management_snapshot
@@ -6179,6 +6246,25 @@ components:
           maxItems: 50
           uniqueItems: true
           items: { type: string, minLength: 1, maxLength: 128 }
+    TeamAccountPoolReference:
+      type: object
+      additionalProperties: false
+      required: [deviceId, connectionId]
+      properties:
+        deviceId: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+        connectionId: { type: string, pattern: '^local:(?!pool:|team-pool:)[A-Za-z0-9._:-]{1,180}$' }
+    TeamAccountPoolSnapshot:
+      type: object
+      additionalProperties: false
+      required: [revision, canManage, accounts]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        canManage: { type: boolean, description: Current accepted administrator in this team. }
+        accounts:
+          type: array
+          maxItems: 128
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/TeamAccountPoolReference' }
     TeamManagementSnapshot:
       type: object
       additionalProperties: false
