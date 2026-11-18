@@ -76,10 +76,11 @@ function minifyCli(directory, members, version) {
   for (const name of members.filter(name => name.endsWith('.cjs'))) {
     const file = path.join(directory, name);
     const source = fs.readFileSync(file, 'utf8');
-    // Keep module paths, publicly visible properties and execution order.
-    // Reserve the names in the updater predicate checked by the privacy scanner.
+    // Preserve public properties and the exact updater predicate inspected by
+    // the privacy scanner. Other modules use safe compression without unsafe
+    // assumptions about globals, getters, function arguments or property names.
     const {code} = minify_sync(source, {
-      compress: false,
+      compress: name === 'src/updates.cjs' ? false : {passes: 2},
       mangle: {toplevel: true, reserved: ['need', 'value', 'name']},
       format: {quote_style: 1, comments: /@license|@preserve|^!/i},
     });

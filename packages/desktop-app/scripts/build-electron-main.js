@@ -90,7 +90,8 @@ if (runtimeReleaseKey) {
   require('../api/src/services/deploy/runtime-release.cjs').publicKey(runtimeReleaseKey);
 }
 
-const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
+// Source maps are a development aid and must never enter a production bundle.
+const enableSourceMaps = !isProd && process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
 
 const externalModules = [
   'electron',
