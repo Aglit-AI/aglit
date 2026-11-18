@@ -570,6 +570,7 @@ function createDevicePipelineService(options = {}) {
         // Do not consume the initial recovery observation when this runtime
         // cannot look up the missing reference. A later capable runtime must
         // still be allowed its first read without replaying the admission.
+        let sendCancellation = false;
         if (options.executionAdapter && (attempt.execution || options.executionAdapter.recoverAdmission)) {
           const observedAt = Date.now();
           const lastObservation = attempt.lastRemoteObservationAt;
@@ -577,13 +578,22 @@ function createDevicePipelineService(options = {}) {
             Date.parse(command.cancelRequestedAt) || 0,
             Date.parse(run.cancelRequestedAt) || 0,
           );
-          // Existing attempts get one recovery read. After that, read only in
-          // response to a runner event or a newly requested cancellation.
-          if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation) {
+          const canCancel = attempt.execution ? options.executionAdapter.cancel : options.executionAdapter.recoverAdmission;
+          sendCancellation = cancellationAt > 0 && Boolean(canCancel) && attempt.remoteCancellationSent !== true &&
+            (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
+             observedAt < lastObservation || observedAt - lastObservation >= 60_000);
+          // After the first recovery read, wait for a runner event or a
+          // requested cancellation that has not reached the original runner.
+          if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
             if (!attempt.remoteReceiptReady) continue;
             if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
           }
           attempt.lastRemoteObservationAt = observedAt;
+        }
+        if (sendCancellation && attempt.execution) try {
+          if (await options.executionAdapter.cancel(clone(attempt.execution))) attempt.remoteCancellationSent = true;
+        } catch (error) {
+          attempt.observationError = String(error.message || error).slice(0, 1000);
         }
         if(!attempt.execution&&options.executionAdapter?.recoverAdmission)try{
           const node=run.nodes.find(value=>value.key===command.key);
@@ -592,7 +602,7 @@ function createDevicePipelineService(options = {}) {
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
             node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[scriptKey(node)]):undefined,
             instructionSha256:node.agent?digest(node.agent):undefined,
-            cancelBeforeStart:Boolean(command.cancelRequestedAt||run.cancelRequestedAt)})||undefined;
+            cancelBeforeStart:sendCancellation})||undefined;
           if(attempt.execution)saveRun(run);
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
@@ -1162,6 +1172,7 @@ function projectRun(run,repositoryUrl){
       delete attempt.runnerDeviceId;
       delete attempt.notificationScope;
       delete attempt.lastRemoteObservationAt;
+      delete attempt.remoteCancellationSent;
       delete attempt.remoteReceiptReady;
     }
   }

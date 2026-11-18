@@ -229,7 +229,7 @@ function createExternalNodeService(deps,options){
     // including one from an old generation, now rejects instead of executing.
     const fresh=readRow(row.id);verify(authorization(fresh.authorizationId),verified);
     if(fresh.task||fresh.hostExecution||fresh.repair||fresh.requestSha256!==row.requestSha256)return publicReceipt(fresh);
-    fresh.status='failed';fresh.closureConfirmed=true;fresh.completedAt=receipt.completedAt;fresh.reason=receipt.error;
+    fresh.status='failed';fresh.executionStarted=false;fresh.closureConfirmed=true;fresh.completedAt=receipt.completedAt;fresh.reason=receipt.error;
     if(fresh.parentCustodyReference)fresh.custodyReleasePending=true;
     saveRow(fresh);
     if(await releaseParentCustody(fresh)){index.active=index.active.filter(id=>id!==fresh.id);save();saveRow(fresh);}
