@@ -598,9 +598,12 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/push/notifications': {
     input: {
   "limit"?: number;
+  "scope"?: "participants" | "all";
+  "before"?: string;
 };
     output: {
   "success": boolean;
+  "nextCursor": unknown;
   "notifications": {
   "id": string;
   "type": string;
@@ -882,6 +885,8 @@ export interface GeneratedPublicApiRoutes {
   '/me/push/notifications': {
     input: {
   "limit"?: number;
+  "scope"?: "participants" | "all";
+  "before"?: string;
 };
     output: components['schemas']['GenericObject'];
   };

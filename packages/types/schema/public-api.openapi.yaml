@@ -3363,7 +3363,8 @@ paths:
   /api/users/me/push/notifications:
     get:
       operationId: get_api_users_me_push_notifications
-      summary: List the authenticated user's notification delivery audit log
+      summary: List the authenticated user's indexed notification history
+      description: Participant scope shows chat notifications sent to this user. All includes this user's account and security notifications; it never expands access to another user's history.
       security:
         - bearerAuth: []
         - sessionCookie: []
@@ -3375,6 +3376,18 @@ paths:
             minimum: 1
             maximum: 100
             default: 50
+        - in: query
+          name: scope
+          schema:
+            type: string
+            enum: [participants, all]
+            default: all
+        - in: query
+          name: before
+          description: Opaque cursor returned by the previous page.
+          schema:
+            type: string
+            maxLength: 256
       responses:
         '200':
           description: Notification audit records in reverse chronological order
@@ -3382,10 +3395,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [success, notifications]
+                required: [success, notifications, nextCursor]
                 properties:
                   success:
                     type: boolean
+                  nextCursor:
+                    type: [string, 'null']
+                    description: Pass as before to load the next page; null at the end of retained history.
                   notifications:
                     type: array
                     items:
@@ -4045,7 +4061,8 @@ paths:
   /me/push/notifications:
     get:
       operationId: get_me_push_notifications
-      summary: List the authenticated user's notification delivery audit log
+      summary: List the authenticated user's indexed notification history
+      description: Participant scope shows chat notifications sent to this user. All includes this user's account and security notifications; it never expands access to another user's history.
       security:
         - bearerAuth: []
         - sessionCookie: []
@@ -4057,6 +4074,18 @@ paths:
             minimum: 1
             maximum: 100
             default: 50
+        - in: query
+          name: scope
+          schema:
+            type: string
+            enum: [participants, all]
+            default: all
+        - in: query
+          name: before
+          description: Opaque cursor returned by the previous page.
+          schema:
+            type: string
+            maxLength: 256
       responses:
         '200':
           description: Success

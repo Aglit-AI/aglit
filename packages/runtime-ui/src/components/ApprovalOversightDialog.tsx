@@ -2,6 +2,7 @@ import { createToolPresentation } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
 
 import { Dialog } from './Dialog';
+import { NotificationUpdates } from './NotificationUpdates';
 import { OversightClarification } from './OversightClarification';
 import {
   type OversightApproval,
@@ -40,7 +41,7 @@ export function ApprovalOversightDialog({
   onDecision,
   onRefresh,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'all' | 'approvals' | 'clarifications'>('all');
+  const [tab, setTab] = useState<'attention' | 'updates'>('attention');
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -81,11 +82,30 @@ export function ApprovalOversightDialog({
       onClose={() => {
         if (!inFlight.current) onClose();
       }}
-      title="Pending requests"
+      title="Notifications"
       maxWidth="3xl"
       fullScreenOnCompact
     >
       <div className="space-y-3 text-neutral-900">
+        <div role="tablist" aria-label="Notifications" className="grid grid-cols-2 gap-1 rounded-xl bg-neutral-100 p-1"
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 'attention' : event.key === 'End' ? 'updates' : tab === 'attention' ? 'updates' : 'attention';
+            setTab(next);
+            event.currentTarget.querySelector<HTMLButtonElement>(`#notifications-${next}-tab`)?.focus();
+          }}>
+          {(['attention', 'updates'] as const).map(value => (
+            <button key={value} type="button" role="tab" id={`notifications-${value}-tab`}
+              aria-selected={tab === value} aria-controls={`notifications-${value}`} tabIndex={tab === value ? 0 : -1}
+              className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
+              onClick={() => setTab(value)}>
+              {value === 'attention' ? `Needs Attention (${items.length})` : 'Updates'}
+            </button>
+          ))}
+        </div>
+        {tab === 'updates' && <div id="notifications-updates" role="tabpanel" aria-labelledby="notifications-updates-tab"><NotificationUpdates /></div>}
+        {tab === 'attention' && <div id="notifications-attention" role="tabpanel" aria-labelledby="notifications-attention-tab" className="space-y-3">
         {notice && <p role="status" className="rounded-lg bg-neutral-50 p-3 text-xs leading-5 text-neutral-600">{notice}</p>}
         {hasMoreChats && onLoadMoreChats && (
           <button
@@ -101,39 +121,12 @@ export function ApprovalOversightDialog({
           <p className="text-sm text-neutral-600">Review requests and reply without leaving this dialog.</p>
           <button type="button" className={button} disabled={busy || loadingChats} onClick={onRefresh}>Refresh</button>
         </div>
-        <div role="tablist" aria-label="Requests" className="grid grid-cols-3 gap-1 rounded-xl bg-neutral-100 p-1">
-          <button type="button" className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
-            role="tab" id="oversight-all-tab" aria-selected={tab === 'all'} aria-controls="oversight-all"
-            onClick={() => setTab('all')}>All ({items.length})</button>
-          <button
-            type="button"
-            className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
-            role="tab"
-            id="oversight-clarifications-tab"
-            aria-selected={tab === 'clarifications'}
-            aria-controls="oversight-clarifications"
-            onClick={() => setTab('clarifications')}
-          >
-            Needs input ({questions.length})
-          </button>
-          <button
-            type="button"
-            className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
-            role="tab"
-            id="oversight-approvals-tab"
-            aria-selected={tab === 'approvals'}
-            aria-controls="oversight-approvals"
-            onClick={() => setTab('approvals')}
-          >
-            Approvals ({items.filter(item => item.kind === 'approval').length})
-          </button>
-        </div>
-        <div id="oversight-all" role={tab === 'all' ? 'tabpanel' : undefined} aria-labelledby={tab === 'all' ? 'oversight-all-tab' : undefined} className="space-y-4">
-        {tab !== 'clarifications' && (
+
+        <div className="space-y-4">
+        {tab === 'attention' && (
           <div
-            role="tabpanel"
-            id="oversight-approvals"
-            aria-labelledby="oversight-approvals-tab"
+            role="region"
+            aria-label="Approvals"
             className="space-y-3"
           >
             <div className="space-y-3">
@@ -263,11 +256,10 @@ export function ApprovalOversightDialog({
             </p>
           </div>
         )}
-        {tab !== 'approvals' && (
+        {tab === 'attention' && (
           <div
-            role="tabpanel"
-            id="oversight-clarifications"
-            aria-labelledby="oversight-clarifications-tab"
+            role="region"
+            aria-label="Questions"
             className="space-y-3"
           >
             {questions.length === 0 && <p>No questions loaded. Refresh or inspect more chats.</p>}
@@ -287,6 +279,7 @@ export function ApprovalOversightDialog({
           </div>
         )}
         </div>
+        </div>}
       </div>
     </Dialog>
   );

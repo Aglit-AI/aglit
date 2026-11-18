@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { AlertTriangle } from 'lucide-react';
+import { Bell } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
@@ -136,14 +136,13 @@ export function ApprovalOversightLauncher({
       }
     }
   };
-  if (!deviceId) return null;
   return (
     <>
       <button
         type="button"
         className="aglit-remote-header-icon-button shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-        aria-label="Review pending requests"
-        title="Review pending requests"
+        aria-label="Notifications"
+        title="Notifications"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
@@ -151,7 +150,7 @@ export function ApprovalOversightLauncher({
           void refresh();
         }}
       >
-        <AlertTriangle size={16} aria-hidden="true" />
+        <Bell size={16} aria-hidden="true" />
       </button>
       <ApprovalOversightDialog
         isOpen={open}
@@ -164,7 +163,7 @@ export function ApprovalOversightLauncher({
         items={items}
         inventoryScope={scope}
         notice={
-          loading
+          !deviceId ? 'Select a connected computer to review requests. Account updates are available in Updates.' : loading
             ? 'Loading original requests… Inventory is incomplete.'
             : [
                 error,
@@ -175,7 +174,7 @@ export function ApprovalOversightLauncher({
                 .filter(Boolean)
                 .join(' ')
         }
-        hasMoreChats={hasMore}
+        hasMoreChats={Boolean(deviceId) && hasMore}
         loadingChats={loading}
         onLoadMoreChats={() => void refresh(true)}
         onDecision={(row, action) => runtimeAPI.decideApprovalOversight(row, action)}

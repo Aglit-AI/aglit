@@ -387,7 +387,7 @@ export interface PushNotificationAuditAttention {
 
 export interface PushNotificationAuditRecord {
   id: string;
-  type: PushNotificationType;
+  type: PushNotificationType | 'team_invitation_sent';
   title: string;
   body: string;
   imageUrl?: string | null;

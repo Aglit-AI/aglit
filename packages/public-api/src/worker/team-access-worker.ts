@@ -25,9 +25,15 @@ import {
   syncTeamNotificationMembership,
 } from './team-notification-recipient-policy';
 import { buildTeamWelcomeEmail } from './team-welcome-email';
+import { UserInformationService } from '../core/services/user-information-service';
+import { persistNotificationAuditRecord } from './notification-history-delivery';
+import type { NotificationEventEnv } from './notification-event-state';
+import type { KVNamespace } from '@cloudflare/workers-types';
 
 type Principal = { id: string; email: string; given_name?: string; family_name?: string };
-type TeamInvitationEnv = TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string };
+type TeamInvitationEnv = TeamNotificationMembershipEnv & GmailSendEnv & NotificationEventEnv & {
+  ENVIRONMENT?: string; EMAIL_TO_USER_ID?: KVNamespace; PUSH_DEVICES?: KVNamespace;
+};
 type Environment = {
   Bindings: TeamInvitationEnv;
   Variables: {
@@ -98,6 +104,26 @@ export async function deliverTeamInvitation(
     delivery,
     error,
   });
+  if (delivery === 'sent' && env.USER_REGISTRY && env.EMAIL_TO_USER_ID) {
+    // Record the actual send for existing recipient and inviter accounts only.
+    // Never create an account, enroll a device or send another notification here.
+    const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
+    for (const address of new Set([claim.member.email, claim.member.invitedBy || email])) {
+      try {
+        const user = await users.getUserByEmail(address.trim().toLowerCase());
+        if (!user) continue;
+        await persistNotificationAuditRecord(env, user.id, {
+          id: `team-invitation:${attempt}`, type: 'team_invitation_sent',
+          title: 'Team invitation sent',
+          body: `An invitation to ${team.teamName} was sent to ${claim.member.email}.`,
+          createdAt: new Date().toISOString(), outcome: 'delivered', deliveredCount: 1, attempts: [],
+        });
+      } catch (failure) {
+        // A history outage must not retry an invitation that was already emailed.
+        console.warn('[Notifications] Invitation history unavailable', failure);
+      }
+    }
+  }
   return delivery;
 }
 /** Invitations never contact an employee computer or start a conversation before consent. */
