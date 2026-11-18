@@ -792,7 +792,8 @@ function FormattedToolRequestAndResponseComponent({
         reason={fallbackReason}
       />
     ) : (
-      renderFallbackSummary(fallbackTitle, execution.isError, 'Waiting to run')
+      renderFallbackSummary(fallbackTitle, execution.isError,
+        normalizedToolId.startsWith('p1_file') ? 'Loading saved file details…' : 'Waiting to run')
     );
   const fallbackImage = previewFrame && typeof previewFrame.path === 'string'
     ? (resolveSessionAssetSrc([previewFrame.path]) ?? extractScreenshotUrl(result, previewMeta))
@@ -1086,6 +1087,7 @@ function FormattedToolRequestAndResponseComponent({
         case 'update':
         case 'patch':
         case 'revert':
+          if (showResponse && execution.isError) return fallbackResponse;
           return (
             <FileUpdatePreview
               filePath={filePath || 'Patch'}
@@ -1093,6 +1095,10 @@ function FormattedToolRequestAndResponseComponent({
               content={content || (typeof args.patch === 'string' ? args.patch : undefined)}
               language={language}
               action={fileAction}
+              oldString={typeof args.old_string === 'string' ? args.old_string : undefined}
+              newString={typeof args.new_string === 'string' ? args.new_string : undefined}
+              showResponse={showResponse}
+              isError={execution.isError}
             />
           );
         case 'delete':
@@ -1470,7 +1476,7 @@ export const FormattedToolRequestAndResponse = memo(
     const { previewRef, execution } = useVisibleFilePreviewExecution(
       auditedExecution,
       previewSessionId,
-      isTimelinePreview
+      true
     );
     const viewedExecution = useMemo(
       () => inputProps.showResponse === false ? null : resolveViewedToolPreviewExecution(execution),

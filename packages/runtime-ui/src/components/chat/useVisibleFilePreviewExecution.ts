@@ -45,6 +45,11 @@ export function useVisibleFilePreviewExecution(
   const key = JSON.stringify([employeeId, sessionId, id]);
   const action = execution.arguments?.action;
   const toolName = execution.toolName ?? execution.toolId;
+  const needsFileRequest = enabled && !execution.fullToolData &&
+    normalizeToolIdentifier(toolName).startsWith('p1_file') &&
+    (!action || ![execution.arguments?.file_path, execution.arguments?.filePath, execution.arguments?.path]
+      .some(value => typeof value === 'string' && value.trim().length > 0)) &&
+    !['search', 'search_paths', 'search_content'].includes(String(action ?? ''));
   const needsFileResult =
     enabled &&
     (toolName === 'p1_file' || toolName === 'p1_file_view' || toolName === 'p1_file_read') &&
@@ -83,7 +88,7 @@ export function useVisibleFilePreviewExecution(
   // The projection deliberately omits both action arguments and structured output.
   const needsCompactResult = enabled && !execution.fullToolData &&
     execution.metadata?.projectionTruncated === true;
-  const needsResult = needsCompactResult || needsFileResult || needsVisualResult || needsViewedResult ||
+  const needsResult = needsCompactResult || needsFileRequest || needsFileResult || needsVisualResult || needsViewedResult ||
     needsTerminalOrWaitAudit(execution) ||
     (enabled && needsNativeLifecycleAudit(execution));
 

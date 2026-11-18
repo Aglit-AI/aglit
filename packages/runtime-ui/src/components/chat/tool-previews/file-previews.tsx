@@ -63,14 +63,24 @@ interface FileUpdatePreviewProps {
   content?: string;
   language: string | null;
   action?: string;
+  oldString?: string;
+  newString?: string;
+  showResponse?: boolean;
+  isError?: boolean;
 }
 
 // Edit file: show diff after execution, or content before execution
 export const FileUpdatePreview = memo(
-  ({ filePath, diff, content, language, action }: FileUpdatePreviewProps) => {
+  ({ filePath, diff, content, language, action, oldString, newString, showResponse, isError }: FileUpdatePreviewProps) => {
     const { t } = useTypedTranslation();
     const isPatch = typeof action === 'string' && action.trim().toLowerCase() === 'patch';
-    const effectiveDiff = diff ?? (isPatch ? content : undefined);
+    // Replacement arguments are an audited edit excerpt, not the complete prior file.
+    const replacementDiff = typeof oldString === 'string' && typeof newString === 'string'
+      ? ['@@ Edit excerpt @@',
+          ...oldString.split('\n').map(line => `-${line}`),
+          ...newString.split('\n').map(line => `+${line}`)].join('\n')
+      : undefined;
+    const effectiveDiff = diff ?? (isPatch ? content : undefined) ?? replacementDiff;
     const effectiveFilePath =
       filePath && filePath !== 'Patch'
         ? filePath
@@ -108,7 +118,16 @@ export const FileUpdatePreview = memo(
       );
     }
 
-    return null;
+    return (
+      <div className="min-w-0 space-y-1 text-[10px] text-foreground">
+        <FilePathLabel filePath={effectiveFilePath} />
+        <p className="break-words text-muted-foreground">
+          {showResponse
+            ? (isError ? 'File edit failed.' : 'No saved edit content is available.')
+            : 'Edit details are loading.'}
+        </p>
+      </div>
+    );
   }
 );
 FileUpdatePreview.displayName = 'FileUpdatePreview';
