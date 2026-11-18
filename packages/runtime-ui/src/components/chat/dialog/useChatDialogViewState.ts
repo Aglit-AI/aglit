@@ -173,6 +173,7 @@ export const useChatDialogViewState = ({
   const draftSessionIdRef = useRef<string | null>(draftSessionId);
   draftSessionIdRef.current = draftSessionId;
   const draftStorageKeyRef = useRef<string | null>(null);
+  const draftRevisionRef = useRef(0);
   const [mobileEmbedRevision, setMobileEmbedRevision] = useState(0);
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -193,6 +194,7 @@ export const useChatDialogViewState = ({
     const nextMessage = typeof nextValue === 'function' ? nextValue(messageRef.current) : nextValue;
     // Persist before scheduling React state. A tab switch or stream teardown can unmount this
     // dialog in the same event turn, before an effect for the new state gets a chance to run.
+    draftRevisionRef.current += 1;
     messageRef.current = nextMessage;
     persistSessionDraft(draftSessionIdRef.current, nextMessage, detectMobileEmbed());
     setMessageState(nextMessage);
@@ -224,13 +226,17 @@ export const useChatDialogViewState = ({
           setMessageState('');
         }
         if (mobileEmbedded) {
+          const revision = draftRevisionRef.current;
+          let active = true;
           void requestMobileComposerDraftFromNative(storageKey).then(restoredDraft => {
-            if (draftStorageKeyRef.current === storageKey && restoredDraft !== null) {
+            // Native storage can answer after typing or a successful send cleared the draft.
+            if (active && draftStorageKeyRef.current === storageKey &&
+                draftRevisionRef.current === revision && restoredDraft !== null) {
               messageRef.current = restoredDraft;
               setMessageState(restoredDraft);
             }
           });
-          return;
+          return () => { active = false; };
         }
         if (previousStorageKey !== null) {
           return;

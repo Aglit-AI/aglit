@@ -272,6 +272,11 @@ export class EmployeeNotifications {
     ]);
     const agent = await this.ports.getAgent(input.employeeId, { skipProviderHydration: true });
     if (agent?.hidden) return;
+    if (!isDesktopAppFocused()) {
+      sendDesktopSessionCompletedNotification(agentName, input.text, undefined, {
+        taskName: task.taskName, taskTicketId: task.taskTicketId, attentionKind: 'speak',
+      });
+    }
     // Native commentary replaces the old speak action. Use the same scoped
     // publisher for mobile push and authenticated desktop/web attention.
     await this.pushNotificationService.sendSessionCompletedNotification(
@@ -282,11 +287,6 @@ export class EmployeeNotifications {
         taskTicketId: task.taskTicketId, allowedNotificationRecipientEmails: recipients,
       }
     );
-    if (!isDesktopAppFocused()) {
-      sendDesktopSessionCompletedNotification(agentName, input.text, undefined, {
-        taskName: task.taskName, taskTicketId: task.taskTicketId, attentionKind: 'speak',
-      });
-    }
   }
 
   /**
