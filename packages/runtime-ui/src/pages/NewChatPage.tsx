@@ -11,6 +11,7 @@ import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { ActivityStreamDialog } from '@/components/chat/dialog/ActivityStreamDialog';
 import { openStreamAuditTarget } from '@/components/chat/multi-chat/streamAuditNavigation';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
+import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
 import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
@@ -5101,6 +5102,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
+                      employeeSelector={
+                        <RemoteEmployeeSelector
+                          devices={headerSelectorDevices}
+                          selectedDeviceId={headerSelectorSelectedDeviceId}
+                          onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+                          onSelectDevice={selectEmployeeDevice}
+                          onDeleteDevice={deviceId => {
+                            if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
+                            return onDeleteRemoteHeaderDevice(deviceId);
+                          }}
+                          devicePreviewSrcs={devicePreviewSrcs}
+                          onOpenAgentSettings={target => {
+                            openAgentConfigForTarget({
+                              employeeId: target.employeeId,
+                              agentName: target.agentName,
+                              device: useLocalDesktopTransport && target.device?.deviceId === headerSelectorSelectedDeviceId ? undefined : target.device,
+                            });
+                          }}
+                        />
+                      }
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       deviceSelector={nativePeer && !participantPrimaryStream ? (
                         <AssignedStreamDeviceSelector devices={[]} selectedId={nativePeer.deviceId}
