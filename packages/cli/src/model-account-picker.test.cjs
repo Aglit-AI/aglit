@@ -25,7 +25,7 @@ test('CLI defaults the Account step to the shared pool and preserves a saved acc
   const p=prompts(['codex',expected,'model']); const ui=await createUi(true,p);
   const selected=await ui.modelConnection([individual,pool],preferred);
   assert.equal(p.seen[1].initialValue,expected);
-  assert.equal(p.seen[1].options.find(option=>option.value===pool.id).label,'Team Account Pool');
+  assert.equal(p.seen[1].options.find(option=>option.value===pool.id).label,'Model Account Pool');
   assert.equal(selected.connectionId,expected);
  }
 });

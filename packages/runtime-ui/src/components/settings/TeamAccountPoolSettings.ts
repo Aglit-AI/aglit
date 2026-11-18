@@ -7,24 +7,62 @@ import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 type Team = components['schemas']['TeamManagementTeam'];
 type Reference = components['schemas']['TeamAccountPoolReference'];
 type Snapshot = components['schemas']['TeamAccountPoolSnapshot'];
-type Detection = { connectionId: string; name: string; providers: string[]; available: boolean };
+type Detection = {
+  connectionId: string; name: string; providers: string[]; available: boolean;
+  models?: { id: string; name: string }[];
+};
 
 const key = ({ deviceId, connectionId }: Reference) => JSON.stringify([deviceId, connectionId]);
 const maxAccounts = 128;
 
-export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: AbortSignal) {
+export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: AbortSignal, custom = false) {
+  const includes = ({ connectionId }: { connectionId: string }) => connectionId.startsWith('local:custom:') === custom;
+  const title = custom ? 'Custom Models' : 'Model Account Pool';
+  host.classList.add('team-account-pool');
   const { element: el, append } = managementComponents(host);
   const client = createDesktopPublicApiClient();
-  const status = el('p', 'Loading team account pool…');
+  const status = el('p', 'Loading ' + title + '…');
   status.setAttribute('role', 'status');
   const list = el('div');
   const actions = el('div', undefined, 'team-pool-actions');
-  const save = el('button', 'Save account pool', 'primary');
-  const refresh = el('button', 'Refresh accounts');
+  const save = el('button', custom ? 'Save shared models' : 'Save account pool', 'primary');
+  const refresh = el('button', custom ? 'Refresh models' : 'Refresh accounts');
   save.type = refresh.type = 'button';
   save.hidden = true;
   append(actions, save, refresh);
-  append(host, el('h3', 'Team Account Pool'), status, list, actions);
+  append(host, el('h3', title), status, list, actions);
+  const editor = el('details', undefined, 'team-custom-model-editor');
+  const editorForm = el('form');
+  const target = el('select');
+  target.required = true;
+  for (const device of team.agents) {
+    const option = el('option', device.name);
+    option.value = device.deviceId;
+    option.selected = device.deviceId === team.managerDeviceId;
+    append(target, option);
+  }
+  const endpoint = el('input');
+  endpoint.type = 'url';
+  endpoint.required = true;
+  endpoint.placeholder = 'http://127.0.0.1:8000';
+  const model = el('input');
+  model.required = true;
+  model.maxLength = 128;
+  const name = el('input');
+  name.maxLength = 200;
+  const field = (text: string, control: HTMLElement) => {
+    const label = el('label', text);
+    append(label, control);
+    return label;
+  };
+  const add = el('button', 'Add model', 'primary');
+  add.type = 'submit';
+  const formStatus = el('p');
+  formStatus.setAttribute('role', 'status');
+  append(editorForm, field('Team computer', target), field('Loopback endpoint URL', endpoint),
+    field('Model ID', model), field('Display name (optional)', name), add, formStatus);
+  append(editor, el('summary', 'Add custom model'), editorForm);
+  if (custom && team.agents.length) append(host, editor);
 
   let snapshot: Snapshot | undefined;
   let inventory = new Map<string, Detection[]>();
@@ -34,22 +72,25 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   const current = () => !signal.aborted && host.isConnected;
   const canManage = () => Boolean(snapshot?.canManage && team.canManage);
   const dirty = () => snapshot !== undefined &&
-    (snapshot.accounts.length !== selected.size || snapshot.accounts.some(account => !selected.has(key(account))));
+    (snapshot.accounts.filter(includes).length !== selected.size ||
+      snapshot.accounts.some(account => includes(account) && !selected.has(key(account))));
   const updateActions = () => {
     save.hidden = !canManage();
     save.disabled = busy || refreshRequired || !dirty() || !team.agents.length;
     refresh.disabled = busy || dirty() && !refreshRequired;
     for (const input of list.querySelectorAll('input')) input.disabled = busy || refreshRequired;
+    editor.hidden = !canManage();
+    target.disabled = endpoint.disabled = model.disabled = name.disabled = add.disabled = busy || refreshRequired || dirty();
   };
 
   function renderAccounts() {
     list.replaceChildren();
     for (const device of team.agents) {
-      const registered = snapshot?.accounts.filter(account => account.deviceId === device.deviceId) ?? [];
+      const registered = snapshot?.accounts.filter(account => account.deviceId === device.deviceId && includes(account)) ?? [];
       const visible = new Map<string, Detection | undefined>();
       for (const account of registered) visible.set(account.connectionId, undefined);
       for (const account of inventory.get(device.deviceId) ?? []) {
-        if (canManage() || visible.has(account.connectionId)) visible.set(account.connectionId, account);
+        if (includes(account) && (canManage() || visible.has(account.connectionId))) visible.set(account.connectionId, account);
       }
       if (!visible.size) continue;
       const accounts = el('ul');
@@ -57,12 +98,13 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       for (const [connectionId, detection] of visible) {
         const reference = { deviceId: device.deviceId, connectionId };
         const referenceKey = key(reference);
-        const fallbackName = 'Shared account (' + connectionId.slice(-12) + ')';
+        const fallbackName = (custom ? 'Shared model (' : 'Shared account (') + connectionId.slice(-12) + ')';
         const providers = detection?.providers.map(provider => {
           const known = normalizeProviderInput(provider);
           return known ? providerDisplayLabel(known) : provider;
         }) ?? [];
-        const description = [...new Set(providers), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
+        const models = custom ? detection?.models?.map(value => value.id) ?? [] : providers;
+        const description = [...new Set(models), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
         const item = el('li');
         const container = el(canManage() ? 'label' : 'div', undefined, 'team-pool-account');
         if (canManage()) {
@@ -70,9 +112,10 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
           input.type = 'checkbox';
           input.checked = selected.has(referenceKey);
           input.onchange = () => {
-            if (input.checked && selected.size >= maxAccounts) {
+            const otherAccounts = snapshot?.accounts.filter(account => !includes(account)).length ?? 0;
+            if (input.checked && selected.size + otherAccounts >= maxAccounts) {
               input.checked = false;
-              status.textContent = 'The team account pool can hold up to 128 accounts.';
+              status.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
               return;
             }
             if (input.checked) selected.set(referenceKey, reference);
@@ -93,18 +136,18 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   async function load() {
     busy = true;
     refreshRequired = false;
-    status.textContent = 'Loading team account pool…';
+    status.textContent = 'Loading ' + title + '…';
     updateActions();
     try {
       const next = await client.invoke('/team/account-pool', { teamId: team.teamId },
         { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
       if (!current()) return;
       snapshot = next;
-      selected = new Map(next.accounts.map(account => [key(account), account]));
+      selected = new Map(next.accounts.filter(includes).map(account => [key(account), account]));
       inventory = new Map();
       renderAccounts();
       const devices = canManage() ? team.agents
-        : team.agents.filter(device => next.accounts.some(account => account.deviceId === device.deviceId));
+        : team.agents.filter(device => next.accounts.some(account => account.deviceId === device.deviceId && includes(account)));
       const failures: string[] = [];
       for (let offset = 0; offset < devices.length && current(); offset += 4) {
         await Promise.all(devices.slice(offset, offset + 4).map(async device => {
@@ -114,7 +157,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
               deviceId: device.deviceId,
               args: { action: 'model_proxy_read', model_action: 'team_pool_inventory', team_id: team.teamId },
               persistExecution: false,
-              x_aglit_ai_tool_reason: 'List provider accounts for the team account pool',
+              x_aglit_ai_tool_reason: 'List models on the team computer',
             });
             const entries = result.data && 'team_pool_inventory' in result.data
               ? result.data.team_pool_inventory : undefined;
@@ -128,14 +171,15 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       if (!current()) return;
       renderAccounts();
       status.textContent = failures.length
-        ? 'Account detection unavailable on ' + failures.join(', ') + '. Saved accounts are still listed.'
+        ? 'Detection unavailable on ' + failures.join(', ') + '. Saved entries are still listed.'
         : list.childElementCount ? ''
+        : custom ? 'No custom models are shared with this team.'
         : canManage() ? 'No provider accounts detected on this team’s computers.' : 'No accounts are shared with this team.';
     } catch {
       if (!current()) return;
       snapshot = undefined;
       list.replaceChildren();
-      status.textContent = 'Team Account Pool unavailable. Refresh accounts to retry.';
+      status.textContent = title + ' unavailable. Refresh to retry.';
     } finally {
       busy = false;
       if (current()) updateActions();
@@ -145,9 +189,9 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   save.onclick = async () => {
     if (!snapshot || save.disabled || !current()) return;
     const device = team.agents.find(agent => agent.deviceId === team.managerDeviceId) ?? team.agents[0];
-    const accounts = [...selected.values()];
+    const accounts = [...snapshot.accounts.filter(account => !includes(account)), ...selected.values()];
     busy = true;
-    status.textContent = 'Saving account pool…';
+    status.textContent = 'Saving ' + title + '…';
     updateActions();
     try {
       const result = await executeTool({
@@ -156,29 +200,75 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
         args: { action: 'model_proxy', model_action: 'team_pool_replace', team_id: team.teamId,
           expected_revision: snapshot.revision, accounts },
         persistExecution: true,
-        x_aglit_ai_tool_reason: 'Save the team account pool',
+        x_aglit_ai_tool_reason: custom ? 'Save shared custom models for the team' : 'Save the team model account pool',
       });
       if (!current()) return;
       if (!result.success || result.isError || result.deferred)
-        throw Error(result.error || 'The account pool save could not be confirmed.');
+        throw Error(result.error || 'The save could not be confirmed.');
       const confirmed = await client.invoke('/team/account-pool', { teamId: team.teamId },
         { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
       if (!current()) return;
       snapshot = confirmed;
-      selected = new Map(confirmed.accounts.map(account => [key(account), account]));
+      selected = new Map(confirmed.accounts.filter(includes).map(account => [key(account), account]));
       renderAccounts();
-      status.textContent = accounts.length === selected.size && accounts.every(account => selected.has(key(account)))
-        ? 'Account pool saved.' : 'The team account pool changed. Current accounts are shown.';
+      const confirmedKeys = new Set(confirmed.accounts.map(key));
+      status.textContent = accounts.length === confirmedKeys.size && accounts.every(account => confirmedKeys.has(key(account)))
+        ? custom ? 'Shared models saved.' : 'Account pool saved.' : 'Team sharing changed. Current entries are shown.';
     } catch (error) {
       if (!current()) return;
       refreshRequired = true;
-      status.textContent = (error instanceof Error ? error.message : 'The account pool save could not be confirmed.') +
-        ' Refresh accounts before saving again.';
+      status.textContent = (error instanceof Error ? error.message : 'The save could not be confirmed.') +
+        ' Refresh before saving again.';
     } finally {
       busy = false;
       if (current()) updateActions();
     }
   };
-  refresh.onclick = () => { if (!busy) void load(); };
+  editorForm.onsubmit = async event => {
+    event.preventDefault();
+    if (!snapshot || add.disabled || !canManage() || !current() || !team.agents.some(device => device.deviceId === target.value)) return;
+    const modelId = model.value.trim();
+    let url: URL;
+    try {
+      url = new URL(endpoint.value.trim());
+      if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+          url.username || url.password || url.hash || url.search || !modelId) throw Error('Invalid endpoint or model.');
+    } catch {
+      formStatus.textContent = 'Enter a loopback endpoint URL and a model ID.';
+      return;
+    }
+    busy = true;
+    updateActions();
+    formStatus.textContent = 'Adding custom model…';
+    try {
+      const deviceId = target.value;
+      const result = await executeTool({
+        toolName: 'p1_system', deviceId,
+        args: { action: 'model_proxy', model_action: 'team_custom_model_save', team_id: team.teamId,
+          endpoint_url: url.href, model_id: modelId, ...(name.value.trim() ? { name: name.value.trim() } : {}),
+          expected_revision: snapshot.revision },
+        persistExecution: true, x_aglit_ai_tool_reason: 'Add a custom model for the selected team',
+      });
+      if (!current()) return;
+      if (!result.success || result.isError || result.deferred)
+        throw Error(result.error || 'The model could not be confirmed.');
+      await load();
+      if (!current()) return;
+      if (!snapshot || !inventory.get(deviceId)?.some(entry =>
+        selected.has(key({ deviceId, connectionId: entry.connectionId })) && entry.models?.some(value => value.id === modelId))) {
+        throw Error('The model could not be confirmed in the team inventory.');
+      }
+      endpoint.value = model.value = name.value = '';
+      formStatus.textContent = 'Custom model added.';
+    } catch (error) {
+      if (!current()) return;
+      refreshRequired = true;
+      formStatus.textContent = (error instanceof Error ? error.message : 'Couldn’t add this model.') + ' Refresh before retrying.';
+    } finally {
+      busy = false;
+      if (current()) updateActions();
+    }
+  };
+  refresh.onclick = () => { if (!busy) { formStatus.textContent = ''; void load(); } };
   void load();
 }
