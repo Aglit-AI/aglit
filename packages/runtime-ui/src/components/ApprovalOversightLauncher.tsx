@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { useNotificationActionCount } from '../hooks/useNotificationActionCount';
+import { CountBadge } from './CountBadge';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
 import { type OversightItem, oversightKey } from './approvalOversightModel';
 
@@ -13,6 +15,7 @@ export function ApprovalOversightLauncher({
   employeeId?: string | null;
   deviceId?: string | null;
 }) {
+  const { count: actionCount, refresh: refreshActionCount } = useNotificationActionCount(deviceId, employeeId);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<OversightItem[]>([]);
   const [error, setError] = useState('');
@@ -140,9 +143,9 @@ export function ApprovalOversightLauncher({
     <>
       <button
         type="button"
-        className="aglit-remote-header-icon-button shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-        aria-label="Notifications"
-        title="Notifications"
+        className="aglit-remote-header-icon-button relative shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+        aria-label={actionCount ? `Notifications, ${actionCount} actions need attention` : 'Notifications'}
+        title={actionCount ? `Notifications: ${actionCount} actions need attention` : 'Notifications'}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
@@ -151,6 +154,7 @@ export function ApprovalOversightLauncher({
         }}
       >
         <Bell size={16} aria-hidden="true" />
+        <CountBadge count={actionCount ?? 0} className="absolute -right-1 -top-1" />
       </button>
       <ApprovalOversightDialog
         isOpen={open}
@@ -178,7 +182,10 @@ export function ApprovalOversightLauncher({
         loadingChats={loading}
         onLoadMoreChats={() => void refresh(true)}
         onDecision={(row, action) => runtimeAPI.decideApprovalOversight(row, action)}
-        onRefresh={() => void refresh()}
+        onRefresh={() => {
+          void refresh();
+          void refreshActionCount();
+        }}
       />
     </>
   );

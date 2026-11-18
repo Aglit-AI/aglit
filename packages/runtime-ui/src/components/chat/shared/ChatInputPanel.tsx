@@ -1,4 +1,5 @@
 import { useTypedTranslation } from '@/i18n';
+import { CountBadge } from '../../CountBadge';
 
 import {
   type CSSProperties,
@@ -709,9 +710,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   <ListChecks size={actionIconSize} />
                 )}
                 {(todo.queuedPendingCount ?? 0) > 0 ? (
-                  <span className="aglit-count-badge absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-white px-0.5 text-[10px] font-semibold leading-none text-neutral-950 ring-2 ring-neutral-950/15">
-                    {todo.queuedPendingCount}
-                  </span>
+                  <CountBadge count={todo.queuedPendingCount ?? 0} className="absolute -right-1 -top-1" />
                 ) : null}
               </button>
             )}

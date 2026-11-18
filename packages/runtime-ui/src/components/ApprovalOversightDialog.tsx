@@ -2,6 +2,7 @@ import { createToolPresentation } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
 
 import { Dialog } from './Dialog';
+import { CountBadge } from './CountBadge';
 import { NotificationUpdates } from './NotificationUpdates';
 import { OversightClarification } from './OversightClarification';
 import {
@@ -100,7 +101,11 @@ export function ApprovalOversightDialog({
               aria-selected={tab === value} aria-controls={`notifications-${value}`} tabIndex={tab === value ? 0 : -1}
               className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
               onClick={() => setTab(value)}>
-              {value === 'attention' ? `Needs Attention (${items.length})` : 'Updates'}
+              {value === 'attention' ? (
+                <span className="inline-flex items-center justify-center gap-2">
+                  Needs Attention <CountBadge count={items.length} />
+                </span>
+              ) : 'Updates'}
             </button>
           ))}
         </div>
