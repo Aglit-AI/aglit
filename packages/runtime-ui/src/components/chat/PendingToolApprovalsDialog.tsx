@@ -31,6 +31,7 @@ export function PendingToolApprovalsDialog({
   loading = false,
   error = '',
   onRetry,
+  onReplyInChat,
   onResolved,
   onApproveAll,
 }: {
@@ -40,6 +41,7 @@ export function PendingToolApprovalsDialog({
   loading?: boolean;
   error?: string;
   onRetry?: () => void;
+  onReplyInChat?: (item: PendingApprovalItem) => boolean;
   onResolved?: (item: PendingApprovalItem) => void;
   onApproveAll?: () => void;
 }) {
@@ -167,7 +169,18 @@ export function PendingToolApprovalsDialog({
           </button>
         ))}
       </div>
-      <a
+      {onReplyInChat ? <button
+        type="button"
+        onClick={() => {
+          close();
+          if (!onReplyInChat(selected)) window.location.assign(buildEmployeeChatPath(selected.employeeId, {
+            sessionId: selected.sessionId, deviceId: selected.deviceId,
+          }));
+        }}
+        className="mt-2 inline-flex min-h-10 items-center text-xs font-medium underline underline-offset-2"
+      >
+        Reply in chat
+      </button> : <a
         href={buildEmployeeChatPath(selected.employeeId, {
           sessionId: selected.sessionId,
           deviceId: selected.deviceId,
@@ -176,7 +189,7 @@ export function PendingToolApprovalsDialog({
         className="mt-2 inline-flex min-h-10 items-center text-xs font-medium underline underline-offset-2"
       >
         Reply in chat
-      </a>
+      </a>}
       {feedback}
     </div>
   );

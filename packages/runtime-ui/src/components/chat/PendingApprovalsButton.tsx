@@ -3,19 +3,21 @@ import { lazy, Suspense } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 import { usePendingApprovalGroups } from '../../hooks/usePendingApprovalGroups';
-import type { ApprovalChatTarget } from '../../utils/pendingApprovalGroups';
+import type { ApprovalChatTarget, PendingApprovalItem } from '../../utils/pendingApprovalGroups';
 const PendingToolApprovalsDialog = lazy(() => import('./PendingToolApprovalsDialog').then(module => ({ default: module.PendingToolApprovalsDialog })));
 
 export function PendingApprovalsButton({
   targets,
   identity,
   matchesUser,
+  onReplyInChat,
   variant = 'default',
 }: {
   targets: ApprovalChatTarget[];
   identity: string;
   variant?: 'default' | 'toolbar';
   matchesUser?: (conversation: SessionConversation) => boolean;
+  onReplyInChat?: (item: PendingApprovalItem) => boolean;
 }) {
   const approvals = usePendingApprovalGroups(targets, identity, matchesUser);
   return (
@@ -48,6 +50,7 @@ export function PendingApprovalsButton({
           error={approvals.error}
           onRetry={() => void approvals.open()}
           onClose={approvals.close}
+          onReplyInChat={onReplyInChat}
         /></Suspense>
       ) : null}
     </>
