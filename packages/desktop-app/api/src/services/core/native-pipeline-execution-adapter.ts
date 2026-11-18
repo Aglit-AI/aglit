@@ -19,7 +19,7 @@ type Context = {
 };
 export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
-  targetDeviceId: string; scopeKind?: 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; nodeKey?: string; sourceKeyFingerprint: string; actorEmail: string;
+  targetDeviceId: string; platform?: Platform; scopeKind?: 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; nodeKey?: string; sourceKeyFingerprint: string; actorEmail: string;
 };
 type Platform = 'darwin' | 'win32' | 'linux';
 type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platform; binding: NativePipelineBinding };
@@ -135,6 +135,20 @@ export function createNativePipelineExecutionAdapter(options: {
       throw Error('Native pipeline receipt scope could not be confirmed.');
     return value as unknown as PipelineNativeReceipt;
   }
+  function boundReference(value: unknown) {
+    const reference = value as Reference;
+    if (!reference?.binding || reference.binding.authorizationId !== reference.authorizationId)
+      throw Error('Native pipeline observation reference unavailable.');
+    const binding = reference.binding;
+    if (binding.sourcePipelineId !== reference.pipelineId || binding.platform !== reference.platform ||
+        binding.nodeKey !== undefined && binding.nodeKey !== reference.nodeKey)
+      throw Error('Native pipeline receipt route differs.');
+    const admission = parsePipelineNativeAdmission(Object.fromEntries(
+      ['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command',
+       'scriptSha256', 'instructionSha256', 'sourceAttemptId'].filter(key => Object.hasOwn(reference, key))
+        .map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
+    return { reference, binding, admission };
+  }
   async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
     const employee = await selectedEmployee(input.node);
     const platform = await platformFor(input.node, employee);
@@ -240,18 +254,18 @@ export function createNativePipelineExecutionAdapter(options: {
         throw error;
       }
     },
+    async cancel(value: unknown) {
+      const { reference, binding, admission } = boundReference(value);
+      const receipt = validateReceipt(await request(binding, 'cancellations', admission), admission, binding);
+      if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
+      // Older runners can acknowledge the route before they can fence an absent task.
+      return receipt.kind === 'command' || Boolean(receipt.task) ||
+        receipt.closureConfirmed === true && receipt.executionStarted === false;
+    },
     async poll(value: unknown) {
-      const reference = value as Reference;
-      if (!reference?.binding || reference.binding.authorizationId !== reference.authorizationId)
-        throw Error('Native pipeline observation reference unavailable.');
-      parsePipelineNativeAdmission(Object.fromEntries(['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'].filter(key => Object.hasOwn(reference, key)).map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
-      // A new runner assignment must never redirect an existing receipt.
-      const current = reference.binding;
-      if (current.sourcePipelineId !== reference.pipelineId || current.platform !== reference.platform ||
-          current.nodeKey !== undefined && current.nodeKey !== reference.nodeKey)
-        throw Error('Native pipeline receipt route differs.');
+      const { reference, binding: current, admission } = boundReference(value);
       const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };
-      const receipt = validateReceipt(await request(current, 'receipts', selector), reference, current);
+      const receipt = validateReceipt(await request(current, 'receipts', selector), admission, current);
       if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
       const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
       const unstartedFailure = receipt.status === 'failed' && receipt.executionStarted === false;
