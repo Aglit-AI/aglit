@@ -329,7 +329,8 @@ const MiniChat = memo(function MiniChat({
   );
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
-    enabled: isDocumentVisible && isViewportRuntimeActive && !minimized,
+    enabled: isDocumentVisible && isViewportRuntimeActive && !minimized && !hideAutomaticTask,
+    refreshIntervalMs: isSessionActive || hasPendingApproval || hasActiveVoice ? undefined : 45_000,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     deviceId: chat.deviceId,
@@ -856,6 +857,7 @@ const MiniChat = memo(function MiniChat({
                 suppressHeaderBorder={true}
                 suppressPublicStreamPane={true}
                 additionalStreamPreview={additionalStreamPreview}
+                streamParticipants={participantInventory.participants}
                 onRequestStreamSelect={owner => selectMiniChatDesktop(owner ?? renderedChat)}
               />
             </div>

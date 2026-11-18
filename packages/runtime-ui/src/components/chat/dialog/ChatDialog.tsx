@@ -1143,12 +1143,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // The identifier remains routing context only; the normal authenticated, device-scoped stream
   // APIs still authorize every state/frame/viewer request.
   const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId);
-  const { participants: sharedParticipants } = useAssignedStreamDevices({
-    enabled: isOpen && Boolean(effectiveLiveMapSessionId),
+  const dockParticipants = effectiveLiveMapSessionId === sessionId && effectiveRemoteDeviceId === deviceId
+    ? props.streamParticipants
+    : undefined;
+  const { participants: fetchedParticipants } = useAssignedStreamDevices({
+    enabled: dockParticipants === undefined && isOpen && Boolean(effectiveLiveMapSessionId),
     sessionId: effectiveLiveMapSessionId,
     employeeId,
     deviceId: effectiveRemoteDeviceId,
   });
+  const sharedParticipants = dockParticipants ?? fetchedParticipants;
   const liveStreamMapRaw = useLiveStreamStore(state =>
     effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
   );
