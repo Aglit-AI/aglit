@@ -21,6 +21,7 @@ import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
+import { AssignedStreamDeviceSelector } from '@/components/chat/live-stream/AssignedStreamDeviceSelector';
 import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
@@ -1617,7 +1618,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [isRemoteScopedRoute, mobileBridgeRuntimeVersion, routeDeviceId]
   );
   const remoteScopedDesktopStreamAuthReady =
-    remoteRuntimeAuthReady || hasCurrentMobileRemoteAuthMaterial;
+    Boolean(nativePeer) || remoteRuntimeAuthReady || hasCurrentMobileRemoteAuthMaterial;
   useActiveSessionsStream(isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady));
   const taskDirectory = useTaskEmployeeDirectory(
     {
@@ -5099,6 +5100,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
                       deviceSelectorHostRef={setDeviceSelectorHost}
+                      deviceSelector={nativePeer && !participantPrimaryStream ? (
+                        <AssignedStreamDeviceSelector devices={[]} selectedId={nativePeer.deviceId}
+                          onSelect={() => {}} error={null} />
+                      ) : undefined}
                       key={projectScopeKey}
                       employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
                       teamId={selectedEmployee.teamId || undefined}
