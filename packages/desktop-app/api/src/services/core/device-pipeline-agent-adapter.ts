@@ -25,6 +25,8 @@ type PipelineAgentAdmission = {
   beforeSubmit?(): void;
   node?: Pick<import('../../../../../pipeline-app/src/pipeline-config.cjs').PipelineNode, 'employeeId' | 'acceptance' | 'agentModel'>;
 };
+type PipelineAgentAdmissionIdentity = Pick<PipelineAgentAdmission,
+  'admissionKey' | 'pipelineId' | 'runId' | 'commandId' | 'sourceCommit' | 'configRevision'>;
 
 /** Agent workflows use the same durable admission and outcomes as local tasks.
  * Creating a task is not a successful pipeline step: only a terminal task run
@@ -44,6 +46,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     if (!identity) throw Error('Original installed pipeline employee unavailable');
     assertInstalledEmployeeOwner(identity, deviceId, (await readRemoteDeviceIdentity(storage.userDataPath)).fingerprint);
     return { deviceId, employeeId: identity.employeeId, ownerEmail };
+  }
+  async function admissionFenceSelector(input: PipelineAgentAdmissionIdentity) {
+    const owner = await localOwner();
+    return { runId: input.admissionKey, binding: JSON.stringify([input.pipelineId, input.runId,
+      input.commandId, input.sourceCommit, input.configRevision, owner.deviceId, owner.employeeId, owner.ownerEmail]) };
   }
   return {
     tracksSubmission: true,
@@ -119,17 +126,23 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         employeeId:owner.employeeId,deviceId,ownerEmail:owner.ownerEmail };
       } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAdmissionNotStarted:true});throw error;}
     },
-    async cancelUnstartedAdmission(input: Pick<PipelineAgentAdmission, 'admissionKey' | 'pipelineId' | 'runId' | 'commandId' | 'sourceCommit' | 'configRevision'>) {
-      const owner = await localOwner();
-      const binding = JSON.stringify([input.pipelineId, input.runId, input.commandId,
-        input.sourceCommit, input.configRevision, owner.deviceId, owner.employeeId, owner.ownerEmail]);
-      const fence = await runtime.fenceUnstartedAdmission({ runId: input.admissionKey, binding });
+    async cancelUnstartedAdmission(input: PipelineAgentAdmissionIdentity) {
+      const { runId, binding } = await admissionFenceSelector(input);
+      const fence = await runtime.fenceUnstartedAdmission({ runId, binding });
       if (!fence) return null;
       if (fence.runId !== input.admissionKey || fence.binding !== binding || !Number.isFinite(fence.createdAt))
         throw Error('Original admission cancellation differs');
       return { status: 'cancelled', closureConfirmed: true,
         completedAt: new Date(fence.createdAt).toISOString(),
         error: 'Original agent admission cancelled before enqueue; late enqueue is fenced' };
+    },
+    async readUnstartedAdmissionFence(input: PipelineAgentAdmissionIdentity) {
+      const { runId, binding } = await admissionFenceSelector(input);
+      const fence = await runtime.readUnstartedAdmissionFence({ runId, binding });
+      if (!fence) return null;
+      if (fence.runId !== runId || fence.binding !== binding || !Number.isFinite(fence.createdAt))
+        throw Error('Original admission cancellation differs');
+      return new Date(fence.createdAt).toISOString();
     },
     async recoverAdmission(input: Pick<PipelineAgentAdmission, 'admissionKey' | 'pipelineId' | 'runId' | 'commandId' | 'sourceCommit' | 'configRevision'>) {
       const owner = await localOwner();

@@ -27,6 +27,8 @@ test('cancellation wins before late legacy enqueue, without manufacturing a run'
   const f = fixture();
   try {
     const input = { runId: randomUUID(), binding: 'original source/account/device tuple' };
+    assert.equal(f.fences.read(input), null);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS count FROM task_runtime_admission_fences').get().count, 0);
     const fence = f.fences.fence(input);
     assert.equal(fence.runId, input.runId);
     assert.equal(fence.binding, input.binding);
@@ -34,6 +36,8 @@ test('cancellation wins before late legacy enqueue, without manufacturing a run'
     assert.throws(() => f.legacyInsert.run(input.runId), /cancelled before enqueue/);
     assert.equal(f.db.prepare('SELECT COUNT(*) AS count FROM task_runtime_runs').get().count, 0);
     assert.deepEqual(f.fences.fence(input), fence);
+    assert.deepEqual(f.fences.read(input), fence);
+    assert.equal(f.fences.read({ ...input, binding: 'other owner/source' }), null);
     assert.throws(() => f.fences.fence({ ...input, binding: 'other owner/source' }), /binding differs/);
   } finally { f.close(); }
 });
@@ -53,7 +57,7 @@ test('fence survives another connection and does not block unrelated admissions'
     const runId = randomUUID();
     f.fences.fence({ runId, binding: 'original' });
     const second = createTaskAdmissionFence(f.old, transaction(f.old));
-    assert.equal(second.fence({ runId, binding: 'original' }).runId, runId);
+    assert.equal(second.read({ runId, binding: 'original' }).runId, runId);
     const other = randomUUID(); f.legacyInsert.run(other);
     assert.equal(f.db.prepare('SELECT id FROM task_runtime_runs').get().id, other);
     const plan = f.db.prepare('EXPLAIN QUERY PLAN SELECT 1 FROM task_runtime_admission_fences WHERE run_id = ?').all(runId);
