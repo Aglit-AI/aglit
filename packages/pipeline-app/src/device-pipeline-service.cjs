@@ -712,6 +712,12 @@ function createDevicePipelineService(options = {}) {
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const adapter=remote?options.executionAdapter:node.agent?options.agentAdapter:null;
     if(attempt.kind==='command')attempt.runnerDeviceId=options.getLocalDeviceId?.();
+    // Capture the controller owner before dispatch, including remote steps.
+    // Notification availability never gates an admitted build.
+    if(options.agentAdapter?.notifyStepCompleted && options.agentAdapter.getStepNotificationScope) {
+      try { attempt.notificationScope=await options.agentAdapter.getStepNotificationScope(); }
+      catch { /* No audience is safer than sending to a later signed-in account. */ }
+    }
     if(adapter?.tracksSubmission===true)attempt.admissionSubmitted=false;
     const beforeSubmit=()=>{if(attempt.admissionSubmitted===false){attempt.admissionSubmitted=true;saveRun(run);}};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
@@ -786,6 +792,24 @@ function createDevicePipelineService(options = {}) {
       }
     }
   }
+  async function notifyCompletedSteps(run) {
+    if(!options.agentAdapter?.notifyStepCompleted)return;
+    for(const command of run.commands) {
+      const attempt=command.attempts.at(-1);
+      if(!attempt?.notificationScope || attempt.completionBroadcastedAt ||
+          attempt.closureConfirmed!==true || !['succeeded','failed'].includes(command.status) ||
+          attempt.status!==command.status || !Number.isFinite(Date.parse(attempt.completedAt)))continue;
+      try {
+        const result=await options.agentAdapter.notifyStepCompleted({
+          scope:clone(attempt.notificationScope),pipelineId:run.pipelineId,runId:run.id,
+          attemptId:attempt.id,nodeKey:command.key,
+          stepName:run.nodes.find(node=>node.key===command.key)?.name || command.key,
+          pipelineName:run.config.name,status:command.status,completedAt:attempt.completedAt,
+        });
+        if(result?.delivered) { attempt.completionBroadcastedAt=now();saveRun(run); }
+      } catch { /* Shared push failures must not block Pipeline progression. */ }
+    }
+  }
   async function advance(value) {
     if(!value.activeRunId)return;
     const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
@@ -795,6 +819,7 @@ function createDevicePipelineService(options = {}) {
     // A later command's preparation failure must not hide an already completed
     // native result from this workflow's durable history.
     if(JSON.stringify(run)!==beforeReconcile)saveRun(run);
+    await notifyCompletedSteps(run);
     const uncertain = command => command.attempts.some(attempt=>attempt.closureConfirmed!==true);
     const unsettled = command => command.status==='running' || uncertain(command) ||
       isRepairActive(command.repair) || resourceRepair.active(state.resourceBlockages,command.resourceRepair);
