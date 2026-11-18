@@ -442,14 +442,14 @@ const MiniChat = memo(function MiniChat({
   useEffect(() => {
     const resumed = isDocumentVisible && !wasDocumentVisible.current;
     wasDocumentVisible.current = isDocumentVisible;
-    if (!resumed || minimized || !isRuntimeInRange || !hasRenderableConversation ||
+    if (!resumed || minimized || !isRuntimeInRange || !(hasAuthoritativeConversation || hasWarmHistory) ||
         pendingHistoryRead.current === chatReadScopeKey) return;
     const now = Date.now();
     if (now - lastForegroundRead.current < 5000) return;
     lastForegroundRead.current = now;
     // Reuse the bounded history queue and leave the loaded transcript on screen.
     setHydrationAttempt(attempt => attempt + 1);
-  }, [isDocumentVisible, minimized, isRuntimeInRange, hasRenderableConversation, chatReadScopeKey]);
+  }, [isDocumentVisible, minimized, isRuntimeInRange, hasAuthoritativeConversation, hasWarmHistory, chatReadScopeKey]);
 
   useEffect(() => {
     if (historyRetry?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;
