@@ -36,6 +36,8 @@ Observe an owned reversible edit or the requested change through watcher rebuild
 
 Builds and deploys should finish in under 10 minutes. At 10 minutes, identify the slow phase, check worker progress and cache reuse, and diagnose or safely retry the operation. Preserve existing release checks and receipts.
 
+When a Pipeline candidate fails and a newer revision has merged on the watched branch, use the latest merged revision for the next candidate. Confirm closure through the original run’s record, let the normal Pipeline pick up the new source, and verify the new run’s revision and approval status.
+
 ## One branch and one review surface
 
 Detect the actual default branch. Reuse the existing checkout and dev-swarm state without switching, resetting or stashing under another writer. Preserve staged, dirty, untracked and unpublished work. All authors work on `dev-swarm`. Make coherent owned commits as work lands. Review pending changes at least every 15 minutes during active editing, and before long validation, a blocker/dependency wait, request-input handoff, reassignment, context handoff, or ending a turn. If source changed, checkpoint and push the reviewed work to `dev-swarm` before waiting; do not let missing UI proof, a build, sign-in, or another task's blocker make recoverable source disappear. A checkpoint is not feature acceptance: record actual checks, known failures and remaining acceptance in the task/PR. If committing or pushing itself is blocked, retain the exact paths, blocker and next command in the owning task and retry on resumption.

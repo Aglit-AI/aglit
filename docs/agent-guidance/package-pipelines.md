@@ -83,6 +83,8 @@ tasks are observed until they finish, without new repair admissions or automatic
 repair retries. Explicit retries and per-candidate production approval use the
 existing controls.
 
+When a Pipeline candidate fails and a newer revision has merged on the watched branch, use the latest merged revision for the next candidate. Confirm closure through the original run’s record, let the normal Pipeline pick up the new source, and verify the new run’s revision and approval status.
+
 Use **Cancel run** to skip the selected run’s queued steps and retries. The
 controller keeps observing any admitted or uncertain work until it has confirmed
 closure. The run then becomes **Cancelled**, and a separately queued build can
