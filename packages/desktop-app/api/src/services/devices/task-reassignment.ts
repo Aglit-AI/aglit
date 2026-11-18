@@ -50,14 +50,31 @@ async function exchange(storage: FileStorageManager, value: TaskReassignment,
     ...(value.project && operation !== 'status' ? { project: value.project } : {}), ...extra,
   }, AbortSignal.timeout(90000));
   if (!response.ok) {
-    if (value.project && response.status === 409) {
-      const result = await response.json().catch(() => null) as { code?: string } | null;
-      if (result?.code === REASSIGNMENT_PROJECT_NOT_READY)
-        throw Error('Check Sync on the destination and confirm the registered project is Current before retrying this reassignment.');
-    } else await response.body?.cancel();
+    const result = await response.json().catch(() => null) as {
+      code?: unknown; error?: unknown; reason?: unknown;
+    } | null;
+    const prefix = 'Destination reassignment ' + operation + ' failed (HTTP ' + response.status + ')';
+    if (value.project && response.status === 409 && result?.code === REASSIGNMENT_PROJECT_NOT_READY)
+      throw Error(prefix + '. Check Sync on the destination and confirm the registered project is Current before retrying this reassignment.');
     if (value.project && operation === 'preflight' && response.status === 400)
-      throw Error('The destination does not support this synced project reassignment.');
-    throw Error('Destination reassignment request failed (HTTP ' + response.status + ')');
+      throw Error(prefix + '. The destination does not support this synced project reassignment.');
+    if (response.status === 409 && result?.code === 'TASK_REASSIGNMENT_CONFLICT') {
+      const reasons: Record<string, string> = {
+        capacity: 'Destination computer resource readiness is unavailable.',
+        task_identity: 'Destination task identity conflicts with this reassignment.',
+        state: 'Destination transfer state conflicts with this reassignment.',
+      };
+      const reason = typeof result.reason === 'string' && Object.hasOwn(reasons, result.reason)
+        ? reasons[result.reason] : undefined;
+      if (reason) throw Error(prefix + '. ' + reason);
+    }
+    // Remote descriptions may contain private paths or account details. Keep
+    // only bounded machine identifiers, and retain sanitized access denials.
+    const candidate = result?.code ?? result?.error;
+    const code = response.status !== 401 && response.status !== 403 &&
+      typeof candidate === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(candidate)
+      ? candidate : undefined;
+    throw Error(prefix + (code ? ' [' + code + ']' : ''));
   }
   const result = await response.json() as Record<string, unknown>;
   if (result.request_id !== value.requestId || result.task_id !== value.taskId ||
