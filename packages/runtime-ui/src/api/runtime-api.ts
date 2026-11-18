@@ -2517,11 +2517,12 @@ const makeRequest = async <T>(
       (typeof parsedBody?.reason === 'string' ? parsedBody.reason : null) ||
       (typeof parsedBody?.code === 'string' ? parsedBody.code : null) ||
       (typeof parsedBody?.error?.code === 'string' ? parsedBody.error.code : null);
-    const remoteSessionSetupReason =
-      reason ??
-      (isRemoteSessionContext && response.status === 401 && !isPublicAuthPath(path)
-        ? 'invalid_session'
-        : null);
+    // Bootstrap owns its challenge and enrollment responses. Treating one
+    // as a stale data-session error starts a second bootstrap and can
+    // invalidate the route that needs to display the original challenge.
+    const remoteSessionSetupReason = isPublicAuthPath(path)
+      ? null
+      : reason ?? (isRemoteSessionContext && response.status === 401 ? 'invalid_session' : null);
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
     const isInvalidPublicCsrf =
       response.status === 403 &&
