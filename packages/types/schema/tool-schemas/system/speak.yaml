@@ -1,0 +1,45 @@
+$defs:
+  P1SystemSpeakInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - text
+    properties:
+      action:
+        type: string
+        const: speak
+        description: Speak text on the executing device.
+      text:
+        type: string
+        minLength: 1
+        maxLength: 8000
+        description: Text to read aloud through the configured Voice account and voice. Uses built-in local TTS only when provider speech is unavailable.
+  P1SystemSpeakOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - message
+    properties:
+      action:
+        type: string
+        const: speak
+      success:
+        type: boolean
+      provider:
+        type: string
+        description: Provider that synthesized the speech, or local for built-in fallback.
+      voice:
+        type: string
+      fallback:
+        type: boolean
+      fallback_reason:
+        type: string
+        const: provider_unavailable
+      sessionAssetUri:
+        type: string
+        description: Authenticated audio asset for replay.
+      message:
+        type: string

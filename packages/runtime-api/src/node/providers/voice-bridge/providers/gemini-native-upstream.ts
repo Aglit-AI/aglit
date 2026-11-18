@@ -58,7 +58,13 @@ export function createGeminiNativeUpstream(options: GeminiNativeAccountTransport
     onClose() { if (!closed) { close(); options.handlers.onClose(); } },
     onEvent(event) {
       if (event === 'audio_reset') stopDecoder();
-      if (event === 'audio_end' && decoder) { const child = decoder; decoder = undefined; child.stdin.end(); }
+      if (event === 'audio_end') {
+        if (decoder) {
+          const child = decoder; decoder = undefined;
+          child.once('close', code => { if (!code && !closed) options.handlers.onSpeechEnd?.(); });
+          child.stdin.end();
+        } else options.handlers.onSpeechEnd?.();
+      }
     },
   });
   void client.ready.then(() => { if (!closed) options.handlers.onReady(); }).catch(() => {});

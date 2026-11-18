@@ -57,6 +57,7 @@ export function createClaudeNativeUpstream(options: ClaudeNativeAccountTransport
       if (!data || !Array.isArray(data.content)) return;
       const text = data.content.filter(p => p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('');
       if (text) options.handlers.onTranscript(data.sender === 'human' ? 'user' : 'assistant', text);
+      if (data.sender === 'assistant') options.handlers.onSpeechEnd?.();
       for (const block of data.content) {
         if (block.type !== 'tool_use' || block.name !== DELEGATE_TOOL.name ||
             typeof block.id !== 'string' || !block.id || block.id.length > 256 || delivered.has(block.id)) continue;

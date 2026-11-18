@@ -120,6 +120,7 @@ export function createGeminiUpstream(options: {
       if (payload) options.handlers.onAudio(Buffer.from(payload, 'base64'));
       if (typeof part.text === 'string' && part.text) options.handlers.onTranscript('assistant', part.text);
     }
+    if (field<boolean>(serverContent, 'turnComplete', 'turn_complete')) options.handlers.onSpeechEnd?.();
     for (const key of ['inputTranscription', 'outputTranscription'] as const) {
       const transcript = field<Record<string, unknown>>(serverContent, key, key === 'inputTranscription' ? 'input_transcription' : 'output_transcription');
       if (typeof transcript?.text === 'string' && transcript.text)
