@@ -285,7 +285,7 @@ it('retains a loaded transcript while its previously warm transport is revalidat
   expect(screen.queryByText('Loaded conversation')).toBeNull();
 });
 
-it('keeps a visible chat mounted when the tab goes to the background', async () => {
+it('keeps a visible transcript mounted and refreshes it on foreground', async () => {
   const item = { ...chat, openReason: 'explicit' as const };
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => mockDocumentVisible ? 'visible' : 'hidden' });
   const view = render(<WebChatDock chats={[item]} onClose={jest.fn()} onExpand={jest.fn()} />);
@@ -300,12 +300,14 @@ it('keeps a visible chat mounted when the tab goes to the background', async () 
     document.dispatchEvent(new Event('visibilitychange'));
   });
   expect(transcript.isConnected).toBe(true);
+  expect(mockRead).toHaveBeenCalledTimes(1);
   act(() => {
     mockDocumentVisible = true;
     document.dispatchEvent(new Event('visibilitychange'));
   });
   expect(screen.getByText('Loaded conversation')).toBe(transcript);
-  expect(mockRead).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(mockRead).toHaveBeenCalledTimes(2));
+  expect(screen.getByText('Loaded conversation')).toBe(transcript);
   view.unmount();
 });
 
