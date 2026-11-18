@@ -629,9 +629,15 @@ function createCodexSystemAdapter(bindings) {
             const modelConnectionEnvKey = 'AGLIT_PROXY_DUMMY_TOKEN';
             const modelConnectionBaseUrl = selectedConnection?.baseUrl ?? '';
             const realtimeBroker = selectedConnection ? new URL(modelConnectionBaseUrl) : null;
+            const realtimeConnectionId = env.AGLIT_REALTIME_MODEL_CONNECTION_ID ?? env.AGLIT_MODEL_CONNECTION_ID;
+            if (realtimeConnectionId && !/^[A-Za-z0-9._:-]{1,200}$/.test(realtimeConnectionId))
+                throw Error('Invalid native model connection');
+            // Codex's realtime HTTP transport does not inherit model-provider headers.
+            // The authenticated loopback path binds the offer to this chat's selected account.
+            const realtimeConnectionPath = realtimeConnectionId ? '/connections/' + encodeURIComponent(realtimeConnectionId) : '';
             const nativeVoiceConfig = realtimeBroker && realtimeBroker.protocol === 'http:' &&
                 realtimeBroker.hostname === '127.0.0.1'
-                ? `experimental_realtime_webrtc_call_base_url = ${JSON.stringify(realtimeBroker.origin + '/backend-api/codex')}\nexperimental_realtime_ws_base_url = ${JSON.stringify(realtimeBroker.origin + '/v1')}\n`
+                ? `experimental_realtime_webrtc_call_base_url = ${JSON.stringify(realtimeBroker.origin + realtimeConnectionPath + '/backend-api/codex')}\nexperimental_realtime_ws_base_url = ${JSON.stringify(realtimeBroker.origin + '/v1')}\n`
                 : '';
             env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(modelConnectionBaseUrl);
             if (selectedConnection) env.OPENAI_API_KEY = selectedConnection.token;

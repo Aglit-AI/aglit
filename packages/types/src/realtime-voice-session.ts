@@ -43,6 +43,9 @@ export interface RealtimeVoiceChannel {
 }
 export interface RealtimeVoicePeer {
   connectionState: string;
+  readonly localDescription?: RealtimeVoiceDescription | null;
+  readonly iceGatheringState?: string;
+  onicegatheringstatechange?: (() => void) | null;
   ontrack: ((event: RealtimeVoiceTrackEvent) => void) | null;
   onconnectionstatechange: (() => void) | null;
   addTrack(track: RealtimeVoiceTrack, stream: RealtimeVoiceStream): unknown;
@@ -54,6 +57,24 @@ export interface RealtimeVoicePeer {
   getReceivers(): { track?: RealtimeVoiceTrack }[];
   close(): void;
 }
+async function localVoiceOffer(peer: RealtimeVoicePeer, fallback: RealtimeVoiceDescription, signal: AbortSignal) {
+  const gathering = () => peer.iceGatheringState === 'new' || peer.iceGatheringState === 'gathering';
+  if (gathering() && !signal.aborted) await new Promise<void>(resolve => {
+    const previous = peer.onicegatheringstatechange;
+    const done = () => {
+      clearTimeout(timer);
+      peer.onicegatheringstatechange = previous;
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, 2000);
+    peer.onicegatheringstatechange = () => { if (!gathering()) done(); };
+    signal.addEventListener('abort', done, { once: true });
+    if (!gathering() || signal.aborted) done();
+  });
+  return peer.localDescription?.sdp ?? fallback.sdp;
+}
+
 export interface RealtimeVoiceOutput {
   muted: boolean;
   setStream(stream: RealtimeVoiceStream | null): void;
@@ -200,8 +221,12 @@ export class RealtimeVoiceSession {
       timing('offer-created');
       await peer.setLocalDescription(offer);
       if (this.stopped) return;
+      // The gateway exchanges one SDP offer and answer with no candidate trickle.
+      const localSdp = await localVoiceOffer(peer, offer, this.controller.signal);
+      if (this.stopped) return;
+      if (!localSdp) throw new Error('Unable to prepare a voice offer.');
       timing('offer-sent');
-      const answer = await this.environment.answerOffer(offer.sdp!, this.controller.signal);
+      const answer = await this.environment.answerOffer(localSdp, this.controller.signal);
       if (this.stopped) return;
       timing('answer-received');
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });

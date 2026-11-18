@@ -22,12 +22,12 @@ const headers = (req: IncomingMessage) => Object.fromEntries(Object.entries(req.
 export function createModelConnectionRealtimeBroker(deps: {
   signal: AbortSignal;
   authenticate(req: IncomingMessage): boolean;
-  account(req: IncomingMessage): Promise<NativeVoiceAccount>;
+  account(req: IncomingMessage, connectionId?: string): Promise<NativeVoiceAccount>;
   /** Omitted or openai keeps the ChatGPT forward. A translated provider is refused until a WebRTC peer exists. */
   voiceProvider?: 'openai' | TranslatedVoiceProvider;
   nodeExecutable?: string;
 }) {
-  type Call = { account: NativeVoiceAccount; timer: ReturnType<typeof setTimeout>;
+  type Call = { account: NativeVoiceAccount; connectionId?: string; timer: ReturnType<typeof setTimeout>;
     native?: WebSocket; upstream?: WebSocket; checking?: boolean; translated?: TranslatedVoiceCall;
     abort?: AbortController; pending?: string[]; pendingBytes?: number };
   const calls = new Map<string, Call>();
@@ -61,7 +61,8 @@ export function createModelConnectionRealtimeBroker(deps: {
       let url: URL;
       try { url = new URL(req.url ?? '/', 'http://127.0.0.1'); }
       catch { res.writeHead(400); res.end(); return true; }
-      if (url.pathname !== '/backend-api/codex/realtime/calls') return false;
+      const routed = /^\/connections\/([^/]+)\/backend-api\/codex\/realtime\/calls$/.exec(url.pathname);
+      if (!routed && url.pathname !== '/backend-api/codex/realtime/calls') return false;
       const abort = new AbortController();
       let reserved = false, response: Response | undefined;
       const stop = () => abort.abort();
@@ -86,11 +87,16 @@ export function createModelConnectionRealtimeBroker(deps: {
           res.end(JSON.stringify({ error: translated.error }));
           return true;
         }
-        const account = await deps.account(req); await live(account);
-        const accountHeaders = await account.headers();
+        const connectionId = routed ? decodeURIComponent(routed[1]) : undefined;
+        if (connectionId && !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId)) throw Error('Invalid model connection');
+        const acquisitionStarted = Date.now();
+        const account = await deps.account(req, connectionId);
+        if (process.env.AGLIT_DEV_COMPUTER_USE_ROOT)
+          process.stderr.write('[native-voice] ' + JSON.stringify({ event: 'account-acquired', provider: account.provider, elapsedMs: Date.now() - acquisitionStarted }) + '\n');
+        abort.signal.throwIfAborted();
         if (account.provider && account.provider !== 'codex') {
           const id = randomUUID(), lifetime = new AbortController();
-          const call: Call = { account, abort: lifetime, pending: [], pendingBytes: 0,
+          const call: Call = { account, connectionId, abort: lifetime, pending: [], pendingBytes: 0,
             timer: setTimeout(() => closeCall(id), 20000) };
           calls.set(id, call);
           const cancelOffer = () => closeCall(id);
@@ -117,9 +123,10 @@ export function createModelConnectionRealtimeBroker(deps: {
           } catch (error) { closeCall(id); throw error; }
           finally { abort.signal.removeEventListener('abort', cancelOffer); }
         }
+        await live(account);
         response = await fetch(openAiRealtimeCallUrl(url.search), {
           method: 'POST', redirect: 'error', signal: abort.signal,
-          headers: { ...headers(req), ...accountHeaders, 'content-type': 'application/json' },
+          headers: { ...headers(req), ...await account.headers(), 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
         await live(account);
@@ -175,7 +182,7 @@ export function createModelConnectionRealtimeBroker(deps: {
         } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
         await live(account);
         const sdp = Buffer.concat(answer).toString('utf8'); if (!sdp.startsWith('v=0')) throw Error('Invalid native answer');
-        calls.set(id, { account, timer: setTimeout(() => closeCall(id), 20000) });
+        calls.set(id, { account, connectionId, timer: setTimeout(() => closeCall(id), 20000) });
         res.writeHead(response.status, { 'content-type': 'application/sdp', location: '/v1/realtime/calls/' + id });
         res.end(sdp);
       } catch (error) {
@@ -203,7 +210,9 @@ export function createModelConnectionRealtimeBroker(deps: {
         const call = calls.get(id);
         if (!call || call.native || call.upstream) throw Error('Original native call required');
         socket.once('close', () => closeCall(id));
-        const current = await deps.account(req);
+        // The native sideband URL only carries the opaque call ID. Revalidate
+        // against the exact account route admitted by the authenticated offer.
+        const current = await deps.account(req, call.connectionId);
         if (current.namespace !== call.account.namespace) throw Error('Native voice account changed');
         await live(call.account);
         if (calls.get(id) !== call || call.native || call.upstream || socket.destroyed)

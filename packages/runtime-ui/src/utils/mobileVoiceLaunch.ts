@@ -1,3 +1,4 @@
+import { codexVoiceTransportPreset } from './codexVoiceTransport';
 import { selectProviderRealtimeVoice, type ProviderModelSettings, type RealtimeVoiceEvent } from '@aglit-ai/types';
 import { getRemoteDeviceId, getRemoteUserEmail, isRemoteAccessAuthReady } from '../config/api';
 import { MobileNativeRealtimeVoice } from './mobileNativeRealtimeVoice';
@@ -69,7 +70,7 @@ export function rememberMobileVoiceLaunch(
     else buffered.set(event.type, event);
   }, bridge);
   reportDevVoice('new-chat-native-start');
-  const started = call.start({ employeeId: scope.employeeId, deviceId: scope.deviceId, sessionId, voice, title });
+  const started = call.start({ employeeId: scope.employeeId, deviceId: scope.deviceId, sessionId, voice: codexVoiceTransportPreset(voice), title });
   void started.catch(() => {}); // The adopting chat reports the original failure.
   launch.prepared = {
     call, voice, started,

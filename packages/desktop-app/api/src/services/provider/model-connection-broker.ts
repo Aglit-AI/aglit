@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { mountCustomerModelCatalog } from './customer-model-catalog';
 import { userModelConnections, currentModelOwner } from './user-model-connections';
+import { selectedConsumerVoiceConnection } from './consumer-voice-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
 import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
 import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
@@ -74,12 +75,15 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
   };
   const realtime = createModelConnectionRealtimeBroker({ signal: lifetime.signal, authenticate: authenticated,
     nodeExecutable: PathManager.getNodeExecutablePath(),
-    account: async req => {
+    account: async (req, connectionId) => {
       await assertOwner();
       const id = req.headers['x-aglit-model-connection-id'];
-      if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(id)))
-        throw Error('Original model connection required');
-      return service.acquireNativeVoiceAccount(id);
+      if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(id) ||
+          connectionId && id !== connectionId)) throw Error('Original model connection required');
+      // This header attributes the harness's text account. A saved consumer
+      // voice account is selected independently and used only for realtime.
+      const voiceConnectionId = await selectedConsumerVoiceConnection(storage, owner);
+      return service.acquireNativeVoiceAccount(voiceConnectionId ?? connectionId ?? id);
     },
   });
   const server = createServer(async(req,res) => {
