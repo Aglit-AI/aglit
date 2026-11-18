@@ -5,11 +5,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { transformSync } = require('esbuild');
 
-function fixture() {
+function fixture({ stallSetup = false } = {}) {
   let now = 1000;
   let controller;
   let ended = false;
-  const retryDelays = [];
+  const timeouts = new Map();
   const intervals = new Set();
   const visibilityListeners = new Set();
   const document = {
@@ -23,7 +23,7 @@ function fixture() {
   const runtimeAPI = {
     getContext: () => 'remote',
     getActiveSessionsStreamUrl: () => '/chats/active',
-    fetchRaw: async () => new Response(body),
+    fetchRaw: async () => stallSetup ? new Promise(() => {}) : new Response(body),
     isTransientRemoteTunnelError: () => false,
   };
   const dependencies = {
@@ -46,12 +46,12 @@ function fixture() {
     window: {
       location: { origin: 'https://dev.aglit.ai' },
       setInterval(fn) { intervals.add(fn); return fn; },
-      setTimeout(fn, delay) { retryDelays.push(delay); return fn; },
+      setTimeout(fn, delay) { timeouts.set(fn, delay); return fn; },
       localStorage: { getItem: () => null },
       addEventListener() {},
     },
     clearInterval(fn) { intervals.delete(fn); },
-    clearTimeout() {},
+    clearTimeout(fn) { timeouts.delete(fn); },
   });
   const source = fs.readFileSync(path.join(__dirname, 'sseSubscriptionManager.ts'), 'utf8');
   vm.runInContext(transformSync(source, { loader: 'ts', format: 'cjs' }).code, context);
@@ -69,7 +69,13 @@ function fixture() {
     heartbeat(value = ': keepalive\n\n') { controller.enqueue(new TextEncoder().encode(value)); },
     watchdog() { for (const fn of intervals) fn(); },
     reconnects: () => reconnects,
-    retryDelays,
+    get retryDelays() { return [...timeouts.values()]; },
+    runTimeout(delay) {
+      for (const [fn, currentDelay] of timeouts) {
+        if (currentDelay === delay) { timeouts.delete(fn); fn(); return; }
+      }
+      assert.fail(`No timeout scheduled for ${delay}ms`);
+    },
     end() { ended = true; controller.close(); },
     fail() { ended = true; controller.error(new TypeError('Load failed')); },
     cleanup() { manager.disconnect(); if (!ended) controller.close(); },
@@ -139,5 +145,17 @@ test('background tabs retain chat updates and foreground reconnects only when st
     f.visibility('visible');
     f.visibility('visible');
     assert.equal(f.reconnects(), 1);
+  } finally { f.cleanup(); }
+});
+
+test('a stalled authenticated connection starts a bounded retry', async () => {
+  const f = fixture({ stallSetup: true });
+  try {
+    f.manager.connect();
+    await flush();
+    f.visibility('hidden');
+    f.runTimeout(30_000);
+    assert.equal(f.manager.connectionState, 'reconnecting');
+    assert.deepEqual(f.retryDelays, [1500]);
   } finally { f.cleanup(); }
 });
