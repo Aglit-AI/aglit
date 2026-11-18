@@ -459,6 +459,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   useRemoteScopeStore(state => state.authReady);
+  const remoteCacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const remoteAccountEmail = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
   const expectedMobileRemoteDeviceId = deviceId?.trim() || remoteScopeDeviceId?.trim() || null;
   const remoteRuntimeAuthReady =
     isPrivateNativeRuntimeView() ||
@@ -602,6 +604,12 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
   const automaticRepairAttemptRef = useRef(0);
+  const retryScopeRef = useRef(mediaScopeKey);
+  retryScopeRef.current = mediaScopeKey;
+  const retryInFlightRef = useRef<string | null>(null);
+  useEffect(() => {
+    automaticRepairAttemptRef.current = 0;
+  }, [mediaScopeKey]);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
   const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
@@ -967,6 +975,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
 
   const handleRenderableWebRtcVideo = useCallback(() => {
+    automaticRepairAttemptRef.current = 0;
     props.onPreviewFrameReady?.();
     if (!shouldAttachOwnedDedicatedWebRtc) {
       return;
@@ -999,6 +1008,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   ]);
 
   const handleRetryWebRtcConnection = useCallback(async () => {
+    if (retryInFlightRef.current === mediaScopeKey) return;
+    retryInFlightRef.current = mediaScopeKey;
     setWebRtcUnavailableMessage(null);
     setWebRtcBootstrapping(true);
     try {
@@ -1012,15 +1023,24 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           throw new Error(authMessage || 'The selected device session could not be refreshed.');
         }
       }
+      if (retryScopeRef.current !== mediaScopeKey) return;
       await onRetryConnection?.();
-      setRestartNonce(value => value + 1);
+      if (retryScopeRef.current === mediaScopeKey) {
+        setRestartNonce(value => value + 1);
+      }
     } catch (error) {
+      if (retryScopeRef.current !== mediaScopeKey) return;
       setWebRtcBootstrapping(false);
       setWebRtcUnavailableMessage(
         error instanceof Error ? error.message : 'Unable to refresh the selected stream session.'
       );
+    } finally {
+      if (retryInFlightRef.current === mediaScopeKey) {
+        retryInFlightRef.current = null;
+      }
     }
   }, [
+    mediaScopeKey,
     onRetryConnection,
     setRestartNonce,
     setWebRtcBootstrapping,
@@ -1029,11 +1049,15 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   ]);
 
   useEffect(() => {
-    if (!webRtcUnavailableMessage || webRtcConnected || webRtcBootstrapping) {
-      automaticRepairAttemptRef.current = 0;
+    if (
+      !webRtcUnavailableMessage ||
+      webRtcConnected ||
+      webRtcBootstrapping ||
+      automaticRepairAttemptRef.current >= 2
+    ) {
       return;
     }
-    const delayMs = Math.min(15_000, 1_000 * 2 ** automaticRepairAttemptRef.current);
+    const delayMs = 1_000 * 2 ** automaticRepairAttemptRef.current;
     const timer = window.setTimeout(() => {
       automaticRepairAttemptRef.current += 1;
       void handleRetryWebRtcConnection();
@@ -1540,7 +1564,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       {nativeConnectionDetails}
       <WebRTCLiveStreamPlayer
         key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
-        mediaScopeKey={mediaScopeKey}
+        mediaScopeKey={remoteRuntimeAuthReady
+          ? JSON.stringify([remoteCacheEpoch, remoteAccountEmail, mediaScopeKey])
+          : null}
+        onRetryConnection={handleRetryWebRtcConnection}
         nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
           ? nativeDesktopPreviewKey : null}
         deviceSelector={deviceSelector}
