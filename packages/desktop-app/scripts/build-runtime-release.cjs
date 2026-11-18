@@ -28,6 +28,7 @@ async function buildRuntimeRelease(options) {
   }
   fs.mkdirSync(work, { recursive: true, mode: 0o700 });
   const env = { ...process.env, NODE_ENV: 'production', AGLIT_BUILD_RUNTIME_RELEASE: '1',
+    AGLIT_BUILD_OBFUSCATE_FIRST_PARTY: '1', AGLIT_VITE_MINIFY: '1',
     AGLIT_ELECTRON_DIST_DIR: path.join(work, 'dist-electron'),
     AGLIT_DESKTOP_DIST_DIR: path.join(work, 'dist'),
     AGLIT_VITE_BUILD_OUT_DIR: path.join(work, 'dist'),

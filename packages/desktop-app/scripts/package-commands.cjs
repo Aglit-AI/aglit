@@ -93,10 +93,8 @@ async function main() {
   if (action === 'build' && args[0] === '--application') {
     if (platform !== 'mac' || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== undefined)
       throw Error('Use the Mac publisher’s explicit application build command with an enrolled baseline');
-    const env = {...process.env};
-    if (environment?.environment === 'staging') env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY = '1';
     execFileSync(process.execPath, [path.join(__dirname, 'build-runtime-release.cjs'), ...args.slice(1)], {
-      cwd: path.dirname(__dirname), env, stdio: 'inherit',
+      cwd: path.dirname(__dirname), stdio: 'inherit',
     });
     return;
   }

@@ -47,6 +47,9 @@ MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHO
 # Whole-file hashes make unrelated updater edits fail packaging indefinitely.
 PUBLIC_PUBLISHER_CHECK = (b"need(value.name === name && value._npmUser?.name === 'aglit-ai-dev' && "
                           b"value._npmUser?.email === 'developers@aglit.ai' &&")
+MINIFIED_PUBLISHER_CHECK = (b"need(value.name===name&&value._npmUser?.name==='aglit-ai-dev'&&"
+                            b"value._npmUser?.email==='developers@aglit.ai'&&")
+PUBLIC_LICENSE_CONTACT = b'For licensing, contact sales@aglit.ai.'
 
 
 
@@ -124,12 +127,15 @@ def main():
             content = archive.extractfile(member).read()
             if member.name == 'package/src/updates.cjs':
                 publisher = b'developers@aglit.ai'
-                predicate = b"value._npmUser?.email === 'developers@aglit.ai'"
-                scanner.need(content.count(PUBLIC_PUBLISHER_CHECK) == 1
-                             and content.count(predicate) == 1 and content.count(publisher) == 1,
+                scanner.need(content.count(PUBLIC_PUBLISHER_CHECK) + content.count(MINIFIED_PUBLISHER_CHECK) == 1
+                             and content.count(publisher) == 1,
                              'npm-public-publisher-source')
                 at = member.offset_data + content.index(publisher)
                 public_ranges.append((at, at + len(publisher)))
+            if member.name == 'package/LICENSE' and content.count(PUBLIC_LICENSE_CONTACT) == 1:
+                # Exempt only the public licensing mailbox in its exact notice.
+                at = member.offset_data + content.index(PUBLIC_LICENSE_CONTACT) + len(b'For licensing, contact ')
+                public_ranges.append((at, at + len(b'sales@aglit.ai')))
             text = content.decode('utf8', 'strict')
             scanner.need(not any(ord(c) < 32 and c not in '\n\r\t' for c in text),
                          'npm-text-member-required')
