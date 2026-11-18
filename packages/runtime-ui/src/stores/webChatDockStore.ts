@@ -55,7 +55,7 @@ export const resolveExplicitMiniChatTitle = (
 export const resolveMiniChatTitle = (
   title: string | null | undefined,
   sessionContext: unknown,
-  options?: { taskId?: string | null; fallback?: string | null; messages?: SessionConversation['messages'] }
+  options?: { taskId?: string | null; fallback?: string | null }
 ): { title: string; hasExplicitTitle: boolean } => {
   const resolved = projectCanonicalSessionMetadata({
     sessionId: '',
@@ -63,7 +63,6 @@ export const resolveMiniChatTitle = (
     sessionContext: sessionContext as SessionConversation['sessionContext'],
     taskId: options?.taskId,
     fallbackTitle: options?.fallback,
-    messages: options?.messages,
   });
   if (resolved.title) {
     return {
@@ -577,10 +576,8 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         participants: existing?.participants.length
           ? existing.participants
           : normalized.participants,
-        // Activity snapshots may contain only a speaker name. Keep the title already
-        // shown until scoped conversation or task metadata supplies its replacement.
-        ...(existing?.title.trim()
-          ? { title: existing.title, hasExplicitTitle: existing.hasExplicitTitle }
+        ...(existing?.hasExplicitTitle === true
+          ? { title: existing.title, hasExplicitTitle: true }
           : {}),
         returnView: normalized.returnView ?? existing?.returnView,
         ticketLabel: normalized.ticketLabel || existing?.ticketLabel || null,
