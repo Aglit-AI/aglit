@@ -93,14 +93,20 @@ export async function holdControllerGenerationFiles(candidate:ControllerCandidat
  if(process.platform==='win32'){
   const root=installedRoot();
   if(path.resolve(candidate.root)===root)return holdPackagedController(candidate,root);
-  // A watched runtime may need to restore the exact controller still selected
-  // from its signed baseline before its worker can hand off durable ownership.
+  // After an update, the saved controller selection can still point to an
+  // earlier CLI runtime. Reopen it in the same installation before handoff.
   const suffix=path.join('runtime','resources','app.asar.unpacked','dist-electron','desktop-app','electron');
   const generation=path.resolve(root,'../../../../../..');
   const generations=path.dirname(generation);
   if(path.join(generation,suffix)!==root||path.basename(generations)!=='runtimes')
    throw Error('Previous installed Windows controller generation is unavailable.');
-  return holdPackagedController(candidate,path.join(path.dirname(generations),suffix));
+  const baseline=path.join(path.dirname(generations),suffix);
+  if(candidate.root===baseline)return holdPackagedController(candidate,baseline);
+  const [slot]=path.relative(generations,candidate.root).split(path.sep);
+  const retained=path.join(generations,slot,suffix);
+  if(!/^\d+\.\d+\.\d+-[A-Za-z0-9]{6}$/.test(slot)||candidate.root!==retained)
+   throw Error('Previous installed Windows controller generation is unavailable.');
+  return holdPackagedController(candidate,retained);
  }
  const manifest=validateManifest(candidate.manifest);
  return holdPosixFiles(manifest.files.map(file=>path.join(candidate.root,file.path)));
