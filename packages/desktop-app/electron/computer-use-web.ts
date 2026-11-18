@@ -86,7 +86,10 @@ export async function openComputerUseWeb(
   const destination = target.employeeId
     ? new URL(buildEmployeeChatPath(target.employeeId, { deviceId: target.deviceId }), origin)
     : target.deviceId ? new URL('/devices/' + encodeURIComponent(target.deviceId), origin) : localDeviceUrl;
-  if (target.employeeId) destination.searchParams.set('desktopFullscreen', '1');
+  // A fullscreen stream opened on its own capture display creates a feedback loop.
+  if (target.employeeId && target.deviceId !== device.deviceId) {
+    destination.searchParams.set('desktopFullscreen', '1');
+  }
   const destinationPath = destination.pathname + destination.search;
   const key = randomBytes(32), iv = randomBytes(12);
   const payload = JSON.stringify({ version: 1, origin, expiresAt, deviceId: device.deviceId,

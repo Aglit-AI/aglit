@@ -40,6 +40,22 @@ test('native handoff uses original device signature and browser decrypts exact a
   assert.equal(fs.readFileSync(path.join(directory,'app-rsa-key.pem'),'utf8'),pair.privateKey.export({type:'pkcs8',format:'pem'}));
  }finally{global.fetch=original;}
 });
+test('an explicit console target only opens fullscreen on a different computer', async () => {
+ const original = global.fetch;
+ global.fetch = async (_url, options) => Response.json({
+  ticket: 'a'.repeat(43), expiresAt: JSON.parse(options.body).expiresAt,
+ });
+ try {
+  for (const deviceId of ['test-device', 'another-device']) {
+   const result = await openComputerUseWeb(deps(), { employeeId: 'employee', deviceId });
+   const destination = new URL(result.url);
+   assert.equal(destination.pathname, '/employees/employee/chats');
+   assert.equal(destination.searchParams.has('desktopFullscreen'), deviceId === 'another-device');
+  }
+ } finally {
+  global.fetch = original;
+ }
+});
 test('disabled access, wrong owner and insecure origin cannot issue or open a handoff',async()=>{
  const original=global.fetch;let calls=0;global.fetch=async()=>{calls++;throw Error('must not reach account server')};
  try{
