@@ -51,18 +51,20 @@ export async function decideApprovalSnapshot(
   items: readonly PendingApprovalItem[],
   decide: (item: PendingApprovalItem) => Promise<void>,
   isCurrent: () => boolean = () => true
-): Promise<{ resolved: string[]; failed: string[] }> {
+): Promise<{ resolved: string[]; failed: string[]; firstError?: string }> {
   const resolved: string[] = [];
   const failed: string[] = [];
+  let firstError: string | undefined;
   const snapshot = [...new Map(items.map(item => [approvalItemKey(item), item])).values()];
   for (const item of snapshot) {
     if (!isCurrent()) break;
     try {
       await decide(item);
       resolved.push(approvalItemKey(item));
-    } catch {
+    } catch (error) {
       failed.push(approvalItemKey(item));
+      if (error instanceof Error && error.message) firstError ??= error.message;
     }
   }
-  return { resolved, failed };
+  return { resolved, failed, firstError };
 }

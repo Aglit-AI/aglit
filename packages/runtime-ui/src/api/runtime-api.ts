@@ -3403,10 +3403,17 @@ export class RuntimeAPI {
   private withRemoteApprovalScope(
     path: string,
     sessionId: string | undefined,
-    scope?: ApprovalOwnerScope
+    scope?: ApprovalOwnerScope,
+    employeeId?: string | null
   ): string {
     if (this.context !== 'remote') return path;
     const targetSessionId = sessionId?.trim();
+    if (scope) {
+      if (!targetSessionId || !scope.deviceId.trim() || scope.employeeId !== employeeId) {
+        throw new Error('The original approval chat could not be verified.');
+      }
+      return bindSessionRequestDevice(path, targetSessionId, () => scope);
+    }
     const binding = targetSessionId ? readSessionRequestBinding(targetSessionId, scope) : null;
     if (!binding?.deviceId?.trim()) {
       throw new Error('A saved chat owner is required for a remote tool approval decision');
@@ -4811,7 +4818,8 @@ export class RuntimeAPI {
         toolExecutionId: normalizedToolExecutionId,
       }),
       options?.sessionId,
-      options?.ownerScope
+      options?.ownerScope,
+      targetEmployeeId
     );
     return makeRequest<PendingToolApprovalResponse>(
       this.context,
@@ -4856,7 +4864,8 @@ export class RuntimeAPI {
         toolExecutionId: normalizedToolExecutionId,
       }),
       options.sessionId,
-      options.ownerScope
+      options.ownerScope,
+      targetEmployeeId
     );
     return makeRequest<{ success: boolean }>(
       this.context,

@@ -96,7 +96,7 @@ export async function rejectPendingToolRequest(
   const { toolExecutionId, employeeId, sessionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
-    await executeIdempotentRemoteApproval(() =>
+    return executeIdempotentRemoteApproval(() =>
       runtimeAPI.rejectPendingTool(toolExecutionId, {
         employeeId,
         sessionId,
@@ -104,7 +104,6 @@ export async function rejectPendingToolRequest(
         ...(options.ownerScope ? { ownerScope: options.ownerScope } : {}),
       })
     );
-    return { success: true };
   }
 
   return executeTool({

@@ -13,7 +13,6 @@ import {
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
 import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
-import { WebToolApprovalHost } from '../WebToolApprovalHost';
 
 const loadWebChatDock = () =>
   retryTransientModuleLoad(() => import('./WebChatDock')).then(module => ({
@@ -102,7 +101,6 @@ export function UniversalChatDock({
       key={JSON.stringify([accountScopeKey, loadAttempt])}
       onRetry={() => setLoadAttempt(attempt => attempt + 1)}
     >
-      <WebToolApprovalHost key={accountScopeKey} accountScopeKey={accountScopeKey} />
       <Suspense fallback={null}>
         <WebChatDock
           key={accountScopeKey ?? 'unscoped'}

@@ -18,6 +18,7 @@ import {
   decideApprovalSnapshot,
 } from '../../utils/pendingApprovalGroups';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
+import { detectMobileEmbed } from '../../utils/mobileEmbed';
 import { Dialog } from '../Dialog';
 import { resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { ToolDetailDialog } from './ToolDetailDialog';
@@ -55,6 +56,10 @@ export function PendingToolApprovalsDialog({
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    if (detectMobileEmbed() && document.activeElement instanceof HTMLElement &&
+        document.activeElement.matches('textarea, input, [contenteditable="true"]')) {
+      document.activeElement.blur();
+    }
     return () => {
       mounted.current = false;
     };
@@ -106,7 +111,9 @@ export function PendingToolApprovalsDialog({
                   ...options,
                   reason: 'Rejected by user from approval dialog',
                 });
-          if (!response.success || response.isError) throw new Error('Unable to resolve approval');
+          if (!response.success || response.isError) {
+            throw new Error(response.error || 'The approval service could not confirm the decision. Open the original chat to check the request.');
+          }
           if (mounted.current && currentIdentity.current === startedIdentity) {
             setResolved(previous => [...previous, approvalItemKey(item)]);
             onResolved?.(item);
@@ -116,7 +123,9 @@ export function PendingToolApprovalsDialog({
       );
       if (result.failed.length && mounted.current && currentIdentity.current === startedIdentity)
         setDecisionError(
-          `${result.failed.length} request${result.failed.length === 1 ? '' : 's'} could not be resolved. You can retry each remaining request.`
+          result.failed.length === 1 && result.firstError
+            ? result.firstError
+            : `${result.failed.length} requests could not be resolved. Open the original chats to check the remaining requests.`
         );
     } catch (failure) {
       if (mounted.current && currentIdentity.current === startedIdentity)
@@ -144,7 +153,7 @@ export function PendingToolApprovalsDialog({
   );
   if (!selected)
     return (
-      <Dialog isOpen onClose={close} title="Needs Attention" maxWidth="md">
+      <Dialog isOpen onClose={close} title="Needs Attention" maxWidth="md" fullScreenOnCompact>
         <p role="status">{loading ? 'Loading requests…' : error ? 'Requests could not be fully checked.' : 'Nothing needs attention.'}</p>
         {feedback}
       </Dialog>
@@ -196,7 +205,7 @@ export function PendingToolApprovalsDialog({
   if (selected.approval.type === 'manual') {
     const action = selected.approval;
     return (
-      <Dialog isOpen onClose={close} title="Needs Attention" maxWidth="md">
+      <Dialog isOpen onClose={close} title="Needs Attention" maxWidth="md" fullScreenOnCompact>
         {navigation}
         <p className="mt-3 text-sm font-medium">{task?.ticketLabel || selected.ticketId} {task?.title || selected.title}</p>
         {action.userInputRequest ? <NativeUserInputCard key={approvalItemKey(selected)} request={action.userInputRequest}

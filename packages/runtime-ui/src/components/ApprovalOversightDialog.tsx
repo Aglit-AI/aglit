@@ -1,5 +1,5 @@
 import { createToolPresentation } from '@aglit-ai/types';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 
 import { Dialog } from './Dialog';
 import { CountBadge } from './CountBadge';
@@ -30,6 +30,27 @@ export interface ApprovalOversightDialogProps {
   onRefresh: () => void;
 }
 
+function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const current = tabs.findIndex(button => button === event.target);
+  if (current < 0) return;
+  let next: number;
+  switch (event.key) {
+    case 'ArrowLeft': next = (current + tabs.length - 1) % tabs.length; break;
+    case 'ArrowRight': next = (current + 1) % tabs.length; break;
+    case 'Home': next = 0; break;
+    case 'End': next = tabs.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
+}
+
+const resolvedStatuses = ['approved', 'rejected', 'already_resolved'];
+const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
+const tabButton = `${button} shrink-0 whitespace-nowrap aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`;
+
 export function ApprovalOversightDialog({
   isOpen,
   onClose,
@@ -43,7 +64,9 @@ export function ApprovalOversightDialog({
   onRefresh,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'updates'>('attention');
+  const id = useId();
   const [page, setPage] = useState(0);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [details, setDetails] = useState<string | null>(null);
@@ -55,11 +78,16 @@ export function ApprovalOversightDialog({
     );
   useEffect(() => {
     setPage(0);
+    setSelectedKey(null);
     setDetails(null);
     setResults({});
   }, [scope]);
   const { currentPage, totalPages, rows } = approvalPage(items, page, 10);
-  const questions = items.filter(item => item.kind === 'clarification');
+  const requests = [...rows, ...items.filter(item => item.kind === 'clarification')];
+  const selected = requests.find(item => oversightKey(item) === selectedKey) ?? requests[0];
+  const currentKey = selected && oversightKey(selected);
+  const result = currentKey ? results[currentKey] : undefined;
+  const eligible = snapshotEligiblePage(rows.filter(row => !resolvedStatuses.includes(results[oversightKey(row)]?.status ?? '')));
   const decide = async (selected: readonly OversightApproval[], action: 'approve' | 'reject') => {
     if (inFlight.current || selected.length === 0) return;
     inFlight.current = true;
@@ -76,215 +104,119 @@ export function ApprovalOversightDialog({
       setBusy(false);
     }
   };
-  const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={() => {
-        if (!inFlight.current) onClose();
-      }}
+      onClose={() => { if (!inFlight.current) onClose(); }}
       title="Notifications"
+      showHeaderIcon={false}
       maxWidth="3xl"
+      zIndex={100140}
       fullScreenOnCompact
+      contentClassName="px-4 sm:px-6"
     >
-      <div className="space-y-3 text-neutral-900">
-        <div role="tablist" aria-label="Notifications" className="grid grid-cols-2 gap-1 rounded-xl bg-neutral-100 p-1"
-          onKeyDown={event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            event.preventDefault();
-            const next = event.key === 'Home' ? 'attention' : event.key === 'End' ? 'updates' : tab === 'attention' ? 'updates' : 'attention';
-            setTab(next);
-            event.currentTarget.querySelector<HTMLButtonElement>(`#notifications-${next}-tab`)?.focus();
-          }}>
+      <div className="sticky top-0 z-10 border-b border-neutral-200 bg-white py-3">
+        <div role="tablist" aria-label="Notifications" className="flex gap-2 overflow-x-auto px-0.5 py-0.5" onKeyDown={navigateTabs}>
           {(['attention', 'updates'] as const).map(value => (
-            <button key={value} type="button" role="tab" id={`notifications-${value}-tab`}
-              aria-selected={tab === value} aria-controls={`notifications-${value}`} tabIndex={tab === value ? 0 : -1}
-              className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
-              onClick={() => setTab(value)}>
+            <button key={value} type="button" role="tab" id={`${id}-${value}-tab`}
+              aria-selected={tab === value} aria-controls={`${id}-${value}`} tabIndex={tab === value ? 0 : -1}
+              className={tabButton} onClick={() => setTab(value)}>
               {value === 'attention' ? (
-                <span className="inline-flex items-center justify-center gap-2">
+                <span className="inline-flex items-center gap-2">
                   Needs Attention <CountBadge count={items.length} />
                 </span>
               ) : 'Updates'}
             </button>
           ))}
         </div>
-        {tab === 'updates' && <div id="notifications-updates" role="tabpanel" aria-labelledby="notifications-updates-tab"><NotificationUpdates /></div>}
-        {tab === 'attention' && <div id="notifications-attention" role="tabpanel" aria-labelledby="notifications-attention-tab" className="space-y-3">
-        {notice && <p role="status" className="rounded-lg bg-neutral-50 p-3 text-xs leading-5 text-neutral-600">{notice}</p>}
-        {hasMoreChats && onLoadMoreChats && (
-          <button
-            type="button"
-            className={button}
-            disabled={busy || loadingChats}
-            onClick={onLoadMoreChats}
-          >
-            Inspect next chats
-          </button>
+      </div>
+      <div id={`${id}-updates`} role="tabpanel" aria-labelledby={`${id}-updates-tab`} hidden={tab !== 'updates'} className="py-4">
+        {tab === 'updates' && <NotificationUpdates />}
+      </div>
+      <div id={`${id}-attention`} role="tabpanel" aria-labelledby={`${id}-attention-tab`} hidden={tab !== 'attention'} className="space-y-4 py-4">
+        {notice && <p role="status" className="text-sm text-neutral-600">{notice}</p>}
+        {requests.length > 0 && (
+          <div role="tablist" aria-label="Requests" className="flex gap-2 overflow-x-auto px-0.5 py-0.5" onKeyDown={navigateTabs}>
+            {requests.map((item, index) => {
+              const key = oversightKey(item);
+              const active = key === currentKey;
+              return (
+                <button key={key} type="button" role="tab" id={`${id}-request-${index}`}
+                  aria-selected={active} aria-controls={`${id}-request-content`} tabIndex={active ? 0 : -1}
+                  className={`${tabButton} flex max-w-[80vw] items-center gap-2`}
+                  onClick={() => setSelectedKey(key)}>
+                  <span className="text-xs font-semibold">{item.kind === 'approval' ? 'Approve' : 'Reply'}</span>
+                  <span className="truncate">{item.ticketId || item.taskName || 'Chat'}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm text-neutral-600">Review requests and reply without leaving this dialog.</p>
+        {selected ? (
+          <article key={currentKey} id={`${id}-request-content`} role="tabpanel"
+            aria-labelledby={`${id}-request-${requests.indexOf(selected)}`} className="space-y-3 border-b border-neutral-200 pb-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-base font-semibold text-neutral-950">{selected.taskName || 'Chat'}</h3>
+              <a className="text-sm text-neutral-600 underline" href={selected.chatPath}>Open original chat</a>
+            </div>
+            {selected.kind === 'approval' ? (
+              <>
+                <p className="whitespace-pre-wrap break-words text-sm leading-6">{selected.reason}</p>
+                {details === currentKey && (
+                  <div className="space-y-1 text-sm text-neutral-600">
+                    <p>{createToolPresentation({ toolName: selected.toolName }).displayName}</p>
+                    <p>{selected.requestedAt}</p>
+                    {selected.denialReason && <p>{selected.denialReason}</p>}
+                  </div>
+                )}
+                {result && (
+                  <p role="status" className="text-sm">
+                    {result.message || (result.status === 'already_resolved'
+                      ? 'Already resolved'
+                      : result.status.charAt(0).toUpperCase() + result.status.slice(1))}
+                  </p>
+                )}
+                {!selected.canApprove && selected.denialReason && details !== currentKey && (
+                  <p className="text-sm text-neutral-600">{selected.denialReason}</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {(['approve', 'reject'] as const).map(action => (
+                    <button key={action} type="button" className={button}
+                      disabled={busy || selected.canApprove !== true || resolvedStatuses.includes(result?.status ?? '')}
+                      onClick={() => void decide([selected], action)}>
+                      {action === 'approve' ? 'Approve' : 'Reject'}
+                    </button>
+                  ))}
+                  <button type="button" className={button} aria-expanded={details === currentKey}
+                    onClick={() => setDetails(details === currentKey ? null : currentKey ?? null)}>
+                    Details
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="whitespace-pre-wrap break-words text-sm leading-6">{selected.question}</p>
+                <OversightClarification row={selected} onAnswered={onRefresh} />
+              </>
+            )}
+          </article>
+        ) : !notice && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
+        <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={button} disabled={busy || loadingChats} onClick={onRefresh}>Refresh</button>
+          {hasMoreChats && onLoadMoreChats && (
+            <button type="button" className={button} disabled={busy || loadingChats} onClick={onLoadMoreChats}>Load more requests</button>
+          )}
+          {eligible.length > 1 && (
+            <button type="button" className={button} disabled={busy || loadingChats} onClick={() => void decide(eligible, 'approve')}>
+              {busy ? 'Processing…' : 'Approve all on this page'}
+            </button>
+          )}
+          {totalPages > 1 && <>
+            <button type="button" className={button} disabled={busy || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+            <span className="text-xs text-neutral-600">Page {currentPage + 1} of {totalPages}</span>
+            <button type="button" className={button} disabled={busy || currentPage + 1 === totalPages} onClick={() => setPage(currentPage + 1)}>Next</button>
+          </>}
         </div>
-
-        <div className="space-y-4">
-        {tab === 'attention' && (
-          <div
-            role="region"
-            aria-label="Approvals"
-            className="space-y-3"
-          >
-            <div className="space-y-3">
-                  {rows.map(row => {
-                    const key = oversightKey(row);
-                    const result = results[key];
-                    const resolved =
-                      result &&
-                      ['approved', 'rejected', 'already_resolved'].includes(result.status);
-                    return (
-                      <article key={key} className="min-w-0 space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <h3 className="text-sm font-semibold">{row.taskName || 'Chat'}</h3>
-                          <a className="text-xs text-neutral-600 underline" href={row.chatPath}>
-                            {row.ticketId || 'Open chat'}
-                          </a>
-                        </div>
-                        <div className="text-sm">
-                          <p className="whitespace-pre-wrap break-words">{row.reason}</p>
-                          {details === key && (
-                            <div className="mt-2 space-y-1">
-                              <p>{createToolPresentation({ toolName: row.toolName }).displayName}</p>
-                              <p>{row.requestedAt}</p>
-                              {row.denialReason && <p>{row.denialReason}</p>}
-                            </div>
-                          )}
-                          {result && (
-                            <p role="status" className="mt-2">
-                              {result.status === 'already_resolved'
-                                ? 'Already resolved'
-                                : result.status.charAt(0).toUpperCase() + result.status.slice(1)}
-                              {result.message ? `: ${result.message}` : ''}
-                            </p>
-                          )}
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap gap-1">
-                            <button
-                              className={button}
-                              disabled={
-                                busy || row.canApprove !== true || Boolean(resolved)
-                              }
-                              title={row.denialReason}
-                              onClick={() => void decide([row], 'approve')}
-                            >
-                              Approve
-                            </button>
-                            <button
-                              className={button}
-                              disabled={
-                                busy || row.canApprove !== true || Boolean(resolved)
-                              }
-                              title={row.denialReason}
-                              onClick={() => void decide([row], 'reject')}
-                            >
-                              Reject
-                            </button>
-                            <button
-                              className={button}
-                              aria-expanded={details === key}
-                              onClick={() => setDetails(details === key ? null : key)}
-                            >
-                              Details
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-
-            </div>
-            {rows.length === 0 && <p>No approvals loaded. Refresh or inspect more chats.</p>}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                className={button}
-                disabled={
-                  busy ||
-                  loadingChats ||
-                  !rows.some(
-                    row =>
-                      row.canApprove &&
-                      row.canBatchApprove &&
-                      !['approved', 'rejected', 'already_resolved'].includes(
-                        results[oversightKey(row)]?.status || ''
-                      )
-                  )
-                }
-                onClick={() =>
-                  void decide(
-                    snapshotEligiblePage(
-                      rows.filter(
-                        row =>
-                          !['approved', 'rejected', 'already_resolved'].includes(
-                            results[oversightKey(row)]?.status || ''
-                          )
-                      )
-                    ),
-                    'approve'
-                  )
-                }
-              >
-                {busy ? 'Processing…' : 'Approve all on this page'}
-              </button>
-              <span className="text-xs">
-                Page {currentPage + 1} of {totalPages}
-              </span>
-              <div className="flex gap-1">
-                <button
-                  className={button}
-                  disabled={busy || currentPage === 0}
-                  onClick={() => setPage(currentPage - 1)}
-                >
-                  Previous
-                </button>
-                <button
-                  className={button}
-                  disabled={busy || currentPage + 1 === totalPages}
-                  onClick={() => setPage(currentPage + 1)}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-            <p className="text-xs text-neutral-600">
-              Approve all reviews eligible requests on this page. Each request keeps its own
-              approval checks.
-            </p>
-          </div>
-        )}
-        {tab === 'attention' && (
-          <div
-            role="region"
-            aria-label="Questions"
-            className="space-y-3"
-          >
-            {questions.length === 0 && <p>No questions loaded. Refresh or inspect more chats.</p>}
-            {questions.map(row => (
-              <article
-                key={oversightKey(row)}
-                className="space-y-2 border-b border-neutral-200 pb-3"
-              >
-                <p className="text-sm font-semibold">{row.taskName || 'Chat'}</p>
-                <p className="whitespace-pre-wrap break-words text-sm">{row.question}</p>
-                <OversightClarification row={row} onAnswered={onRefresh} />
-                <a className="underline" href={row.chatPath}>
-                  {row.ticketId ? `${row.ticketId} · Open original chat` : 'Open original chat'}
-                </a>
-              </article>
-            ))}
-          </div>
-        )}
-        </div>
-        </div>}
       </div>
     </Dialog>
   );

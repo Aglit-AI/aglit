@@ -21,7 +21,6 @@ export function ApprovalOversightLauncher({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [inspected, setInspected] = useState(0);
   const nextOffset = useRef(0);
   const failedReads = useRef(0);
   const inFlight = useRef(false);
@@ -34,7 +33,6 @@ export function ApprovalOversightLauncher({
     setError('');
     setLoading(false);
     setHasMore(true);
-    setInspected(0);
     nextOffset.current = 0;
     failedReads.current = 0;
     inFlight.current = false;
@@ -49,7 +47,6 @@ export function ApprovalOversightLauncher({
     if (!append) {
       nextOffset.current = 0;
       failedReads.current = 0;
-      setInspected(0);
       setHasMore(true);
     }
     setError('');
@@ -113,7 +110,6 @@ export function ApprovalOversightLauncher({
       if (generation.current !== current) return;
       nextOffset.current = offset + page.summaries.length;
       failedReads.current = failures;
-      setInspected(nextOffset.current);
       setHasMore(page.hasMore);
       setItems(previous => [
         ...new Map(
@@ -149,6 +145,10 @@ export function ApprovalOversightLauncher({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
+          if (document.activeElement instanceof HTMLElement &&
+              document.activeElement.matches('textarea, input, [contenteditable="true"]')) {
+            document.activeElement.blur();
+          }
           setOpen(true);
           void refresh();
         }}
@@ -167,16 +167,9 @@ export function ApprovalOversightLauncher({
         items={items}
         inventoryScope={scope}
         notice={
-          !deviceId ? 'Select a connected computer to review requests. Account updates are available in Updates.' : loading
-            ? 'Loading original requests… Inventory is incomplete.'
-            : [
-                error,
-                hasMore
-                  ? `Inventory is incomplete. ${inspected} chats inspected; more authorized chats may remain.`
-                  : `${inspected} authorized chats inspected.`,
-              ]
-                .filter(Boolean)
-                .join(' ')
+          !deviceId
+            ? 'Select a connected computer to review requests.'
+            : error || (loading ? 'Loading requests…' : '')
         }
         hasMoreChats={Boolean(deviceId) && hasMore}
         loadingChats={loading}
