@@ -2010,6 +2010,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             });
             freshAuthenticationPayload = (result?.session?.payload as RemoteSurfaceAuthPayload | undefined)
               ?? result?.response?.payload ?? null;
+            if (result && !result.session && !result.response && requiresAuthorizedKeyEnrollment &&
+                payload?.reason === 'key_enrollment_required') {
+              // A concurrent runtime request can own the shared bootstrap, so this
+              // caller never sees its HTTP response. The auth probe already confirmed
+              // this account can request verification on the selected device.
+              freshAuthenticationPayload = { requiresTwoFactor: true, reason: 'key_enrollment_required' };
+            }
             bootstrap = result?.session?.bootstrap ?? null;
             logHydrationPhase('key-bootstrap-done', {
               success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
