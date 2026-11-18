@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {privateJson,ORIGIN}=require('./runtime.cjs');
+const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 function target(){
  const value=privateJson(path.join(os.homedir(),'.aglit-ai/staging/target.json'));
@@ -31,60 +32,6 @@ function targetCommand(selected,script){
 function onTarget(selected,script,input=selected.mode==='aglit-ssh'?'ignore':'inherit'){
  const [executable,args]=targetCommand(selected,script);
  command(executable,args,input);
-}
-async function uploadPrivateArchive(selected,remoteIntake,archive) {
- const {createHash}=require('node:crypto'),{createInterface}=require('node:readline');
- const frameSize=32*1024,stat=fs.statSync(archive),digest=createHash('sha256');
- if(!stat.isFile()||!Number.isSafeInteger(stat.size)||stat.size<1)throw Error('Original Staging transfer archive required');
- // The enrolled path can stall on an unbounded stdin write. Advance only after
- // Milly confirms it consumed the preceding frame, over the same verified SSH session.
- const receiver="const fs=require('node:fs'),crypto=require('node:crypto');"+
-  "const size="+stat.size+",frame="+frameSize+", hash=crypto.createHash('sha256');"+
-  "const fd=fs.openSync('transfer.tar.gz','wx',0o600);"+
-  "(async()=>{let n=0,next=Math.min(frame,size); console.log('READY');"+
-  "try{for await(const chunk of process.stdin){if(n+chunk.length>next)throw Error('Unexpected Staging upload frame');"+
-  "for(let at=0;at<chunk.length;)at+=fs.writeSync(fd,chunk,at,chunk.length-at); hash.update(chunk); n+=chunk.length;"+
-  "if(n===next){console.log(n); next=Math.min(next+frame,size);}}"+
-  "if(n!==size)throw Error('Incomplete Staging upload');fs.fsyncSync(fd); console.log(hash.digest('hex'));}finally{fs.closeSync(fd);}})()"+
-  ".catch(e=>{console.error(e.message);process.exitCode=1;});";
- const [executable,args]=targetCommand(selected,'cd '+remoteIntake+' && '+quote(selected.nodeBinary)+' -e '+quote(receiver));
- const child=require('node:child_process').spawn(executable,args,{stdio:['pipe','pipe','inherit']});
- const closed=new Promise(resolve=>{
-  child.once('error',()=>resolve(false));
-  child.once('close',code=>resolve(code===0));
- });
- child.stdin.on('error',()=>{}); // Exit or the bounded deadline owns transport failures.
- const reader=createInterface({input:child.stdout,crlfDelay:Infinity});
- const lines=reader[Symbol.asyncIterator]();
- const timer=setTimeout(()=>{child.kill();reader.close();},10*60*1000);
- const expect=async value=>{
-  const next=await lines.next();
-  if(next.done||next.value!==String(value))throw Error('Staging upload acknowledgement differs');
- };
- const fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
- try{
-  await expect('READY');
-  const buffer=Buffer.alloc(frameSize);
-  for(let offset=0;offset<stat.size;){
-   const size=Math.min(frameSize,stat.size-offset);let read=0;
-   while(read<size){
-    const n=fs.readSync(fd,buffer,read,size-read,offset+read);
-    if(!n)throw Error('Original Staging archive changed during upload');
-    read+=n;
-   }
-   const chunk=buffer.subarray(0,size);
-   digest.update(chunk);
-   await new Promise((resolve,reject)=>child.stdin.write(chunk,error=>error?reject(error):resolve()));
-   offset+=size;
-   await expect(offset);
-  }
-  child.stdin.end();
-  await expect(digest.digest('hex'));
-  if(!await closed)throw Error('Staging upload sender did not exit successfully');
- }finally{
-  fs.closeSync(fd);clearTimeout(timer);reader.close();
-  if(child.exitCode===null&&child.signalCode===null)child.kill();
- }
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
@@ -179,11 +126,15 @@ async function deploy(reuseOnly=false){
   else{
    // One archive avoids a network round trip for every renderer asset.
    command('/usr/bin/tar',['-czf',archive,'-C',path.dirname(artifact),path.basename(artifact)]);
+   console.log('Uploading '+fs.statSync(archive).size+' bytes to the verified Staging receiver');
    if(selected.mode==='aglit-ssh'){
-    await uploadPrivateArchive(selected,remoteIntake,archive);
-    onTarget(selected,'cd '+remoteIntake+' && /usr/bin/tar -xzf transfer.tar.gz && /bin/rm transfer.tar.gz');
+    const [executable,args]=targetCommand(selected,'/usr/bin/tar -xzf - -C '+remoteIntake);
+    const input=fs.openSync(archive,'r');
+    try{command(executable,args,input,STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS);}
+    finally{fs.closeSync(input);}
    }else{
-    command('scp',['-q',archive,selected.sshTarget+':'+intake+'/transfer.tar.gz']);
+    // The same archive can exceed the ordinary control-command deadline over SSH.
+    command('scp',['-B','-q',archive,selected.sshTarget+':'+intake+'/transfer.tar.gz'],'ignore',STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS);
     onTarget(selected,'cd '+remoteIntake+' && /usr/bin/tar -xzf transfer.tar.gz && /bin/rm transfer.tar.gz');
    }
   }
