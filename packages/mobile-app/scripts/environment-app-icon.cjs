@@ -20,7 +20,7 @@ function adaptiveLauncherIcon(sharp, icon, size) {
   // Keep the artwork and label inside the circular adaptive launcher mask.
   const margin = Math.round(size * 0.22);
   return sharp(icon).resize(size - 2 * margin).extend({
-    top: margin, bottom: margin, left: margin, right: margin, background: '#ffffff',
+    top: margin, bottom: margin, left: margin, right: margin, background: '#000000',
   });
 }
 

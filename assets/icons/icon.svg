@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="tile"><rect width="1024" height="1024" rx="224"/></clipPath>
+    <linearGradient id="fade" x1="0" y1="714" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".3" stop-color="white" stop-opacity=".18"/><stop offset="1" stop-color="white" stop-opacity=".85"/>
+    </linearGradient>
+    <mask id="floor"><rect y="714" width="1024" height="310" fill="url(#fade)"/></mask>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="#000"/>
+    <g mask="url(#floor)" fill="none" stroke="#fff" stroke-width="6">
+      <path d="M512 704L-980 1024M512 704L-510 1024M512 704L-130 1024M512 704L180 1024M512 704L405 1024M512 704L619 1024M512 704L844 1024M512 704L1154 1024M512 704L1534 1024M512 704L2004 1024"/>
+      <path d="M0 742H1024M0 771H1024M0 817H1024M0 889H1024M0 994H1024"/>
+    </g>
+    <g id="mark" fill="#fff">
+      <path d="M220 606L478 340Q512 305 546 340L804 606Q823 630 794 630H721Q700 630 686 615L523 449Q512 438 501 449L338 615Q324 630 303 630H230Q201 630 220 606Z"/>
+    </g>
+  </g>
+</svg>
