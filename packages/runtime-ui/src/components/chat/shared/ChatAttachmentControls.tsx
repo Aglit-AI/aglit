@@ -415,10 +415,10 @@ export function ChatAttachmentControls({
         hasAttachment || attachmentMenuOpen
           ? isLightTone
             ? 'border-slate-300/90 bg-slate-100 text-slate-700 shadow-[0_10px_24px_rgba(15,23,42,0.10)] hover:bg-slate-200 dark:border-white/20 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-700'
-            : 'border-slate-500/70 bg-slate-700/70 text-slate-100 shadow-[0_10px_24px_rgba(0,0,0,0.22)] hover:bg-slate-700 hover:text-white'
+            : 'border-transparent bg-slate-100 text-black hover:bg-slate-200'
           : isLightTone
-            ? 'border-slate-300/80 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800'
-            : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+            ? 'border-transparent bg-transparent text-black hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800'
+            : 'border-transparent bg-transparent text-black hover:bg-slate-100'
       }`;
 
   const handleAttachmentButtonClick = () => {
