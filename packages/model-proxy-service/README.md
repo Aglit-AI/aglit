@@ -12,7 +12,7 @@ hosting device remains supported. No Aglit provider choice or public inference
 fallback belongs in that UI or dispatch path.
 
 The shared account-pool policy lives in `runtime-api/provider/account-pool.cjs`;
-`runtime-api/src/node/providers/local-model-pools.ts` applies it to native account
+`desktop-app/api/src/services/provider/team-model-account-pool.ts` applies it to native account
 connections. The model connection service enforces publication and the explicit
 `provider-credential` / `private-endpoint` transport metadata. Native account
 adapters in this package retain provider-specific catalog, OAuth and refresh

@@ -10,7 +10,7 @@ function selectModelConnection(connections, preferred, model) {
   }
   const available = connections.filter(eligible);
   available.sort((a,b) => Number(a.kind !== 'local') - Number(b.kind !== 'local') ||
-    Number(a.id.startsWith('local:pool:')) - Number(b.id.startsWith('local:pool:')) || a.id.localeCompare(b.id));
+    Number(a.id.startsWith('local:team-pool:')) - Number(b.id.startsWith('local:team-pool:')) || a.id.localeCompare(b.id));
   return available.length ? { status: 'selected', connection_id: available[0].id }
     : { status: 'setup-required', connection_id: null };
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClaudeNativeUpstream } from './claude-native-upstream';
 import { ModelConnectionService } from '../../model-connection-service';
-import { nativeVoiceAccountAvailable } from '../../local-model-pools';
+import { nativeVoiceAccountAvailable } from '../../model-connection-service';
 
 class Socket {
   readyState = 1; bufferedAmount = 0; binaryType = ''; sent: unknown[] = [];

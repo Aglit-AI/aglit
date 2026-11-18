@@ -2,8 +2,8 @@
 export type RegisteredModelEndpoint = { id: string; name: string; device_id: string; identity_fingerprint: string };
 export type PublishedModel = { connection_id: string; model_id: string };
 export type ModelAccountPool = { id: string; name: string; connection_ids: string[] };
-export type ModelConnectionState = { proxying_enabled: boolean; revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools: ModelAccountPool[]; pool_account_id?: string };
-export const emptyModelConnectionState = (): ModelConnectionState => ({ revision: 0, proxying_enabled: false, serving_enabled: false, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] });
+export type ModelConnectionState = { proxying_enabled: boolean; revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools?: ModelAccountPool[] };
+export const emptyModelConnectionState = (): ModelConnectionState => ({ revision: 0, proxying_enabled: false, serving_enabled: false, preferred_connection_id: null, endpoints: [], published_models: [] });
 const taskRunPart = '[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}';
 const modelPoolSessionId = new RegExp('^(?:[a-f0-9-]{36}|task-' + taskRunPart + '-' + taskRunPart + ')$');
 
@@ -14,25 +14,10 @@ export function modelConnectionStore(database: any, action: string, payload: any
     const row = database.prepare('SELECT value FROM model_connection_settings WHERE owner_id=?').get(payload.ownerId);
     const state = row ? JSON.parse(row.value) as ModelConnectionState : emptyModelConnectionState();
     state.published_models ??= []; // An old device-wide flag never publishes accounts.
-    state.pools ??= [];
     state.proxying_enabled ??= Boolean(state.preferred_connection_id || state.endpoints.length || state.serving_enabled);
     state.serving_enabled = state.published_models.length > 0;
     return state;
   };
-  if (action === 'pin-pool-account') {
-    const { ownerId, poolId, sessionId, accountId } = payload;
-    if (typeof sessionId !== 'string' || !modelPoolSessionId.test(sessionId)) throw Error('Invalid pool session');
-    database.exec('CREATE TABLE IF NOT EXISTS model_pool_sessions (owner_id TEXT, pool_id TEXT, session_id TEXT, account_id TEXT NOT NULL, PRIMARY KEY (owner_id, pool_id, session_id))');
-    return runTransaction(() => {
-      const state = read();
-      if (accountId && state.pools.some(pool => pool.id === poolId && pool.connection_ids.includes(accountId))) {
-        database.prepare('INSERT OR IGNORE INTO model_pool_sessions VALUES (?, ?, ?, ?)').run(ownerId, poolId, sessionId, accountId);
-      }
-      const pin = database.prepare('SELECT account_id FROM model_pool_sessions WHERE owner_id=? AND pool_id=? AND session_id=?')
-        .get(ownerId, poolId, sessionId);
-      return { ...state, pool_account_id: pin?.account_id };
-    })();
-  }
   if (action === 'read') return read();
   return runTransaction(() => {
     const state = read();
@@ -42,16 +27,14 @@ export function modelConnectionStore(database: any, action: string, payload: any
     if (action === 'set-proxying') {
       if (typeof payload.enabled !== 'boolean') throw Error('Invalid model proxy setting');
       state.proxying_enabled = payload.enabled;
-    } else if (action === 'save-pool') {
-      const pool = payload.pool as ModelAccountPool;
-      if (!pool || Object.keys(pool).sort().join(',') !== 'connection_ids,id,name' ||
-          !/^local:pool:[A-Za-z0-9._-]{1,80}$/.test(pool.id) || typeof pool.name !== 'string' ||
-          !pool.name.trim() || pool.name.length > 100 || /[\x00-\x1f\x7f]/.test(pool.name) ||
-          !Array.isArray(pool.connection_ids) || !pool.connection_ids.length || pool.connection_ids.length > 32 ||
-          new Set(pool.connection_ids).size !== pool.connection_ids.length || pool.connection_ids.some(id =>
-            typeof id !== 'string' || !/^local:[A-Za-z0-9._:-]{1,180}$/.test(id) || id.startsWith('local:pool:'))) throw Error('Invalid model account pool');
-      if (!state.pools.some(value => value.id === pool.id) && state.pools.length >= 32) throw Error('Model account pool limit reached');
-      state.pools = [...state.pools.filter(value => value.id !== pool.id), pool];
+    } else if (action === 'finish-team-pool-migration') {
+      if (typeof payload.teamPoolId !== 'string' || !/^local:team-pool:[a-f0-9]{32}$/.test(payload.teamPoolId))
+        throw Error('Team account pool required');
+      if (state.preferred_connection_id?.startsWith('local:pool:'))
+        state.preferred_connection_id = payload.teamPoolId;
+      state.published_models = state.published_models.filter(value => !value.connection_id.startsWith('local:pool:'));
+      delete state.pools;
+      database.exec('DROP TABLE IF EXISTS model_pool_sessions');
     } else if (action === 'register') {
       const entry = payload.endpoint as RegisteredModelEndpoint;
       if (!entry || !/^remote:[A-Za-z0-9._:-]{1,180}$/.test(entry.id) || entry.id !== 'remote:' + entry.device_id ||
@@ -63,7 +46,6 @@ export function modelConnectionStore(database: any, action: string, payload: any
       state.endpoints = [...state.endpoints.filter(value => value.id !== entry.id), entry];
     } else if (action === 'remove') {
       state.endpoints = state.endpoints.filter(value => value.id !== payload.connection_id);
-      state.pools = state.pools.filter(value => value.id !== payload.connection_id);
       state.published_models = state.published_models.filter(value => value.connection_id !== payload.connection_id);
       if (state.preferred_connection_id === payload.connection_id) state.preferred_connection_id = null;
     } else if (action === 'prefer') {

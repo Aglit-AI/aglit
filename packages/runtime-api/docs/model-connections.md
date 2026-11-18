@@ -1,67 +1,37 @@
-# User model connections
+# Model connections
 
 Codex is the harness. A model connection supplies an authorized catalog and a
 Responses transport, either from a local native account or a registered Aglit
 runtime. Provider labels never select a separate CLI agent loop.
 
-## Automatic account discovery and proxying
+## Account discovery and direct selection
 
-Detected provider accounts are proxyable by default. User settings no longer
-contain a model-sharing panel, enable switch or per-model publication step.
-Native account admission and original-device ownership checks still apply.
+On the original device, Codex checks the app provider home, the OS user's
+`~/.codex/auth.json`, configured `CODEX_HOME/auth.json`, and previously connected
+private homes. These bounded locations use existing credential custody checks.
+Mac App Store builds omit external CLI homes. Other providers retain their
+existing admitted account capabilities.
 
-Codex checks the app provider home, the OS user's `~/.codex/auth.json`, configured
-`CODEX_HOME/auth.json`, and previously connected private homes. These bounded
-locations use the existing private-file custody checks; no recursive scan or
-credential copy occurs. Mac App Store builds do not probe external CLI homes.
-Other providers retain their existing admitted native account capabilities.
+The original owner can inspect native account diagnostics with
+`p1_system model_proxy_read` and `model_action: "credentials"`. The response
+contains connection metadata and credential storage paths, without tokens.
+The same owner can select a direct account or register an original device
+through the encrypted account channel. Automatic peer discovery is limited
+to the verified team of the current computer.
 
-On each authorized device, use the existing system tool:
+## Team Account Pool
 
-```json
-{"action":"model_proxy_read","model_action":"credentials"}
-```
+Open **Teams** in Console settings and select a team. Its administrators can add
+detected provider accounts from enrolled computers to **Team Account Pool**.
+Accepted team members can view and use the pool. The team registry stores only
+references to the originating computer and connection; provider tokens stay on
+that computer. Team requests use the encrypted Responses transport and recheck
+team access and pool membership while inference runs. Native voice can still
+select a direct provider connection.
 
-The result lists connection IDs, names, providers, availability, account emails
-when present, and credential storage locations on that device. Unknown identity
-metadata is null. Tokens, refresh tokens, private keys and credential bindings
-are excluded. Discovery does not automatically visit other devices.
-
-Use `model_action: "list"` for the catalog and all enrolled private devices. Devices on the signed-in account are discovered automatically; manual model-specific registration is optional.
-The UI and CLI select provider, account and model directly. Copies of a known
-provider account across authorized devices appear once under a stable `account:`
-ID. Provider identity and workspace determine grouping; email or display name
-alone never merges accounts. Unknown identities remain separate. A ready local
-connection is preferred, then a compatible authorized remote connection. Routing
-is resolved before inference starts; an in-flight request is never replayed on
-another connection.
-
-`model_action: "register"` still takes `device_id`, `name`, `identity_fingerprint`
-and `expected_revision` for explicit device management. `model_action: "configure"`
-with `connection_id` and `expected_revision` selects an account, as does
-`aglit models prefer ACCOUNT_ID`. Device routing remains behind the account
-catalog. This does not synchronize provider homes or refresh credentials.
-
-Registration still proves existing device access, the verified original-device
-identity and encrypted owner channel. Existing Anywhere Access and two-factor
-handoffs remain required. Discovery never enables remote access, creates a
-tunnel, enrolls a device or grants access. Shared viewers cannot spend the owner's
-model quota. New device catalogs advertise Responses transport: inference runs
-on the hosting device, and the consumer receives responses instead of tokens.
-Older hosts that only export credentials must be updated to serve Responses; the consumer never falls back to copying provider tokens. API-key-backed custom endpoints are included in account discovery and authenticate requests on their hosting device. Account labels use the hosting employee name and account email.
-
-All available accounts and their admitted models are exposed automatically,
-including newly detected accounts. Legacy enable/publication flags do not hide
-them. Disconnecting an account, expiry, lost original custody or owner sign-out
-revokes availability. Deprecated disable/unpublish operations return an explicit
-error directing callers to disconnect accounts rather than confirming an ignored
-opt-out.
-
-No available connection requires provider setup. One available connection is
-selected automatically. When no preference is saved, an existing compatible account is selected automatically. Users can select another account or log in to add one. A saved
-preference is retained; unavailable or incompatible preferences fail instead of
-silently switching billing accounts. Existing voice calls stay bound to their
-original admitted account.
+On an updated enrolled computer, saved owner pools import into its verified
+team once. A revision check and per-device import receipt make retries safe.
+The original pool records are removed after the team registry accepts them.
 
 ## Runtime ownership
 
@@ -72,18 +42,15 @@ automatic publication and dispatch. Native platforms inject protected account ca
 The CLI can also use the original installation owner's protected Codex account.
 No recursive account-directory scan, credential copy or native sign-in is performed.
 
-The registry is one bounded owner row in the existing SQLite worker, keyed by the
-backend-resolved signed-in owner. Registrations and preferences are scoped to
-that owner on the selected runtime; remote clients of that runtime share the same
-state. They are not a new global cloud credential store or automatic account
-synchronization between independent installations. Mutations compare the current
-revision inside a transaction; independent generations cannot overwrite each
-other's settings. At most 32 remote registrations are retained per owner.
+Direct registrations and preferences use the signed-in owner's SQLite row.
+Team Account Pool membership uses the team access store and its current revision.
+Neither store contains credentials.
 
-The schema-owned remote routes are `/models/connections`, its preference/serving
-operations, `/models/catalog` and `/models/responses`. The consolidated Remote
-Access middleware mints an owner-only device scope after endpoint authentication
-and decryption. Handlers use the existing sole encrypted JSON/SSE writer. The
+The consolidated Remote Access middleware authenticates and decrypts remote
+model requests. Team calls to `/models/catalog` and `/models/responses` verify the
+destination enrollment, current member access and selected pool references.
+The credential-transfer endpoint remains restricted to the original owner.
+Handlers use the existing encrypted JSON/SSE writer. The
 remote model client reuses device identity proofs, signed requests, AES-GCM,
 response framing and the existing decoder. A relay never receives plaintext
 inference inputs, outputs or provider credentials. Authenticated native session
