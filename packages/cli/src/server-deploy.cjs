@@ -6,10 +6,7 @@ const { kubernetesWorkload } = require('./server-kubernetes.cjs');
 
 const kubeProviders = new Set(['kubernetes', 'aws', 'gcp', 'azure']);
 const resourceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const versionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const tokenName = /^[A-Z_][A-Z0-9_]{0,127}$/;
 const imageDigest = /^[A-Za-z0-9._:/-]+@sha256:[a-f0-9]{64}$/;
-const cloudflareApi = 'https://api.cloudflare.com/client/v4';
 
 function requireValue(value, pattern, field) {
   if (typeof value !== 'string' || !pattern.test(value)) throw Error('Invalid or missing deployment.' + field + '.');
@@ -25,50 +22,9 @@ function kubectl(args, input) {
   }
 }
 
-async function cloudflareRequest(url, token, body) {
-  const response = await fetch(url, {
-    method: body ? 'POST' : 'GET',
-    headers: { Authorization: 'Bearer ' + token, ...(body && { 'Content-Type': 'application/json' }) },
-    body: body ? JSON.stringify(body) : undefined,
-    redirect: 'error',
-    signal: AbortSignal.timeout(20000),
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || data?.success !== true) throw Error('Cloudflare Workers API rejected the operation (HTTP ' + response.status + ').');
-  return data.result;
-}
-
-async function deployCloudflare(target, confirm, deploymentEnv) {
-  const account = requireValue(target.accountId, /^[a-f0-9]{32}$/i, 'accountId');
-  const worker = requireValue(target.worker, resourceName, 'worker');
-  const version = requireValue(target.versionId, versionId, 'versionId');
-  const env = requireValue(target.tokenEnv ?? 'CLOUDFLARE_API_TOKEN', tokenName, 'tokenEnv');
-  if (/^aglit(?:-|$)/.test(worker)) throw Error('Aglit-managed Workers are deployed through the existing release Pipeline.');
-  process.stdout.write(JSON.stringify({ provider: 'cloudflare', worker, versionId: version }) + '\n');
-  if (!(await confirm())) return;
-  const token = deploymentEnv?.[env] || process.env[env];
-  if (!token) throw Error('Set ' + env + ' to a scoped Cloudflare API token.');
-  const base = cloudflareApi + '/accounts/' + account + '/workers/scripts/' + worker;
-  const candidate = await cloudflareRequest(base + '/versions/' + version, token);
-  if (candidate?.id !== version) throw Error('Cloudflare did not confirm the requested existing Worker version.');
-  const existing = await cloudflareRequest(base + '/deployments', token);
-  if (!existing?.deployments?.length) throw Error('The Worker must already have a deployment.');
-  const active = existing.deployments[0]?.versions;
-  if (active?.length === 1 && active[0].version_id === version && active[0].percentage === 100) {
-    process.stdout.write('That Worker version is already active.\n');
-    return;
-  }
-  const deployment = await cloudflareRequest(base + '/deployments', token, {
-    strategy: 'percentage', versions: [{ version_id: version, percentage: 100 }],
-  });
-  if (!versionId.test(deployment?.id ?? '')) throw Error('Cloudflare did not confirm the deployment. Check the active version before retrying.');
-  process.stdout.write('Cloudflare deployment ' + deployment.id + ' accepted.\n');
-}
-
-async function serverDeployment(target, { confirm, directory, serverConfig, deploymentEnv }) {
+async function serverDeployment(target, { confirm, directory, serverConfig }) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) throw Error('Set deployment.provider in server.json.');
-  if (target.provider === 'cloudflare') return deployCloudflare(target, confirm, deploymentEnv);
-  if (!kubeProviders.has(target.provider)) throw Error('deployment.provider must be aws, gcp, azure, kubernetes, or cloudflare.');
+  if (!kubeProviders.has(target.provider)) throw Error('deployment.provider must be aws, gcp, azure, or kubernetes.');
   const namespace = requireValue(target.namespace, resourceName, 'namespace');
   const context = requireValue(target.context, /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,253}$/, 'context');
   for (const key of ['storageClassName', 'configMap', 'authSecret'])

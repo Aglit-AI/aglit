@@ -139,8 +139,6 @@ test('canonical password tool rejects ambiguous writes and routes metadata/delet
   const tool = new module.PasswordsTool();
   const context = { employeeId: 'employee', sessionId: 'chat' };
   for (const args of [
-    { action: 'share_git_key', repository: 'example/repo', key_file: '/fixture/key' },
-    { action: 'git', repository: 'example/repo', git_operation: 'ls_remote' },
     { action: 'create', website: 'example.test', username: 'one', password: 'fixture-not-accepted' },
     { action: 'create', website: 'example.test', username: 'one' },
     { action: 'update', website: 'system', username: 'one', credential_source: 'keychain', keychain_item: 'item', keychain_account: 'one' },

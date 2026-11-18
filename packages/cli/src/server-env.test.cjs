@@ -26,7 +26,7 @@ async function wizard(t,steps,initial='',prepare=()=>{}){
 }
 test('local setup defaults to Tailscale; clouds suggest existing HTTPS',()=>{
  assert.equal(suggestedIngress('local','',false),'tailscale');
- for(const provider of ['aws','gcp','azure','cloudflare'])assert.equal(suggestedIngress(provider,'',false),'existing-https');
+ for(const provider of ['aws','gcp','azure'])assert.equal(suggestedIngress(provider,'',false),'existing-https');
  assert.equal(suggestedIngress('local','',true),'loopback');
 });
 test('one Google provider is configured; issuer is automatic and file is private',async t=>{
@@ -37,6 +37,7 @@ test('one Google provider is configured; issuer is automatic and file is private
  assert.equal(fs.statSync(r.file).mode&0o777,0o600);
  assert.match(r.output,/https:\/\/private.example.com\/auth\/providers\/work\/callback/);
  assert.doesNotMatch(r.output,/Cloud \(/);
+ assert.equal(r.env.AGLIT_DEPLOYMENT,undefined);
 });
 test('editing one provider preserves additional existing OIDC configuration',async t=>{
  const providers=[{id:'work',type:'oidc',displayName:'Work',issuer:'https://id.example.com',clientId:'first',tokenEndpointAuthMethod:'none'},{id:'other',type:'oidc',displayName:'Other',issuer:'https://other.example.com',clientId:'second',tokenEndpointAuthMethod:'none'}];
@@ -45,10 +46,17 @@ test('editing one provider preserves additional existing OIDC configuration',asy
  const result=JSON.parse(r.env.AUTH_PROVIDERS);assert.equal(result.length,2);assert.deepEqual(result[1],providers[1]);assert.equal(result[0].displayName,'Updated');
  assert.equal(readProfile(r.file).missing.length,0);assert.equal(r.env.AGLIT_INGRESS,'existing-https');
 });
-test('Cloudflare remains available while Kubernetes is absent from the main cloud menu',async t=>{
- const r=await wizard(t,[['Run server','cloud'],['Cloud (','cloudflare'],['Ingress',''],['Origin users open','https://private.example.com'],['accountId','a'.repeat(32)],['worker','customer-worker'],['versionId','00000000-0000-0000-0000-000000000000']]);
- assert.equal(r.env.AGLIT_TARGET,'cloudflare');assert.equal(r.env.AGLIT_INGRESS,'existing-https');
- assert.doesNotMatch(r.output,/kubernetes\/existing cluster/);assert.doesNotMatch(r.output,/OIDC provider ID/);
+test('standalone Worker profiles are rejected and managed releases retain their profile',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aglit-retired-profile-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'env.config');
+ const profile='AGLIT_TARGET=cloudflare\nAGLIT_APP_ORIGIN=https://console.aglit.ai\n';
+ fs.writeFileSync(file,profile,{mode:0o600});
+ assert.throws(()=>readProfile(file),/Standalone Cloudflare Worker promotion has been retired/);
+ fs.writeFileSync(file,profile+'AGLIT_MANAGED_RELEASE=public-api\n');
+ const {config,missing}=readProfile(file);
+ assert.equal(config.deployment.provider,'cloudflare');
+ assert.deepEqual(missing,[]);
 });
 
 test('managed preset reuses its private registered client without exposing secrets',async t=>{

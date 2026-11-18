@@ -139,7 +139,7 @@ As with Git, an excluded directory must be re-included before a child can be
 re-included. `.gitignore` remains independent and does not control project sync.
 
 The monorepo excludes `.aglit-ai/` from both Git and Folder Sync. See
-[Git SSH for synced projects](team-git-credentials.md) for the per-device SSH
+[Git on a newly enrolled device](git-onboarding.md) for the per-device SSH
 key location.
 
 Keep OS overrides in optional JSON `.aglit-config`. They apply only on that OS

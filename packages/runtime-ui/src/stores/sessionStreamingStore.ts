@@ -102,7 +102,7 @@ interface SessionStreamingState {
   ) => void;
 
   // Session lifecycle
-  markSessionEnded: (sessionId: string) => void;
+  markSessionEnded: (sessionId: string, options?: { confirmedTurnEnd?: boolean }) => void;
   markSessionStoppedLocally: (sessionId: string, options?: { suppressEnded?: boolean }) => void;
 
   // Approval state
@@ -524,12 +524,34 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
     },
 
-    markSessionEnded: (sessionId: string) => {
+    markSessionEnded: (sessionId: string, options) => {
       if (!sessionId) {
         return;
       }
       const existing = get().activeSessions[sessionId];
-      if (isDurablyUnfinishedExecutionStatus(existing?.executionStatus)) {
+      const unfinished = isDurablyUnfinishedExecutionStatus(existing?.executionStatus);
+      if (existing && options?.confirmedTurnEnd) {
+        // An explicit turn end clears live activity, even while a task is unfinished.
+        // Keep the last activity timestamp from the server so history can reconcile.
+        set(state => ({
+          activeSessions: {
+            ...state.activeSessions,
+            [sessionId]: {
+              ...existing,
+              status: unfinished ? 'stopped' : 'ended',
+              turnEnded: true,
+              isStreaming: false,
+              streamingOutput: null,
+              hasPendingApproval: false,
+              awaitingUserMessage: false,
+              pausedAction: null,
+            },
+          },
+          endedSessions: unfinished ? state.endedSessions : { ...state.endedSessions, [sessionId]: true },
+        }));
+        return;
+      }
+      if (unfinished) {
         debugSessionStreamingStore('mark-ended-skipped-durable-unfinished', {
           sessionId,
           existing: summarizeSessionEntryForDebug(existing),

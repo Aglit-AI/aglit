@@ -70,3 +70,8 @@ Array.from(document.querySelectorAll('video')).map(video => ({
 ```
 
 Capture the same data before and after a wait. Passing requires non-zero dimensions and advancing time.
+
+
+For bandwidth or cost work, use the existing [viewer WebRTC stats](../../packages/runtime-ui/src/components/chat/live-stream/useWebRtcLiveStreamViewer.ts) to take two samples of cumulative inbound video bytes and the selected ICE pair on the same authenticated viewer. Record elapsed time, playback progress, and both candidate types. A selected local or remote candidate of type relay indicates TURN on that path. Confirm the TURN provider separately. Split at peer replacements, route changes, or counter resets so the byte delta stays on the right route.
+
+Report per-viewer video bytes separately from transport totals. Browser playback time and signaling events establish availability or activity. Host and Tailscale byte counters include every flow on their measured connection. Samples of those counters cannot establish historical viewer-hours or per-video bandwidth. If existing diagnostics lack the required fields, record the limit. Prefer aggregate samples from existing stats when adding a meter is expressly requested. Keep session identifiers, candidate addresses, credentials, and SDP out of cost reports. Reconcile hosted media with the provider’s billed egress using [Staging cost measurement](../staging-cost-measurement/SKILL.md#kv-and-realtime-collection).
