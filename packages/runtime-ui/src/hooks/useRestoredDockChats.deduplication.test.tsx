@@ -4,6 +4,8 @@ import { type MiniChatDescriptor, miniChatIdentityKey, useWebChatDockStore } fro
 
 const mockGetChat = jest.fn();
 const mockReplaceRoute = jest.fn();
+const mockNativeScope = jest.fn(() => null as null | { kind: 'native-local'; namespace: string; epoch: number });
+jest.mock('../utils/warmChatRead', () => ({ ...jest.requireActual('../utils/warmChatRead'), nativeChatReadScope: () => mockNativeScope() }));
 jest.mock('../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: mockGetChat }) }));
 jest.mock('../stores/remoteRouteStore', () => ({
   useRemoteRouteStore: { getState: () => ({ view: 'tasks', replaceRoute: mockReplaceRoute }) },
@@ -24,12 +26,35 @@ jest.mock('../config/api-auth-storage', () => ({
 beforeEach(() => {
   localStorage.clear();
   mockGetChat.mockReset();
+  mockNativeScope.mockReset().mockReturnValue(null);
+  delete (window as any).electronAPI;
   useWebChatDockStore.setState({ accountScopeKey: null, chats: [], viewedUpdates: {} });
   useWebChatDockStore.getState().setAccountScope('email:allen@aglit.ai');
   useWebChatDockStore.getState().replaceSavedChats(['coordination', 'execution'].map(sessionId => ({
     sessionId, employeeId: 'employee', deviceId: 'device',
     title: 'Task chat', participants: [], minimized: true, openReason: 'restored',
   })));
+});
+
+it('binds legacy native layout hints and then performs the ordinary device-scoped authorization read', async () => {
+  const scope = { kind: 'native-local' as const, namespace: 'original', epoch: 1 };
+  mockNativeScope.mockReturnValue(scope);
+  (window as any).electronAPI = { nativeChatRead: {
+    scope: () => scope,
+    read: async () => ({ receipt: { ...scope, sessionId: 'legacy', employeeId: 'employee', deviceId: 'device' },
+      data: { success: true, conversation: { id: 'legacy', employeeId: 'employee', sessionContext: { deviceId: 'device' } } } }),
+  } };
+  useWebChatDockStore.getState().replaceSavedChats([{ sessionId: 'legacy', employeeId: 'employee',
+    title: 'Saved', participants: [], minimized: true, openReason: 'restored' }]);
+  mockGetChat.mockResolvedValue({ success: true, conversation: {
+    id: 'legacy', employeeId: 'employee', sessionContext: { deviceId: 'device' },
+  } });
+  const { result, unmount } = renderHook(() => useRestoredDockChatState(
+    useWebChatDockStore(state => state.chats), 'email:allen@aglit.ai'));
+  await waitFor(() => expect(result.current.authorizedChatKeys).toEqual([JSON.stringify(['device', 'employee', 'legacy'])]));
+  expect(useWebChatDockStore.getState().chats[0]).toMatchObject({ deviceId: 'device', openReason: 'restored', minimized: true });
+  expect(mockGetChat).toHaveBeenCalledWith('legacy', 'employee', expect.anything(), 'device', expect.objectContaining({ revalidateAuthorization: true }));
+  unmount();
 });
 
 it('deduplicates minimized restored task sessions using authenticated metadata before transcript mounting', async () => {

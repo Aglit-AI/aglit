@@ -137,6 +137,7 @@ type WebChatDockState = {
   ) => MiniChatAttentionOpenOutcome;
   updateChat: (identity: string | MiniChatIdentity, patch: Partial<MiniChatDescriptor>) => void;
   replaceChat: (identity: MiniChatIdentity, next: MiniChatDescriptor) => void;
+  restoreChatDevice: (account: string, chat: MiniChatDescriptor, deviceId: string) => void;
   closeChat: (sessionId: string, descriptor?: MiniChatDescriptor) => Promise<boolean>;
 };
 
@@ -622,6 +623,14 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       persistChats(deduplicated, state.accountScopeKey);
       return { chats: deduplicated };
     }),
+  restoreChatDevice: (account, chat, deviceId) => set(state => {
+    if (state.accountScopeKey !== account || chat.deviceId || !deviceId.trim() ||
+        !state.chats.some(current => current === chat)) return state;
+    // This changes a layout hint, never grants visibility. Keep the original read requirement.
+    const chats = uniqueDockChats(state.chats.map(current => current === chat ? { ...current, deviceId } : current));
+    persistChats(chats, state.accountScopeKey);
+    return { chats };
+  }),
   replaceChat: (identity, next) =>
     set(state => {
       const previous = resolveChat(state.chats, identity);

@@ -6,6 +6,8 @@ import { customerHostChatDeviceMatches, isCustomerHostGuestView, subscribeCustom
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
 import { chatReadReconnectDelay, isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { nativeChatReadScope } from '../utils/warmChatRead';
+import { readLegacyNativeChatDevice } from '../utils/legacyNativeDockChat';
 import { followOpenTaskReassignment } from '../utils/taskReassignmentNavigation';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import { INITIAL_CHAT_HISTORY_READ } from '../constants/sessionHistoryPagination';
@@ -156,7 +158,9 @@ export function useRestoredDockChatState(
         setVerified(next);
       }
     };
-    const missing = savedChats.filter(chat => chat.deviceId && !checkedKeys.has(miniChatIdentityKey(chat)));
+    const legacyScope = nativeChatReadScope();
+    const legacyBridge = legacyScope ? window.electronAPI?.nativeChatRead : undefined;
+    const missing = savedChats.filter(chat => (chat.deviceId || legacyBridge) && !checkedKeys.has(miniChatIdentityKey(chat)));
     const publish = (batchComplete = false) => {
       const next = {
         account: accountScopeKey,
@@ -181,7 +185,7 @@ export function useRestoredDockChatState(
       await Promise.all(prioritized.map(chat => {
         // Keep a small bounded lane per device across effects. A slow saved chat
         // must not prevent another chat on that device from becoming visible.
-        const deviceKey = chat.deviceId!;
+        const deviceKey = chat.deviceId || `native-layout:${legacyScope?.namespace}`;
         let queue = deviceQueues.get(deviceKey);
         if (!queue) {
           queue = new IdentityBoundedQueue(2);
@@ -197,6 +201,16 @@ export function useRestoredDockChatState(
             JSON.stringify([accountScopeKey, key, requestGeneration]),
             async () => {
               if (!currentRequest()) return null;
+              if (!chat.deviceId) {
+                if (legacyBridge && legacyScope) {
+                  const deviceId = await readLegacyNativeChatDevice(legacyBridge, legacyScope, chat);
+                  if (deviceId && currentRequest()) {
+                    useWebChatDockStore.getState().restoreChatDevice(accountScopeKey, chat, deviceId);
+                  }
+                }
+                // The new identity must pass the ordinary scoped read before mounting.
+                return null;
+              }
               const read = () => getRuntimeAPI().getChat(
                 chat.sessionId,
                 chat.employeeId,

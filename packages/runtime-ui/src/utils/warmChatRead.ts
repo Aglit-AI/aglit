@@ -134,6 +134,13 @@ export function rememberWarmChatRead(
 }
 // Fence an in-flight result with the exact protected response that issued it.
 // A different concurrent read of this chat must never authorize an older payload.
+/** A remote read must never select the local Desktop navigation path. */
+export function hasNativeLocalChatRead(account: string | null, device: string | null | undefined, employee: string, session: string): boolean {
+  if (!device) return false;
+  const owned = localReceipts.get(localKey(account, device, employee, session));
+  return Boolean(owned && owned.receipt.kind === 'native-local' &&
+    sameLocalScope(owned.receipt) && owned.current() && owned.receipt.deviceId === device);
+}
 export function captureWarmChatRead(
   account: string | null, device: string | null | undefined, conversation: SessionConversation
 ): (() => boolean) | null {

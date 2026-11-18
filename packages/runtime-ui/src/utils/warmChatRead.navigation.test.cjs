@@ -5,7 +5,8 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function fixture() {
+function fixture(native = false) {
+  const nativeScope = { kind: 'native-local', namespace: 'original', epoch: 1 };
   const listeners = new Map();
   let onScope, onAccount;
   const api = {};
@@ -14,29 +15,52 @@ function fixture() {
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
   ).outputText, {
     exports: api,
-    window: { addEventListener: (name, fn) => listeners.set(name, fn) },
+    window: { addEventListener: (name, fn) => listeners.set(name, fn),
+      ...(native ? { electronAPI: { nativeChatRead: { scope: () => nativeScope, onInvalidated() {} } } } : {}) },
     require(name) {
       if (name.endsWith('/webChatDockStore')) return { useWebChatDockStore: { subscribe: fn => { onAccount = fn; } } };
       if (name.endsWith('/remoteScopeStore')) return { useRemoteScopeStore: { subscribe: fn => { onScope = fn; } } };
       if (name.endsWith('/api-auth-storage')) return {
         getRemoteUserEmail: () => 'allen@aglit.ai',
+        getPublicChatAuthSessionId: () => null,
+        getPublicChatAuthGeneration: () => 1,
         REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'credentials',
         PUBLIC_CHAT_AUTH_CHANGED_EVENT: 'public-auth',
       };
-      if (name.endsWith('/customer-host-transport')) return { subscribeCustomerHostTransport() {} };
+      if (name.endsWith('/remote-runtime')) return { getRemoteRuntime: () => ({ enabled: false }) };
+      if (name.endsWith('/customer-host-transport')) return { subscribeCustomerHostTransport() {},
+        isCustomerHostGuestView: () => false, customerHostTransportGeneration: () => 0 };
       return {};
     },
   });
   const chat = { id: 'chat', employeeId: 'employee', sessionContext: { deviceId: 'device-a' } };
   api.rememberWarmChatRead('allen@aglit.ai', 'device-a', chat, () => true);
   return {
-    api, chat,
+    api, chat, nativeScope,
     scope: (next, before) => onScope(next, before),
     account: (next, before) => onAccount(next, before),
     event: (name, value = {}) => listeners.get(name)(value),
   };
 }
 const account = 'email:allen@aglit.ai';
+test('only the exact current native receipt can keep chat navigation in the local shell', () => {
+  const f = fixture(true);
+  const local = () => f.api.hasNativeLocalChatRead(account, 'device-a', 'employee', 'chat');
+  assert.equal(local(), false, 'a public receipt is insufficient');
+  let current = true;
+  f.api.rememberNativeWarmChatRead(account, 'device-a', f.chat,
+    { ...f.nativeScope, deviceId: 'device-a', employeeId: 'employee', sessionId: 'chat' }, () => current);
+  assert.equal(local(), true);
+  for (const args of [[null, 'device-a', 'employee', 'chat'], [account, 'other', 'employee', 'chat'],
+    [account, 'device-a', 'other', 'chat'], [account, 'device-a', 'employee', 'other']]) {
+    assert.equal(f.api.hasNativeLocalChatRead(...args), false);
+  }
+  current = false;
+  assert.equal(local(), false);
+  current = true;
+  f.nativeScope.epoch++;
+  assert.equal(local(), false);
+});
 test('employee selection and readiness do not reset existing chat hydration', () => {
   const f = fixture();
   const before = f.api.warmChatReadInvalidation(account, 'device-a', 'chat');
