@@ -4001,10 +4001,6 @@ paths:
                       model: { type: [string, 'null'] }
                       useModelProxy: { type: boolean }
                       connectionId: { type: [string, 'null'], maxLength: 200 }
-                      voiceConnectionId:
-                        type: [string, 'null']
-                        maxLength: 200
-                        description: The original-device voice account explicitly selected by the owner. Availability is reported on that account.
                   catalog:
                     oneOf:
                       - type: 'null'
