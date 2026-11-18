@@ -55,12 +55,15 @@ export const shouldRevealWebRtcVideoSurface = ({
   hasRenderableVideo: boolean;
 }): boolean => webRtcConnected && !webRtcBootstrapping && hasRenderableVideo;
 
-export const shouldShowPreservedWebRtcFrame = (_input: {
+export const shouldShowPreservedWebRtcFrame = ({
+  hasPreservedFrame,
+  ...videoState
+}: {
   hasPreservedFrame: boolean;
   webRtcConnected: boolean;
   webRtcBootstrapping: boolean;
   hasRenderableVideo: boolean;
-}): boolean => false;
+}): boolean => hasPreservedFrame && !shouldRevealWebRtcVideoSurface(videoState);
 
 export const shouldSuppressWebRtcStatusOverlayForContinuity = ({
   showPreservedDecodedFrame,

@@ -58,7 +58,6 @@ import {
   shouldShowPreservedWebRtcFrame,
   shouldShowWebRtcFallbackFrame,
   shouldSuppressSnapshotFallbackStatus,
-  shouldSuppressWebRtcStatusOverlayForContinuity,
 } from './webRtcLiveStreamRenderState';
 import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 import {
@@ -79,7 +78,8 @@ type WebRTCLiveStreamPlayerProps = {
   showControls?: boolean;
   stream: LiveStream;
   /** Exact owner and registered target of media; independent of the displayed stream ID. */
-  mediaScopeKey?: string;
+  mediaScopeKey?: string | null;
+  onRetryConnection?: () => void;
   nativeDesktopPreviewKey?: string | null;
   floatingRightContent?: ReactNode;
   webAuthnPanel?: ReactNode;
@@ -299,6 +299,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   showControls = true,
   stream,
   mediaScopeKey,
+  onRetryConnection,
   nativeDesktopPreviewKey,
   floatingRightContent,
   webAuthnPanel,
@@ -432,7 +433,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const preservedFrameKey =
     basePreservedFrameKey && mediaScopeKey
       ? JSON.stringify([mediaScopeKey, basePreservedFrameKey])
-      : basePreservedFrameKey;
+      : null;
   const preservedFrameKeyRef = useRef(preservedFrameKey);
   const videoFrameKeyRef = useRef(preservedFrameKey);
   preservedFrameKeyRef.current = preservedFrameKey;
@@ -455,15 +456,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     'left' | 'right'
   >(resolveMobileLandscapeActionRailSide);
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
-  const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(
-    () => readPreservedWebRtcFrame(preservedFrameKey)?.dataUrl ?? null
-  );
+  const [lastDecodedFrame, setLastDecodedFrame] = useState<{
+    key: string;
+    dataUrl: string;
+  } | null>(null);
+  const lastDecodedFrameDataUrl =
+    preservedFrameKey && lastDecodedFrame?.key === preservedFrameKey
+      ? lastDecodedFrame.dataUrl
+      : null;
   useEffect(() => {
-    if (!preservedFrameKey) {
-      return;
-    }
     const cached = readPreservedWebRtcFrame(preservedFrameKey);
-    setLastDecodedFrameDataUrl(cached?.dataUrl ?? null);
+    setLastDecodedFrame(preservedFrameKey && cached ? {
+      key: preservedFrameKey,
+      dataUrl: cached.dataUrl,
+    } : null);
     if (cached) {
       setRenderSurfaceSize({ width: cached.width, height: cached.height });
       return;
@@ -472,7 +478,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [preservedFrameKey]);
 
   const preserveCurrentVideoFrame = useCallback((video: HTMLVideoElement): void => {
+    const captureKey = videoFrameKeyRef.current;
     if (
+      !captureKey ||
+      captureKey !== preservedFrameKeyRef.current ||
       video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
       !video.videoWidth ||
       !video.videoHeight
@@ -489,15 +498,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       if (!context) return;
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-      const captureKey = videoFrameKeyRef.current;
       rememberPreservedWebRtcFrame(captureKey, {
         dataUrl,
         width: video.videoWidth,
         height: video.videoHeight,
       });
-      if (captureKey === preservedFrameKeyRef.current) {
-        setLastDecodedFrameDataUrl(dataUrl);
-      }
+      setLastDecodedFrame({ key: captureKey, dataUrl });
     } catch (error) {
       console.warn('[WebRTCLiveStreamPlayer] Failed to preserve the last decoded frame:', error);
     }
@@ -1249,7 +1255,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
   const prefersConnectedVideoSurface = shouldRevealVideoSurface;
 
-  const { waitingForDecodedVideo, showStatusOverlay: shouldShowStatusOverlay } =
+  const { waitingForDecodedVideo } =
     resolveWebRtcLiveStreamRenderState({
       hasConnectedRemoteVideoTrack,
       hasRenderableVideo,
@@ -1481,24 +1487,35 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasConnectedRemoteVideoTrack,
     webRtcUnavailableMessage,
   });
-  const suppressContinuityStatusOverlay = shouldSuppressWebRtcStatusOverlayForContinuity({
-    showPreservedDecodedFrame,
-  });
   const effectiveSuppressStatusOverlay =
     suppressSnapshotFallbackStatus ||
-    suppressContinuityStatusOverlay ||
     (suppressStatusOverlay && hasRenderableVideo) ||
     (mobileClient && hasRenderableVideo && Boolean(fallbackFramePath || webRtcRemoteStream));
   const showStatusOverlay =
-    !effectiveSuppressStatusOverlay && !isPreview && shouldShowStatusOverlay;
+    !effectiveSuppressStatusOverlay && !isPreview && !shouldRevealVideoSurface;
   const connectingStatusText =
     streamType === 'desktop'
       ? 'Connecting to interactive desktop...'
       : t('liveStream.visualWindow.connectingLiveStream');
   const statusOverlay = showStatusOverlay ? (
-    <div className="relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300">
-      {!webRtcUnavailableMessage ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
-      <span className="text-xs">{webRtcUnavailableMessage || connectingStatusText}</span>
+    <div className="relative z-10 flex items-center gap-2 rounded-md bg-black/80 px-3 py-2 text-slate-200">
+      {!webRtcUnavailableMessage && !showPreservedDecodedFrame ? (
+        <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
+      ) : null}
+      <span role="status" className="text-xs">{webRtcUnavailableMessage || connectingStatusText}</span>
+      {webRtcUnavailableMessage && onRetryConnection ? (
+        <button
+          type="button"
+          data-dock-action="true"
+          className="pointer-events-auto rounded border border-white/50 px-2 py-1 text-xs text-white"
+          onClick={event => {
+            event.stopPropagation();
+            onRetryConnection();
+          }}
+        >
+          {t('common.action.retry')}
+        </button>
+      ) : null}
     </div>
   ) : null;
 
@@ -2284,8 +2301,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               onPlaying={() => handleVideoMeasurement(true)}
             />
           </div>
-          {statusOverlay && !webRtcRemoteStream && !showPreservedDecodedFrame ? (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black text-white">
+          {statusOverlay ? (
+            <div className={`pointer-events-none absolute inset-0 z-20 flex justify-center text-white ${
+              showPreservedDecodedFrame ? 'items-end pb-3' : 'items-center bg-black'
+            }`}>
               {statusOverlay}
             </div>
           ) : null}
