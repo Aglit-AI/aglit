@@ -179,7 +179,9 @@ export const getTaskExecution = (
 };
 
 const isAwaitingUserInput = (summary: P1ChatConversationSummary): boolean =>
-  summary.awaitingUserMessage === true || getSummaryContext(summary)?.awaitingUserMessage === true;
+  summary.awaitingUserMessage === true ||
+  getSummaryContext(summary)?.awaitingUserMessage === true ||
+  (summary.pausedAction?.type === 'manual' && summary.pausedAction.status === 'pending');
 
 export const getTaskExecutionLabel = (summary: P1ChatConversationSummary): string => {
   const task = getTaskRecord(summary);

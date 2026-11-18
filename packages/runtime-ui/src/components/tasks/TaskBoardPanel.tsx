@@ -58,6 +58,7 @@ import {
   type TaskStatusBucket,
   getTaskAttentionReason,
   getTaskDependencyIds,
+  getTaskExecutionLabel,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from './taskStatus';
@@ -516,6 +517,9 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
     if (typeof record.message === 'string' && record.message.trim()) {
       return record.message.trim();
     }
+    if (record.type === 'manual' && record.status === 'pending') {
+      return 'Needs input';
+    }
     const tool =
       record.tool && typeof record.tool === 'object'
         ? (record.tool as Record<string, unknown>)
@@ -533,6 +537,9 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
     if (displayName) {
       return `Approval needed for ${displayName}`;
     }
+  }
+  if (getTaskExecutionLabel(summary) === 'Needs input') {
+    return 'Needs input';
   }
   if (summary.hasPendingApproval) {
     return 'Waiting for approval';
@@ -564,6 +571,7 @@ const getPendingApprovalId = (summary: P1ChatConversationSummary): string | null
     return null;
   }
   const record = pausedAction as Record<string, unknown>;
+  if (record.type === 'manual') return null;
   const status = typeof record.status === 'string' ? record.status.trim().toLowerCase() : '';
   const id = typeof record.id === 'string' ? record.id.trim() : '';
   return id && status === 'pending' ? id : null;
