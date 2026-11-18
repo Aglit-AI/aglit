@@ -16,7 +16,8 @@ import {
 import { flushSync } from 'react-dom';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
-import { ListChecks, Loader2, Send } from 'lucide-react';
+import { ListChecks, Loader2 } from 'lucide-react';
+import { ChatComposerSendIcon } from './ChatComposerSendIcon';
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
@@ -752,7 +753,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     aria-label={t('chat.sendFollowUp')}
                     title={t('chat.addMessageToQueue')}
                   >
-                    <Send className="shrink-0" size={actionIconSize} />
+                    <ChatComposerSendIcon size={actionIconSize} />
                   </button>
                 ) : primaryActionMode !== 'speak' ? (
                   <button
@@ -777,7 +778,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     type="button"
                     aria-label={t('chat.sendFollowUp')}
                   >
-                    <Send className="shrink-0" size={actionIconSize} />
+                    <ChatComposerSendIcon size={actionIconSize} />
                   </button>
                 ) : null}
               </>

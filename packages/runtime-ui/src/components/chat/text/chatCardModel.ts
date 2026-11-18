@@ -4,18 +4,10 @@ import { isProgressMessageMetadata } from '../../../utils/chatMessageDelivery';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
 import type { TextChatTimelineItem } from './TextChatTimeline';
 import { getMessageAuthor } from './messageAuthor';
+import type { ChatCardKind } from './ChatCard';
 
 type Message = SessionConversation['messages'][number];
-export type ChatCardKind =
-  | 'user'
-  | 'agent-input'
-  | 'system'
-  | 'thought'
-  | 'progress'
-  | 'speech'
-  | 'clarification'
-  | 'reply'
-  | 'todo-completion';
+export type { ChatCardKind } from './ChatCard';
 
 /** Persisted backend markers determine card semantics, never the text or attached tools. */
 export function getChatCardKind(message: Message): ChatCardKind {

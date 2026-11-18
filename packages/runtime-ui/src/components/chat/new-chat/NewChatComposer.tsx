@@ -8,6 +8,7 @@ import { flushSync } from 'react-dom';
 import { Send } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
+import { NewChatComposerFrame } from './NewChatComposerFrame';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
 import {
   buildAttachmentFromFile,
@@ -630,8 +631,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   );
 
   return (
-    <div
-      className={`aglit-new-chat-composer relative min-h-[68px] rounded-[20px] border px-3 py-2 shadow-[0_6px_20px_rgba(0,0,0,0.2),0_1px_4px_rgba(0,0,0,0.12)] transition-colors focus-within:ring-2 ${containerClassName}`}
+    <NewChatComposerFrame
+      className={containerClassName}
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
     >
@@ -724,6 +725,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           </button>
         ) : null}
       </div>
-    </div>
+    </NewChatComposerFrame>
   );
 });

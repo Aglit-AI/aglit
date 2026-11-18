@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { TaskCardDetails } from '@aglit-ai/runtime-ui/homepage-demo';
+import { tourTask } from './homepageTourFixtures';
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { TaskCompactMetadata } from '@aglit-ai/runtime-ui/task-card-metadata';
 import { HomeHeroDepth } from './HomeHeroDepth';
@@ -14,6 +16,7 @@ function demoTask(step: (typeof steps)[number]): P1ChatConversationSummary {
   const sessionContext = {
     deviceId: 'homepage-demo-mac',
     task: {
+      description: tourTask.description,
       status: step.status,
       ...(step.status === 'in_progress' ? { latestRunExecution: { state: 'running', isActive: true } } : {}),
       percentageComplete: Math.round((step.completed / 3) * 100),
@@ -25,7 +28,7 @@ function demoTask(step: (typeof steps)[number]): P1ChatConversationSummary {
     id: 'homepage-demo-task',
     employeeId: 'homepage-demo-agent',
     agentName: 'Aglit',
-    title: 'Review the homepage on desktop and mobile',
+    title: tourTask.title,
     lastActivity: '2026-01-01T00:00:00.000Z',
     messageCount: 0,
     toolExecutionCount: 0,
@@ -35,24 +38,45 @@ function demoTask(step: (typeof steps)[number]): P1ChatConversationSummary {
   };
 }
 
-export function HomeDevTaskDemo() {
-  const [selection, setSelection] = useState(1);
+export function HomeDevTaskDemo({ animate = false }: { animate?: boolean }) {
+  const titleId = useId();
+  const [selection, setSelection] = useState(animate ? 0 : 1);
+  const [visible, setVisible] = useState(false);
+  const [playing, setPlaying] = useState(() => animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const board = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!animate || !board.current) return;
+    if (!window.IntersectionObserver) { setVisible(true); return; }
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.3 });
+    observer.observe(board.current);
+    return () => observer.disconnect();
+  }, [animate]);
+
+  useEffect(() => {
+    if (!visible || !playing || selection === steps.length - 1) return;
+    const timer = window.setTimeout(() => setSelection(selection + 1), selection === 0 ? 1500 : 2300);
+    return () => window.clearTimeout(timer);
+  }, [playing, selection, visible]);
   const step = steps[selection];
   const task = demoTask(step);
 
   return (
-    <section className="home-dev-demo" id="example-workflow" aria-labelledby="home-dev-demo-title">
+    <section ref={board} className="home-dev-demo" aria-labelledby={titleId}>
       <div className="home-dev-demo-heading">
         <div>
-          <h2 id="home-dev-demo-title">From request to result</h2>
-          <p>Example workflow</p>
+          <h4 id={titleId}>Task board</h4>
         </div>
         <div className="home-dev-demo-steps" role="group" aria-label="Example workflow steps">
           {steps.map((item, index) => (
-            <button key={item.label} type="button" aria-pressed={selection === index} onClick={() => setSelection(index)}>
+            <button key={item.label} type="button" aria-pressed={selection === index} onClick={() => { setPlaying(false); setSelection(index); }}>
               {item.label}
             </button>
           ))}
+          {animate && <button type="button" onClick={() => {
+            if (selection === steps.length - 1) { setSelection(0); setPlaying(true); }
+            else setPlaying(value => !value);
+          }}>{selection === steps.length - 1 ? 'Replay' : playing ? 'Pause' : 'Play'}</button>}
         </div>
       </div>
 
@@ -66,7 +90,7 @@ export function HomeDevTaskDemo() {
                 {selection === index && (
                   <article className="home-dev-task-card">
                     <h4>{task.title}</h4>
-                    <p>{step.note}</p>
+                    <TaskCardDetails summary={task} />
                     <TaskCompactMetadata summary={task} issueKey="DEMO-1" />
                   </article>
                 )}

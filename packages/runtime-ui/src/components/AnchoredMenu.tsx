@@ -1,4 +1,4 @@
-import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 import {
   type ReactNode,

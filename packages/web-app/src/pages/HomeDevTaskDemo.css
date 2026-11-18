@@ -1,11 +1,4 @@
-.home-dev-hero .home-hero-layout { min-height: auto; }
-.home-dev-hero .home-hero-copy { padding-block: clamp(48px, 9vh, 96px) 8px; }
-.home-dev-hero .home-hero-title { max-width: 19ch; }
-.home-dev-hero .home-hero-description { margin-top: 16px; }
-.home-dev-hero .home-hero-terrain { grid-row: 4; }
 .home-dev-demo {
-  grid-column: 1 / -1;
-  grid-row: 3;
   position: relative;
   z-index: 1;
   width: min(100%, 880px);
@@ -20,7 +13,7 @@
   gap: 12px;
   margin: 0 0 14px;
 }
-.home-dev-demo-heading h2 { margin: 0; font-size: clamp(22px, 3vw, 30px); font-weight: 650; letter-spacing: -.045em; }
+.home-dev-demo-heading h4 { margin: 0; font-size: clamp(22px, 3vw, 30px); font-weight: 650; letter-spacing: -.045em; }
 .home-dev-demo-heading p { margin: 1px 0 0; color: #535d6e; font-size: 13px; }
 .home-dev-demo-steps { display: inline-flex; gap: 3px; padding: 4px; border: 1px solid #c6ccd7; border-radius: 11px; background: #edf0f4; }
 .home-dev-demo-steps button { min-height: 34px; padding: 5px 11px; border-radius: 7px; font-size: 13px; font-weight: 650; }
@@ -41,13 +34,8 @@
 .home-dev-task-card p { margin: 4px 0 0; color: #4f5f72; font-size: 12px; }
 @media (max-width: 720px) {
   .home-dev-demo { padding-top: 10px; }
-  .home-dev-hero .home-hero-copy { padding-top: 32px; }
   .home-dev-task-columns { grid-template-columns: minmax(0, 1fr); }
   .home-dev-task-column[data-selected=false] { display: none; }
-}
-@media (max-width: 680px) {
-  .home-dev-hero .home-hero-terrain { grid-row: 5; }
-  .home-dev-demo { grid-row: 4; }
 }
 @media (prefers-reduced-motion: reduce), (max-width: 720px) {
   .home-dev-demo .home-hero-depth-camera { animation: none; }
