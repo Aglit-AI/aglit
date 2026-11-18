@@ -3987,11 +3987,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       requestOlderHistoryRef.current();
     }, { root, rootMargin: `${TIMELINE_OLDER_HISTORY_TRIGGER_PX}px 0px 0px` });
     // A page can leave the boundary visible (for example above task receipts).
-    // Observe it again when rows arrive so reaching the top keeps paging even
-    // without a new intersection or another wheel/touch gesture.
+    // Observe it again when a page advances, including pages containing only
+    // hidden/overlapping tools, without requiring another wheel/touch gesture.
     observer.observe(boundary);
     return () => observer.disconnect();
-  }, [effectiveHasOlderHistory, displayItems.length, session.id]);
+  }, [effectiveHasOlderHistory, displayItems.length, session.id,
+    session.sessionContext?.nextMessageCursor, session.sessionContext?.nextMessageOffset,
+    session.sessionContext?.nextToolExecutionOffset]);
 
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
