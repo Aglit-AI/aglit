@@ -79,7 +79,11 @@ export function useVisibleFilePreviewExecution(
     execution.metadata?.projectionTruncated === true &&
     action === 'view_tool_result' &&
     !resolveViewedToolPreviewExecution(execution);
-  const needsResult = needsFileResult || needsVisualResult || needsViewedResult ||
+  // Restore the audited invocation before dispatching a compact history preview.
+  // The projection deliberately omits both action arguments and structured output.
+  const needsCompactResult = enabled && !execution.fullToolData &&
+    execution.metadata?.projectionTruncated === true;
+  const needsResult = needsCompactResult || needsFileResult || needsVisualResult || needsViewedResult ||
     needsTerminalOrWaitAudit(execution) ||
     (enabled && needsNativeLifecycleAudit(execution));
 
@@ -95,7 +99,10 @@ export function useVisibleFilePreviewExecution(
     const hydrate = async () => {
       if (disposed || started || !visible) return;
       started = true;
-      const tools = useSessionConversationStore.getState().conversations[sessionId]?.toolExecutions;
+      const tools = useSessionConversationStore.getState().getConversation(sessionId, {
+        employeeId,
+        deviceId: typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined,
+      })?.toolExecutions;
       const index = tools?.findIndex(tool => tool.id === id) ?? -1;
       // Use the existing history window contract; never scan unrelated executions.
       if (!tools || index < 0) return;
