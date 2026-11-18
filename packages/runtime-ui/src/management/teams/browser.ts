@@ -503,12 +503,18 @@ export async function teamManagementBrowser(management: typeof managementCompone
         el('p', 'We recommend keeping 2FA on to protect access to your team’s computers. After accepting an invitation, a new member needs a one-time code shown on an enrolled team computer before their first connection.'),
         security.field);
       const passwords = passwordsPanel ? mountPasswords(team, passwordsPanel) : undefined;
-      const people = el('section', undefined, 'team-roster');
-      append(people, el('h3', 'Human Team'), search);
+      const people = el('section', undefined, 'team-roster team-humans');
+      const peopleHeader = el('div', undefined, 'team-human-header');
+      const peopleTools = el('div', undefined, 'team-human-tools');
+      search.placeholder = 'Find by email';
+      append(peopleTools, search);
+      append(peopleHeader, el('h3', 'Members'), peopleTools);
+      append(people, peopleHeader);
       append(membersPanel, people);
       append(computersPanel, aiRoster(team));
       if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) {
-        append(computersPanel, action('Connect computers', async () => { navigation.connect!(team.teamId, team.teamName); }));
+        append(computersPanel, action('Verify this browser', async () => { navigation.connect!(team.teamId, team.teamName); }),
+          el('p', 'Use a one-time code from an enrolled team computer to approve access from this browser.', 'muted'));
       }
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
@@ -532,13 +538,28 @@ export async function teamManagementBrowser(management: typeof managementCompone
         } finally { sending = false; }
       };
       if (team.canManage) {
-        const form = el('form'); form.className = 'access-add';
+        const invite = el('button', 'Invite person', 'primary');
+        invite.type = 'button';
+        invite.setAttribute('aria-expanded', 'false');
+        append(peopleTools, invite);
+        const form = el('form', undefined, 'team-human-invite');
+        form.id = 'team-human-invite';
+        form.hidden = true;
+        invite.setAttribute('aria-controls', form.id);
         const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
         const save = el('button', 'Send invitation'); save.type = 'submit'; save.className = 'primary';
-        const accessCodeNotice = el('p', 'Invitees must accept the email invitation. When device 2FA is on, they also need a one-time code from an enrolled team computer before their first connection.');
+        const address = el('label', 'Email address');
+        append(address, email);
+        const accessCodeNotice = el('p', 'After accepting, invitees need a one-time code from a team computer if 2FA is enabled.');
         accessCodeNotice.className = 'muted'; accessCodeNotice.id = 'team-access-code-' + team.teamId;
         email.setAttribute('aria-describedby', accessCodeNotice.id);
-        append(form, email, save); append(people, form, accessCodeNotice);
+        append(form, address, save, accessCodeNotice);
+        append(people, form);
+        invite.onclick = () => {
+          form.hidden = !form.hidden;
+          invite.setAttribute('aria-expanded', String(!form.hidden));
+          if (!form.hidden) email.focus();
+        };
         form.onsubmit = async event => {
           event.preventDefault();
           const recipient = email.value.trim().toLowerCase();
@@ -554,14 +575,21 @@ export async function teamManagementBrowser(management: typeof managementCompone
       }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
       const table = el('table'); table.className = 'access-table'; table.setAttribute('aria-label', team.teamName + ' members');
-      const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Acceptance'), el('th', 'Actions'));
+      const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Access'), el('th', 'Actions'));
       const thead = el('thead'); append(thead, head); const tbody = el('tbody'); append(table, thead, tbody); append(tableWrap, table); append(people, tableWrap);
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const member of team.members) {
-        const row = el('tr'), person = el('td', member.email);
-        if (member.role === 'team_admin') append(person, el('small', 'Administrator'));
-        const status = member.status === 'accepted' ? 'Accepted' : member.status === 'pending' ? 'Not accepted' : 'Revoked';
+        const row = el('tr'), person = el('td');
+        const identity = el('div', undefined, 'team-human-identity');
+        const avatar = el('span', member.email.slice(0, 1).toUpperCase(), 'team-human-avatar');
+        avatar.setAttribute('aria-hidden', 'true');
+        const personText = el('div');
+        append(personText, el('strong', member.email), el('small', member.role === 'team_admin' ? 'Administrator' : 'Member'));
+        append(identity, avatar, personText);
+        append(person, identity);
+        const status = member.status === 'accepted' ? 'Active' : member.status === 'pending' ? 'Invited' : 'Revoked';
         const acceptance = el('td'), badge = statusBadge(status, 'access-status');
+        badge.dataset.memberStatus = member.status;
         append(acceptance, badge);
         if (member.acceptedAt && member.status === 'accepted') append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
         append(row, person, acceptance);
@@ -572,6 +600,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (team.canManage && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
           if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) await finish(await write({ action: 'revoke', email: member.email }));
         }));
+        controls.className = 'team-human-actions';
         append(row, controls); append(tbody, row); rows.push({ node: row, text: member.email.toLowerCase() });
       }
       const controls = el('div');

@@ -27,7 +27,13 @@ export function TeamDeviceEnrollment({ teamId, teamLabel, onClose }: { teamId: s
       if (!active) return;
       setProposal(candidate.proposal);
       const result = await enrollTeamComputers(candidate.proposal, '');
-      if (active) setProgress(result);
+      if (active) {
+        setProgress(result);
+        if (result.complete) {
+          setComplete(true);
+          window.dispatchEvent(new Event('aglit:team-device-verified'));
+        }
+      }
     })().catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Unable to reach trusted devices.'); })
       .finally(() => { if (active) { setBusy(false); setRequesting(false); } });
     return () => { active = false; controller.abort(); };

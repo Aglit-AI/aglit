@@ -82,11 +82,11 @@ export function NewChatProjectCard({ employeeSelector, deviceSelector, deviceSel
       {employeeSelector ? <div className="aglit-new-chat-employee-selector w-44 shrink-0" data-testid="chat-employee-selector-slot">{employeeSelector}</div> : null}
       <div ref={deviceSelectorHostRef} className="shrink-0 empty:hidden" data-testid="chat-device-selector-slot">{deviceSelector}</div>
       <div className="flex shrink-0 items-center gap-2">
-      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a repo folder'} aria-label={value ? 'Open repo changes and switch repos' : 'Choose a repo'} aria-haspopup="dialog" aria-expanded={isOpen}>
+      <button type="button" disabled={disabled || !employeeId} onClick={open} className={chip} title={value ?? 'Choose a folder'} aria-label={value ? 'Open folder changes and switch folders' : 'Choose a folder'} aria-haspopup="dialog" aria-expanded={isOpen}>
         <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="flex min-w-0 flex-col">
-          <span className="text-[10px] font-medium leading-3 text-neutral-500">Repo</span>
-          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select repo'}</span>
+          <span className="text-[10px] font-medium leading-3 text-neutral-500">Folders</span>
+          <span className="max-w-[220px] truncate text-xs font-medium leading-4">{value ? projectLabel || projectName(value) : 'Select folder'}</span>
         </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
       </button>

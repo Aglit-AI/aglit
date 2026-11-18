@@ -17,6 +17,7 @@ export function mountTeamFolders(host: HTMLElement, team: Team, signal: AbortSig
     return;
   }
 
+  append(host, el('p', 'Folder Sync shares project files across team computers. Each computer uses its own Git sign-in and SSH keys.', 'muted'));
   const list = el('ul', undefined, 'team-folder-list');
   const actions = el('div', undefined, 'team-pool-actions');
   const refresh = el('button', 'Refresh folders');
