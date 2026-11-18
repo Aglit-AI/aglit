@@ -390,6 +390,8 @@ const MiniChat = memo(function MiniChat({
   const historyAdmission = useRef<{ scope: string; readScope: string; allowed: boolean; foreground: boolean } | null>(null);
   const pendingHistoryRead = useRef<string | null>(null);
   const launchHistoryScopeRef = useRef<string | null>(null);
+  const wasDocumentVisible = useRef(isDocumentVisible);
+  const lastForegroundRead = useRef(0);
   useLayoutEffect(() => {
     historyAdmission.current = { scope: hydrationScopeKey, readScope: chatReadScopeKey, allowed: canReadHistory, foreground: needsHistoryNow };
     if (needsHistoryNow) hydrationQueue.prioritize(hydrationScopeKey);
@@ -436,6 +438,18 @@ const MiniChat = memo(function MiniChat({
     setHistoryRetry(null);
     setHydrationAttempt(attempt => attempt + 1);
   };
+
+  useEffect(() => {
+    const resumed = isDocumentVisible && !wasDocumentVisible.current;
+    wasDocumentVisible.current = isDocumentVisible;
+    if (!resumed || minimized || !isRuntimeInRange || !hasRenderableConversation ||
+        pendingHistoryRead.current === chatReadScopeKey) return;
+    const now = Date.now();
+    if (now - lastForegroundRead.current < 5000) return;
+    lastForegroundRead.current = now;
+    // Reuse the bounded history queue and leave the loaded transcript on screen.
+    setHydrationAttempt(attempt => attempt + 1);
+  }, [isDocumentVisible, minimized, isRuntimeInRange, hasRenderableConversation, chatReadScopeKey]);
 
   useEffect(() => {
     if (historyRetry?.scopeKey !== chatReadScopeKey || !canReadHistory || !needsHistoryNow) return;

@@ -11,6 +11,13 @@ function fixture() {
   let ended = false;
   const retryDelays = [];
   const intervals = new Set();
+  const visibilityListeners = new Set();
+  const document = {
+    visibilityState: 'visible',
+    addEventListener(type, listener) {
+      if (type === 'visibilitychange') visibilityListeners.add(listener);
+    },
+  };
   const body = new ReadableStream({ start(value) { controller = value; } });
   const scope = { getState: () => ({ enabled: true, deviceId: 'original-device' }) };
   const runtimeAPI = {
@@ -21,6 +28,7 @@ function fixture() {
   };
   const dependencies = {
     runtimeAPI,
+    getRemoteRuntime: () => ({ authReady: true }),
     getRemoteSessionToken: () => 'original-session',
     useRemoteScopeStore: scope,
     sessionEventsManager: { subscribe() {} },
@@ -32,12 +40,15 @@ function fixture() {
     URL,
     AbortController,
     TextDecoder,
+    performance,
+    document,
     Date: class extends Date { static now() { return now; } },
     window: {
       location: { origin: 'https://dev.aglit.ai' },
       setInterval(fn) { intervals.add(fn); return fn; },
       setTimeout(fn, delay) { retryDelays.push(delay); return fn; },
       localStorage: { getItem: () => null },
+      addEventListener() {},
     },
     clearInterval(fn) { intervals.delete(fn); },
     clearTimeout() {},
@@ -51,6 +62,10 @@ function fixture() {
   return {
     manager,
     at(value) { now = value; },
+    visibility(value) {
+      document.visibilityState = value;
+      for (const listener of visibilityListeners) listener();
+    },
     heartbeat(value = ': keepalive\n\n') { controller.enqueue(new TextEncoder().encode(value)); },
     watchdog() { for (const fn of intervals) fn(); },
     reconnects: () => reconnects,
@@ -103,6 +118,26 @@ test('a stream with no bytes still triggers recovery', async () => {
     assert.equal(f.reconnects(), 0, 'one delayed 30-second heartbeat is not a lost connection');
     f.at(92000);
     f.watchdog();
+    assert.equal(f.reconnects(), 1);
+  } finally { f.cleanup(); }
+});
+
+test('background tabs retain chat updates and foreground reconnects only when stale', async () => {
+  const f = fixture();
+  try {
+    f.manager.connectHTTP();
+    await flush();
+    f.at(31000);
+    f.visibility('hidden');
+    f.heartbeat();
+    await flush();
+    f.visibility('visible');
+    assert.equal(f.manager.connectionState, 'connected');
+    assert.equal(f.reconnects(), 0);
+    f.visibility('hidden');
+    f.at(122000);
+    f.visibility('visible');
+    f.visibility('visible');
     assert.equal(f.reconnects(), 1);
   } finally { f.cleanup(); }
 });
