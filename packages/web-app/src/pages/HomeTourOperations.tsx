@@ -29,7 +29,7 @@ export function HomeTourPipelines({ title, children }: { title: string; children
     <section className="home-tour-chapter home-tour-chapter--deployment" id="pipelines" aria-labelledby="home-pipelines-title">
       <div className="home-tour-copy">
         <h3 id="home-pipelines-title">{title}</h3>
-        <p>Deploy to staging, then run an agentic workflow against the live build. Virtual Employees can test end to end on real devices and attach proof before you release to production.</p>
+        <p>Deploy continuously with confidence. Run end-to-end tests on real physical devices with a simple, self-updating pipeline.</p>
         <a className="tour-section-link" href="/docs#pipelines">Read the Pipelines docs</a>
       </div>
       <div className="home-tour-stage tour-deployment">
