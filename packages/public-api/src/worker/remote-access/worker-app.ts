@@ -1854,8 +1854,10 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-user-token');
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
-  // Older desktops still recognize this retired header. Reject viewer-supplied ICE configuration.
-  headers.delete('x-aglit-worker-webrtc-ice-servers');
+  // Worker-generated headers are assigned after authenticating this request.
+  original.headers.forEach((_value, name) => {
+    if (name.startsWith('x-aglit-worker-')) headers.delete(name);
+  });
   headers.delete('x-aglit-remote-session');
   if (voiceProtocol?.hasCredentialProtocols) {
     // Never forward or echo the offered credential protocols at the endpoint.
