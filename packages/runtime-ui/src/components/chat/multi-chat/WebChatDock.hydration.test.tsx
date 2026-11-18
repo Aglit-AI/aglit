@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WebChatDock } from './WebChatDock';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
+import type { PendingRemoteNewChatLaunch } from '../../../stores/remoteNewChatLaunchStore';
 
 let mockTaskMetadata: unknown;
 let mockDocumentVisible = true;
 let mockWarmHistory = false;
 let mockWarmInvalidation = 0;
+let mockPendingLaunch: PendingRemoteNewChatLaunch | null = null;
 const mockWarmSubscribers = new Set<() => void>();
 const mockRead = jest.fn();
 const mockRemove = jest.fn();
@@ -65,10 +67,11 @@ jest.mock('../../../stores/sessionConversationStore', () => ({
 }));
 jest.mock('../../../stores/remoteNewChatLaunchStore', () => ({
   useRemoteNewChatLaunchStore: Object.assign(
-    (select: any) => select({ pendingBySessionId: {}, peekLaunch: () => null }),
-    { getState: () => ({ peekLaunch: () => null }) }
+    (select: any) => select({ pendingBySessionId: {}, peekLaunch: () => mockPendingLaunch }),
+    { getState: () => ({ peekLaunch: () => mockPendingLaunch, clearLaunch: jest.fn() }) }
   ),
-  matchesRemoteNewChatLaunchScope: () => false, getRetryableLaunchDraft: () => '',
+  matchesRemoteNewChatLaunchScope: (launch: PendingRemoteNewChatLaunch | null) => launch !== null,
+  getRetryableLaunchDraft: () => '',
 }));
 jest.mock('../../../hooks/useChatViewedUpdate', () => ({
   useChatViewedUpdate: (chat: unknown, enabled: boolean) => mockViewedUpdate(chat, enabled),
@@ -146,6 +149,7 @@ beforeEach(() => {
   mockTaskMetadata = undefined;
   mockWarmHistory = false;
   mockWarmInvalidation = 0;
+  mockPendingLaunch = null;
   mockDocumentVisible = true;
   observers.length = 0;
   window.IntersectionObserver = class {
@@ -303,6 +307,57 @@ it('keeps a visible chat mounted when the tab goes to the background', async () 
   expect(screen.getByText('Loaded conversation')).toBe(transcript);
   expect(mockRead).toHaveBeenCalledTimes(1);
   view.unmount();
+});
+
+it('retries launch-time 404s after the launch marker clears and the tab becomes visible', async () => {
+  jest.useFakeTimers();
+  try {
+    const item = { ...chat, openReason: 'explicit' as const };
+    mockPendingLaunch = {
+      sessionId: item.sessionId, employeeId: item.employeeId, deviceId: item.deviceId,
+      message: '', clientMessageId: null, dispatchState: 'dispatching', createdAt: Date.now(),
+    };
+    const missing = Object.assign(new Error('Chat not found'), { status: 404 });
+    for (let attempt = 0; attempt < 4; attempt++) mockRead.mockRejectedValueOnce(missing);
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true, get: () => mockDocumentVisible ? 'visible' : 'hidden',
+    });
+    const props = { chats: [item], onClose: jest.fn(), onExpand: jest.fn() };
+    const view = render(<WebChatDock {...props} />);
+    try {
+      await act(async () => {
+        observers.filter(observer => !observer.disconnected && observer.targets.length).forEach(observer =>
+          observer.callback([{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
+            {} as IntersectionObserver));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(mockRead).toHaveBeenCalledTimes(1);
+      mockPendingLaunch = null;
+      act(() => {
+        mockDocumentVisible = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        view.rerender(<WebChatDock {...props} chats={[{ ...item }]} />);
+      });
+      await act(async () => { await jest.advanceTimersByTimeAsync(20_000); });
+      expect(mockRead).toHaveBeenCalledTimes(1);
+      act(() => {
+        mockDocumentVisible = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(async () => { await jest.advanceTimersByTimeAsync(999); });
+      expect(mockRead).toHaveBeenCalledTimes(1);
+      for (const delay of [1, 2_500, 5_000, 10_000]) {
+        await act(async () => { await jest.advanceTimersByTimeAsync(delay); });
+      }
+      expect(mockRead).toHaveBeenCalledTimes(5);
+      expect(mockUpdate).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Loaded conversation')).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it.each([
