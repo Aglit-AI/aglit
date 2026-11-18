@@ -2,7 +2,7 @@
 const createIgnore = require('ignore');
 const matchers = new WeakMap();
 
-// Project content is included unless the owner explicitly excludes it.
+// Project content is included unless the owner excludes it or it is machine-local.
 function projectSyncExcludes(config, platform = process.platform) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('Invalid .aglit-config object');
   const sync = config.sync;
@@ -26,6 +26,8 @@ function ignored(value, excludes) {
   const parts = value.split('/');
   // These are the engine's in-flight atomic writes, never project content.
   if (parts.some(part => /^\.sync-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(part))) return true;
+  // Dev profiles can contain VM disks, and worker variables can contain credentials.
+  if (parts.some(part => /^\.dev(?:\.vars(?:\..*)?)?$/i.test(part))) return true;
   // Git state and the policy itself must reach every project participant.
   if (parts[0].toLowerCase() === '.git' || value === '.aglit-config' || value === '.aglitignore') return false;
   if (!excludes?.length) return false;
