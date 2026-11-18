@@ -106,6 +106,14 @@ type NativeStartupDiagnostics = {
 
 const activeNativeConversations = new Map<string, CodexNativeConversation>();
 const pendingNativeVoiceOffers = new Map<string, { employeeId: string; callId: string; abort: AbortController }>();
+/** Only the tool's current admitted native owner can lend its account transport. */
+export async function synthesizeOwnedCodexSpeech(options: {
+  sessionId: string; employeeId: string; text: string; voice: string; signal: AbortSignal;
+}) {
+  const owner = activeNativeConversations.get(options.sessionId);
+  if (!owner) throw Error('Native speech owner unavailable');
+  return owner.synthesizeDeviceSpeech(options);
+}
 export function hasOwnedCodexHistoryOwner(sessionId: string, employeeId: string, home: string): boolean {
   const owner = activeNativeConversations.get(sessionId);
   if (!owner) return false;
@@ -560,7 +568,7 @@ export class CodexNativeConversation {
   retainsNativeProcess(): boolean { return this.options.resident === true; }
 
   isResidentIdle(): boolean {
-    return this.options.resident === true && this.idle && !this.stopped && !this.voiceLease &&
+    return this.options.resident === true && this.idle && !this.stopped && !this.voiceLease && !this.deviceSpeechActive &&
       this.nativeChildIsLive?.() === true && !this.turnId && !this.sending &&
       !this.pendingMcpCalls.size && !this.nativeQuestions.size && this.rpc.pendingCount === 0;
   }
@@ -1343,6 +1351,23 @@ export class CodexNativeConversation {
     }
   }
 
+  private deviceSpeechActive = false;
+
+  async synthesizeDeviceSpeech(options: {
+    sessionId: string; employeeId: string; text: string; voice: string; signal: AbortSignal;
+  }) {
+    if (options.sessionId !== this.options.sessionId || !this.isReadyForVoice(options.employeeId) ||
+        this.voiceLease || this.deviceSpeechActive) throw Error('Native speech owner unavailable or busy');
+    this.deviceSpeechActive = true;
+    try {
+      const { synthesizeCodexDeviceSpeech } = await import('../voice/codex-device-speech');
+      return await synthesizeCodexDeviceSpeech({
+        request: (method, params) => this.request(method, params, 15_000),
+        subscribe: listener => { this.nativeVoiceListeners.add(listener); return () => this.nativeVoiceListeners.delete(listener); },
+      }, options.text, options.voice, AbortSignal.any([options.signal, this.toolsAbort.signal]));
+    } finally { this.deviceSpeechActive = false; }
+  }
+
   isReadyForVoice(employeeId: string): boolean {
     return this.options.employeeId === employeeId && !this.stopped && !this.closing &&
       Boolean(this.threadId && this.options.resident && this.nativeChild && this.nativeChildIsLive?.());
@@ -1351,7 +1376,7 @@ export class CodexNativeConversation {
   async startVoice(employeeId: string, input: { callId: string; sdp: string; voice: string }, assertAuthorized: () => Promise<void>): Promise<{ sdp: string }> {
     if (!this.isReadyForVoice(employeeId))
       throw new Error('The original native conversation must be ready before starting Voice');
-    if (this.voiceLease) throw new Error('A native voice call is already active in this chat');
+    if (this.voiceLease || this.deviceSpeechActive) throw new Error('Native audio is already active in this chat');
     this.voice ??= createCodexVoiceGateway({
       generation: this.nativeChild?.childPid ?? 0, provider: 'codex',
       request: (method, params) => this.request(method, params),

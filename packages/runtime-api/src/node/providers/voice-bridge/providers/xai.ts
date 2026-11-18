@@ -127,7 +127,8 @@ export function createXaiUpstream(options: {
       const call = { callId: event.call_id, name: event.name, arguments: typeof event.arguments === 'string' ? event.arguments : '' };
       pending.push({ callId: call.callId, name: call.name });
       options.handlers.onToolCall(call);
-    } else if (event.type === 'error')
+    } else if (event.type === 'response.done') options.handlers.onSpeechEnd?.();
+    else if (event.type === 'error')
       fail(new Error([event.error?.type, event.error?.code].filter(value => typeof value === 'string').join(' ') || 'xAI voice error'));
   });
   socket.on('error', error => fail(error));

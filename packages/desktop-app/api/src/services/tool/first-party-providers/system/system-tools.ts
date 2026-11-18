@@ -677,6 +677,8 @@ export class SystemToolsProvider {
             return this.handleListSpeechClips(args, context);
           case 'view_tool_result':
             return this.handleViewToolResult(args, context);
+          case 'speak':
+            return this.handleSpeak(args, context);
           case 'play_audio':
             return this.handlePlayAudio(args, context);
           case 'play_video':
@@ -3360,6 +3362,44 @@ export class SystemToolsProvider {
         stream_id: streamId,
       },
     };
+  }
+
+  private async handleSpeak(
+    args: Record<string, any>, context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    if (typeof args.text !== 'string' || !args.text.trim() || args.text.length > 8000 ||
+        !context?.employeeId || !context.sessionId) {
+      return { isError: true, content: [{ type: 'text', text: 'Speech requires an active employee chat and 1–8000 characters of text.' }] };
+    }
+    const employeeId = context.employeeId, sessionId = context.sessionId;
+    const storage = container.resolve(FileStorageManager);
+    const sessionPath = resolveSessionPath(storage, { employeeId, sessionId, ensureDirectory: true });
+    const relativePath = `speech/speak-${randomUUID()}.wav`;
+    const outputPath = path.join(sessionPath, relativePath);
+    try {
+      const agent = await this.agentService.getAgent(employeeId, { skipProviderHydration: true });
+      if (!agent) throw Error('Speech employee unavailable');
+      const system = await this.systemSettingsService.getSettings();
+      const session = readSessionConfig(sessionPath);
+      const { speakOnDevice } = await import('../../../voice/device-speech-service');
+      await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
+      const result = await speakOnDevice({
+        storage, employeeId, sessionId, text: args.text.trim(),
+        settings: { ...system.providerSettings, ...agent.providerSettings, ...session?.providerSettings },
+        outputPath, signal: context.abortSignal ?? new AbortController().signal,
+      });
+      const sessionAssetUri = buildSessionAssetUri(`agents/${employeeId}/sessions/${sessionId}/${relativePath}`);
+      return { content: [{ type: 'text', text: JSON.stringify({
+        action: 'speak', success: true, ...result, sessionAssetUri,
+        message: 'Speech playback completed on this device.',
+      }) }] };
+    } catch {
+      await fs.promises.rm(outputPath, { force: true }).catch(() => {});
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({
+        action: 'speak', success: false,
+        message: context.abortSignal?.aborted ? 'Device speech was cancelled.' : 'Device speech could not complete.',
+      }) }] };
+    }
   }
 
   private async handlePlayAudio(

@@ -22,6 +22,8 @@ export type VoiceUpstreamHandlers = {
   onTranscript(role: 'user' | 'assistant', text: string): void;
   onToolCall(call: VoiceToolCall): void;
   onReady(): void;
+  /** All audio for the current utterance has been delivered. */
+  onSpeechEnd?(): void;
   onError(error: Error): void;
   onClose(): void;
 };
