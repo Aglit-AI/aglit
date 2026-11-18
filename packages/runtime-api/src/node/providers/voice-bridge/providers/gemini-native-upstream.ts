@@ -61,7 +61,7 @@ export function createGeminiNativeUpstream(options: GeminiNativeAccountTransport
       if (event === 'audio_end') {
         if (decoder) {
           const child = decoder; decoder = undefined;
-          child.once('close', code => { if (!code && !closed) options.handlers.onSpeechEnd?.(); });
+          child.once('close', code => { if (code === 0 && !closed && !child.killed) options.handlers.onSpeechEnd?.(); });
           child.stdin.end();
         } else options.handlers.onSpeechEnd?.();
       }
