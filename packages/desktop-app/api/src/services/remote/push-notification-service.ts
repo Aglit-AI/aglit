@@ -2014,6 +2014,42 @@ export class PushNotificationService {
     );
   }
 
+  /** Pipeline completions use the same encrypted broadcast and dedupe as chat replies. */
+  async sendPipelineStepCompletedNotification(
+    input: import('@aglit-ai/pipeline-app/device-service').PipelineStepCompletion & { deepLink: string }
+  ): Promise<{ delivered: boolean }> {
+    const key = [input.scope.ownerId, input.scope.deviceId, input.pipelineId, input.runId, input.attemptId].join(':');
+    const reservation = await this.reserveNotificationDedupe(
+      'pipeline-step-completed', key, SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS,
+      this.recentSessionCompletionNotifications
+    );
+    if (!reservation.reserved) return { delivered: true };
+    try {
+      const title = `${input.stepName} for ${input.pipelineName} ${input.status === 'succeeded' ? 'completed' : 'failed'}`;
+      const body = 'Open Pipelines for the step result and execution log.';
+      const data = {
+        employeeId: input.scope.employeeId, deviceId: input.scope.deviceId,
+        pipelineId: input.pipelineId, pipelineRunId: input.runId,
+        pipelineAttemptId: input.attemptId, pipelineNodeKey: input.nodeKey,
+        eventId: reservation.storageKey, createdAt: input.completedAt,
+        preferenceCategory: 'taskUpdates' as const, deepLink: input.deepLink,
+      };
+      const results = await this.sendToUser(null,
+        { type: 'task_updated', title, body, actionable: false, data },
+        { type: 'task_updated', title, body, ...data },
+        { recipientEmails: [input.scope.ownerEmail] }
+      );
+      if (results.some(result => result.success) || this.persistedAttentionDeliveries.has(results)) {
+        return { delivered: true };
+      }
+    } catch (error) {
+      await this.releaseNotificationDedupe(reservation.storageKey, this.recentSessionCompletionNotifications);
+      throw error;
+    }
+    await this.releaseNotificationDedupe(reservation.storageKey, this.recentSessionCompletionNotifications);
+    return { delivered: false };
+  }
+
   async sendTaskCreatedNotification(
     accessToken: string | null,
     employeeId: string,

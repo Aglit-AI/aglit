@@ -17,6 +17,8 @@ import { readTaskRunActivity } from '../task/task-run-activity';
 import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
+import { currentModelOwner } from '../provider/user-model-connections';
+import type { PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
@@ -158,6 +160,22 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           savedOwner.employeeId !== owner.employeeId || savedOwner.ownerEmail !== owner.ownerEmail)
         throw Error('Original Pipeline task admission differs');
       return { taskId: run.taskId, runId: run.id, ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...owner };
+    },
+    async getStepNotificationScope() {
+      const owner = await localOwner(), account = await currentModelOwner(storage);
+      if (account.email !== owner.ownerEmail) throw Error('Original Pipeline notification owner differs');
+      return { ...owner, ownerId: account.ownerId };
+    },
+    async notifyStepCompleted(input: PipelineStepCompletion) {
+      const owner = await localOwner(), account = await currentModelOwner(storage);
+      if (input.scope.deviceId !== owner.deviceId || input.scope.employeeId !== owner.employeeId ||
+          input.scope.ownerEmail !== owner.ownerEmail || input.scope.ownerId !== account.ownerId ||
+          account.email !== owner.ownerEmail) throw Error('Original Pipeline notification owner differs');
+      const { PushNotificationService } = await import('../remote/push-notification-service');
+      const query = new URLSearchParams({ deviceId: owner.deviceId });
+      return dependencies.resolve(PushNotificationService).sendPipelineStepCompletedNotification({
+        ...input, deepLink: `${APP_SCHEME}://dashboard?${query}`,
+      });
     },
     async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;summary?: string}) {
       const owner=await localOwner(),reference=input.task;
