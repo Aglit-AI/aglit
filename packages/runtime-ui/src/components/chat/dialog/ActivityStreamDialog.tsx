@@ -15,6 +15,7 @@ type ActivityStreamDialogProps = {
   employeeId?: string | null;
   deviceId?: string | null;
   interactionBlocked?: boolean;
+  audit?: boolean;
   onClose: () => void;
 };
 
@@ -35,6 +36,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   employeeId,
   deviceId,
   interactionBlocked = false,
+  audit = true,
   onClose,
 }: ActivityStreamDialogProps) {
   const [focusing, setFocusing] = useState(false);
@@ -64,14 +66,14 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         deviceId,
       });
       if (!focused) throw new Error('Saved target is unavailable.');
-      onClose();
+      if (audit) onClose();
     } catch (error) {
       setFocusError('Unable to focus this target. It may have closed.');
       console.warn('[ActivityStreamDialog] Failed to focus stream target:', error);
     } finally {
       setFocusing(false);
     }
-  }, [employeeId, deviceId, focusing, onClose, sessionId, stream]);
+  }, [audit, employeeId, deviceId, focusing, onClose, sessionId, stream]);
 
   if (!stream) {
     return null;
@@ -95,7 +97,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
           ) : (
             <Focus className="h-4 w-4" aria-hidden="true" />
           )}
-          <span>Bring to front</span>
+          <span className="hidden sm:inline">Bring to front</span>
         </button>
       }
     >
@@ -108,10 +110,10 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         variant="full"
         isFullscreenOverride={isMobileNativeRuntimeView()}
         onToggleFullscreen={isMobileNativeRuntimeView() ? onClose : undefined}
-        startFrame={latestFrameTimestamp}
+        startFrame={audit ? latestFrameTimestamp : undefined}
         onClose={onClose}
         showControls={false}
-        showAuditFramesByDefault
+        showAuditFramesByDefault={audit}
         hideWindowHeader
         borderless
         deviceId={deviceId}

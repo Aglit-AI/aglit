@@ -265,10 +265,6 @@ const extractEmployeeId = (metadata: Record<string, unknown> | null | undefined)
     }
   }
 
-  if (!candidate) {
-    candidate = getGlobalEmployeeId() ?? undefined;
-  }
-
   return candidate ?? null;
 };
 
@@ -447,8 +443,9 @@ export function useTerminalStream({
       if (resolvedEmployeeId && !query.has('employeeId')) {
         query.set('employeeId', resolvedEmployeeId);
       }
+      const queryString = query.toString();
       const separator = baseUrl.includes('?') ? '&' : '?';
-      const url = query.size > 0 ? `${baseUrl}${separator}${query.toString()}` : baseUrl;
+      const url = queryString ? `${baseUrl}${separator}${queryString}` : baseUrl;
 
       if (ENABLE_SESSION_DEBUG_LOGS) {
         console.log('[useTerminalStream] Connecting to SSE:', url);
@@ -460,7 +457,7 @@ export function useTerminalStream({
       const connect = async () => {
         try {
           const pathWithQuery =
-            query.size > 0 ? `${terminalStreamPath}?${query.toString()}` : terminalStreamPath;
+            queryString ? `${terminalStreamPath}?${queryString}` : terminalStreamPath;
           const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
           const streamBody =
             runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView() ? undefined : {};
@@ -478,6 +475,7 @@ export function useTerminalStream({
             if (response.status === 404) {
               receivedTerminalEnd = true;
               setStatus('ended');
+              return;
             }
             throw new Error(`SSE connection failed (${response.status})`);
           }

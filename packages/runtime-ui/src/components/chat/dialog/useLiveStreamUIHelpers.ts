@@ -380,6 +380,7 @@ export function shouldOpenCollapsedPreviewHistory(stream: LiveStream): boolean {
   return (
     (stream.status === 'ended' || stream.status === 'error') &&
     resolveCollapsedPreviewClickAction(stream) !== 'focus-target' &&
+    resolveCollapsedPreviewClickAction(stream) !== 'open-terminal-dialog' &&
     resolveCollapsedPreviewClickAction(stream) !== 'open-desktop-fullscreen'
   );
 }

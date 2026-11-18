@@ -221,7 +221,6 @@ import {
   getVisibleCollapsedStreams,
   isFreshPublicVisualStream,
   resolveCollapsedPreviewClickAction,
-  resolveCollapsedPreviewExpansionTarget,
   shouldAllowPublicSidebarStreamPane,
   shouldOpenCollapsedPreviewHistory,
   shouldShowCollapsedStreamPreviews,
@@ -590,6 +589,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const [filePreviewStream, setFilePreviewStream] = useState<LiveStream | null>(null);
   const [activityDialogStream, setActivityDialogStream] = useState<LiveStream | null>(null);
+  const [liveDialogStream, setLiveDialogStream] = useState<LiveStream | null>(null);
   const [thumbnailTerminalSession, setThumbnailTerminalSession] =
     useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -6983,24 +6983,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           sessionId: targetSessionId,
           deviceId: streamOwner?.deviceId,
           onFocused: () => {
-            if (switchStreamOwner || thumbnailOpenRequest.current !== request) return;
-            const desktop = resolveCollapsedPreviewExpansionTarget({
-              stream: { ...stream, sessionId: targetSessionId },
-              desktopStream,
-              isCompactViewport: true,
-            });
-            if (desktop) {
-              openDesktop(desktop);
-            } else {
-              reconnectDesktop();
-            }
+            if (thumbnailOpenRequest.current !== request) return;
+            setActivityDialogStream(null);
+            setLiveDialogStream({ ...stream, sessionId: targetSessionId });
           },
-          onOpenAudit: () => {
-            if (!switchStreamOwner) openAudit();
-          },
+          onOpenAudit: openAudit,
         });
-        // Window focus can wait for the remote runtime. Select its employee now.
-        if (switchStreamOwner) onRequestStreamSelect?.(switchStreamOwner);
       }
     },
     [
@@ -7801,7 +7789,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
   const shouldRenderTerminalDialog = Boolean(terminalDialogOpen && !isTerminalVisibleInPublicPane);
-  const expandedDialogStream = activityDialogStream;
+  const expandedDialogStream = liveDialogStream ?? activityDialogStream;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
   const expandedStreamParticipant = sharedParticipants.find(
     participant => participant.sessionId === expandedDialogStream?.sessionId
@@ -7812,6 +7800,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
     <ActivityStreamDialog
       isOpen={true}
+      audit={!liveDialogStream}
       stream={expandedDialogStream}
       interactionBlocked={Boolean(
         !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
@@ -7824,6 +7813,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       deviceId={expandedStreamParticipant?.deviceId ?? effectiveRemoteDeviceId}
       onClose={() => {
         setActivityDialogStream(null);
+        setLiveDialogStream(null);
       }}
     />
   ) : null;
