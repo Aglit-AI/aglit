@@ -46,7 +46,7 @@ import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { isDeviceLatestFrameRequest } from './deviceLatestFrame';
-import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
+import { shouldRetrySecureImageStatus, shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import { fetchDeviceScopedMedia } from './secureMediaTransport';
 import {
   appendSessionAssetDeviceScope,
@@ -1951,6 +1951,8 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
   retainPreviousImageFor?: string;
   /** Optional fallback to show while signing/loading */
   fallback?: React.ReactNode;
+  /** Distinguish a failed thumbnail from its loading placeholder. */
+  errorFallback?: React.ReactNode;
   /** Enable the retry button in standalone viewers, outside clickable thumbnails. */
   showRetry?: boolean;
   /** Optional callback when the signed URL is ready */
@@ -1969,6 +1971,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     assetId,
     retainPreviousImageFor,
     fallback,
+    errorFallback,
     showRetry = false,
     onSignedUrlReady,
     alt = '',
@@ -2153,7 +2156,10 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           }
           return;
         }
-        if (!shouldRetrySecureMediaFailure(error)) {
+        const shouldRetry = error instanceof SecureMediaHttpError
+          ? shouldRetrySecureImageStatus(error.status, resolvedSrc)
+          : shouldRetrySecureMediaFailure(error);
+        if (!shouldRetry) {
           if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
             setLoadError(true);
             setDataSrc(lastGoodSrcRef.current);
@@ -2243,6 +2249,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   );
 
   if (loadError && (!retentionScope || !displaySrc)) {
+    if (errorFallback && !showRetry) {
+      return <>{errorFallback}</>;
+    }
     if (fallback && !showRetry) {
       return <>{fallback}</>;
     }

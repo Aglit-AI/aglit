@@ -217,6 +217,11 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
           className={thumbnailMode === 'terminal' ? 'block h-auto w-full max-w-full' : className}
           loading={loading}
           fallback={fallback}
+          errorFallback={
+            <span role="alert" className="flex min-h-24 w-full items-center justify-center bg-slate-950 p-3 text-center text-xs text-slate-300">
+              Image could not load. Open preview to retry.
+            </span>
+          }
           {...props}
         />
       ) : fallback}
