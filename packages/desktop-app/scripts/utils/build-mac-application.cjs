@@ -40,10 +40,7 @@ async function buildMacApplication({source, environment, eligibility}) {
   const scratch = fs.mkdtempSync(path.join(parent, '.build-'));
   const output = path.join(scratch, 'application.runtime.gz');
   const compiled = path.join(scratch, 'compiled');
-  const oldObfuscation = process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY;
   try {
-    if (environment === 'staging') process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY = '1';
-    else delete process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY;
     const result = await buildRuntimeRelease({baselineRoot, output, signingKeyPath, workDirectory: compiled});
     if (result.source !== source || result.baselineFingerprint !== baselineFingerprint) throw Error('Built application identity changed');
     await verified(output);
@@ -59,8 +56,6 @@ async function buildMacApplication({source, environment, eligibility}) {
     if (error.code === 'runtime_baseline_mismatch') return null;
     throw error;
   } finally {
-    if (oldObfuscation === undefined) delete process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY;
-    else process.env.AGLIT_BUILD_OBFUSCATE_FIRST_PARTY = oldObfuscation;
     fs.rmSync(scratch, {recursive: true, force: true});
   }
 }

@@ -612,6 +612,9 @@ importers:
       npm:
         specifier: 11.21.1
         version: 11.21.1
+      terser:
+        specifier: 5.47.1
+        version: 5.47.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
