@@ -1,3 +1,4 @@
+import { antigravityConnection } from '@aglit-ai/runtime-api/node/providers/antigravity-acp';
 import { codexAccountQuotaAvailable, invalidateCodexAccountQuota } from './codex-account-quota';
 import { createOriginalGrokCredentialReader } from '@aglit-ai/runtime-api/node/providers/original-grok-credential';
 import { discoveredGrokConnection } from '@aglit-ai/runtime-api/node/providers/discovered-grok-connection';
@@ -293,7 +294,14 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   await prepareComputerUseGrokConnections(storage, owner);
   const imported = await readImportedCodexAccounts(storage, owner.ownerId);
   for (const account of await readKnownCodexAccounts()) if (!imported.some(value => value.id === account.id || value.home === account.home)) imported.push(account);
-  const signature = JSON.stringify(imported);
+  const antigravityCommand = process.platform === 'win32'
+    ? path.join(os.homedir(), '.local', 'bin', 'agy.exe')
+    : path.join(os.homedir(), '.local', 'bin', 'agy');
+  const antigravityExecutable = fs.lstatSync(antigravityCommand, { throwIfNoEntry: false });
+  const hasAntigravity = !(process as NodeJS.Process & { mas?: boolean }).mas &&
+    antigravityExecutable?.isFile() === true &&
+    (process.getuid === undefined || antigravityExecutable.uid === process.getuid());
+  const signature = JSON.stringify([imported, hasAntigravity]);
   if (current?.ownerId === owner.ownerId && current.sessionId === owner.sessionId && current.signature === signature) return;
   current?.lifetime.abort(); const lifetime = new AbortController();
   const assertOwner = async () => {
@@ -302,6 +310,9 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
     if (lifetime.signal.aborted || latest.ownerId !== owner.ownerId || latest.sessionId !== owner.sessionId || registered && registered.userId !== owner.ownerId)
       throw Error('Model account changed');
   };
+  if (hasAntigravity) mountLocalModelConnection(owner.ownerId, 'local:antigravity',
+    antigravityConnection({ command: antigravityCommand, assertOwner, lifetime: lifetime.signal }),
+    lifetime.signal);
   mountLocalModelConnection(owner.ownerId,'local:codex',async(codexModel)=> {
     try { const connection = await localCodexModelConnection(owner.ownerId,assertOwner,undefined,undefined,codexModel); if(connection)return connection; }
     catch { await assertOwner(); }
