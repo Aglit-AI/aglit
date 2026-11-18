@@ -154,8 +154,9 @@ export class SshTunnelService {
   private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' }) {
     const owner = await this.owner(), status = await this.status();
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
-    if (!status.device_id) throw Error('SSH local registered device required');
-    const team = await personalDeviceEnrollmentTeam(this.storage, status.device_id);
+    const localDeviceId = status.device_id;
+    if (!localDeviceId) throw Error('SSH local registered device required');
+    const team = await personalDeviceEnrollmentTeam(this.storage, localDeviceId);
     const fingerprint = trustedSshFingerprint(input.device_id, team?.computers ?? []);
     if (input.identity_fingerprint !== undefined && input.identity_fingerprint !== fingerprint)
       throw Error('SSH target identity changed');
@@ -164,9 +165,21 @@ export class SshTunnelService {
         refreshed.email !== owner.email) throw Error('SSH account changed during identity resolution');
     const endpoint = { device_id: input.device_id, identity_fingerprint: fingerprint };
     const identity = async (requireEnabled: boolean) => {
-      const current = await this.owner(), access = requireEnabled ? await this.status() : null;
-      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email || access && (!access.enabled || !access.available))
+      const current = await this.owner();
+      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email)
         throw Error('SSH account or Anywhere Access changed');
+      if (requireEnabled) {
+        const settings = container.resolve(SystemSettingsService);
+        const assertAccess = async () => {
+          const access = await settings.getSettings();
+          if (!access.enableAnywhereAccess || access.remoteAccessDeviceId !== localDeviceId)
+            throw Error('SSH account or Anywhere Access changed');
+        };
+        await assertAccess();
+        // Wire exchanges need current authorization, not a new device fingerprint.
+        await this.assertRegisteredOwner(current, localDeviceId);
+        await assertAccess();
+      }
       return current;
     };
     const deps = { endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
@@ -218,7 +231,8 @@ export class SshTunnelService {
       if (bytes.length > 16384 || bytes.toString('base64') !== input.data) throw Error('Invalid SSH input');
       if (bytes.length) await new Promise<void>((resolve, reject) => entry.stream.write(bytes, error => error ? reject(error) : resolve()));
       if (input.eof && !entry.stream.writableEnded) entry.stream.end();
-      if (!entry.stream.readableLength && !entry.stream.destroyed && !entry.stream.readableEnded) await new Promise(resolve => setTimeout(resolve, 40));
+      if (!bytes.length && !entry.stream.readableLength && !entry.stream.destroyed && !entry.stream.readableEnded)
+        await new Promise(resolve => setTimeout(resolve, 40));
       await entry.assertCurrent();
       const bytesRead = Math.min(16384, entry.stream.readableLength);
       const output: Buffer = bytesRead ? entry.stream.read(bytesRead) : Buffer.alloc(0);
