@@ -113,3 +113,60 @@ for (const options of [{ covered: false }, { switchAccount: true }, { signed: fa
     assert.equal(result?.session ?? null, null);
   });
 }
+
+test('a redacted 401 on the saved-session check requests fresh device verification', async () => {
+  const retryPolicy = ts.transpileModule(
+    readFileSync(`${__dirname}/../utils/remoteSurfaceAuthPayload.ts`, 'utf8'),
+    { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }
+  ).outputText;
+  const policy = {};
+  vm.runInNewContext(retryPolicy, { exports: policy });
+  const endpoints = {
+    AUTHENTICATE: 'authenticate',
+    CHECK_AUTH: 'check-auth',
+    CHECK_ESTABLISHED_REMOTE_AUTH: 'check-established-auth',
+  };
+  let status = 401;
+  let attemptedEndpoint;
+  const api = {};
+  const mocks = {
+    '@aglit-ai/types': { RuntimeApiEndpoint: endpoints },
+    '@aglit-ai/crypto/remote-session-crypto': {},
+    '@aglit-ai/public-api-client/browser-native-bootstrap': {},
+    '../api/scoped-remote-request': {},
+    './remoteAuthenticatedAccount': {},
+    '../config/api': {
+      getRemotePublicApiAuthHeaders: () => ({}),
+      getRemoteSessionClientId: () => 'fixture-client',
+      getRemoteSessionToken: () => 'saved-session',
+    },
+    './remoteWorkspaceAuthParams': { buildRemoteDeviceAuthQuery: ({ deviceId }) => ({ deviceId }) },
+    '../api/runtime-api': { runtimeAPI: {
+      requestEndpoint: async endpoint => {
+        attemptedEndpoint = endpoint;
+        throw Object.assign(new Error('Remote channel request rejected'), {
+          status,
+          body: { error: 'Remote channel request rejected' },
+        });
+      },
+    } },
+  };
+  vm.runInNewContext(middleware, { exports: api, require: name => mocks[name] });
+
+  const rejected = await api.checkRemoteSurfaceAuth({ deviceId: 'selected-device' });
+  assert.equal(attemptedEndpoint, endpoints.CHECK_ESTABLISHED_REMOTE_AUTH);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 401);
+  assert.equal(policy.shouldRetryRemoteAuthCheckWithoutSession(rejected.payload), true);
+
+  const fresh = await api.checkRemoteSurfaceAuth({
+    deviceId: 'selected-device', includeRemoteSessionToken: false,
+  });
+  assert.equal(attemptedEndpoint, endpoints.CHECK_AUTH);
+  assert.equal(policy.shouldRetryRemoteAuthCheckWithoutSession(fresh.payload), false);
+
+  status = 403;
+  const forbidden = await api.checkRemoteSurfaceAuth({ deviceId: 'selected-device' });
+  assert.equal(attemptedEndpoint, endpoints.CHECK_ESTABLISHED_REMOTE_AUTH);
+  assert.equal(policy.shouldRetryRemoteAuthCheckWithoutSession(forbidden.payload), false);
+});
