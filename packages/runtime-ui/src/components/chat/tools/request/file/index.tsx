@@ -35,8 +35,12 @@ function FileActionRequest({
     <div className={FILE_REQUEST_SURFACE_CLASS}>
       <div className={FILE_REQUEST_TITLE_CLASS}>{title}</div>
       {displayPath ? (
-        <div className={FILE_REQUEST_PATH_CLASS} title={displayPath}>
-          {formatPath(displayPath)}
+        <div
+          className={`${FILE_REQUEST_PATH_CLASS} text-left`}
+          style={{ direction: 'rtl' }}
+          title={displayPath}
+        >
+          <bdi dir="ltr">{formatPath(displayPath)}</bdi>
         </div>
       ) : null}
       {children}

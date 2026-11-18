@@ -22,7 +22,9 @@ export const FilePathLabel = ({ filePath }: { filePath?: string }) => {
       className="flex min-w-0 items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
       title={sanitizeDiffDisplayText(redactSessionPathForDisplay(filePath) ?? '')}
     >
-      <span className="min-w-0 truncate">{pathStem}</span>
+      <span className="min-w-0 truncate text-left" style={{ direction: 'rtl' }}>
+        <bdi dir="ltr">{pathStem}</bdi>
+      </span>
       {suffix ? <span className="shrink-0 font-semibold text-foreground">{suffix}</span> : null}
     </span>
   );
