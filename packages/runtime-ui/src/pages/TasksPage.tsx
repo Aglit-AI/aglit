@@ -3343,6 +3343,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     setChatsOpen(false);
   };
 
+  const taskLoadErrors = tasksQuery.errors.filter(({ scope, error }) =>
+    !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
+  );
+  const taskLoadErrorNames = [...new Set(
+    taskLoadErrors.map(({ scope }) => scope?.agentName || 'Workspace')
+  )];
+
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
@@ -3405,20 +3412,23 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               </button>
             </div>
           ) : null}
-          {tasksQuery.errors.filter(({ scope, error }) =>
-            !scope?.deviceId || (!connectionWarnings.has(scope.deviceId) && !isEmployeeConnectionError(error))
-          ).map(({ scopeIndex, scope, retry }) => (
+          {taskLoadErrors.length > 0 ? (
             <div
-              key={scopeIndex}
               role="status"
-              className="mb-2 flex items-center gap-2 text-sm text-amber-800"
+              className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-amber-800"
             >
-              <span>{scope?.agentName || 'Workspace'} tasks could not be loaded.</span>
-              <button type="button" className="underline" onClick={() => void retry()}>
+              <span className="min-w-0 break-words">
+                Tasks could not be loaded for {taskLoadErrorNames.join(', ')}.
+              </span>
+              <button
+                type="button"
+                className="shrink-0 underline"
+                onClick={() => void Promise.allSettled(taskLoadErrors.map(({ retry }) => retry()))}
+              >
                 Retry
               </button>
             </div>
-          ))}
+          ) : null}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
             <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
               <button
