@@ -594,6 +594,24 @@ app.use('*', async (c, next) => isRetiredCloudPipelineRequest(c.req.raw)
 // Custom CORS middleware
 app.use('*', async (c, next) => {
   const origin = c.req.header('Origin');
+  // This public catalog is needed before a client has selected an account
+  // server. It contains no credentials or account data. Other auth/API routes
+  // retain the exact-origin credentialed policy below.
+  const publicDiscovery = (c.req.path === '/auth/providers' || c.req.path === '/auth/providers/') &&
+    (c.req.method === 'GET' || c.req.method === 'OPTIONS');
+  if (publicDiscovery) {
+    if (c.req.method === 'OPTIONS') return new Response(null, {status: 204, headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': CORS_MAX_AGE,
+    }});
+    await next();
+    ensureMutableResponse(c);
+    c.res.headers.set('Access-Control-Allow-Origin', '*');
+    c.res.headers.delete('Access-Control-Allow-Credentials');
+    return;
+  }
   const isAllowed = isAllowedCorsOrigin(origin, c.env)||Boolean(origin&&c.env.AGLIT_DEPLOYMENT_MODE==='self-hosted'&&deploymentPolicy(c.env).clientOrigins.includes(origin));
 
   // Handle preflight
