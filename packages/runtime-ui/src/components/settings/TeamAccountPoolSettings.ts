@@ -32,7 +32,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   const includes = ({ connectionId }: { connectionId: string }) => connectionId.startsWith('local:custom:') === custom;
   const title = custom ? 'Custom Models' : 'Model Account Pool';
   host.classList.add('team-account-pool');
-  const { element: el, append, confirmDialog } = managementComponents(host);
+  const { element: el, append, confirmDialog, dialogFrame, dialogActions } = managementComponents(host);
   const client = createDesktopPublicApiClient();
   const status = el('p', 'Loading ' + title + '…');
   status.setAttribute('role', 'status');
@@ -48,14 +48,12 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   previous.type = nextPage.type = 'button';
   append(pagination, previous, pageStatus, nextPage);
   const actions = el('div', undefined, 'team-pool-actions');
-  const save = el('button', custom ? 'Save shared models' : 'Save account pool', 'primary');
-  const refresh = el('button', custom ? 'Refresh models' : 'Refresh accounts');
-  const detect = el('button', 'Show detected accounts');
-  detect.type = save.type = refresh.type = 'button';
-  detect.hidden = true;
-  detect.setAttribute('aria-expanded', 'false');
-  save.hidden = true;
-  append(actions, save, refresh, detect);
+  const save = el('button', 'Save shared models', 'primary');
+  const refresh = el('button', 'Refresh models');
+  const addAccount = el('button', 'Add Account', 'primary');
+  addAccount.type = save.type = refresh.type = 'button';
+  addAccount.hidden = save.hidden = true;
+  append(actions, ...(custom ? [save, refresh] : [addAccount]));
   append(host, el('h3', title), status, list, pagination, actions);
   const editor = el('details', undefined, 'team-custom-model-editor');
   const editorForm = el('form');
@@ -95,7 +93,6 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   let selected = new Map<string, Reference>();
   let busy = true;
   let page = 0;
-  let showDetected = false;
   let refreshRequired = false;
   const current = () => !signal.aborted && host.isConnected;
   const canManage = () => Boolean(snapshot?.canManage && team.canManage);
@@ -104,8 +101,8 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       snapshot.accounts.some(account => includes(account) && !selected.has(key(account))));
   const updateActions = () => {
     save.hidden = !canManage();
-    detect.hidden = custom || !canManage();
-    detect.disabled = busy;
+    addAccount.hidden = custom || !team.canManage || snapshot?.canManage === false;
+    addAccount.disabled = busy;
     for (const button of list.querySelectorAll<HTMLButtonElement>('.team-pool-remove')) button.disabled = busy || refreshRequired || dirty();
     save.disabled = busy || refreshRequired || !dirty() || !team.agents.length;
     refresh.disabled = busy || dirty() && !refreshRequired;
@@ -121,7 +118,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       const visible = new Map<string, Detection | undefined>();
       for (const account of registered) visible.set(account.connectionId, undefined);
       for (const account of inventory.get(device.deviceId) ?? []) {
-        if (includes(account) && (visible.has(account.connectionId) || canManage() && (custom || showDetected))) visible.set(account.connectionId, account);
+        if (includes(account) && (visible.has(account.connectionId) || custom && canManage())) visible.set(account.connectionId, account);
       }
       return [...visible].map(([connectionId, detection]) => ({ device, connectionId, detection }));
     });
@@ -150,8 +147,9 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       const models = custom ? detection?.models?.map(value => value.id) ?? [] : providers;
       const description = [...new Set(models), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
       const item = el('li');
-      const container = el(canManage() ? 'label' : 'div', undefined, 'team-pool-account');
-      if (canManage()) {
+      const canSelect = custom && canManage();
+      const container = el(canSelect ? 'label' : 'div', undefined, 'team-pool-account');
+      if (canSelect) {
         const input = el('input');
         input.type = 'checkbox';
         input.checked = selected.has(referenceKey);
@@ -202,12 +200,70 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
     updateActions();
   }
 
-  detect.onclick = () => {
-    showDetected = !showDetected;
-    detect.setAttribute('aria-expanded', String(showDetected));
-    detect.textContent = showDetected ? 'Hide detected accounts' : 'Show detected accounts';
-    page = 0;
-    renderAccounts();
+  addAccount.onclick = async () => {
+    if (busy || !current()) return;
+    if (!snapshot || refreshRequired) await load();
+    if (!snapshot || !canManage() || !current()) return;
+    const base = snapshot;
+    const existing = new Set(base.accounts.map(key));
+    const choices = new Map<string, Reference>();
+    const { dialog, content } = dialogFrame('Add Account');
+    dialog.setAttribute('aria-label', 'Add Account');
+    const form = el('form');
+    const picker = el('select');
+    picker.required = true;
+    const placeholder = el('option', 'Choose an account');
+    placeholder.value = '';
+    append(picker, placeholder);
+    for (const device of team.agents) {
+      for (const account of inventory.get(device.deviceId) ?? []) {
+        const reference = { deviceId: device.deviceId, connectionId: account.connectionId };
+        const id = key(reference);
+        if (!includes(account) || existing.has(id)) continue;
+        choices.set(id, reference);
+        const providers = account.providers.map(provider => {
+          const known = normalizeProviderInput(provider);
+          return known ? providerDisplayLabel(known) : provider;
+        }).join(' / ');
+        const option = el('option', [account.email ?? 'Email unavailable', providers, device.name].filter(Boolean).join(' · '));
+        option.value = id;
+        append(picker, option);
+      }
+    }
+    const cancel = el('button', choices.size ? 'Cancel' : 'Close');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+    if (choices.size) {
+      const label = el('label', 'Detected account');
+      append(label, picker);
+      const submit = el('button', 'Add to pool', 'primary');
+      submit.type = 'submit';
+      const error = el('p');
+      error.setAttribute('role', 'alert');
+      append(form, label, error, dialogActions(cancel, submit));
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const account = choices.get(picker.value);
+        if (!account || busy || !current() || snapshot !== base) return;
+        if (base.accounts.length >= maxAccounts) {
+          error.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
+          return;
+        }
+        picker.disabled = submit.disabled = true;
+        const added = await persistAccounts([...base.accounts, account], 'Account added to pool.');
+        if (dialog.open) dialog.close();
+        if (!added && current()) addAccount.focus();
+      };
+      append(content, form);
+    } else append(content, el('p', 'No additional model accounts were detected on this team’s computers.'), dialogActions(cancel));
+    const root = host.getRootNode();
+    const dialogParent = root instanceof ShadowRoot ? root : host.ownerDocument.body;
+    append(dialogParent, dialog);
+    const clear = () => { dialog.remove(); signal.removeEventListener('abort', clear); };
+    signal.addEventListener('abort', clear, { once: true });
+    dialog.addEventListener('close', clear, { once: true });
+    dialog.showModal();
+    (choices.size ? picker : cancel).focus();
   };
 
   previous.onclick = () => { page--; renderAccounts(); };
@@ -260,7 +316,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       snapshot = undefined;
       inventory.clear();
       renderAccounts();
-      status.textContent = title + ' unavailable. Refresh to retry.';
+      status.textContent = title + ' unavailable. ' + (custom ? 'Refresh to retry.' : 'Use Add Account to retry.');
     } finally {
       busy = false;
       if (current()) updateActions();
@@ -299,13 +355,14 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
       selected = new Map(confirmed.accounts.filter(includes).map(account => [key(account), account]));
       renderAccounts();
       const confirmedKeys = new Set(confirmed.accounts.map(key));
-      status.textContent = accounts.length === confirmedKeys.size && accounts.every(account => confirmedKeys.has(key(account)))
-        ? successMessage : 'Team sharing changed. Current entries are shown.';
+      const matches = accounts.length === confirmedKeys.size && accounts.every(account => confirmedKeys.has(key(account)));
+      status.textContent = matches ? successMessage : 'Team sharing changed. Current entries are shown.';
+      return matches;
     } catch (error) {
       if (!current()) return;
       refreshRequired = true;
       status.textContent = (error instanceof Error ? error.message : 'The save could not be confirmed.') +
-        ' Refresh before saving again.';
+        (custom ? ' Refresh before saving again.' : ' Use Add Account to reload the pool.');
     } finally {
       busy = false;
       if (current()) updateActions();
