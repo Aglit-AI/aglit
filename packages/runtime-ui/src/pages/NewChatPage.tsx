@@ -3303,6 +3303,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [createSession, draftSessionId, selectedProjectDirectory, showError, pendingDraftAttachmentKey, submissionAccount, effectiveRemoteDeviceId]);
 
   React.useEffect(() => {
+    // The local Desktop home is already on this display. An automatic preview
+    // would keep a second capture/encoder running for a viewer on the same Mac.
+    if (useLocalDesktopTransport && !isRemoteScopedRoute && isElectronDesktopContext()) return;
     const shouldAutostartDesktopStream =
       isPrivateNativeRuntimeView() ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
