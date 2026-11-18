@@ -18,6 +18,6 @@ export async function browseProject(employeeId: string, path?: string): Promise<
   if (!result.success) throw Error(result.error || 'Couldn’t open this folder.');
   const data = result.data;
   if (!data || !('directories' in data) || !Array.isArray(data.directories) || !('path' in data) || typeof data.path !== 'string' || !('parent' in data) || typeof data.parent !== 'string')
-    throw Error('This computer needs an update to browse repo folders.');
+    throw Error('This computer needs an update to browse folders.');
   return data as ProjectDirectory;
 }

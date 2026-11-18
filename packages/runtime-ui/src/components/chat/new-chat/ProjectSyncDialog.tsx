@@ -31,18 +31,18 @@ export function ProjectSyncDialog({ employeeId, teamId, path, projectLabel, proj
   const select = (next: string) => { onSelect(next); setView('changes'); };
 
   return <Dialog isOpen onClose={view === 'changes' || !path && view === 'projects' ? onClose : back}
-    title={view === 'new' ? 'Add repo' : view === 'projects' ? 'Switch repo' : 'Repo'}
+    title={view === 'new' ? 'Add folder' : view === 'projects' ? 'Switch folder' : 'Folders'}
     showHeaderIcon={false} maxWidth="3xl" contentClassName="p-0"
     headerContent={<div className="border-b border-neutral-200 px-4 py-3 sm:pr-12">
       <div className="flex flex-wrap items-center gap-2">
         {view !== 'changes' && path && <button type="button" onClick={back} className={button} aria-label="Back to changes"><ArrowLeft size={16} /></button>}
         <button type="button" onClick={() => setView(view === 'projects' && path ? 'changes' : 'projects')}
-          aria-label="Switch repo" aria-expanded={view === 'projects'} className={`${button} min-w-0 flex-1 justify-start`}>
+          aria-label="Switch folder" aria-expanded={view === 'projects'} className={`${button} min-w-0 flex-1 justify-start`}>
           <Folder size={16} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-left font-semibold">{path ? projectLabel || projectName(path) : 'Choose repo'}</span>
+          <span className="min-w-0 flex-1 truncate text-left font-semibold">{path ? projectLabel || projectName(path) : 'Choose folder'}</span>
           <ChevronDown size={14} className="shrink-0" />
         </button>
-        <button type="button" onClick={() => { if (view !== 'new') setPreviousView(view); setView('new'); }} className={button}><Plus size={16} />Add repo</button>
+        <button type="button" onClick={() => { if (view !== 'new') setPreviousView(view); setView('new'); }} className={button}><Plus size={16} />Add folder</button>
       </div>
       {path && <MiddleEllipsis text={path} className="mt-2 block text-xs text-neutral-500" />}
     </div>}>
