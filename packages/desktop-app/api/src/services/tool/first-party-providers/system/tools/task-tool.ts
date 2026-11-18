@@ -202,8 +202,6 @@ const truncateTaskEvidence = (value: unknown, maxLength = 280): string | undefin
   if (!text) return undefined;
   return text.length > maxLength ? `${text.slice(0, maxLength - 1).trim()}…` : text;
 };
-const looksLikeTaskTicketId = (value: string): boolean =>
-  /^[A-Za-z][A-Za-z0-9]{1,15}-\d+$/.test(value);
 
 const parseOptionalTaskPriority = (value: unknown): CreateTaskRequest['priority'] | undefined => {
   const normalized =
@@ -596,13 +594,6 @@ const getTaskEmployeeIdForOutput = (task: Task): string | undefined =>
   parseOptionalNonEmptyString(getConfiguredTaskEmployeeId(task)) ??
   getTaskRecordString(task, 'employeeId');
 
-const getTaskMatchIdentifierSet = (task: Task): Set<string> =>
-  new Set(
-    [task.id, getTaskTicketIdForOutput(task), getTaskChatSessionIdForOutput(task)]
-      .map(value => parseOptionalNonEmptyString(value))
-      .filter((value): value is string => Boolean(value))
-  );
-
 const taskToContinuationCandidate = (task: Task, reasons: string[]): TaskContinuationCandidate => ({
   taskId: task.id,
   ...(getTaskTicketIdForOutput(task) ? { ticketId: getTaskTicketIdForOutput(task) } : {}),
@@ -942,12 +933,9 @@ export class TaskTool extends BaseTool {
       return null;
     }
 
-    const task = (options?.requireExecutable === true
+    const task = options?.requireExecutable === true
       ? await this.taskService.getTaskForExecution(normalizedIdentifier)
-      : await this.taskService.getTaskForLifecycle(normalizedIdentifier)) ??
-      (looksLikeTaskTicketId(normalizedIdentifier)
-        ? await this.taskService.resolveTaskByTicketId(normalizedIdentifier)
-        : null);
+      : await this.taskService.getTaskForLifecycle(normalizedIdentifier);
 
     if (
       !task || options?.requireExecutable === true && task.kind === 'chat' ||
@@ -989,8 +977,7 @@ export class TaskTool extends BaseTool {
         task =>
           (!args._nativeConsoleAuthority || args._nativeConsoleAuthority.canReadTask(task)) &&
           task.status !== 'completed' &&
-          this.canReadTask(task, args) &&
-          (!taskId || getTaskMatchIdentifierSet(task).has(taskId))
+          this.canReadTask(task, args)
       )
       .sort((a, b) => String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
 
@@ -1984,9 +1971,6 @@ this.notifyTaskCreated(
     const taskId = readTaskScopedIdentifier(rawArgs, 'task_id', 'taskId');
     const sessionId = readTaskScopedIdentifier(rawArgs, 'session_id', 'sessionId');
     const runId = readTaskScopedIdentifier(rawArgs, 'run_id', 'runId');
-    const explicitIdentifiers = Array.from(
-      new Set([taskId, sessionId].filter((value): value is string => Boolean(value)))
-    );
     const sendFollowUp = (args as Record<string, unknown>).send_follow_up !== false;
     const focus = (args as Record<string, unknown>).focus === true;
     const rawMaxCandidates = (args as Record<string, unknown>).max_candidates;
@@ -2018,19 +2002,10 @@ this.notifyTaskCreated(
     let continuationRun: { runId: string; sessionId: string; employeeId?: string } | null = null;
 
     if (top) {
-      const candidateIdentifiers = new Set(
-        [top.taskId, top.ticketId, top.chatSessionId].filter((value): value is string =>
-          Boolean(value)
-        )
-      );
-      const exactIdentifierMatch =
-        explicitIdentifiers.length > 0 &&
-        explicitIdentifiers.every(identifier => candidateIdentifiers.has(identifier));
-      if (exactIdentifierMatch) {
-        decision = 'continued';
-        rationale = `Continue ${top.ticketId || top.taskId}; every explicit task and chat session identifier matches.`;
-      }
-    } else if (explicitIdentifiers.length > 0) {
+      // Candidates already resolved the supplied task ID and verified any explicit chat session.
+      decision = 'continued';
+      rationale = `Continue ${top.ticketId || top.taskId}; every explicit task and chat session identifier matches.`;
+    } else if (taskId || sessionId) {
       decision = 'needs_review';
       rationale =
         'No accessible unfinished task matches every explicit task and chat session identifier; refusing to create a replacement task.';
@@ -2640,7 +2615,7 @@ this.notifyTaskCreated(
   private async openProjectChat(args: TaskToolArgs): Promise<CallToolResult> {
     if (!args.task_id) return this.createErrorResult('task_id is required');
     const task = await this.resolveAccessibleTask(args.task_id, args, { requireExecutable: true });
-    if (!task || task.kind !== 'project' || task.id !== args.task_id) {
+    if (!task || task.kind !== 'project') {
       return this.createErrorResult('Project not found for this employee');
     }
     const project = await this.taskService.openProjectChat(task.id);

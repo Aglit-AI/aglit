@@ -12,12 +12,18 @@ import {
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
 export type TeamTaskIdSettings = { prefix: string; nextNumber: number; revision: number };
 
+const LEGACY_TEAM_TASK_PREFIX = 'TASK';
+
 function generateTeamTaskPrefix(): string {
   const names = [...GENERATED_EMPLOYEE_NAMES.masculine, ...GENERATED_EMPLOYEE_NAMES.feminine];
-  return uniqueNamesGenerator({ dictionaries: [names, names, names, names], separator: '-', length: 4 })
-    .split('-')
-    .map(name => name.charAt(0).toUpperCase())
-    .join('');
+  let prefix: string;
+  do {
+    prefix = uniqueNamesGenerator({ dictionaries: [names, names, names, names], separator: '-', length: 4 })
+      .split('-')
+      .map(name => name.charAt(0).toUpperCase())
+      .join('');
+  } while (prefix === LEGACY_TEAM_TASK_PREFIX);
+  return prefix;
 }
 
 export type TeamTaskIdOperation = { email: string } & (
@@ -604,14 +610,20 @@ export class TeamAccessState {
         settings = { prefix: generateTeamTaskPrefix(), nextNumber: 1, revision: 0 };
         await transaction.put(key, settings);
       }
+      // The old allocator stored TASK with revision zero until an administrator changed it.
+      const legacyDefault = settings.prefix === LEGACY_TEAM_TASK_PREFIX && settings.revision === 0;
       if (operation.action === 'write') {
         if (!access.canManage) throw new TeamPolicyError('Accepted team administrator required');
         if (settings.revision !== operation.expectedRevision) throw new TeamPolicyError('Task ID settings changed. Refresh before saving.', 409);
-        if (settings.prefix !== operation.prefix) {
+        if (settings.prefix !== operation.prefix || legacyDefault) {
           settings.prefix = operation.prefix;
           settings.revision++;
           await transaction.put(key, settings);
         }
+      } else if (legacyDefault) {
+        settings.prefix = generateTeamTaskPrefix();
+        settings.revision++;
+        await transaction.put(key, settings);
       }
       if (operation.action === 'reserve') {
         const reservationKey = `task-id:v1:${operation.taskId.toLowerCase()}`;
