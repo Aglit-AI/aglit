@@ -48,6 +48,8 @@ test('machine-local Host profiles and worker secrets never enter folder sync', (
   assert.ok(ignored('packages/host-app/.dev/profiles/employee/disk.vhdx'));
   assert.ok(ignored('packages/public-api/.dev.vars'));
   assert.ok(ignored('packages/public-api/.dev.vars.production'));
+  assert.ok(ignored('packages/host-app/.DEV/', ['!**/.DEV/**']));
+  assert.ok(ignored('packages/public-api/.dev.vars', ['!**/.dev.vars']));
   assert.equal(ignored('packages/host-app/src/dev-helper.ts'), false);
 });
 
