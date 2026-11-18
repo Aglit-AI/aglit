@@ -1618,120 +1618,6 @@ const resolveAuthorizedTunnelOrigin = async (c: HonoRequestContext, deviceId: st
 };
 
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
-const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
-type RemoteWebRtcIceServer = {
-  urls: string | string[];
-  username?: string;
-  credential?: string;
-};
-
-const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): boolean =>
-  method.toUpperCase() === 'POST' &&
-  (pathname.endsWith('/remote-desktop/webrtc/sessions') ||
-    pathname.endsWith('/remote-desktop/webrtc/connect'));
-
-
-
-const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value
-    .map(server => {
-      if (!server || typeof server !== 'object') {
-        return null;
-      }
-      const record = server as Record<string, unknown>;
-      const urls =
-        typeof record.urls === 'string'
-          ? record.urls.trim()
-          : Array.isArray(record.urls)
-            ? record.urls
-                .filter((url): url is string => typeof url === 'string')
-                .map(url => url.trim())
-                .filter(Boolean)
-            : null;
-      if (!urls || (Array.isArray(urls) && urls.length === 0)) {
-        return null;
-      }
-      const normalized: RemoteWebRtcIceServer = { urls };
-      if (typeof record.username === 'string' && record.username.length > 0) {
-        normalized.username = record.username;
-      }
-      if (typeof record.credential === 'string' && record.credential.length > 0) {
-        normalized.credential = record.credential;
-      }
-      return normalized;
-    })
-    .filter((server): server is RemoteWebRtcIceServer => Boolean(server));
-};
-
-const summarizeRemoteWebRtcIceServers = (
-  iceServers: RemoteWebRtcIceServer[]
-): Array<Record<string, unknown>> =>
-  iceServers.map(server => ({
-    urls: server.urls,
-    hasUsername: Boolean(server.username),
-    hasCredential: Boolean(server.credential),
-  }));
-
-let cachedTurnIceServers: { servers: RemoteWebRtcIceServer[]; expiresAt: number } | null = null;
-
-const fetchCloudflareTurnIceServers = async (
-  env: RemoteChatEnv
-): Promise<RemoteWebRtcIceServer[] | null> => {
-  const now = Date.now();
-  if (cachedTurnIceServers && cachedTurnIceServers.expiresAt > now) {
-    return cachedTurnIceServers.servers;
-  }
-  const keyId = env.AGLIT_CLOUDFLARE_TURN_KEY_ID?.trim();
-  const apiToken = env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?.trim();
-  if (!keyId || !apiToken) {
-    return null;
-  }
-  const ttlSeconds = Number.parseInt(env.AGLIT_CLOUDFLARE_TURN_TTL_SECONDS || '', 10);
-  const ttl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 3600;
-  const abortController = new AbortController();
-  const timeoutId = setTimeout(() => abortController.abort(), 2500);
-  let response: Response;
-  try {
-    response = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
-        keyId
-      )}/credentials/generate-ice-servers`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ ttl }),
-        signal: abortController.signal,
-      }
-    );
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Timed out generating Cloudflare TURN credentials', {
-      message: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  } finally {
-    clearTimeout(timeoutId);
-  }
-  if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    console.warn('[RemoteChatProxy] Failed to generate Cloudflare TURN credentials', {
-      status: response.status,
-      body: body.slice(0, 300),
-    });
-    return null;
-  }
-  const payload = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
-  const iceServers = normalizeRemoteWebRtcIceServers(payload?.iceServers);
-  if (iceServers.length === 0) return null;
-  const cacheMs = Math.min(300_000, Math.max(30_000, (ttl - 60) * 1_000));
-  cachedTurnIceServers = { servers: iceServers, expiresAt: Date.now() + cacheMs };
-  return iceServers;
-};
 
 const urlForLog = (url: string): string => {
   try {
@@ -1953,6 +1839,8 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-user-token');
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
+  // Older desktops still recognize this retired header. Reject viewer-supplied ICE configuration.
+  headers.delete('x-aglit-worker-webrtc-ice-servers');
   headers.delete('x-aglit-remote-session');
   if (voiceProtocol?.hasCredentialProtocols) {
     // Never forward or echo the offered credential protocols at the endpoint.
@@ -2075,20 +1963,6 @@ const createProxiedRequest = async (
   }
   // Agent ID is resolved from subdomain on the backend - not passed via header for security
   headers.delete('host');
-  if (isRemoteDesktopWebRtcCreateTarget(original.method, targetUrlObj.pathname)) {
-    try {
-      const iceServers = await fetchCloudflareTurnIceServers(env);
-      if (iceServers?.length) {
-        headers.set(WORKER_WEBRTC_ICE_SERVERS_HEADER, JSON.stringify(iceServers));
-        infoLog('[RemoteChatProxy] Attached worker WebRTC ICE servers', {
-          targetPathname: targetUrlObj.pathname,
-          iceServers: summarizeRemoteWebRtcIceServers(iceServers),
-        });
-      }
-    } catch (error) {
-      console.warn('[RemoteChatProxy] Unable to attach worker WebRTC ICE servers:', error);
-    }
-  }
   if (bodyBuffer !== null) {
     // The request body may be rewritten for auth bootstrap flows. Drop framing
     // headers from the original request so the outbound request reflects the

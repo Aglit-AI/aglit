@@ -15,7 +15,7 @@ import {
   RemoteDesktopWebRtcService,
   filterWebRtcSessionsForCurrentRuntimeGeneration,
   getRemoteDesktopWebRtcIceServers,
-  resolveRemoteDesktopWebRtcIceServersAsync,
+  resolveRemoteDesktopWebRtcIceServers,
   summarizeRemoteDesktopWebRtcIceServers,
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
@@ -58,7 +58,6 @@ const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRt
 const getRemoteDesktopHostService = () => container.resolve(RemoteDesktopHostService);
 const getDesktopService = () => container.resolve(DesktopService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
-const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
 const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
 const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 500;
 const ROOT_EMPLOYEE_ID = 'root-agent';
@@ -103,20 +102,6 @@ const peekWebRtcHostReady = async (hostReadyPromise: Promise<boolean>): Promise<
     }),
   ]);
 
-const readWorkerIceServersHeader = (req: RemoteAccessRequest): unknown => {
-  const raw = req.headers[WORKER_WEBRTC_ICE_SERVERS_HEADER];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    return null;
-  }
-  try {
-    return JSON.parse(value);
-  } catch (error) {
-    console.warn('[RemoteDesktopWebRtcSubrouter] Ignoring invalid worker ICE header:', error);
-    return null;
-  }
-};
-
 const resolveRequestIceServers = async (req: RemoteAccessRequest) => {
   const localGuest = customerGuestConsoleReceipt(req);
   if (localGuest) {
@@ -125,7 +110,7 @@ const resolveRequestIceServers = async (req: RemoteAccessRequest) => {
     await localGuest.assertCurrent();
     return [];
   }
-  return resolveRemoteDesktopWebRtcIceServersAsync(readWorkerIceServersHeader(req));
+  return resolveRemoteDesktopWebRtcIceServers();
 };
 
 const decryptRemoteAccessBodyIfNeeded = (
