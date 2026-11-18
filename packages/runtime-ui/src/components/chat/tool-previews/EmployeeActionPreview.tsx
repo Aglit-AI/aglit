@@ -72,6 +72,22 @@ function taskSummary(task: RecordValue): string {
   return [...parts, reason].filter(Boolean).join(' · ');
 }
 
+/** The same audited load text is used by the timeline and notification capture. */
+export function readEmployeeLoadSummary(value: unknown): string | null {
+  const data = readEmployeeActionResult(value);
+  const capacity = record(data?.capacity) ?? (data?.status === 'available' ? data : null);
+  if (!capacity) return null;
+  const device = record(capacity.device);
+  const known = capacity.status === 'available' && capacity.incomplete !== true;
+  const count = (value: unknown) =>
+    known && typeof value === 'number' && Number.isInteger(value) && value >= 0
+      ? value : 'unknown';
+  const percent = (value: unknown) =>
+    known && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+      ? `${Math.round(value)}%` : 'unknown';
+  return `${count(capacity.active_count)} running · ${count(capacity.queued_count)} queued · CPU ${percent(device?.cpu_percent)} · memory ${percent(device?.memory_percent)}`;
+}
+
 export function EmployeeActionPreview({
   args,
   result,
@@ -181,19 +197,9 @@ export function EmployeeActionPreview({
   for (const employee of capacities.slice(0, 8)) {
     const capacity = record(employee.capacity);
     if (!capacity) continue;
-    const device = record(capacity.device);
-    const known = capacity.status === 'available' && capacity.incomplete !== true;
-    const count = (value: unknown) =>
-      known && typeof value === 'number' && Number.isInteger(value) && value >= 0
-        ? value
-        : 'unknown';
-    const percent = (value: unknown) =>
-      known && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
-        ? `${Math.round(value)}%`
-        : 'unknown';
     rows.push({
       title: text(employee.name) ?? text(employee.employee_name) ?? 'Employee load',
-      detail: `${count(capacity.active_count)} running · ${count(capacity.queued_count)} queued · CPU ${percent(device?.cpu_percent)} · memory ${percent(device?.memory_percent)}`,
+      detail: readEmployeeLoadSummary({ capacity }),
     });
   }
   const summary = chats.length ? null : readableToolSummary(data) ?? readableToolSummary(result);

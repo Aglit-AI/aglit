@@ -19,6 +19,22 @@ interface TerminalActionTimelinePreviewProps {
   sessions?: TerminalSessionPreviewItem[];
 }
 
+/** Lifecycle results are evidence of the terminal action, never command output. */
+export function readTerminalCloseResult(action: unknown, result: unknown, metadata?: unknown): string | null {
+  if (action !== 'close') return null;
+  const record = (value: unknown): Record<string, unknown> | null =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown> : null;
+  let envelope = record(result);
+  if (!envelope && typeof result === 'string') {
+    try { envelope = record(JSON.parse(result)); } catch { /* Not a structured terminal result. */ }
+  }
+  if (envelope?.isError === true) return null;
+  const sources = [envelope, record(envelope?._meta), record(metadata)];
+  return sources.some(source => source?.sessionClosed === true)
+    ? 'Terminal session closed.' : null;
+}
+
 const formatTerminalAction = (action: string): string => {
   switch (action) {
     case 'type':

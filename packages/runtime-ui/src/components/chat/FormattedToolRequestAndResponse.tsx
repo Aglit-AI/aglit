@@ -39,6 +39,7 @@ import {
 import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
 import { ChatResultPreview } from './tool-previews/ChatResultPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
+import { readTerminalCloseResult } from './tool-previews/terminal-action-preview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { PipelinePreview } from './tool-previews/PipelinePreview';
@@ -1181,7 +1182,8 @@ function FormattedToolRequestAndResponseComponent({
         terminalEnvelope?.commandResult].find(value => value && typeof value === 'object') as
         Record<string, unknown> | undefined;
       const terminalOutput = toTrimmedString(typedTerminalOutput?.output) ??
-        toTrimmedString(commandResult?.output);
+        toTrimmedString(commandResult?.output) ??
+        (!execution.isError ? readTerminalCloseResult(action, result, componentPreviewMeta) : null);
       const executedCommand =
         toTrimmedString(args.command) ??
         (action === 'type' ? toTrimmedString(args.text) : null) ??
