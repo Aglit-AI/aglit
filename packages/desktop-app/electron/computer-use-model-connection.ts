@@ -6,7 +6,7 @@ import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import fs from 'node:fs';
 import os from 'node:os';
-import { modelCredentialEmail } from './model-credential-info';
+import { grokCredentialEmail, modelCredentialEmail } from './model-credential-info';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { LocalModelConnection, ModelAccountQuotaSnapshot } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
@@ -244,7 +244,33 @@ async function prepareComputerUseGrokConnections(storage: FileStorageManager, ow
         await assertOwner(); return result;
       } finally { bytes.fill(0); selected?.fill(0); }
     };
-    const read = discoveredGrokConnection({ ...owner, ...account, assertOwner, readBinding,
+    let identityLookup: { revision: string; until: number; pending: Promise<string | null> } | undefined;
+    const readEmail = async (accessToken: string) => {
+      let bytes: Buffer | undefined;
+      try {
+        await assertOwner();
+        bytes = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(account.home);
+        const credential = JSON.parse(bytes!.toString('utf8'))[account.record];
+        await assertOwner();
+        stop.signal.throwIfAborted();
+        if (credential?.key !== accessToken) return null;
+        const email = modelCredentialEmail(credential);
+        if (email) return email;
+        const revision = createHash('sha256').update(accessToken).digest('hex');
+        if (identityLookup?.revision !== revision || identityLookup.until <= Date.now()) {
+          identityLookup = { revision, until: Date.now() + 60000, pending: grokCredentialEmail(accessToken) };
+        }
+        const selected = identityLookup;
+        const verified = await selected.pending;
+        await assertOwner();
+        stop.signal.throwIfAborted();
+        return identityLookup === selected ? verified : null;
+      } catch {
+        await assertOwner();
+        return null;
+      } finally { bytes?.fill(0); }
+    };
+    const read = discoveredGrokConnection({ ...owner, ...account, assertOwner, readBinding, readEmail,
       credentialLocation: path.join(account.home, 'auth.json'), signal: stop.signal,
       python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime });
     const unmount = mountLocalModelConnection(owner.ownerId, account.id, async () => {

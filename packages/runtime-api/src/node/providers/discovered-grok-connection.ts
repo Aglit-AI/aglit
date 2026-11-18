@@ -9,6 +9,7 @@ import { grokVoiceAccess } from './voice-bridge/voice-access';
 export function discoveredGrokConnection(deps: {
   ownerId: string; id: string; accountId: string; credentialLocation: string;
   assertOwner(): Promise<unknown>; readBinding(): Promise<ModelAccessCredential>;
+  readEmail?(accessToken: string): Promise<string | null>;
   signal: AbortSignal; python: string; prepare(): Promise<unknown>;
 }): () => Promise<LocalModelConnection> {
   let models: { id: string; name: string; provider: 'grok' }[] = [];
@@ -49,10 +50,13 @@ export function discoveredGrokConnection(deps: {
         await live(); cached = { revision, until: Date.now() + 30000 };
       } finally { await response.body?.cancel().catch(() => {}); }
     }
-    const nativeVoice = await grokVoiceAccess(account, revision);
+    const [nativeVoice, email] = await Promise.all([
+      grokVoiceAccess(account, revision),
+      deps.readEmail?.(account.apiKey) ?? null,
+    ]);
     await live();
     return { account_key:modelAccountKey(deps.ownerId,'grok',{key:account.apiKey}), id: deps.id, name: 'Grok account', kind: 'local', available: models.length > 0 && (account.expiresAt ?? Infinity) > Date.now(),
-      credentialInfo: { email: null, location: deps.credentialLocation }, accountRevision: revision,
+      credentialInfo: { email, location: deps.credentialLocation }, accountRevision: revision,
       expiresAt: account.expiresAt, models, native_voice: nativeVoice,
       async readCredential(model) { if (!models.some(value => value.id === model)) throw Error('Grok model unavailable'); return binding(); },
       async dispatch(request, signal) {
