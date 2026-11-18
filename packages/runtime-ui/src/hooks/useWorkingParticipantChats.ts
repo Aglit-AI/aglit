@@ -10,7 +10,6 @@ export function useWorkingParticipantChats(enabled: boolean, accountScopeKey: st
   useEffect(() => {
     if (!enabled || !accountScopeKey) return;
     const controller = new AbortController();
-    const bootId = crypto.randomUUID();
     const checked = new Set<string>();
     let running = false;
     const current = () => !controller.signal.aborted &&
@@ -41,14 +40,20 @@ export function useWorkingParticipantChats(enabled: boolean, accountScopeKey: st
               if (!current()) return;
               checked.add(deviceId);
               for (const session of sessions) {
-                // The source endpoint applies fresh canonical participant authorization.
-                // A new page's reconciliation intentionally supersedes an older dismissal.
+                // An authorized snapshot can describe work that predates a Close.
+                // Use the device's activity time so a new page cannot make it new again.
+                const occurredAt = Number.isFinite(session.lastActivity) && session.lastActivity > 0
+                  ? session.lastActivity : session.startTime;
+                if (!Number.isFinite(occurredAt) || occurredAt <= 0) continue;
+                const eventKey = JSON.stringify([
+                  'active-session', deviceId, session.employeeId, session.sessionId, session.streamId, occurredAt,
+                ]);
                 useWebChatDockStore.getState().openAttentionChat({
                   sessionId: session.sessionId!, employeeId: session.employeeId, deviceId,
                   title: session.title || session.agentName || 'Assistant',
                   participants: [{ id: session.employeeId, name: session.agentName || 'Assistant', imageUrl: null }],
                   minimized: true, hasExplicitTitle: false, returnView: 'new-chat',
-                }, { eventKey: `active-page:${bootId}:${deviceId}:${session.sessionId}`, occurredAt: Date.now(), reveal: true });
+                }, { eventKey, occurredAt, reveal: true });
               }
             } catch (error) {
               if (!controller.signal.aborted) console.debug('[WorkingParticipantChats] Device snapshot unavailable', deviceId, error);
