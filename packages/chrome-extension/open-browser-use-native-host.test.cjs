@@ -43,7 +43,7 @@ test('Mac browser identity accepts signed standard installs and rejects replacem
     for(const invalid of [null,'signature','symlink','user']){
       const signatures=[];
       const sandbox={module:{exports:{}},Buffer,process:{platform:'darwin',ppid:123,getuid:()=>501},
-        require:name=>name==='node:fs'?{realpathSync:p=>invalid==='symlink'?'/replacement':p}:
+        require:name=>name==='node:fs'?{existsSync:p=>p===executable,realpathSync:p=>invalid==='symlink'?'/replacement':p}:
           name==='node:os'?{homedir:()=>home}:name==='node:child_process'?{
             execFileSync:(command,args)=>{
               if(command==='/usr/bin/codesign'){
@@ -61,6 +61,7 @@ test('Mac browser identity accepts signed standard installs and rejects replacem
         assert.equal(signatures.length,1);
         assert.equal(signatures[0].at(-1),executable);
         assert.match(signatures[0][3],/^=anchor apple generic and identifier "com.google.Chrome".*EQHXZ8M8AV/);
+        assert.equal(sandbox.module.exports.resolveMacChromeBundle(),executable.slice(0,-'/Contents/MacOS/Google Chrome'.length));
       }
     }
   }

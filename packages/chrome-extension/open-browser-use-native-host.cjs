@@ -75,6 +75,17 @@ function isMacChrome(executable) {
     executable],{stdio:'pipe',timeout:3000});
   return true;
 }
+function resolveMacChromeBundle() {
+  if(process.platform!=='darwin')throw Error('Mac Chrome resolution requires macOS');
+  for(const base of ['/Applications',path.join(os.homedir(),'Applications')]){
+    const bundle=path.join(base,'Google Chrome.app');
+    const executable=path.join(bundle,'Contents/MacOS/Google Chrome');
+    if(!fs.existsSync(executable))continue;
+    if(!isMacChrome(executable))throw Error('Canonical signed Google Chrome installation required');
+    return bundle;
+  }
+  throw Error('Install Google Chrome before browser setup.');
+}
 function browserParent() {
   if(process.platform==='win32') {
     return windowsCall('browser-parent',process.ppid);
@@ -225,5 +236,5 @@ async function main() {
   fs.writeFileSync(temp,JSON.stringify(current),{flag:'wx',mode:0o600});
   fs.renameSync(temp,connectionPath);
 }
-module.exports={resolveConnection,HOST,socketRoot};
+module.exports={resolveConnection,resolveMacChromeBundle,HOST,socketRoot};
 if(require.main===module)main().catch(()=>{process.stderr.write('Aglit native browser transport unavailable.\n');process.exitCode=1;});

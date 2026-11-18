@@ -141,4 +141,4 @@ function register(userData, file = process.platform === 'win32' ? path.join(user
   }
   return extension.id;
 }
-module.exports = { nativeHost: HOST, inspect, register, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection };
+module.exports = { nativeHost: HOST, inspect, register, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
