@@ -2939,6 +2939,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
         {filterButton}
           <PendingApprovalsButton
+            onReplyInChat={onConversationClick ? item => {
+              const entry = displaySummaries.find(({ summary }) => {
+                const sourceId = summary.sessionContext?.nativeSelected === true && typeof summary.sessionContext?.nativeSourceSessionId === 'string'
+                  ? summary.sessionContext.nativeSourceSessionId : summary.id;
+                return sourceId === item.sessionId && summary.employeeId === item.employeeId &&
+                  (!item.deviceId || (summary.sessionContext?.deviceId || selectedEmployeeScope.deviceId) === item.deviceId);
+              });
+              if (!entry) return false;
+              handleConversationClick({
+                ...entry.summary,
+                id: item.sessionId,
+                sessionContext: { ...entry.summary.sessionContext, deviceId: item.deviceId || entry.summary.sessionContext?.deviceId },
+              }, entry);
+              return true;
+            } : undefined}
             identity={JSON.stringify([
               recentConversationsIdentityKey,
               filters.participants,
