@@ -22,6 +22,7 @@ import {
 import { resolveInvocationEmployeeId, resolveSessionActionEmployeeId } from './resolveInvocationEmployeeId';
 import { resolveSessionActionDeviceId } from './resolveSessionActionDeviceId';
 import { streamSessionProviderInvocation } from './streamSessionProviderInvocation';
+import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 
 export const useChatInputStream = (
   runtime: any,
@@ -935,6 +936,37 @@ export const useChatInputStream = (
             if (isAbortError) {
               handleError(error);
               break;
+            }
+
+            // A tunneled response can fail after the owning runtime accepted this
+            // exact message. Confirm durable delivery before restoring or retrying it.
+            if (!receivedStreamEvent && resolvedSessionId && normalizedInvocationEmployeeId &&
+                userMessageRecord?.clientMessageId) {
+              let delivered = false;
+              try {
+                const receipt = await runtimeAPI.instance.getChat(
+                  resolvedSessionId,
+                  normalizedInvocationEmployeeId,
+                  { includeMessages: true, includeToolExecutions: false, messageLimit: 256 },
+                  invocationDeviceId
+                );
+                const conversation = resolveRuntimeChatConversation(receipt);
+                const receiptDeviceId = conversation
+                  ? resolveSessionActionDeviceId(conversation, null, null) : null;
+                delivered = receipt.success !== false &&
+                  conversation?.id === resolvedSessionId &&
+                  conversation.employeeId === normalizedInvocationEmployeeId &&
+                  (!invocationDeviceId || !receiptDeviceId || receiptDeviceId === invocationDeviceId) &&
+                  Boolean(conversation.messages?.some(message => message.role === 'user' &&
+                    (message.clientMessageId === userMessageRecord.clientMessageId ||
+                      message.metadata?.clientMessageId === userMessageRecord.clientMessageId)));
+              } catch (receiptError) {
+                console.warn('[ChatDialogController] Could not reconcile send delivery', receiptError);
+              }
+              if (delivered) {
+                handleError(error);
+                break;
+              }
             }
 
             const explicitlyRejected =
