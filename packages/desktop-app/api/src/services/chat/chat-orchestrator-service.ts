@@ -4001,6 +4001,7 @@ export function sendDesktopSessionCompletedNotification(
     taskName?: string;
     taskTicketId?: string;
     isRecurring?: boolean;
+    attentionKind?: 'reply' | 'speak';
   }
 ): void {
   const safeAgentName = agentName?.trim() || 'Agent';
@@ -4008,7 +4009,7 @@ export function sendDesktopSessionCompletedNotification(
   const taskName = taskContext?.taskName?.trim();
   const taskIdentity =
     taskTicketId && taskName ? `${taskTicketId}: ${taskName}` : taskTicketId || taskName;
-  const title = `${safeAgentName} replied${taskIdentity ? ` (${taskIdentity})` : ''}`;
+  const title = `${safeAgentName} ${taskContext?.attentionKind === 'speak' ? 'says' : 'replied'}${taskIdentity ? ` (${taskIdentity})` : ''}`;
   const body = truncateForNotification(finalMessage, 200) || 'All done!';
   showSessionNotification(title, body, true, imageUrl);
 }

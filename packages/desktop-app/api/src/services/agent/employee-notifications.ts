@@ -3,7 +3,7 @@ import { container } from 'tsyringe';
 import { AgentConfig } from '@aglit-ai/types';
 import path from 'path';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
-import { clearUserCancelledFlag, wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
+import { clearUserCancelledFlag, isDesktopAppFocused, sendDesktopSessionCompletedNotification, wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { type ToolExecutionContext } from '../tool/tool-provider-types';
 import { TaskService } from '../task/task-service';
@@ -270,16 +270,23 @@ export class EmployeeNotifications {
       this.resolveNotificationAgentName(input.employeeId),
       this.resolveNotificationTaskContext(input.sessionId),
     ]);
-    await this.pushNotificationService.publishInAppAttention({
-      type: 'task_updated',
-      title: task.taskName || `${agentName} replied`,
-      body: input.text,
-      data: {
-        employeeId: input.employeeId, sessionId: input.sessionId, deviceId: scope.deviceId,
-        eventId: input.eventId, createdAt: input.createdAt, attentionKind: 'reply',
-        agentName, taskId: task.taskId, taskName: task.taskName, ticketId: task.taskTicketId,
-      },
-    }, recipients);
+    const agent = await this.ports.getAgent(input.employeeId, { skipProviderHydration: true });
+    if (agent?.hidden) return;
+    // Native commentary replaces the old speak action. Use the same scoped
+    // publisher for mobile push and authenticated desktop/web attention.
+    await this.pushNotificationService.sendSessionCompletedNotification(
+      await this.getCurrentUserAccessToken(), input.employeeId, input.sessionId, {
+        agentName, finalMessage: input.text, attentionKind: 'speak',
+        replyEvent: { id: input.eventId, createdAt: input.createdAt },
+        deviceId: scope.deviceId, taskName: task.taskName,
+        taskTicketId: task.taskTicketId, allowedNotificationRecipientEmails: recipients,
+      }
+    );
+    if (!isDesktopAppFocused()) {
+      sendDesktopSessionCompletedNotification(agentName, input.text, undefined, {
+        taskName: task.taskName, taskTicketId: task.taskTicketId, attentionKind: 'speak',
+      });
+    }
   }
 
   /**
