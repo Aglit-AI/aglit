@@ -612,12 +612,6 @@ export function applyInvitationConversationOperation(
 /** Private team binding. Only authenticated server principals and trusted catalog seeds cross this boundary. */
 export class TeamAccessState {
   constructor(private readonly ctx: DurableObjectState) {}
-  async taskIds(team: TeamDefinition, operation: TeamTaskIdOperation) {
-    if (!operation || !['read', 'write', 'reserve'].includes(operation.action) ||
-      typeof operation.email !== 'string' || !singleEmail(normalizedEmail(operation.email)) ||
-      Object.keys(operation).some(key => !['action', 'email', ...(operation.action === 'write' ? ['prefix', 'expectedRevision'] : operation.action === 'reserve' ? ['taskId'] : [])].includes(key)) ||
-      (operation.action === 'write' && (!/^[A-Z][A-Z0-9]{1,9}$/.test(operation.prefix) || !Number.isSafeInteger(operation.expectedRevision) || operation.expectedRevision < 0)) ||
-      (operation.action === 'reserve' && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operation.taskId)))
   async accountPool(team: TeamDefinition, operation: TeamAccountPoolOperation) {
     return this.ctx.storage.transaction(async transaction => {
       const policy = await transaction.get<TeamPolicy>('policy') ?? initialTeamPolicy(team);
@@ -658,6 +652,12 @@ export class TeamAccessState {
     });
   }
 
+  async taskIds(team: TeamDefinition, operation: TeamTaskIdOperation) {
+    if (!operation || !['read', 'write', 'reserve'].includes(operation.action) ||
+      typeof operation.email !== 'string' || !singleEmail(normalizedEmail(operation.email)) ||
+      Object.keys(operation).some(key => !['action', 'email', ...(operation.action === 'write' ? ['prefix', 'expectedRevision'] : operation.action === 'reserve' ? ['taskId'] : [])].includes(key)) ||
+      (operation.action === 'write' && (!/^[A-Z][A-Z0-9]{1,9}$/.test(operation.prefix) || !Number.isSafeInteger(operation.expectedRevision) || operation.expectedRevision < 0)) ||
+      (operation.action === 'reserve' && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operation.taskId)))
       throw new TeamPolicyError('Invalid task ID inputs', 400);
     return this.ctx.storage.transaction(async transaction => {
       const policy = await transaction.get<TeamPolicy>('policy');
