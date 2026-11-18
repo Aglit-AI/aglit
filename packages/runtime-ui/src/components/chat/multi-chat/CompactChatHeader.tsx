@@ -111,7 +111,7 @@ export function CompactChatHeader({
   const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
-  const showAttention = attention !== null && (isMinimizedBar || attention === 'reply');
+  const showAttention = isMinimizedBar && attention !== null;
   const showDarkAttention = showAttention && attention !== 'input';
   const showActivity = isMinimizedBar && active && !showAttention;
   const buttonClassName = `inline-flex ${isMini ? 'h-6 w-6' : 'h-8 w-8'} items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
