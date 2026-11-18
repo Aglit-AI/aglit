@@ -563,6 +563,16 @@ function createDevicePipelineService(options = {}) {
           attempt.task=await options.agentAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision})||undefined;
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
+        // A cancellation can close a lost local admission only when the task
+        // runtime atomically proves it never queued and fences late enqueue.
+        if(!attempt.task&&(command.cancelRequestedAt||run.cancelRequestedAt)&&options.agentAdapter?.cancelUnstartedAdmission)try{
+          const receipt=await options.agentAdapter.cancelUnstartedAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
+            runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision});
+          if(receipt?.status==='cancelled'&&receipt.closureConfirmed===true&&typeof receipt.completedAt==='string'&&Number.isFinite(Date.parse(receipt.completedAt))){
+            command.status=attempt.status='failed';attempt.closureConfirmed=true;attempt.completedAt=receipt.completedAt;
+            attempt.error=receipt.error||'Original agent admission cancelled before enqueue';delete attempt.observationError;continue;
+          }
+        }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
