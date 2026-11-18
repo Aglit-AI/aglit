@@ -10,7 +10,7 @@ export interface PasswordRow {
 interface PasswordListOptions<Row extends PasswordRow> {
   sharedOnly?: boolean;
   signal: AbortSignal;
-  load: (signal: AbortSignal) => Promise<{ rows: Row[]; incomplete?: boolean }>;
+  load: (signal: AbortSignal) => Promise<{ rows: Row[]; incomplete?: boolean; unavailableSources?: string[] }>;
   reveal: (row: Row, signal: AbortSignal) => Promise<string>;
   update: (row: Row, password: string, signal: AbortSignal) => Promise<void>;
   onCount?: (count: number | null, incomplete: boolean) => void;
@@ -194,11 +194,16 @@ export function mountPasswordList<Row extends PasswordRow>(
 
   const load = async () => {
     try {
-      const { rows, incomplete = false } = await options.load(options.signal);
+      const { rows, incomplete = false, unavailableSources = [] } = await options.load(options.signal);
       if (!current()) return;
       options.onCount?.(rows.filter(row => row.shared).length, incomplete);
-      status.textContent = incomplete ? 'Some team passwords are unavailable.' :
-        rows.length ? '' : options.sharedOnly ? 'No shared passwords.' : 'No saved passwords.';
+      if (unavailableSources.length) {
+        const names = new Intl.ListFormat().format(unavailableSources);
+        status.textContent = `Shared passwords from ${names} are unavailable.`;
+      } else {
+        status.textContent = incomplete ? 'Some team passwords are unavailable.' :
+          rows.length ? '' : options.sharedOnly ? 'No shared passwords.' : 'No saved passwords.';
+      }
       if (rows.length) {
         const list = element('ul');
         list.append(...rows.map(draw));
