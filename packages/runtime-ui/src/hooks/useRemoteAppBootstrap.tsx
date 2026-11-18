@@ -2912,6 +2912,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [deviceApprovalRecheckPending, showTwoFactorPage, showLoginDialog]);
 
   const handleTwoFactorComplete = useCallback(() => {
+    // The recheck must not read the pre-verification device inventory: a cached
+    // unverified team made the app ask for 2FA again until it was restarted.
+    rootPublicDevicesAuthMissingRef.current = false;
+    invalidateRemoteUserDeviceListCache();
     setShowTwoFactorPage(false);
     setShowLoginDialog(false);
     setRemoteRuntimeAuthReady(false);
