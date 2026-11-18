@@ -11402,6 +11402,14 @@ if (shouldRunRuntimeSupervisor) {
   app.whenReady().then(async () => {
     logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });
     try {
+      // Source Dev keeps its signed Electron container between source generations.
+      // Refresh its Dock icon from the current assets without modifying that container.
+      if (process.platform === 'darwin' && process.defaultApp && process.env.AGLIT_DEV_SOURCE_ROOT) {
+        const icon = nativeImage.createFromPath(
+          path.join(process.env.AGLIT_DEV_SOURCE_ROOT, 'assets/icons/icon-dev.png')
+        );
+        if (!icon.isEmpty()) app.dock?.setIcon(icon);
+      }
       // The desktop tool targets this renderer through the macOS accessibility tree when it must
       // interact without activating the app. Electron otherwise enables renderer accessibility
       // lazily, leaving only native title-bar controls visible. Electron requires this call after

@@ -30,6 +30,28 @@ function assertNotInUse(app){
  const processes=cp.execFileSync('/bin/ps',['-ww','-axo','args='],{encoding:'utf8',timeout:5000,maxBuffer:4*1024**2});
  if(processes.split('\n').some(row=>row.includes(app+'/')))throw Error('Existing source container remains in use');
 }
+async function signContainer(app){
+ const signing=require('../deploy/macos-signing-keychain.cjs');
+ signing.prepareManagedMacSigningKeychain();
+ const protectedEnv=signing.signingEnvironment(process.env.AGLIT_MAC_SIGNING_CONTEXT,{protectedCodesign:true});
+ const previous={};for(const [key,value]of Object.entries(protectedEnv)){previous[key]={present:Object.hasOwn(process.env,key),value:process.env[key]};process.env[key]=value;}
+ try{
+  const entitlements=path.join(sourceRoot,'packages/desktop-app/entitlements.mac.plist'),inherit=path.join(sourceRoot,'packages/desktop-app/entitlements.mac.inherit.plist');
+  await require('../../packages/desktop-app/scripts/sign-mac.js')({app,platform:'darwin',type:'distribution',identity:protectedEnv.CSC_NAME,keychain:protectedEnv.CSC_KEYCHAIN,preAutoEntitlements:false,preEmbedProvisioningProfile:false,hardenedRuntime:true,entitlements,entitlementsInherit:inherit,optionsForFile:file=>({entitlements:file===app?entitlements:inherit,hardenedRuntime:true,additionalArguments:[]})});
+ }finally{for(const [key,old]of Object.entries(previous)){if(old.present)process.env[key]=old.value;else delete process.env[key];}}
+}
+async function refreshSignedContainerIcon(){
+ if(process.env.AGLIT_MANAGED_DEVICE==='1'||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
+ const app=containerPath();verifyContainer(app);assertNotInUse(app);
+ const icon=path.join(sourceRoot,'assets/icons/icon-dev.icns'),target=path.join(app,'Contents/Resources/icon.icns');
+ if(sha(fs.readFileSync(icon))===sha(fs.readFileSync(target)))return verifyContainer(app);
+ const lock=path.join(path.dirname(app),'.producer.lock'),backup=app+'.icon-backup-'+process.pid;fs.mkdirSync(lock,{mode:0o700});
+ try{
+  assertNotInUse(app);cp.execFileSync('/bin/cp',['-cR',app,backup],{stdio:'pipe',timeout:120000});
+  try{fs.copyFileSync(icon,target);await signContainer(app);return verifyContainer(app);}
+  catch(error){assertNotInUse(app);const failed=app+'.icon-failed-'+process.pid;fs.renameSync(app,failed);fs.renameSync(backup,app);fs.rmSync(failed,{recursive:true,force:true});throw error;}
+ }finally{fs.rmSync(backup,{recursive:true,force:true});fs.rmdirSync(lock);}
+}
 async function prepareSignedContainer(){
  if(process.platform!=='darwin'||process.arch!=='arm64'||process.env.AGLIT_MANAGED_DEVICE==='1'||process.env.AGLIT_LOCAL_GUEST==='1'||process.env.SKIP_CODE_SIGNING||process.env.CSC_NAME==='-')throw Error('Original-host company signed Dev container required');
  const electronPackage=require.resolve('electron/package.json',{paths:[sourceRoot]});
@@ -55,16 +77,9 @@ async function prepareSignedContainer(){
   }
   fs.copyFileSync(path.join(sourceRoot,'assets/icons/icon-dev.icns'),path.join(app,'Contents/Resources/icon.icns'));
   cp.execFileSync('/usr/bin/plutil',['-replace','CFBundleIconFile','-string','icon.icns',info],{stdio:'pipe',timeout:10000});
-  const signing=require('../deploy/macos-signing-keychain.cjs');
-  signing.prepareManagedMacSigningKeychain();
-  const protectedEnv=signing.signingEnvironment(process.env.AGLIT_MAC_SIGNING_CONTEXT,{protectedCodesign:true});
-  const previous={};for(const [key,value]of Object.entries(protectedEnv)){previous[key]={present:Object.hasOwn(process.env,key),value:process.env[key]};process.env[key]=value;}
-  try{
-   const entitlements=path.join(sourceRoot,'packages/desktop-app/entitlements.mac.plist'),inherit=path.join(sourceRoot,'packages/desktop-app/entitlements.mac.inherit.plist');
-   await require('../../packages/desktop-app/scripts/sign-mac.js')({app,platform:'darwin',type:'distribution',identity:protectedEnv.CSC_NAME,keychain:protectedEnv.CSC_KEYCHAIN,preAutoEntitlements:false,preEmbedProvisioningProfile:false,hardenedRuntime:true,entitlements,entitlementsInherit:inherit,optionsForFile:file=>({entitlements:file===app?entitlements:inherit,hardenedRuntime:true,additionalArguments:[]})});
-  }finally{for(const [key,old]of Object.entries(previous)){if(old.present)process.env[key]=old.value;else delete process.env[key];}}
+  await signContainer(app);
   return verifyContainer(app);
  }finally{fs.rmdirSync(allocation);}
 }
-module.exports={prepareSignedContainer,verifyContainer,containerPath,assertNotInUse};
-if(require.main===module)prepareSignedContainer().then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});
+module.exports={prepareSignedContainer,refreshSignedContainerIcon,verifyContainer,containerPath,assertNotInUse};
+if(require.main===module)(process.argv.includes('--refresh-icon')?refreshSignedContainerIcon():prepareSignedContainer()).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});

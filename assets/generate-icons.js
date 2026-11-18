@@ -105,6 +105,7 @@ async function main() {
   await icns();
   for (const environment of ['dev', 'staging']) {
     const icon = await environmentAppIcon(sharp, source, environment);
+    await fs.writeFile(path.join(__dirname, 'icons', `icon-${environment}.png`), icon);
     await icns(icon, `icon-${environment}.icns`);
     await ico(`assets/icons/icon-${environment}.ico`, icon);
   }
