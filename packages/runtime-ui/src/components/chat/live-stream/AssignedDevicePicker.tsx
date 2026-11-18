@@ -6,11 +6,14 @@ import { preserveEditableFocus } from '../../../utils/preserveEditableFocus';
 import { nativeDeviceLabel, useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 
 /** App-owned options keep the mobile keyboard open instead of opening an OS select sheet. */
-export function AssignedDevicePicker({ devices, selectedId, onSelect, children }: {
+export function AssignedDevicePicker({ devices, selectedId, onSelect, children, notice, onRetry, pending }: {
   devices: readonly RegisteredDeviceDescriptor[];
   selectedId: string | null | undefined;
   onSelect(deviceId: string): void;
   children: ReactNode;
+  notice?: string | null;
+  onRetry?: () => void;
+  pending?: boolean;
 }) {
   const localDeviceId = useNativeLocalDeviceId();
   const [open, setOpen] = useState(false);
@@ -27,7 +30,7 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children }
     }
   }, [open, devices, selectedId]);
   return <>
-    <button ref={anchor} type="button" aria-label="Assigned device" aria-haspopup="listbox"
+    <button ref={anchor} type="button" disabled={pending} aria-label="Assigned device" aria-haspopup="listbox"
       aria-expanded={open} aria-controls={open ? listId : undefined} title={selected ? nativeDeviceLabel(selected.displayName, selected.deviceId, localDeviceId) : undefined}
       className="flex h-10 min-w-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-left text-xs text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
       onPointerDown={preserveEditableFocus} onMouseDown={preserveEditableFocus}
@@ -60,6 +63,10 @@ export function AssignedDevicePicker({ devices, selectedId, onSelect, children }
           {nativeDeviceLabel(device.displayName, device.deviceId, localDeviceId)}{device.availability === 'offline' ? ' · Offline' : ''}
         </button>)}
       </div>
+      {notice ? <div className="border-t border-neutral-200 px-3 py-2 text-xs text-neutral-600">
+        <p role="status">{notice}</p>
+        {onRetry ? <button type="button" disabled={pending} className="mt-2 font-medium text-neutral-900 underline" onClick={onRetry}>Refresh computers</button> : null}
+      </div> : null}
     </AnchoredMenu>
   </>;
 }
