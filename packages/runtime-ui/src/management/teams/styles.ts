@@ -28,8 +28,8 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-connection-warning:not([hidden]){display:inline-grid;place-items:center;margin-inline-start:5px;width:13px;height:13px;vertical-align:middle;border:1px solid currentColor;border-radius:50%;font-size:9px;font-weight:700;line-height:1;color:#dc2626}
 .team-back-control{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:7px;font-weight:600;color:var(--ink)}
 .team-back-control:hover{background:#f5f5f5;text-decoration:none}
-.team-detail-tabs{display:flex;flex-wrap:wrap;gap:4px 8px;border-bottom:1px solid var(--line);padding-bottom:5px}
-.team-detail-tabs button{min-height:34px;margin:0;border:1px solid transparent;background:transparent;border-radius:6px;color:var(--muted);padding:5px 9px;text-align:left}
+.team-detail-tabs{display:flex;flex-wrap:nowrap;gap:8px;min-width:0;overflow-x:auto;border-bottom:1px solid var(--line);padding:2px 2px 5px}
+.team-detail-tabs button{flex:none;white-space:nowrap;min-height:34px;margin:0;border:1px solid transparent;background:transparent;border-radius:6px;color:var(--muted);padding:5px 9px;text-align:left}
 .team-detail-tabs button:hover{background:#f5f5f5;color:var(--ink)}
 .team-detail-tabs button[aria-selected=true]{color:var(--ink);border-color:var(--line);background:#f5f5f5;font-weight:650}
 .team-detail-panel{padding-top:12px}
