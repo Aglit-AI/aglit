@@ -28,7 +28,6 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-connection-warning:not([hidden]){display:inline-grid;place-items:center;margin-inline-start:5px;width:13px;height:13px;vertical-align:middle;border:1px solid currentColor;border-radius:50%;font-size:9px;font-weight:700;line-height:1;color:#dc2626}
 .team-back-control{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:7px;font-weight:600;color:var(--ink)}
 .team-back-control:hover{background:#f5f5f5;text-decoration:none}
-.team-detail-top{margin-bottom:12px}
 .team-detail-tabs{display:flex;flex-wrap:wrap;gap:4px 8px;border-bottom:1px solid var(--line);padding-bottom:5px}
 .team-detail-tabs button{min-height:34px;margin:0;border:1px solid transparent;background:transparent;border-radius:6px;color:var(--muted);padding:5px 9px;text-align:left}
 .team-detail-tabs button:hover{background:#f5f5f5;color:var(--ink)}
@@ -43,5 +42,13 @@ main header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:st
 .team-pool-account input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;padding:0;accent-color:var(--accent)}
 .team-pool-account span,.team-pool-account small{display:block;min-width:0}
 .team-pool-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:10px}
+.team-roster .team-folder-list{list-style:none;padding:0;margin:0}
+.team-folder-list li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.team-folder-list small{display:block}
+.team-custom-model-editor{margin-top:10px}
+.team-custom-model-editor form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:8px 12px;margin-top:8px;align-items:end}
+.team-custom-model-editor form label{margin:0}
+.team-custom-model-editor form input,.team-custom-model-editor form select{display:block;width:100%;box-sizing:border-box}
+.team-custom-model-editor [role=status]{margin:0;grid-column:1/-1}
 .team-create{background:#000!important;color:#fff!important;border-color:#000!important}.team-create:hover{background:#222!important}
 `;

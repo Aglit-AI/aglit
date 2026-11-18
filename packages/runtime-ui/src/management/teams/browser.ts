@@ -4,7 +4,9 @@ import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/team
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountAccountPool?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; saveTaskPrefix?: (team: components['schemas']['TeamManagementTeam'], prefix: string) => Promise<void>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
+type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
+
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountAccountPool?: TeamMount; mountCustomModels?: TeamMount; mountFolders?: TeamMount; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; saveTaskPrefix?: (team: components['schemas']['TeamManagementTeam'], prefix: string) => Promise<void>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient) {
   type Team = components['schemas']['TeamManagementTeam'];
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
@@ -207,17 +209,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return { field, load };
   };
 
-  type DetailTab = 'members' | 'computers' | 'account-pool' | 'settings';
+  type DetailTab = 'members' | 'computers' | 'folders' | 'account-pool' | 'custom-models' | 'task-prefix' | 'passwords' | '2fa';
   let activeTab: DetailTab = 'members';
   let detailRender: AbortController | undefined;
-  const mountPasswords = (team: Team, container: HTMLElement, countLabel: HTMLElement) => {
+  const mountPasswords = (team: Team, container: HTMLElement, countLabel?: HTMLElement) => {
     if (!navigation?.mountPasswords || !detailRender) return;
     const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
     const host = el('div');
     append(container, host);
-    countLabel.textContent = counts(team) + ' · Loading shared passwords…';
+    if (countLabel) countLabel.textContent = counts(team) + ' · Loading shared passwords…';
     return navigation.mountPasswords(host, team, renderSignal, (count, incomplete) => {
-      if (!current() || renderSignal.aborted || !countLabel.isConnected) return;
+      if (!current() || renderSignal.aborted || !countLabel?.isConnected) return;
       const label = count === null || incomplete && count === 0 ? 'Shared passwords unavailable' :
         count + ' shared password' + (count === 1 ? '' : 's') + (incomplete ? ' available' : '');
       countLabel.textContent = counts(team) + ' · ' + label;
@@ -342,10 +344,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
         };
         const copy = el('span'); copy.className = 'team-list-copy';
         const name = el('span'); name.className = 'team-list-name';
-        const edit = el('a', '(Edit)'); edit.className = 'team-edit'; edit.href = '#team=' + encodeURIComponent(team.teamId);
-        edit.setAttribute('aria-label', 'Edit ' + team.teamName);
-        if (navigation) edit.onclick = event => { event.preventDefault(); navigation.select(team.teamId); };
-        append(name, el('strong', team.teamName), connectionBadge(team.agents), edit);
+        append(name, el('strong', team.teamName), connectionBadge(team.agents));
+        if (!navigation) {
+          const manage = el('a', 'Manage'); manage.className = 'team-edit';
+          manage.href = '#team=' + encodeURIComponent(team.teamId);
+          manage.setAttribute('aria-label', 'Manage ' + team.teamName);
+          append(name, manage);
+        }
         const countLabel = el('small', counts(team));
         append(copy, name, countLabel);
         const arrow = el('span', '›'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
@@ -386,11 +391,6 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const cards: { controls: HTMLElement; table: HTMLElement; empty: HTMLElement; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
-      const heading = el('div', undefined, 'resource-top team-detail-top');
-      const countLabel = el('small', counts(team));
-      const rosterCounts = el('span');
-      append(rosterCounts, countLabel, connectionBadge(team.agents));
-      append(heading, rosterCounts, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
       const tabList = el('div', undefined, 'team-detail-tabs');
       tabList.setAttribute('role', 'tablist');
       tabList.setAttribute('aria-label', 'Team sections');
@@ -412,16 +412,29 @@ export async function teamManagementBrowser(management: typeof managementCompone
         append(card, panel);
         return panel;
       };
-      append(card, heading, tabList);
-      const membersPanel = addTab('members', 'Members');
-      const computersPanel = addTab('computers', 'Computers');
-      const poolPanel = navigation?.mountAccountPool ? addTab('account-pool', 'Team Account Pool') : undefined;
-      const settingsPanel = addTab('settings', 'Settings');
-      const security = deviceSecurityControl(team);
-      let accountPoolMounted = false;
+      append(card, tabList);
+      const membersPanel = addTab('members', 'Humans');
+      const computersPanel = addTab('computers', 'AI Employees');
+      const lazyTabs = new Map<DetailTab, () => void>();
       const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
+      const addManagedTab = (id: DetailTab, label: string, mount?: TeamMount) => {
+        if (!mount) return;
+        const panel = addTab(id, label);
+        lazyTabs.set(id, () => {
+          const host = el('section', undefined, 'team-roster');
+          append(panel, host);
+          mount(host, team, renderSignal);
+        });
+      };
+      addManagedTab('folders', 'Folders', navigation?.mountFolders);
+      addManagedTab('account-pool', 'Model Account Pool', navigation?.mountAccountPool);
+      addManagedTab('custom-models', 'Custom Models', navigation?.mountCustomModels);
+      const prefixPanel = addTab('task-prefix', 'Task Prefix');
+      const passwordsPanel = navigation?.mountPasswords ? addTab('passwords', 'Passwords') : undefined;
+      const securityPanel = addTab('2fa', '2FA');
+      const security = deviceSecurityControl(team);
       const activate = (id: DetailTab, moveFocus = false) => {
-        if (activeTab === 'settings' && id !== 'settings') passwords?.clear();
+        if (activeTab === 'passwords' && id !== 'passwords') passwords?.clear();
         activeTab = id;
         for (const tab of tabs) {
           const selected = tab.id === id;
@@ -430,12 +443,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
           tab.panel.hidden = !selected;
           if (selected && moveFocus) tab.button.focus();
         }
-        if (id === 'settings') void security.load();
-        if (id === 'account-pool' && poolPanel && !accountPoolMounted) {
-          accountPoolMounted = true;
-          const pool = el('section', undefined, 'team-roster team-account-pool');
-          append(poolPanel, pool);
-          navigation?.mountAccountPool?.(pool, team, renderSignal);
+        if (id === '2fa') void security.load();
+        const mount = lazyTabs.get(id);
+        if (mount) {
+          lazyTabs.delete(id);
+          mount();
         }
       };
       tabList.onkeydown = event => {
@@ -450,8 +462,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
       };
       {
         const taskSettings = el('section'); taskSettings.className = 'team-roster';
-        taskSettings.setAttribute('aria-label', 'Task IDs');
-        append(taskSettings, el('h3', 'Task IDs'), el('p', 'One task sequence shared by every computer on this team. Existing task IDs stay the same.'));
+        taskSettings.setAttribute('aria-label', 'Task Prefix');
+        append(taskSettings, el('h3', 'Task Prefix'), el('p', 'One task sequence shared by every computer on this team. Existing task IDs stay the same.'));
         if (team.taskIds) {
           const form = el('form'); form.className = 'access-add task-id-form';
           const label = el('label', 'Task prefix');
@@ -485,10 +497,12 @@ export async function teamManagementBrowser(management: typeof managementCompone
             } finally { saving = false; save.textContent = 'Save task prefix'; prefix.disabled = false; }
           };
         } else append(taskSettings, el('p', 'Task ID settings are unavailable on this server.'));
-        append(settingsPanel, taskSettings);
+        append(prefixPanel, taskSettings);
       }
-      append(settingsPanel, security.field);
-      const passwords = mountPasswords(team, settingsPanel, countLabel);
+      append(securityPanel, el('h3', 'Device two-factor authentication'),
+        el('p', 'We recommend keeping 2FA on to protect access to your team’s computers. After accepting an invitation, a new member needs a one-time code shown on an enrolled team computer before their first connection.'),
+        security.field);
+      const passwords = passwordsPanel ? mountPasswords(team, passwordsPanel) : undefined;
       const people = el('section', undefined, 'team-roster');
       append(people, el('h3', 'Human Team'), search);
       append(membersPanel, people);
@@ -521,7 +535,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         const form = el('form'); form.className = 'access-add';
         const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
         const save = el('button', 'Send invitation'); save.type = 'submit'; save.className = 'primary';
-        const accessCodeNotice = el('p', 'Invitees must accept the email invitation and enter a one-time access code displayed on one of this team’s devices before connecting. Ask someone with access to a team device for the code.');
+        const accessCodeNotice = el('p', 'Invitees must accept the email invitation. When device 2FA is on, they also need a one-time code from an enrolled team computer before their first connection.');
         accessCodeNotice.className = 'muted'; accessCodeNotice.id = 'team-access-code-' + team.teamId;
         email.setAttribute('aria-describedby', accessCodeNotice.id);
         append(form, email, save); append(people, form, accessCodeNotice);

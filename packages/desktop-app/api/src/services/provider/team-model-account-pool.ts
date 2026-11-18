@@ -32,13 +32,13 @@ export async function readTeamAccountPool(token: string, teamId: string, update?
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw Error(response.status === 409 ? 'Team Account Pool changed. Refresh and try again.' : 'Team Account Pool unavailable (HTTP ' + response.status + ')');
+    throw Error(response.status === 409 ? 'Model Account Pool changed. Refresh and try again.' : 'Model Account Pool unavailable (HTTP ' + response.status + ')');
   }
   const view = await response.json() as PoolSnapshot;
   if (!Number.isSafeInteger(view.revision) || typeof view.canManage !== 'boolean' ||
       !Array.isArray(view.accounts) || view.accounts.length > 128 ||
       view.accounts.some(account => typeof account.deviceId !== 'string' || typeof account.connectionId !== 'string'))
-    throw Error('Invalid Team Account Pool response');
+    throw Error('Invalid Model Account Pool response');
   return view;
 }
 
@@ -120,7 +120,7 @@ export async function createTeamPoolConnection(deps: {
   const readPool = async () => {
     await assertOwner();
     if (deviceId !== getLocalSessionDeviceId() || (await currentEnrollmentTeam(storage, deviceId, true))?.teamId !== teamId)
-      throw Error('Team Account Pool enrollment changed');
+      throw Error('Model Account Pool enrollment changed');
     const pool = await readTeamAccountPool(owner.token, teamId);
     await assertOwner();
     return pool;
@@ -198,10 +198,10 @@ export async function createTeamPoolConnection(deps: {
   if (!policies.has(scope) && policies.size >= 128) policies.delete(policies.keys().next().value!);
   policies.set(scope, policy);
   return {
-    id, name: 'Team Account Pool', kind: 'local', available: models.length > 0 && models.length <= 512,
+    id, name: 'Model Account Pool', kind: 'local', available: models.length > 0 && models.length <= 512,
     models: models.length <= 512 ? models : [],
     async dispatch(request, signal) {
-      if (models.length > 512 || !catalog.has(request.model)) throw Error('Team Account Pool model unavailable');
+      if (models.length > 512 || !catalog.has(request.model)) throw Error('Model Account Pool model unavailable');
       const cancellation = new AbortController();
       const combined = AbortSignal.any([signal, cancellation.signal]);
       const router = createModelAccountPool({
@@ -213,7 +213,7 @@ export async function createTeamPoolConnection(deps: {
         }),
         transport: account => ({ close() {}, async dispatch(body) {
           const ref = (await readPool()).accounts.find(value => refKey(value) === account.id);
-          if (!ref) throw Error('Team Account Pool membership changed');
+          if (!ref) throw Error('Model Account Pool membership changed');
           const payload = JSON.parse(body.toString('utf8')) as RuntimeApi.ModelResponseRequest;
           let validating = false;
           const timer = setInterval(() => {

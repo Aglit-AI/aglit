@@ -33,7 +33,7 @@ function fixture(voicePreference) {
     async assertOwner() { if (!authorized) throw Error('Owner changed'); },
     async state() { return structuredClone(state); },
     async teamPool() {
-      return { ...accounts[0], id: teamPoolId, name: 'Team Account Pool', readCredential: undefined };
+      return { ...accounts[0], id: teamPoolId, name: 'Model Account Pool', readCredential: undefined };
     },
     async local() { return accounts; },
     async remote() { throw Error('No remote credential transfer expected'); },
