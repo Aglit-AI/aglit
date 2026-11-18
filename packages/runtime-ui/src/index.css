@@ -4854,6 +4854,7 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
 
 .is-console-web .aglit-remote-workspace-wordmark {
   width: var(--aglit-wordmark-width);
+  max-width: 100px;
 }
 
 /* Header whitespace moves the native window; controls remain interactive. */
