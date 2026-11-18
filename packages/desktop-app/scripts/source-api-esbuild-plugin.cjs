@@ -21,7 +21,8 @@ function sourceApiPlugin(packageDir) {
       // The source API initializes this module's registered device identity.
       // Native routing must read that same instance instead of a bundled copy.
       build.onResolve({filter: /^@aglit-ai\/runtime-api\/node\/conversations\/session-config-utils$/}, args =>
-        ({path: args.path, external: true}));
+        args.importer === path.join(packageDir, 'electron/main.ts')
+          ? {path: args.path, external: true} : undefined);
       build.onResolve({filter: /^(?:\.\.?\/|@api\/)/}, async args => {
         if (args.pluginData?.nativeSourceResolved || args.kind === 'entry-point' ||
             args.importer !== path.join(packageDir, 'electron/main.ts')) return;
