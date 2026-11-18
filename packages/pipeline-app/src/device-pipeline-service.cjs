@@ -64,13 +64,22 @@ function privateFile(file,maximum=2*1024*1024){
     typeof process.getuid==='function'&&(entry.uid!==process.getuid()||(entry.mode&0o077)))throw Error('Private bounded pipeline record required');
   return entry;
 }
-function atomic(file, value) {
+function atomic(file, value, {skipUnchanged = false} = {}) {
   privateMkdir(path.dirname(file));
   privateDirectory(path.dirname(file));
-  if(fs.existsSync(file))privateFile(file,16*1024*1024);
-  const temp = file + '.' + crypto.randomUUID() + '.tmp';
+  const existing = fs.existsSync(file) ? privateFile(file,16*1024*1024) : undefined;
   const serialized=JSON.stringify(value);
-  if(Buffer.byteLength(serialized)>16*1024*1024)throw Error('Pipeline record exceeds bounded storage limit');
+  const size = Buffer.byteLength(serialized);
+  if(size>16*1024*1024)throw Error('Pipeline record exceeds bounded storage limit');
+  if (skipUnchanged && existing?.size === size) {
+    const current = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const held = fs.fstatSync(current);
+      if (held.ino !== existing.ino || held.dev !== existing.dev) throw Error('Pipeline record custody changed');
+      if (fs.readFileSync(current, 'utf8') === serialized) return;
+    } finally { fs.closeSync(current); }
+  }
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
   const fd = fs.openSync(temp, 'wx', 0o600);windowsPrivate(temp,true);
   try { fs.writeFileSync(fd, serialized); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(temp, file);
@@ -137,7 +146,7 @@ function createDevicePipelineService(options = {}) {
     serial = result.catch(()=>{}); return result;
   }
   function readOnly(action){try{initialize();return Promise.resolve(action());}catch(error){return Promise.reject(error);}}
-  const save = () => atomic(catalogPath,state);
+  const save = () => atomic(catalogPath,state,{skipUnchanged:true});
   function repo(id) { if (!safeId(id) || !state.repositories[id]) throw Error('Repository not found'); return state.repositories[id]; }
   function changeAdmissionHold(id,reason,expected){
     if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');
@@ -153,7 +162,7 @@ function createDevicePipelineService(options = {}) {
     return path.join(stateRoot,'runs',pipelineId,runId + '.json');
   }
   function getRunRecord(pipelineId,runId) { const value = read(runPath(pipelineId,runId),null); if (!value || value.pipelineId !== pipelineId) throw Error('Pipeline run not found'); return value; }
-  const saveRun = (run,originPlan) => {atomic(runPath(run.pipelineId,run.id),run);historyIndex.put(run,originPlan);};
+  const saveRun = (run,originPlan) => {atomic(runPath(run.pipelineId,run.id),run,{skipUnchanged:true});historyIndex.put(run,originPlan);};
   const repositoryPath = record => path.join(stateRoot,'repositories',record.id + '.git');
   const preparationFile=(command,args,cwd)=>path.join(stateRoot,'preparations',digest(JSON.stringify({command,args,cwd}))+'.json');
   function assertPreparationClosed(command,args,cwd){const previous=read(preparationFile(command,args,cwd),null);
@@ -638,7 +647,7 @@ function createDevicePipelineService(options = {}) {
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
           // Uncertain commands are visible and require a deliberate new run.
-          command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';
+          command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';
         }
       }
     }
