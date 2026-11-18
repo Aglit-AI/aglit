@@ -1,3 +1,5 @@
+import { nativeWorkspaceRequestScope } from '../stores/nativeWorkspaceStore';
+import { nativeWorkspaceResponse } from './native-workspace-transport';
 import { getPublicAppOrigin } from '../config/service-endpoints';
 import { shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
@@ -2046,6 +2048,12 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  const nativeScope = nativeWorkspaceRequestScope(options?.signal);
+  if (nativeScope) {
+    const response = await nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, { signal: nativeScope.signal });
+    if (!response.ok) throw Object.assign(Error('Selected native peer request failed (' + response.status + ')'), { status: response.status });
+    return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+  }
   if (mobileNativeRuntimeBridge()) {
     const response = await privateNativeRuntimeResponse(method, path, body, { signal: options?.signal });
     if (!response.ok) {
@@ -2773,6 +2781,13 @@ const fetchLocalRuntimeStream = async (path: string, signal?: AbortSignal): Prom
   const sessionId = target.searchParams.get('sessionId') || undefined;
   if (routeKind === 'terminal' && (!employeeId || !sessionId)) throw new Error('Local terminal stream requires agent and chat scope');
   const deviceId = target.searchParams.get('deviceId') || undefined;
+  return fetchNativeRuntimeStream({ ...(terminalId ? { terminalId } : {}), ...(employeeId ? { employeeId } : {}), ...(sessionId ? { sessionId } : {}), ...(deviceId ? { deviceId } : {}), routeKind }, signal);
+};
+
+/** Fixed native stream kinds only; original main validates ownership and target. */
+export const fetchNativeRuntimeStream = async (startArgs: Record<string, unknown>, signal?: AbortSignal): Promise<Response> => {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.runtimeStreams : null;
+  if (!bridge?.start || !bridge?.onData || !bridge?.cancel || !bridge?.pull) throw new Error('Authenticated native stream bridge is unavailable');
   const streamId = globalThis.crypto.randomUUID();
   let markStarted!: () => void;
   const started = new Promise<void>(resolve => { markStarted = resolve; });
@@ -2817,12 +2832,12 @@ const fetchLocalRuntimeStream = async (path: string, signal?: AbortSignal): Prom
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) { abort(); throw new DOMException('Terminal stream aborted', 'AbortError'); }
   try {
-    const result = await bridge.start({ streamId, ...(terminalId ? { terminalId } : {}), ...(employeeId ? { employeeId } : {}), ...(sessionId ? { sessionId } : {}), ...(deviceId ? { deviceId } : {}), routeKind });
+    const result = await bridge.start({ ...startArgs, streamId });
     markStarted();
     if (signal?.aborted) throw new DOMException('Terminal stream aborted', 'AbortError');
     if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Invalid local terminal stream response');
     if (result.status < 200 || result.status >= 300) { ended = true; stop(); cleanup(); return new Response(null, { status: result.status }); }
-    return new Response(readable, { status: result.status, headers: { 'Content-Type': 'text/event-stream' } });
+    return new Response(readable, { status: result.status, headers: startArgs.routeKind === 'native_workspace' ? result.headers : { 'Content-Type': 'text/event-stream' } });
   } catch (error) { markStarted(); if (!ended) { ended = true; stop(); cleanup(); } throw error; }
 };
 
@@ -2835,6 +2850,14 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  const nativeScope = nativeWorkspaceRequestScope(options?.signal);
+  if (nativeScope) {
+    const operation = matchPrivateTerminalRoute(method.toUpperCase(), new URL(path, 'http://native-workspace.invalid').pathname)?.operationId;
+    return nativeWorkspaceResponse(nativeScope.peer.deviceId, method, path, body, {
+      signal: nativeScope.signal,
+      stream: operation === 'getRegisteredDeviceWebRtcVideo' || operation === 'streamTerminalSessionPublicPost' || Object.entries(options?.headers ?? {}).some(([key, value]) => key.toLowerCase() === 'accept' && String(value).includes('text/event-stream')),
+    });
+  }
   if (mobileNativeRuntimeBridge()) {
     return privateNativeRuntimeResponse(method, path, body, {
       signal: options?.signal,

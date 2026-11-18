@@ -56,6 +56,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
 import { createTypedHandler } from '../utils/typed-handler';
 import { getRuntimeDrainStatus } from '../services/deploy/deployment-continuity';
+import { nativeWorkspaceHandler } from './native-workspace-router';
 
 type DeveloperAwareUserSettingsRequest = UpdateUserSettingsRequest & {
   developerModeEnabled?: boolean;
@@ -4195,6 +4196,12 @@ export function createSystemRouter(
         });
       }
     },
+  });
+
+  for (const streaming of [false, true]) baseRouter.registerRoute({
+    method: 'POST', path: `/native-workspace/${streaming ? 'stream' : 'request'}`,
+    executionScope: 'local-control',
+    handler: nativeWorkspaceHandler(deps?.storageManager ?? container.resolve<FileStorageManager>('StorageManager'), streaming),
   });
 
   // Mount BaseRouter routes on the main router

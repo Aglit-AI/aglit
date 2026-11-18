@@ -2192,6 +2192,68 @@ components:
 # =============================================================================
 
 paths:
+  /system/native-workspace/stream:
+    post:
+      operationId: streamNativeWorkspace
+      summary: Stream a canonical operation from an enrolled native peer
+      security: [{ localSdk: [] }]
+      requestBody: { $ref: '#/paths/~1system~1native-workspace~1request/post/requestBody' }
+      responses:
+        '200':
+          description: Destination event stream with original cancellation and backpressure
+          content:
+            text/event-stream: { schema: { type: string } }
+        '401': { description: Original native SDK authentication required }
+        '403': { description: Original owner or enrolled peer denied }
+        '503': { description: Peer unavailable }
+  /system/native-workspace/request:
+    post:
+      operationId: requestNativeWorkspace
+      summary: Forward a canonical operation through the original native account to an enrolled peer
+      description: Local SDK transport only. Native credentials stay in the original process. The destination independently authorizes the encrypted operation; local selectors grant no remote access.
+      security: [{ localSdk: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_device_id, operation]
+              properties:
+                target_device_id: { type: string, minLength: 1, maxLength: 128 }
+                operation:
+                  type: object
+                  additionalProperties: false
+                  required: [operationId, pathParams, query]
+                  properties:
+                    operationId: { type: string }
+                    pathParams: { type: object, additionalProperties: { type: string } }
+                    query:
+                      type: object
+                      additionalProperties:
+                        oneOf:
+                          - { type: string }
+                          - { type: array, items: { type: string } }
+                    body: {}
+                    stream: { type: boolean }
+      responses:
+        '200':
+          description: Destination status, closed response headers and base64 response bytes
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, headers, bodyBase64]
+                properties:
+                  status: { type: integer }
+                  headers: { type: object, additionalProperties: { type: string } }
+                  bodyBase64: { type: string }
+        '400': { description: Invalid canonical operation }
+        '401': { description: Original native SDK authentication required }
+        '403': { description: Original owner or enrolled peer denied }
+        '503': { description: Peer unavailable }
   /folder-sync/groups/{groupId}/exchange: {"post":{"operationId":"exchangeAccountFolderSync","summary":"Exchange folder blocks between enrolled computers on one account","x-remote-access":true,"security":[{"folderSyncDeviceSignature":[]}],"parameters":[{"name":"groupId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object"}}}},"responses":{"200":{"description":"Existing managed-device encrypted response"},"403":{"description":"Account group or enrolled device not authorized"}}}}
   /agents/{employeeId}/passwords:
     get:

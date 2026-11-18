@@ -23,6 +23,7 @@ import { RUNTIME_API_ROUTE_DEFS, parseSessionAssetReference, type Task } from '@
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
+  'requestNativeWorkspace', 'streamNativeWorkspace',
   'answerCodexVoiceOffer', 'stopCodexVoiceCall',
   'getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentModelCatalog', 'updateAgentModelSelection', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentSkill',
   'getAgentDevices','attachAgentDevice','listEmployeeStreamDevices',

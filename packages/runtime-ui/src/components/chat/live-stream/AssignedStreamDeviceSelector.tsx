@@ -4,6 +4,7 @@ import { AssignedDeviceIcon, CurrentDevicePill, type CurrentDeviceSummary } from
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { useRef, useState } from 'react';
 import { AnchoredMenu } from '../../AnchoredMenu';
+import { useNativeWorkspaceDevices } from '../../../hooks/useNativeWorkspaceDevices';
 import { useNativeLocalDeviceId } from '../../../hooks/useNativeLocalDeviceId';
 
 export function AssignedStreamDeviceSelector({
@@ -20,17 +21,27 @@ export function AssignedStreamDeviceSelector({
   currentDevice?: CurrentDeviceSummary;
 }) {
   const localDeviceId = useNativeLocalDeviceId();
+  const workspace = useNativeWorkspaceDevices();
+  const availableDevices = [...new Map([...workspace.computers, ...devices].map(device => [device.deviceId, device])).values()];
+  const selectDevice = (deviceId: string) => {
+    const computer = workspace.computers.find(device => device.deviceId === deviceId);
+    if (computer && (computer.local ? Boolean(workspace.peer) : deviceId !== workspace.peer?.deviceId)) {
+      void workspace.select(deviceId); return;
+    }
+    onSelect(deviceId);
+  };
   const [peripheralsOpen, setPeripheralsOpen] = useState(false);
   const peripheralsAnchor = useRef<HTMLButtonElement>(null);
-  const screens = devices.filter(device => device.capabilities.includes('screen_view'));
-  const selected = screens.find(device => device.deviceId === selectedId);
+  const screens = availableDevices.filter(device => device.capabilities.includes('screen_view'));
+  const effectiveSelectedId = selectedId ?? workspace.peer?.deviceId ?? localDeviceId;
+  const selected = screens.find(device => device.deviceId === effectiveSelectedId);
   const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
-  if (error || devices.length === 0) return <CurrentDevicePill
+  if (screens.length === 0) return <CurrentDevicePill
     device={selected ?? currentDevice ?? { displayName: 'Current device' }} notice={error} />;
   return (
     <div className="flex min-w-0 items-center gap-2">
       {screens.length > 0 ? (
-        <AssignedDevicePicker devices={screens} selectedId={selectedId} onSelect={onSelect}>
+        <AssignedDevicePicker devices={screens} selectedId={effectiveSelectedId} onSelect={selectDevice}>
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
               platform={normalizeDesktopPlatform(selected?.platform)}
@@ -50,6 +61,8 @@ export function AssignedStreamDeviceSelector({
           </span>
         </AssignedDevicePicker>
       ) : <CurrentDevicePill device={currentDevice ?? { displayName: 'Current device' }} />}
+      {workspace.switching ? <span role="status" className="text-xs text-neutral-500">Connecting…</span> : null}
+      {workspace.error ? <span role="alert" className="max-w-48 text-xs text-red-700">{workspace.error}</span> : null}
       {peripherals.length > 0 ? (
         <div className="text-xs text-neutral-900">
           <button ref={peripheralsAnchor} type="button" onClick={() => setPeripheralsOpen(open => !open)}

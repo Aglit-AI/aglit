@@ -1,3 +1,4 @@
+import { NativeWorkspaceBoundary } from './components/setup/NativeWorkspaceBoundary';
 import { DesktopWebPage } from './pages/DesktopWebPage';
 import { useMobileFolderSync } from './services/mobile-folder-sync';
 import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
@@ -198,7 +199,7 @@ export default function App(props: AppProps = {}) {
     Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView()
   );
   if (typeof window !== 'undefined' && !privateNativeSurface && !isElectronDesktopContext() && new URLSearchParams(window.location.search).get('desktopWeb') === '1') return <DesktopWebPage />;
-  if (privateNativeSurface) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
+  if (privateNativeSurface) return <NativeWorkspaceBoundary><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></NativeWorkspaceBoundary>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -229,7 +230,7 @@ export default function App(props: AppProps = {}) {
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser || isStandaloneServer()) {
     return <><RemoteScopedApp /><RemoteAccountSettings /></>;
   }
-  return <AppShell {...props} />;
+  return <NativeWorkspaceBoundary><AppShell {...props} /></NativeWorkspaceBoundary>;
 }
 
 function HostedLoginHandoff() {

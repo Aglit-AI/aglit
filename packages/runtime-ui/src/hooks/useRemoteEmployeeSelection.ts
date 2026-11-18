@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { useQuery } from '@tanstack/react-query';
 import { p1_systemTools } from '../generated/tool-client';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
@@ -11,6 +12,7 @@ import { useInstalledRuntimeEmployee } from './useInstalledRuntimeEmployee';
 
 /** Presentation follows the selected device's authenticated employee; package metadata grants nothing. */
 export function useRemoteEmployeeSelection() {
+  const nativePeer = useNativeWorkspaceStore(state => state.selected);
   const headerDeviceId = useRemoteBootstrapStore(state => state.remoteHeaderSelectedDeviceId);
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const scopeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -21,11 +23,11 @@ export function useRemoteEmployeeSelection() {
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const [refreshing, setRefreshing] = React.useState(false);
-  const isRemoteScopedPage = !isPrivateNativeRuntimeView() && Boolean(routeDeviceId || scopeDeviceId);
+  const isRemoteScopedPage = Boolean(nativePeer) || !isPrivateNativeRuntimeView() && Boolean(routeDeviceId || scopeDeviceId);
   const installed = useInstalledRuntimeEmployee(!isRemoteScopedPage);
   const hostEmployeeId = customerHostConfiguredEmployeeId();
   const hostDeviceId = hostEmployeeId ? `agent:${hostEmployeeId}` : null;
-  const deviceId = mobileNativeRuntimeDeviceId() ?? routeDeviceId ?? headerDeviceId ?? scopeDeviceId ?? hostDeviceId;
+  const deviceId = nativePeer?.deviceId ?? mobileNativeRuntimeDeviceId() ?? routeDeviceId ?? headerDeviceId ?? scopeDeviceId ?? hostDeviceId;
   const verifiedContext = context?.deviceId === deviceId ? context : null;
   const metadata = useQuery({
     queryKey: ['selected-device-employee', authEpoch, deviceId],
@@ -43,13 +45,13 @@ export function useRemoteEmployeeSelection() {
       return {employeeId: identity.employeeId.trim(), name: identity.deviceName.trim()};
     },
   });
-  const primaryEmployeeId = mobileNativeRuntimeEmployeeId() ||
+  const primaryEmployeeId = nativePeer?.agent.id || mobileNativeRuntimeEmployeeId() ||
     (!isRemoteScopedPage ? installed?.id : null) ||
     (deviceId === hostDeviceId ? hostEmployeeId : null) ||
     metadata.data?.employeeId || verifiedContext?.resolvedEmployeeId || '';
   const agent = agents.find(entry => entry.id === primaryEmployeeId);
   const device = devices.find(entry => entry.deviceId === deviceId);
-  const primaryAgentName = metadata.data?.name || agent?.name || verifiedContext?.resolvedAgentName ||
+  const primaryAgentName = nativePeer?.agent.name || metadata.data?.name || agent?.name || verifiedContext?.resolvedAgentName ||
     (!isRemoteScopedPage ? installed?.name : null) || device?.deviceName || 'Aglit';
   const selectedEmployee = React.useMemo(() => ({
     id: primaryEmployeeId || deviceId || 'local', label: primaryAgentName,

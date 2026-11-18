@@ -14,6 +14,7 @@ import { buildRuntimeApiPath } from '@aglit-ai/types/generated/runtime-api-types
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
 import WebSocket, { createWebSocketStream } from 'ws';
+import { prepareNativeRuntimeOperation } from '../devices/native-runtime-operation';
 
 export class RemoteModelAuthenticationRequired extends Error {
   readonly code = 'MODEL_AUTHENTICATION_REQUIRED';
@@ -61,9 +62,15 @@ export async function requestPrivateDevice(deps: {
   assertDevice(deviceId: string): Promise<void>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
   routeParameters?: { employeeId: string };
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+  nativeRuntimeOperation?: unknown;
+}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+  const nativeOperation = operation === 'nativeRuntimeRequest'
+    ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
+  if (nativeOperation) body = nativeOperation.body;
   let route: string;
-  if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
+  if (operation === 'nativeRuntimeRequest') {
+    route = nativeOperation!.path;
+  } else if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
     const employeeId = deps.routeParameters?.employeeId;
     if (!employeeId?.trim()) throw Error('Explicit employee required for the private device operation');
     route = buildRuntimeApiPath(operation, { employeeId });
@@ -113,7 +120,7 @@ export async function requestPrivateDevice(deps: {
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment'].includes(operation) && !authentication && !enrollment)
+    if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && !enrollment) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
@@ -199,13 +206,17 @@ export async function requestPrivateDevice(deps: {
   const auth=held.auth!;
   const current = await deps.identity(); if (current.ownerId !== owner.ownerId || current.email !== owner.email || current.token !== owner.token) throw Error('Model account changed');
   completePhase('reauthorize'); waitingPhase = 'send';
+  await deps.assertDevice(deps.endpoint.device_id);
   const target = url(route);
+  if (nativeOperation) for (const [key, value] of nativeOperation.query) {
+    if (key !== 'deviceId') target.searchParams.append(key, value);
+  }
   // These are routing context only; the destination's consolidated middleware
   // independently authenticates the original employee and device owner.
   if (deps.routeParameters?.employeeId)
     target.searchParams.set('employeeId', deps.routeParameters.employeeId);
   const encryption = { privateKeyBase64: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64'), serverPublicKeyBase64: auth.serverEncryptionPublicKey };
-  const method = operation === 'listAgents' ? 'GET' : 'POST';
+  const method = nativeOperation?.method ?? (operation === 'listAgents' ? 'GET' : 'POST');
   const prepared = (method === 'GET' ? prepareSignedRemoteSessionRequest : prepareEncryptedRemoteSessionRequest)(body, {
     encryption, signing: { privateKeyBase64: signing.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'), algorithm: 'RSA-SHA256' },
     remoteSessionToken: auth.sessionToken, requestContext: { method, path: target.pathname + target.search },
@@ -214,7 +225,7 @@ export async function requestPrivateDevice(deps: {
   });
   let response = await fetch(target, { method, redirect: 'error', signal: lifetime,
     headers: { ...prepared.headers, 'content-type': 'application/json',
-      accept: operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(prepared.jsonBody) }) });
+      accept: nativeOperation?.stream || operation === 'proxyModelResponses' && (body as { stream?: boolean })?.stream === true ? 'text/event-stream' : 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(prepared.jsonBody) }) });
   completePhase('send'); waitingPhase = 'download';
   const folderTransfer = operation === 'exchangeFolderSync';
   if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {

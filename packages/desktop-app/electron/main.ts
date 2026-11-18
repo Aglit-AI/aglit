@@ -9885,13 +9885,21 @@ async function initializeServices() {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
-              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'employeeId', 'sessionId', 'deviceId', 'routeKind'].includes(key))) throw new Error('Unknown terminal stream input');
+              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'employeeId', 'sessionId', 'deviceId', 'routeKind', 'nativeRequest'].includes(key))) throw new Error('Unknown terminal stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
               const routeKind = input.routeKind ?? 'terminal';
-              if (!['terminal', 'setup', 'system_setup', 'task_changes'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (!['terminal', 'setup', 'system_setup', 'task_changes', 'native_workspace'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (routeKind === 'native_workspace') {
+                if (Object.keys(input).some(key => !['streamId', 'routeKind', 'nativeRequest'].includes(key)) ||
+                    !input.nativeRequest || typeof input.nativeRequest !== 'object' || Array.isArray(input.nativeRequest)) throw new Error('Closed native stream request required');
+                const nativeRequest = input.nativeRequest as Record<string, unknown>;
+                if (Object.keys(nativeRequest).sort().join(',') !== 'operation,target_device_id' || typeof nativeRequest.target_device_id !== 'string' ||
+                    !nativeRequest.target_device_id || nativeRequest.target_device_id.length > 128 || JSON.stringify(nativeRequest).length > 2 * 1024 * 1024 ||
+                    !nativeRequest.operation || typeof nativeRequest.operation !== 'object' || (nativeRequest.operation as {stream?:unknown}).stream !== true) throw new Error('Invalid native peer stream request');
+              } else if (input.nativeRequest !== undefined) throw new Error('Unexpected native peer stream request');
               if (routeKind === 'task_changes' && ['terminalId', 'employeeId', 'sessionId', 'deviceId'].some(key => input[key] !== undefined)) throw new Error('Task changes require the original local runtime scope');
               for (const key of ['terminalId', 'employeeId', 'sessionId']) {
-                if (routeKind === 'task_changes') continue;
+                if (routeKind === 'task_changes' || routeKind === 'native_workspace') continue;
                 if (routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
               }
@@ -9925,7 +9933,7 @@ async function initializeServices() {
               };
               const port = Number(process.env.SERVER_PORT || 49117);
               if (!Number.isInteger(port) || port < 1 || port > 65535) { cleanup(); throw new Error('Invalid local runtime port'); }
-              const routePath = routeKind === 'task_changes' ? '/chats/active' : routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
+              const routePath = routeKind === 'native_workspace' ? '/system/native-workspace/stream' : routeKind === 'task_changes' ? '/chats/active' : routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
                 : `${routeKind === 'system_setup' ? '/system' : ''}/setup/terminal/${encodeURIComponent(input.terminalId as string)}/stream`;
               const url = new URL(routePath, `http://127.0.0.1:${port}`);
               if (routeKind === 'task_changes') url.searchParams.set('tasksOnly', 'true');
@@ -9934,11 +9942,11 @@ async function initializeServices() {
               if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
               const connectTimeout = setTimeout(cancel, 15000);
               try {
-                const response = await fetch(url, { method: routeKind === 'terminal' ? 'POST' : 'GET', headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() }, ...(routeKind === 'terminal' ? { body: '{}' } : {}), redirect: 'error', signal: controller.signal });
+                const response = await fetch(url, { method: routeKind === 'terminal' || routeKind === 'native_workspace' ? 'POST' : 'GET', headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() }, ...(routeKind === 'native_workspace' ? { body: JSON.stringify(input.nativeRequest) } : routeKind === 'terminal' ? { body: '{}' } : {}), redirect: 'error', signal: controller.signal });
                 clearTimeout(connectTimeout);
                 if (!response.ok) { cleanup(); return { status: response.status }; }
                 if (!response.body) { cleanup(); throw new Error('Local terminal stream body is missing'); }
-                if (!response.headers.get('content-type')?.includes('text/event-stream') || response.headers.get('x-aglit-encrypted') === '1') { cleanup(); throw new Error('Unexpected local terminal stream format'); }
+                if ((!response.headers.get('content-type') || routeKind !== 'native_workspace' && !response.headers.get('content-type')?.includes('text/event-stream')) || response.headers.get('x-aglit-encrypted') === '1') { cleanup(); throw new Error('Unexpected local terminal stream format'); }
                 void (async () => {
                   const reader = response.body!.getReader();
                   try {
@@ -9957,7 +9965,7 @@ async function initializeServices() {
                     if (!controller.signal.aborted) { try { deliver({ type: 'error' }); } catch {} }
                   } finally { reader.releaseLock(); cleanup(); }
                 })();
-                return { status: response.status };
+                return { status: response.status, ...(routeKind === 'native_workspace' ? { headers: { 'content-type': response.headers.get('content-type')! } } : {}) };
               } catch (error) { clearTimeout(connectTimeout); cleanup(); throw error; }
             });
             ipcMain.removeHandler('runtime-stream:pull');
@@ -9984,6 +9992,7 @@ async function initializeServices() {
             // These generated local SDK controls must traverse HTTP middleware,
             // never the generic IPC router's unauthenticated mock request.
             const terminalControlOperations = new Set([
+              'requestNativeWorkspace',
               'createSetupTerminal', 'createSetupTerminalSystem',
               'bootstrapSetupDependencies', 'bootstrapSetupDependenciesSystem',
               'launchSetupProviderLogin', 'launchSetupProviderLoginSystem',

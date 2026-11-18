@@ -1,3 +1,4 @@
+import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { readDeviceViewLaunchIntent } from '@/utils/deviceViewLaunchIntent';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
@@ -1230,6 +1231,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     []
   );
   const nativeAgent = React.useContext(NativeRuntimeAgentContext);
+  const nativePeer = useNativeWorkspaceStore(state => state.selected);
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const isDemoComputer = useProviderSettingsStore(state => state.isDemoComputer);
@@ -1250,11 +1252,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     deviceId: taskRouteDeviceId,
     primaryEmployeeId: taskRouteEmployeeId,
   } = useRemoteEmployeeSelection();
-  const effectiveRemoteDeviceId = nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
+  const effectiveRemoteDeviceId = nativePeer?.deviceId ?? (nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
-  });
+  }));
   const [installedEmployee, setInstalledEmployee] = React.useState<{deviceId: string | null; id: string} | null>(null);
   const installedLocalEmployeeId = installedEmployee?.deviceId === (effectiveRemoteDeviceId ?? null)
     ? installedEmployee?.id ?? null : null;
