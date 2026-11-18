@@ -1,16 +1,22 @@
 import { buildEmployeeChatPath } from '@aglit-ai/types';
-import { matchRemoteRoute } from '../config/remote-route-paths';
+import { isLocalDesktopRoute, matchRemoteRoute } from '../config/remote-route-paths';
 
 export function buildAppChatUrl(employeeId: string, sessionId: string): string {
   const route = matchRemoteRoute(window.location.pathname);
   const scope = window.history.state?.aglitRemoteRouteScope;
   const deviceId = route.deviceId ?? (scope?.employeeId === route.employeeId ? scope?.deviceId : null);
+  // Source Desktop shares Vite's asset base, but nested paths below that base
+  // are Console routes. Keep its exact local entry and select the chat by query.
+  const localDevEntry = import.meta.env.DEV && import.meta.env.BASE_URL !== '/' &&
+    window.location.pathname === import.meta.env.BASE_URL &&
+    isLocalDesktopRoute(window.location.pathname);
   const url = new URL(route.matched
     ? buildEmployeeChatPath(employeeId, { sessionId, deviceId: route.employeeId === employeeId ? null : deviceId })
-    : '/chat', window.location.origin);
+    : localDevEntry ? import.meta.env.BASE_URL : '/chat', window.location.origin);
   if (!route.matched) {
     url.searchParams.set('employeeId', employeeId);
     url.searchParams.set('sessionId', sessionId);
+    if (localDevEntry) url.searchParams.set('view', 'chat');
   }
   return url.href;
 }
@@ -25,7 +31,9 @@ export function navigateWithinApp(href: string): boolean {
   if (target.origin !== window.location.origin || target.username || target.password) return false;
   const route = matchRemoteRoute(target.pathname);
   const primaryRoute = route.matched && ['home', 'new-chat', 'chat', 'tasks', 'computer', 'terminal'].includes(route.page);
-  const localRoute = ['/', '/chat', '/tasks'].includes(target.pathname);
+  const localRoute = ['/', '/chat', '/tasks'].includes(target.pathname) ||
+    (import.meta.env.DEV && target.pathname === import.meta.env.BASE_URL &&
+      isLocalDesktopRoute(target.pathname));
   if (!primaryRoute && !localRoute) return false;
   if ([...target.searchParams.keys()].some(key =>
     !['employeeId', 'deviceId', 'sessionId', 'mode', 'taskId', 'view', 'client', 'fullScreen', 'desktopFullscreen'].includes(key)
