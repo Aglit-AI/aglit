@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import { selectProviderRealtimeVoice, type ProviderModelSettings } from '@aglit-ai/types';
-import { speechWav, synthesizeNativeVoiceSpeech } from '@aglit-ai/runtime-api/node/providers/voice-bridge/speech';
+import { speechWav, synthesizeNativeVoiceSpeech, type SpeechAudio } from '@aglit-ai/runtime-api/node/providers/voice-bridge/speech';
 import { userModelConnections, currentModelOwner } from '../provider/user-model-connections';
 import { selectedConsumerVoiceConnection } from '../provider/consumer-voice-connections';
 import { resolveUserModelConnection } from '../provider/model-connection-broker';
@@ -61,6 +61,8 @@ export async function speakOnDevice(options: {
   if (activeDevices.has(key)) throw Error('This device is already speaking');
   activeDevices.add(key);
   let result: DeviceSpeechResult;
+  let stage: 'account' | 'synthesis' = 'account';
+  let audio: SpeechAudio | undefined;
   try {
     try {
       const owner = await currentModelOwner(storage);
@@ -71,21 +73,27 @@ export async function speakOnDevice(options: {
       const account = await service.acquireNativeVoiceAccount(connection);
       const provider = account.provider ?? 'codex';
       const voice = account.voice ?? selectProviderRealtimeVoice({ ...settings, chatProvider: provider }).voice;
-      const audio = provider === 'codex'
+      stage = 'synthesis';
+      audio = provider === 'codex'
         ? await synthesizeOwnedCodexSpeech({ sessionId, employeeId, text, voice, signal })
         : await synthesizeNativeVoiceSpeech(account, text, voice, signal);
       await account.assertCurrent(); signal.throwIfAborted();
-      await fs.writeFile(outputPath, speechWav(audio), { mode: 0o600 });
       result = { provider, voice, fallback: false };
-    } catch {
+    } catch (error) {
       // Cancellation is not provider failure and must never start another voice.
       signal.throwIfAborted();
+      audio = undefined;
+      const reason = error instanceof Error && ['Native speech owner unavailable', 'Native speech owner unavailable or busy',
+        'Selected account has no native speech transport', 'Native account speech unavailable'].includes(error.message)
+        ? error.message : 'Selected Voice transport unavailable';
+      console.warn('[DeviceSpeech] Built-in fallback', { stage, reason });
       await fs.rm(outputPath, { force: true });
       await synthesizeBuiltInSpeech(text, outputPath, signal);
       result = { provider: 'local', voice: 'system-default', fallback: true, fallback_reason: 'provider_unavailable' };
     }
     signal.throwIfAborted();
-    // Playback errors must not repeat an utterance through another synthesizer.
+    // Storage/playback errors must not repeat speech through another synthesizer.
+    if (audio) await fs.writeFile(outputPath, speechWav(audio), { mode: 0o600 });
     await playDeviceSpeech(outputPath, signal);
     return result;
   } finally { activeDevices.delete(key); }
