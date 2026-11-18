@@ -9,7 +9,11 @@ async function setupBrowser(control, ui, interactive) {
     const prepared = await ui.step('Set up Aglit AI browser extension', () => control('browser-setup'));
     ui.browserExtension(prepared);
   }
-  if (!interactive) return control('browser-status');
+  if (!interactive) {
+    browser = await control('browser-status');
+    if (browser.installed && browser.enabled && browser.connected === true) return browser;
+    throw Error('Browser setup is incomplete: the Aglit AI extension must be installed, enabled, and connected in its original Chrome profile. Run aglit browser setup to resume.');
+  }
   return ui.step('Waiting for Chrome extension connection', async () => {
     const deadline = Date.now() + 180000;
     do {
@@ -21,11 +25,8 @@ async function setupBrowser(control, ui, interactive) {
   });
 }
 async function setupOptionalBrowser(control, ui, interactive) {
-  try { return await setupBrowser(control, ui, interactive); }
-  catch (error) {
-    if (error.cancelled) throw error;
-    ui.info('Browser setup is incomplete: ' + error.message + '\nRetry with aglit browser setup.');
-    return { installed: false, enabled: false, detectionAvailable: false, setupRequired: true };
-  }
+  // Keep the existing init entrypoint, but require confirmed browser readiness.
+  // A failed setup must not be followed by a successful init result.
+  return setupBrowser(control, ui, interactive);
 }
 module.exports = {setupBrowser, setupOptionalBrowser};
