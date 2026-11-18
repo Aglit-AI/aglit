@@ -161,7 +161,7 @@ it('retries a failed restore without authorizing the cached chat before a succes
     sessionId: 'saved', employeeId: 'employee', deviceId: 'device',
     title: 'Saved chat', participants: [], openReason: 'restored',
   }]);
-  mockGetChat.mockRejectedValueOnce(Object.assign(new Error('Timed out'), { name: 'TimeoutError' }));
+  mockGetChat.mockRejectedValueOnce(new Error('Unexpected read failure'));
   const { result, unmount } = renderHook(() => {
     const chats = useWebChatDockStore(state => state.chats);
     return useRestoredDockChatState(chats, 'email:allen@aglit.ai');
@@ -182,6 +182,39 @@ it('retries a failed restore without authorizing the cached chat before a succes
   ]));
   expect(mockGetChat).toHaveBeenCalledTimes(2);
   unmount();
+});
+
+it('retries a visible restore once after remote read backoff without authorizing cached data', async () => {
+  jest.useFakeTimers();
+  try {
+    const chat: MiniChatDescriptor = {
+      sessionId: 'saved', employeeId: 'employee', deviceId: 'device',
+      title: 'Saved chat', participants: [], openReason: 'restored',
+    };
+    mockGetChat
+      .mockRejectedValueOnce(Object.assign(new Error('Device temporarily unreachable'), {
+        status: 503, retryAfterMs: 5_000,
+      }))
+      .mockResolvedValueOnce({
+        success: true, conversation: {
+          id: 'saved', employeeId: 'employee', sessionContext: { deviceId: 'device' },
+        },
+      });
+
+    const { result, unmount } = renderHook(() =>
+      useRestoredDockChatState([chat], 'email:allen@aglit.ai')
+    );
+    try {
+      await act(async () => { await jest.advanceTimersByTimeAsync(5_000); });
+      expect(mockGetChat).toHaveBeenCalledTimes(1);
+      expect(result.current.authorizedChatKeys).toEqual([]);
+      await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+      expect(mockGetChat).toHaveBeenCalledTimes(2);
+      expect(mockGetChat.mock.calls[1][2]).toMatchObject({ includeMessages: false });
+      expect(mockGetChat.mock.calls[1][4]).toMatchObject({ revalidateAuthorization: true, silentReconnect: true });
+      expect(result.current.authorizedChatKeys).toEqual([miniChatIdentityKey(chat)]);
+    } finally { unmount(); }
+  } finally { jest.useRealTimers(); }
 });
 
 it('keeps saved checks in flight when an explicitly opened chat joins the dock', async () => {

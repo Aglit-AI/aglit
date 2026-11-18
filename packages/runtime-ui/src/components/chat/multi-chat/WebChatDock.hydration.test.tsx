@@ -6,6 +6,7 @@ let mockTaskMetadata: unknown;
 let mockDocumentVisible = true;
 let mockWarmHistory = false;
 let mockWarmInvalidation = 0;
+const mockWarmSubscribers = new Set<() => void>();
 const mockRead = jest.fn();
 const mockRemove = jest.fn();
 const mockUpdate = jest.fn();
@@ -32,7 +33,11 @@ jest.mock('../../../utils/chatRouteSessionRead', () => ({
   warmChatHistorySnapshot: () => mockWarmHistory ? {} : null,
 }));
 jest.mock('../../../utils/warmChatRead', () => ({
-  subscribeWarmChatReads: () => () => {}, warmChatReadRevision: () => 0,
+  subscribeWarmChatReads: (listener: () => void) => {
+    mockWarmSubscribers.add(listener);
+    return () => mockWarmSubscribers.delete(listener);
+  },
+  warmChatReadRevision: () => 0,
   warmChatReadInvalidation: () => mockWarmInvalidation, revokeWarmChatRead: jest.fn(),
 }));
 jest.mock('../../../stores/remoteScopeStore', () => ({
@@ -298,4 +303,43 @@ it('keeps a visible chat mounted when the tab goes to the background', async () 
   expect(screen.getByText('Loaded conversation')).toBe(transcript);
   expect(mockRead).toHaveBeenCalledTimes(1);
   view.unmount();
+});
+
+it.each([
+  { status: 503, retryAfterMs: 5_000 },
+  { status: 401, code: 'scoped_chat_session_rejected' },
+])('reconnects a visible chat after a recoverable $status without surfacing an error', async failure => {
+  jest.useFakeTimers();
+  try {
+    mockRead.mockImplementationOnce(async () => {
+      if (failure.status === 401) {
+        mockWarmInvalidation++;
+        mockWarmSubscribers.forEach(listener => listener());
+      }
+      throw Object.assign(new Error('Request rejected'), failure);
+    });
+    const item = { ...chat, openReason: 'explicit' as const };
+    const view = render(<WebChatDock chats={[item]} onClose={jest.fn()} onExpand={jest.fn()} />);
+    try {
+      await act(async () => {
+        observers.filter(observer => !observer.disconnected && observer.targets.length).forEach(observer =>
+          observer.callback([{ isIntersecting: true, intersectionRatio: 1, target: observer.targets[0] } as IntersectionObserverEntry],
+            {} as IntersectionObserver));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(mockRead).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Couldn't load this chat.")).toBeNull();
+      expect(screen.queryByText('Loaded conversation')).toBeNull();
+      await act(async () => { await jest.advanceTimersByTimeAsync(5_099); });
+      expect(mockRead).toHaveBeenCalledTimes(1);
+      await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+      expect(mockRead).toHaveBeenCalledTimes(2);
+      expect(mockRead.mock.calls[1][4]).toMatchObject({ revalidateAuthorization: true, silentReconnect: true });
+      expect(screen.getByText('Loaded conversation')).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
+  } finally {
+    jest.useRealTimers();
+  }
 });

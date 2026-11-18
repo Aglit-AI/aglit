@@ -4,7 +4,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { customerHostChatDeviceMatches, isCustomerHostGuestView, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
-import { isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
+import { chatReadReconnectDelay, isConfirmedMissingChatError, shouldRevokeChatRead } from '../utils/restoredChatRead';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { followOpenTaskReassignment } from '../utils/taskReassignmentNavigation';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
@@ -18,6 +18,20 @@ import {
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
 } from '../config/api-auth-storage';
 import { type MiniChatDescriptor, miniChatIdentityKey, requiresDockChatRead, useWebChatDockStore } from '../stores/webChatDockStore';
+
+function waitForRestoreRetry(signal: AbortSignal, delayMs: number): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const complete = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', complete);
+      resolve();
+    };
+    const timer = window.setTimeout(complete, delayMs);
+    signal.addEventListener('abort', complete, { once: true });
+  });
+}
+
 /** Restoring a saved layout requires a fresh read of each otherwise-unverified chat. */
 export function useRestoredDockChatState(
   chats: MiniChatDescriptor[],
@@ -173,38 +187,53 @@ export function useRestoredDockChatState(
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
           let includeFirstPage = initialPages.has(key) && !keys.has(key);
-          try {
-            const result = await deviceQueue.run(
-              JSON.stringify([accountScopeKey, key, requestGeneration]),
-              async () => {
-                if (!currentRequest()) return null;
-                const read = () => getRuntimeAPI().getChat(
-                  chat.sessionId,
-                  chat.employeeId,
-                  includeFirstPage
-                    ? INITIAL_CHAT_HISTORY_READ
-                    : { includeMessages: false, includeToolExecutions: false },
-                  chat.deviceId,
-                  {
-                    revalidateAuthorization: true,
-                    timeoutMs: isCustomerHostGuestView() ? 30_000 : 8_000,
-                    signal: controller.signal,
-                  }
-                );
-                try {
-                  return await read();
-                } catch (error) {
-                  const failure = error as { status?: number } | null;
-                  if (!currentRequest() || !includeFirstPage ||
-                      shouldRevokeChatRead(error) ||
-                      ![500, 502, 503, 504].includes(failure?.status ?? 0)) throw error;
-                  // A failed transcript page cannot establish whether the saved chat is
-                  // accessible. Read the same scoped conversation without history.
-                  includeFirstPage = false;
-                  return read();
+          let silentReconnect = false;
+          const readQueued = () => deviceQueue.run(
+            JSON.stringify([accountScopeKey, key, requestGeneration]),
+            async () => {
+              if (!currentRequest()) return null;
+              const read = () => getRuntimeAPI().getChat(
+                chat.sessionId,
+                chat.employeeId,
+                includeFirstPage
+                  ? INITIAL_CHAT_HISTORY_READ
+                  : { includeMessages: false, includeToolExecutions: false },
+                chat.deviceId,
+                {
+                  revalidateAuthorization: true,
+                  ...(silentReconnect ? { silentReconnect } : {}),
+                  timeoutMs: isCustomerHostGuestView() ? 30_000 : 8_000,
+                  signal: controller.signal,
                 }
+              );
+              try {
+                return await read();
+              } catch (error) {
+                const failure = error as { status?: number; retryAfterMs?: number } | null;
+                if (!currentRequest() || !includeFirstPage || failure?.retryAfterMs != null ||
+                    shouldRevokeChatRead(error) ||
+                    ![500, 502, 503, 504].includes(failure?.status ?? 0)) throw error;
+                // A failed transcript page cannot establish whether the saved chat is
+                // accessible. Read the same scoped conversation without history.
+                includeFirstPage = false;
+                return read();
               }
-            );
+            }
+          );
+          try {
+            let result: Awaited<ReturnType<typeof readQueued>>;
+            try {
+              result = await readQueued();
+            } catch (error) {
+              const delayMs = chatReadReconnectDelay(error, 0);
+              if (!currentRequest() || !initialPages.has(key) || keys.has(key) || delayMs === null) throw error;
+              // Wait outside the device queue so the cooldown takes no read slot.
+              includeFirstPage = false;
+              silentReconnect = true;
+              await waitForRestoreRetry(controller.signal, delayMs);
+              if (!currentRequest() || document.visibilityState === 'hidden') throw error;
+              result = await readQueued();
+            }
             if (!currentRequest()) return;
             if (!result) return;
             if (result.success === false) throw result;

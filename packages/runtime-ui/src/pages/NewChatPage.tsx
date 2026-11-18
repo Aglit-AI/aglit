@@ -10,7 +10,6 @@ import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { ActivityStreamDialog } from '@/components/chat/dialog/ActivityStreamDialog';
 import { openStreamAuditTarget } from '@/components/chat/multi-chat/streamAuditNavigation';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
-import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
 import { EmployeeLoadingState } from '@/components/aglit/EmployeeLoadingState';
 import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
@@ -84,6 +83,7 @@ import { AlertTriangle, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
+import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
@@ -1164,6 +1164,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     async (input: {
       sessionId: string;
       employeeId: string;
+      agentName?: string;
       deviceId?: string | null;
       message: string;
       attachments?: SendMessageAttachmentInput[] | null;
@@ -1193,7 +1194,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       const clientMessageId = appendNewChatLaunchMessage(input);
 
-      const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.employeeId);
+      const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.employeeId, input.agentName);
 
       const createdAt = Date.now();
       try {
@@ -2890,7 +2891,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agents, availableEmployees]
   );
   const openLaunchedTextChat = React.useCallback(
-    (sessionId: string, launchEmployeeId: string) => {
+    (sessionId: string, launchEmployeeId: string, initialMessage: string) => {
       const trimmedSessionId = sessionId.trim();
       const trimmedEmployeeId = launchEmployeeId.trim() || employeeId;
       if (!trimmedSessionId) {
@@ -2917,7 +2918,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         openMiniChat({
           sessionId: trimmedSessionId,
           employeeId: trimmedEmployeeId,
-          title: '',
+          title: buildTitleFromMessage(initialMessage),
           hasExplicitTitle: false,
           participants: [{ id: trimmedEmployeeId, name: resolveLaunchedAgentName(trimmedEmployeeId) }],
           examplePhrases: resolveLaunchedAgentExamplePhrases(trimmedEmployeeId),
@@ -4133,6 +4134,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             dispatch = queuePendingRemoteNewChatLaunch({
               sessionId: resolvedSessionId,
               employeeId: launchEmployeeId,
+              agentName: resolveLaunchedAgentName(launchEmployeeId),
               deviceId: effectiveRemoteDeviceId,
               message: trimmedDraft,
               attachments: initialAttachments,
@@ -4156,7 +4158,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               agentName: agentDisplayName,
             }
           );
-          openLaunchedTextChat(resolvedSessionId, launchEmployeeId);
+          openLaunchedTextChat(resolvedSessionId, launchEmployeeId, trimmedDraft);
           hideSubmission();
           await dispatch;
           console.log('[NewChatPage] handleSubmit:navigate', {
@@ -4218,6 +4220,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionEmployeeId,
       employeeId,
       openLaunchedTextChat,
+      resolveLaunchedAgentName,
 
       composerAttachmentKey,
       submissionAccount,
@@ -4845,27 +4848,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedEmployee,
   ]);
 
-  const remoteWorkspaceHeaderSelector = (
-    <RemoteEmployeeSelector
-      devices={headerSelectorDevices}
-      selectedDeviceId={headerSelectorSelectedDeviceId}
-      onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-      onSelectDevice={selectEmployeeDevice}
-      onDeleteDevice={deviceId => {
-        if (!onDeleteRemoteHeaderDevice) throw Error('Employee removal is unavailable');
-        return onDeleteRemoteHeaderDevice(deviceId);
-      }}
-      devicePreviewSrcs={devicePreviewSrcs}
-      onOpenAgentSettings={target => {
-        openAgentConfigForTarget({
-          employeeId: target.employeeId,
-          agentName: target.agentName,
-          device: useLocalDesktopTransport && target.device?.deviceId === headerSelectorSelectedDeviceId ? undefined : target.device,
-        });
-      }}
-    />
-  );
-
   const handleRecentEmployeeSelect = (deviceId: string) => {
     selectEmployeeDevice(deviceId);
     setChatsDrawerOpen(false);
@@ -4898,7 +4880,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <EmployeePageHeader
-            selector={activeChatSessionId || (pendingSubmission && !pendingSubmission.windowed) ? remoteWorkspaceHeaderSelector : null}
+            selector={null}
             recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
@@ -5116,7 +5098,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   <div className="aglit-new-chat-composer-surface pointer-events-auto relative mx-auto w-full max-w-[960px]">
                     <NewChatProjectCard
-                      employeeSelector={remoteWorkspaceHeaderSelector}
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       key={projectScopeKey}
                       employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}

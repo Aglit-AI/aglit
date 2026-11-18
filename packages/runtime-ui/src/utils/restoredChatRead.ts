@@ -15,6 +15,25 @@ export function isConfirmedMissingChatError(error: unknown): boolean {
     .some(message => typeof message === 'string' && /^(?:chat|conversation|session|thread) (?:not found|has been deleted|was deleted|is deleted)[.!]?$/i.test(message.trim()));
 }
 
+export const SCOPED_CHAT_SESSION_REJECTED = 'scoped_chat_session_rejected';
+
+export function chatReadReconnectDelay(error: unknown, attempt: number): number | null {
+  if (!error || typeof error !== 'object') return null;
+  const failure = error as { status?: number; code?: string; name?: string; retryAfterMs?: number };
+  if (failure.status === 401 && failure.code === SCOPED_CHAT_SESSION_REJECTED) {
+    return attempt === 0 ? 5_100 : null;
+  }
+  if (failure.name !== 'TimeoutError' && ![408, 502, 503, 504, 524, 530].includes(failure.status ?? 0)) {
+    return null;
+  }
+  const delay = [5_100, 10_000][attempt];
+  if (delay === undefined) return null;
+  const retryAfter = failure.retryAfterMs;
+  return typeof retryAfter === 'number' && Number.isFinite(retryAfter)
+    ? Math.max(delay, Math.min(15_000, retryAfter))
+    : delay;
+}
+
 /** Transient reads cannot revoke an earlier successful read of the same scope. */
 export function shouldRevokeChatRead(error: unknown): boolean {
   if (isConfirmedMissingChatError(error)) return true;

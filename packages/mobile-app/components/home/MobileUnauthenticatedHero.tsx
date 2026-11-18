@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
+import {useLoginProviders} from '../../../host-setup-shared/src/account-server/useLoginProviders';
+import {API_BASE_URL} from '../../config/mobileRuntimeConfig';
+import {mobileAccountServerController} from '../../on-device-computer/accountServer';
 import { ActivityIndicator, Platform, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
@@ -59,6 +62,35 @@ export function MobileUnauthenticatedHero({
   logoBadge,
   showSocialButtons = true,
 }: MobileUnauthenticatedHeroProps) {
+  const origin = new URL(API_BASE_URL).origin;
+  const options = useLoginProviders(origin);
+  const [companyPending, setCompanyPending] = useState(false);
+  const [companyStarting, setCompanyStarting] = useState(false);
+  const [companyError, setCompanyError] = useState<string | null>(null);
+  const hasProvider = (id: string) => options.providers.some(provider => provider.id === id && provider.protocol === 'native');
+  useEffect(() => {
+    if (!companyPending || companyStarting) return;
+    let live = true;
+    const timer = setInterval(() => {
+      void mobileAccountServerController.run({action: 'get_account_server'}).then(result => {
+        const value = result as {pending?: boolean; error?: string | null};
+        if (!live) return;
+        if (!value.pending) {setCompanyPending(false); setCompanyError(value.error ?? null);}
+      }).catch(() => {if (live) {setCompanyPending(false); setCompanyError('Could not complete sign-in. Try again.');}});
+    }, 1500);
+    return () => {live = false; clearInterval(timer);};
+  }, [companyPending, companyStarting]);
+  const signInWithCompany = async (id: string) => {
+    setCompanyError(null);
+    setCompanyPending(true);
+    setCompanyStarting(true);
+    try {
+      const selected = await mobileAccountServerController.run({action: 'get_account_server'}) as {custom?: boolean; origin?: string};
+      if (!selected.custom || selected.origin !== origin) await mobileAccountServerController.run({action: 'set_account_server', server_url: origin});
+      await mobileAccountServerController.run({action: 'sign_in_account_server', provider_id: id});
+    } catch (error) {setCompanyPending(false); setCompanyError(error instanceof Error ? error.message : 'Could not start sign-in.');}
+    finally {setCompanyStarting(false);}
+  };
   const titleSegments = [
     { accent: titleFirstAccent, rest: titleFirstRest },
     { accent: titleSecondAccent, rest: titleSecondRest },
@@ -94,6 +126,11 @@ export function MobileUnauthenticatedHero({
 
         <View style={styles.unauthenticatedSection}>
           <View style={styles.signInButtonsContainer}>
+            {options.loading ? <Text accessibilityRole="text">Loading sign-in options…</Text> : null}
+            {options.error ? <TouchableOpacity accessibilityRole="button" onPress={options.reload}><Text>{options.error} Retry</Text></TouchableOpacity> : null}
+            {companyError ? <Text accessibilityRole="alert" style={styles.errorText}>{companyError}</Text> : null}
+            {options.providers.filter(provider => provider.protocol === 'oidc').map(provider => <TouchableOpacity key={provider.id} accessibilityRole="button" disabled={isSigningIn || companyPending} onPress={() => void signInWithCompany(provider.id)} style={styles.emailButton}><View style={styles.emailButtonContent}><Text style={styles.emailButtonLabel}>{companyPending ? 'Complete sign-in in your browser…' : `Continue with ${provider.displayName}`}</Text></View></TouchableOpacity>)}
+            {hasProvider('email') ? (
             <TouchableOpacity
               style={styles.emailButton}
               onPress={onShowEmailLogin}
@@ -106,8 +143,9 @@ export function MobileUnauthenticatedHero({
                 <Text style={styles.emailButtonLabel}>{emailLabel}</Text>
               </View>
             </TouchableOpacity>
+            ) : null}
 
-            {showSocialButtons ? (
+            {showSocialButtons && hasProvider('google') ? (
               <TouchableOpacity
                 style={[styles.googleButton, isSigningIn && styles.googleButtonDisabled]}
                 disabled={isSigningIn}
@@ -147,7 +185,7 @@ export function MobileUnauthenticatedHero({
               </TouchableOpacity>
             ) : null}
 
-            {showSocialButtons && Platform.OS === 'ios' ? (
+            {showSocialButtons && hasProvider('apple') && Platform.OS === 'ios' ? (
               <TouchableOpacity
                 style={[
                   styles.appleButton,

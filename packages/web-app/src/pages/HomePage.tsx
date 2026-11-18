@@ -1,4 +1,5 @@
 import { publicWebUrl } from '../publicWebEnvironment';
+import {useLoginProviders} from '../../../host-setup-shared/src/account-server/useLoginProviders';
 import { AuthenticationDialogHeader } from '../../../shared-ui/src/components/AuthenticationDialogHeader';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import {
@@ -41,6 +42,7 @@ import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } f
 import { HomeHeroInstallCommand, HomeHeroNavigation, HomeNextSection, HomeSandboxDownload } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
+  API_BASE_URL,
   APP_ORIGIN,
   DOMAIN_NAME,
   HOME_ORIGIN,
@@ -631,6 +633,9 @@ function MarketingHomePage() {
   const loginRequested = new URLSearchParams(search).get('login') === '1';
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
+  const loginOrigin = new URL(API_BASE_URL, typeof window === 'undefined' ? HOME_ORIGIN : window.location.origin).origin;
+  const loginOptions = useLoginProviders(loginOrigin, isLoginDialogOpen);
+  const hasLoginProvider = (id: string) => loginOptions.providers.some(provider => provider.id === id && provider.protocol === 'native');
   const [isLoginDialogEmailMode, setIsLoginDialogEmailMode] = useState(false);
   const loginDialogSurface: 'marketing_nav' = 'marketing_nav';
   const [pendingPostLoginRedirect, setPendingPostLoginRedirect] = useState<string | null>(() =>
@@ -2164,6 +2169,10 @@ function MarketingHomePage() {
                 <AuthenticationDialogHeader title="Sign in or sign up"
                   description="Continue with your preferred sign-in method." onClose={cancelLoginDialog} />
                 <div className="space-y-3 bg-white px-8 pb-8 text-black">
+                  {loginOptions.loading ? <p role="status">Loading sign-in options…</p> : null}
+                  {loginOptions.error ? <p role="alert">{loginOptions.error} <button type="button" onClick={loginOptions.reload}>Retry</button></p> : null}
+                  {loginOptions.providers.filter(provider => provider.protocol === 'oidc').map(provider => <button key={provider.id} type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="flex w-full items-center justify-center rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-semibold text-white">Continue with {provider.displayName}</button>)}
+                  {hasLoginProvider('email') ? (
                   <button
                     type="button"
                     onClick={openLoginEmailDialog}
@@ -2171,10 +2180,12 @@ function MarketingHomePage() {
                   >
                     <span>Login with Company Email</span>
                   </button>
+                  ) : null}
                   <div className="pt-1 text-center text-xs uppercase tracking-[0.18em] text-black/45">
                     Or continue with
                   </div>
                   <div className="space-y-2">
+                    {hasLoginProvider('google') ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -2207,6 +2218,8 @@ function MarketingHomePage() {
                       )}
                       <span>Continue with Google</span>
                     </button>
+                    ) : null}
+                    {hasLoginProvider('apple') ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -2227,6 +2240,7 @@ function MarketingHomePage() {
                       )}
                       <span>Continue with Apple</span>
                     </button>
+                    ) : null}
                   </div>
                   {loginAuthError && <p className="text-sm text-rose-300">{loginAuthError}</p>}
                 </div>
