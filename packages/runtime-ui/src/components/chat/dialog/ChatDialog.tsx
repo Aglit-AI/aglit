@@ -3801,6 +3801,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Realtime endpointing dispatches through the canonical chat handler on every platform.
   const voiceServerLoopEnabled = false;
 
+  const showVoiceAvatarToggle = false;
   const [avatarVisible, setAvatarVisible] = useState(false);
   const avatarDefaults = useMemo(() => defaultStorybookForEmployee(resolvedAgentName, agent?.providerSettings?.voiceGender), [resolvedAgentName, agent?.providerSettings?.voiceGender]);
   const { settings: avatarSettings, run: runAvatarTool } = useStorybook(
@@ -7187,7 +7188,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </div>
         ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      {isVoiceMode && (
+      {showVoiceAvatarToggle && isVoiceMode && (
         <div className="absolute right-3 bottom-0 z-20 flex h-9 w-14 items-center justify-center rounded-t-xl border border-b-0 border-black/15 bg-white shadow-sm">
         <button
           type="button"
