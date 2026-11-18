@@ -83,6 +83,7 @@ import { AlertTriangle, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
+import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
@@ -1163,6 +1164,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     async (input: {
       sessionId: string;
       employeeId: string;
+      agentName?: string;
       deviceId?: string | null;
       message: string;
       attachments?: SendMessageAttachmentInput[] | null;
@@ -1192,7 +1194,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       const clientMessageId = appendNewChatLaunchMessage(input);
 
-      const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.employeeId);
+      const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.employeeId, input.agentName);
 
       const createdAt = Date.now();
       try {
@@ -2889,7 +2891,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agents, availableEmployees]
   );
   const openLaunchedTextChat = React.useCallback(
-    (sessionId: string, launchEmployeeId: string) => {
+    (sessionId: string, launchEmployeeId: string, initialMessage: string) => {
       const trimmedSessionId = sessionId.trim();
       const trimmedEmployeeId = launchEmployeeId.trim() || employeeId;
       if (!trimmedSessionId) {
@@ -2916,7 +2918,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         openMiniChat({
           sessionId: trimmedSessionId,
           employeeId: trimmedEmployeeId,
-          title: '',
+          title: buildTitleFromMessage(initialMessage),
           hasExplicitTitle: false,
           participants: [{ id: trimmedEmployeeId, name: resolveLaunchedAgentName(trimmedEmployeeId) }],
           examplePhrases: resolveLaunchedAgentExamplePhrases(trimmedEmployeeId),
@@ -4132,6 +4134,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             dispatch = queuePendingRemoteNewChatLaunch({
               sessionId: resolvedSessionId,
               employeeId: launchEmployeeId,
+              agentName: resolveLaunchedAgentName(launchEmployeeId),
               deviceId: effectiveRemoteDeviceId,
               message: trimmedDraft,
               attachments: initialAttachments,
@@ -4155,7 +4158,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               agentName: agentDisplayName,
             }
           );
-          openLaunchedTextChat(resolvedSessionId, launchEmployeeId);
+          openLaunchedTextChat(resolvedSessionId, launchEmployeeId, trimmedDraft);
           hideSubmission();
           await dispatch;
           console.log('[NewChatPage] handleSubmit:navigate', {
@@ -4217,6 +4220,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionEmployeeId,
       employeeId,
       openLaunchedTextChat,
+      resolveLaunchedAgentName,
 
       composerAttachmentKey,
       submissionAccount,

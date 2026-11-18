@@ -591,6 +591,7 @@ const MiniChat = memo(function MiniChat({
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
       fallback: persistedTaskTitle || chat.title,
+      messages: conversation.messages,
     });
     updateChat(chat, {
       employeeId: resolvedEmployeeId,
@@ -629,6 +630,7 @@ const MiniChat = memo(function MiniChat({
     const metadata = projectCanonicalSessionMetadata({
       sessionId: chat.sessionId,
       title: conversation.title,
+      messages: conversation.messages,
       sessionContext: conversation.sessionContext,
       taskId: linkedTaskId,
       fallbackTitle: persistedTaskTitle || chat.title,
