@@ -4,11 +4,11 @@ import { getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai
 import { isDeviceOffline } from '../components/aglit/RemoteEmployeeSelector.model';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { DISCONNECTED_COMPUTER_WARNING } from '../utils/employeeConnectionError';
+import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../utils/employeeConnectionError';
 
 export const employeeConnectionWarnings = {
   disconnected: DISCONNECTED_COMPUTER_WARNING,
-  pairing: 'Pair this team in Teams to connect to this computer.',
+  pairing: TEAM_PAIRING_REQUIRED_WARNING,
 };
 
 function browserNeedsPairing(deviceId: string, account: string) {

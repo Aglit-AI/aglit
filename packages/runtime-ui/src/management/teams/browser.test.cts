@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import { managementComponents } from '../../../../shared-ui/src/management/index';
 import { teamManagementBrowser } from './browser';
-import { DISCONNECTED_COMPUTER_WARNING } from '../../utils/employeeConnectionError';
+import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../../utils/employeeConnectionError';
 
 function browserFixture(t: TestContext, fetch: typeof globalThis.fetch) {
   const dom = new JSDOM('<main><div id="message"></div><div id="teams"></div><div id="team-title"></div><a id="team-back"></a><div id="team-breadcrumb-separator"></div></main>',
@@ -152,6 +152,34 @@ test('team and roster warnings name one or more disconnected computers', async t
   disconnected.add('3');
   document.dispatchEvent(new dom.window.Event('aglit:team-connection-status'));
   assert.equal(badge.getAttribute('aria-label'), 'Eglit, Agle, and Milly are disconnected.');
+});
+
+test('the team 2FA action only appears when a computer needs browser verification', async t => {
+  const team = { teamId: 'demo', teamName: 'Demo Team', canManage: true, members: [],
+    agents: [{ deviceId: 'computer', name: 'Agle' }] };
+  const dom = browserFixture(t, async () => Response.json({ partial: false, teams: [team] }));
+  const { document } = dom.window;
+  let warning: string | undefined;
+  const connected: string[] = [];
+  await teamManagementBrowser(managementComponents, document, () => ({}), '/api/team/access',
+    () => true, undefined, { selected: 'demo', select() {}, connect: id => { connected.push(id); },
+      connectionWarning: () => warning }, createTeamAccessClient);
+  const button = document.querySelector<HTMLButtonElement>('.team-pairing-action')!;
+  const setWarning = (value?: string) => {
+    warning = value;
+    document.dispatchEvent(new dom.window.Event('aglit:team-connection-status'));
+  };
+  assert.equal(button.hidden, true);
+  setWarning(DISCONNECTED_COMPUTER_WARNING);
+  assert.equal(button.hidden, true);
+  setWarning(TEAM_PAIRING_REQUIRED_WARNING);
+  assert.equal(button.hidden, false);
+  assert.match(button.textContent!, /Complete 2FA to Access this Team/);
+  assert.equal(button.querySelector('.team-connection-warning')?.textContent, '!');
+  button.click();
+  assert.deepEqual(connected, ['demo']);
+  setWarning();
+  assert.equal(button.hidden, true);
 });
 
 test('collapsed teams show the shared password count and Team Edit uses the same list', async t => {

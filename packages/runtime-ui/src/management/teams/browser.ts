@@ -1,4 +1,4 @@
-import { DISCONNECTED_COMPUTER_WARNING } from '../../utils/employeeConnectionError';
+import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../../utils/employeeConnectionError';
 import type { TeamSecuritySnapshot } from './index';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -36,9 +36,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
   });
   const personalOpen = new Set<string>();
   const warningDevices = new WeakMap<HTMLElement, Team['agents']>();
+  const pairingActions = new WeakMap<HTMLElement, Team['agents']>();
   const deviceNames = new Intl.ListFormat('en', { type: 'conjunction' });
   const updateWarnings = () => {
     for (const element of root.querySelectorAll<HTMLElement>('.team-connection-warning')) {
+      if (!warningDevices.has(element)) continue;
       const disconnected: string[] = [];
       const warnings = new Set<string>();
       for (const device of warningDevices.get(element) ?? []) {
@@ -55,6 +57,10 @@ export async function teamManagementBrowser(management: typeof managementCompone
       element.textContent = message ? '!' : '';
       element.title = message;
       element.setAttribute('aria-label', message);
+    }
+    for (const element of root.querySelectorAll<HTMLElement>('.team-pairing-action')) {
+      element.hidden = !pairingActions.get(element)?.some(device =>
+        navigation?.connectionWarning?.(device.deviceId) === TEAM_PAIRING_REQUIRED_WARNING);
     }
   };
   scope.addEventListener('aglit:team-connection-status', updateWarnings, { signal });
@@ -512,9 +518,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(people, peopleHeader);
       append(membersPanel, people);
       append(computersPanel, aiRoster(team));
-      if ((team.canManage || team.members.some(member => member.status === 'accepted')) && navigation?.connect) {
-        append(computersPanel, action('Verify this browser', async () => { navigation.connect!(team.teamId, team.teamName); }),
-          el('p', 'Use a one-time code from an enrolled team computer to approve access from this browser.', 'muted'));
+      if (navigation?.connect) {
+        const pairing = action(TEAM_PAIRING_REQUIRED_WARNING, async () => {
+          if (!pairing.hidden) navigation.connect!(team.teamId, team.teamName);
+        });
+        pairing.classList.add('team-pairing-action');
+        pairing.hidden = true;
+        const icon = el('span', '!', 'team-connection-warning');
+        icon.setAttribute('aria-hidden', 'true');
+        pairing.prepend(icon, ' ');
+        pairingActions.set(pairing, team.agents);
+        append(computersPanel, pairing);
       }
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
@@ -587,11 +601,14 @@ export async function teamManagementBrowser(management: typeof managementCompone
         append(personText, el('strong', member.email), el('small', member.role === 'team_admin' ? 'Administrator' : 'Member'));
         append(identity, avatar, personText);
         append(person, identity);
-        const status = member.status === 'accepted' ? 'Active' : member.status === 'pending' ? 'Invited' : 'Revoked';
-        const acceptance = el('td'), badge = statusBadge(status, 'access-status');
-        badge.dataset.memberStatus = member.status;
-        append(acceptance, badge);
-        if (member.acceptedAt && member.status === 'accepted') append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
+        const acceptance = el('td');
+        if (member.status !== 'accepted') {
+          const badge = statusBadge(member.status === 'pending' ? 'Invited' : 'Revoked', 'access-status');
+          badge.dataset.memberStatus = member.status;
+          append(acceptance, badge);
+        } else if (member.acceptedAt) {
+          append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
+        }
         append(row, person, acceptance);
         const controls = el('td');
         if (team.canManage && member.status === 'pending') append(controls, action('Resend', async () => {
