@@ -138,20 +138,20 @@ export class SshTunnelService {
   async remote(action: 'open' | 'close', email: string, token: string, body: any) {
     const session = await this.assertIncoming(email, token);
     const binding = JSON.stringify([email, session]);
-    if (action === 'open') return this.incoming.open(binding, body.public_key, async () => { await this.assertIncoming(email, token, session); });
+    if (action === 'open') return this.incoming.open(binding, body.public_key, async () => { await this.assertIncoming(email, token, session); }, body.purpose);
     await this.incoming.close(body.tunnel_id, binding); return { closed: true };
   }
   async claimStream(email: string, token: string, sessionId: string, tunnelId: string) {
     await this.assertIncoming(email, token, sessionId);
     return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
   }
-  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string }) {
+  async connect(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' }) {
     if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
     this.connecting++;
     try { return await this.connectPrepared(input); }
     finally { this.connecting--; }
   }
-  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string }) {
+  private async connectPrepared(input: { device_id: string; identity_fingerprint?: string; challenge_id?: string; code?: string; purpose?: 'smb3' }) {
     const owner = await this.owner(), status = await this.status();
     if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
     if (!status.device_id) throw Error('SSH local registered device required');
@@ -181,7 +181,7 @@ export class SshTunnelService {
       requestPrivateDevice(operation === 'closeSshTunnel' ? { ...deps, identity: () => identity(false) } : deps, operation, body, AbortSignal.timeout(20000), { challenge_id: input.challenge_id, code: input.code });
     try {
       const identityFile = await createSshKey(directory, 'identity');
-      const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile) });
+      const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile), ...(input.purpose ? { purpose: input.purpose } : {}) });
       if (!response.ok) throw Error(`SSH tunnel request failed (HTTP ${response.status})`);
       const result = await response.json() as { tunnel_id: string; username: string; host_key: string };
       if (!/^[a-f0-9-]{36}$/.test(result.tunnel_id) || !/^[A-Za-z0-9._-]{1,64}$/.test(result.username) || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(result.host_key))
