@@ -1,17 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
+import { BookOpen, Box, Check, ChevronDown, Copy, Terminal } from 'lucide-react';
 import { DesktopPlatformIcon } from '../../../runtime-ui/src/components/chat/shared/DesktopPlatformIcon';
 import androidPlatformIcon from '../assets/android-platform.svg?inline';
 import { CustomerDownloadButton } from './CustomerDownloadButton';
 import { CUSTOMER_STORE_LINKS, useCustomerDownload } from '../hooks/useCustomerDownload';
 
-import { CLI_INSTALL_COMMAND as INSTALL_COMMAND } from '../publicWebEnvironment';
+import { CLI_INSTALL_COMMAND } from '../publicWebEnvironment';
 
 export function HomeHeroInstallCommand() {
+  const command = CLI_INSTALL_COMMAND;
   const [copyStatus, setCopyStatus] = useState('Copy install command');
   const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText(INSTALL_COMMAND);
+      await navigator.clipboard.writeText(command);
       setCopyStatus('Copied');
     } catch {
       setCopyStatus('Could not copy. Select the command to copy it.');
@@ -21,7 +22,7 @@ export function HomeHeroInstallCommand() {
     <div className="home-hero-command">
       <Terminal size={21} aria-hidden="true" />
       <div className="home-hero-command-scroll" tabIndex={0} role="region" aria-label="Install command, scroll horizontally to read">
-        <code>{INSTALL_COMMAND}</code>
+        <code>{command}</code>
       </div>
       <button type="button" onClick={() => { void copyCommand(); }} aria-label={copyStatus} title={copyStatus}>
         {copyStatus === 'Copied' ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
@@ -45,15 +46,18 @@ export function DownloadPlatformLinks() {
 export function HomeHeroNavigation({ consoleHref, onConsoleClick }: { consoleHref: string; onConsoleClick: () => void }) {
   return (
     <div className="home-hero-navigation">
-      <a href={consoleHref} className="home-hero-action-button" data-analytics-skip="true" onClick={event => {
+      <a href="/docs" className="home-hero-action-button">
+        <BookOpen size={16} aria-hidden="true" />
+        Docs
+      </a>
+      <a href={consoleHref} className="home-hero-action-button home-hero-console-button" data-analytics-skip="true" onClick={event => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         onConsoleClick();
       }}>
         <Terminal size={16} aria-hidden="true" />
-        Control Console
+        Console
       </a>
-      <HomeSandboxDownload />
     </div>
   );
 }
@@ -112,5 +116,13 @@ export function HomeSandboxDownload() {
         <DownloadPlatformLinks />
       </nav>
     </div>
+  );
+}
+
+export function HomeNextSection({ id, label, className = '' }: { id: string; label: string; className?: string }) {
+  return (
+    <a href={`#${id}`} className={`home-next-section ${className}`} aria-label={`Next section: ${label}`}>
+      <ChevronDown size={18} aria-hidden="true" />
+    </a>
   );
 }

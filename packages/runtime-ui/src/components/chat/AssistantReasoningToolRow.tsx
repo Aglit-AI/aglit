@@ -129,20 +129,7 @@ export const AssistantReasoningToolRow = React.memo(
     );
     const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
 
-    const compactPreview = row.tool.metadata?.compactHistoryPreview === true;
-    const previewNode = compactPreview ? (
-      row.frameSrc || typeof row.tool.result === 'string' ? (
-        <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
-          {row.frameSrc ? (
-            <ToolLiveStreamPreview frameSrc={row.frameSrc} hideHeader maxHeight="96px" />
-          ) : (
-            <p className="line-clamp-3 whitespace-pre-wrap break-words px-2 py-1 text-neutral-600">
-              {row.tool.result}
-            </p>
-          )}
-        </TimelinePreviewViewport>
-      ) : null
-    ) : hasFormatted ? (
+    const previewNode = hasFormatted ? (
       <LazyPreview minHeight={previewMinHeight}>
         <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
           <TimelineToolPreviewProvider value={timelinePreviewValue}>

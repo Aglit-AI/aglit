@@ -4,8 +4,8 @@ import { VoiceWaveButton } from '@aglit-ai/runtime-ui/homepage-demo';
 import './HomeConversationDemo.css';
 
 export const homeConversationExamples = [
-  { title: 'Checkout review', agent: 'James', device: 'MacBook Pro', status: 'Working', prompt: 'Check the checkout total on desktop.', response: 'The total updates as expected. I attached the checkout screenshot.' },
-  { title: 'Mobile regression', agent: 'Maya', device: 'Windows PC', status: 'Ready for review', prompt: 'Review the receipt on a narrow screen.', response: 'The receipt is readable at phone width. The mobile checks passed.' },
+  { agent: 'Maya', device: 'MacBook Pro', prompt: 'Check the release preview.', response: 'The total updates as expected. I saved a screenshot.' },
+  { agent: 'Jules', device: 'Windows PC', prompt: 'Run the release checks.', response: 'Both checks passed. The browser preview is ready to review.' },
 ] as const;
 
 export function HomeVoiceDemo({ selected }: { selected: number }) {

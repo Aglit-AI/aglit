@@ -1,60 +1,27 @@
 import { useId, useState } from 'react';
-import { ChevronDown, Columns2, Globe, Headphones, MessageCircle, Monitor, ShieldCheck, Terminal } from 'lucide-react';
-import { ChatCard, ChatComposerSendIcon, ChatParticipantAvatar, getChatCardBubbleClass, NewChatComposerFrame } from '@aglit-ai/runtime-ui/homepage-demo';
+import { Globe, Headphones, ImageIcon, Monitor, ShieldCheck, Terminal } from 'lucide-react';
+import { ChatCard, ChatComposerSendIcon, ChatParticipantAvatar, getChatCardBubbleClass, NewChatComposerFrame, StreamPreviewThumbnailFrame } from '@aglit-ai/runtime-ui/homepage-demo';
 import checkoutProof from './homepage-checkout-proof.jpg';
 import { homeConversationExamples, HomeVoiceDemo } from './HomeConversationDemo';
 import { HomeSharedDesktop } from './HomeSharedDesktop';
+import { HomeTourDialog } from './HomeTourDialog';
+import { tourEmployees } from './homepageTourFixtures';
 import './HomeWorkspaceDemo.css';
 
-const resources = [
+const streams = [
   { name: 'Desktop', icon: Monitor },
-  { name: 'Browser', icon: Globe },
   { name: 'Terminal', icon: Terminal },
-  { name: 'Voice', icon: Headphones },
+  { name: 'Browser', icon: Globe },
 ] as const;
 
+type StreamName = (typeof streams)[number]['name'];
+
 export function HomeWorkspaceDemo() {
-  const [active, setActive] = useState(0);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const switcherId = useId();
-  const [showMultiple, setShowMultiple] = useState(false);
-
   return (
-    <div className="tour-workspace aglit-remote-chat-light-theme" data-multi={showMultiple}>
-
-      <div className="tour-workspace-sessions">
-        {homeConversationExamples.map((chat, index) => (
-          <div key={chat.title} hidden={!showMultiple && active !== index}>
-            <WorkspaceChat chat={chat} index={index} active={showMultiple || active === index} />
-          </div>
-        ))}
-      </div>
-      <nav className="tour-chat-dock" aria-label="Open chats">
-        {homeConversationExamples.map((chat, index) => (
-          <button key={chat.title} type="button" aria-label={`Open ${chat.title}`}
-            aria-pressed={!showMultiple && active === index} onClick={() => { setActive(index); setShowMultiple(false); }}>
-            <MessageCircle size={14} aria-hidden="true" /><span>{chat.title}</span>
-          </button>
-        ))}
-        <button type="button" aria-pressed={showMultiple} onClick={() => setShowMultiple(value => !value)}>
-          <Columns2 size={14} aria-hidden="true" />Multi Chat
-        </button>
-        <div className="tour-chat-switcher">
-          <button type="button" aria-label="Recent chats" aria-expanded={switcherOpen} aria-controls={switcherId}
-            onClick={() => setSwitcherOpen(value => !value)}>
-            <MessageCircle size={15} aria-hidden="true" /><span>Chat</span><ChevronDown size={13} aria-hidden="true" />
-          </button>
-          <div id={switcherId} className="tour-recent-chats" hidden={!switcherOpen}>
-            <strong>Recent chats</strong>
-            {homeConversationExamples.map((chat, index) => (
-              <button key={chat.title} type="button" aria-pressed={active === index}
-                onClick={() => { setActive(index); setShowMultiple(false); setSwitcherOpen(false); }}>
-                <span>{chat.title}</span><small>{chat.agent}</small>
-              </button>
-            ))}
-          </div>
-        </div>
-      </nav>
+    <div className="tour-workspace aglit-remote-chat-light-theme">
+      {tourEmployees.map((employee, index) => (
+        <WorkspaceChat key={employee.id} initialIndex={index} />
+      ))}
     </div>
   );
 }
@@ -75,17 +42,20 @@ function WorkspaceMessage({ author, kind, children }: {
   );
 }
 
-function WorkspaceChat({ chat, index, active }: {
-  chat: (typeof homeConversationExamples)[number];
-  index: number;
-  active: boolean;
-}) {
-  const [draft, setDraft] = useState('');
-  const [messages, setMessages] = useState<string[]>([]);
-  const [view, setView] = useState<(typeof resources)[number]['name']>('Desktop');
+function WorkspaceChat({ initialIndex }: { initialIndex: number }) {
+  const streamId = useId();
+  const employee = tourEmployees[initialIndex];
+  const deviceId = employee.devices[initialIndex]?.deviceId ?? employee.devices[0].deviceId;
+  const device = employee.devices.find(option => option.deviceId === deviceId) ?? employee.devices[0];
+  const chat = homeConversationExamples[initialIndex];
+  const [view, setView] = useState<StreamName | 'Voice' | 'Proof' | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [receipt, setReceipt] = useState(false);
   const [ranChecks, setRanChecks] = useState(false);
+
+  function toggleView(next: StreamName | 'Voice' | 'Proof') {
+    setView(current => current === next ? null : next);
+  }
 
   const checkout = (
     <div className="tour-demo-shop">
@@ -104,20 +74,36 @@ function WorkspaceChat({ chat, index, active }: {
   );
 
   return (
-    <div className="tour-workspace-stage">
-      <section className="tour-resource" aria-label={view + ' preview'}>
-        <div className="tour-resource-tabs" role="group" aria-label="Live streams">
-          <span className="tour-resource-device">{chat.device}</span>
-          {resources.map(({ name, icon: Icon }) => (
-            <button key={name} type="button" aria-pressed={view === name} onClick={() => setView(name)}>
-              <Icon size={15} aria-hidden="true" />{name}
-            </button>
-          ))}
-        </div>
-        <div className="tour-workspace-stream" data-view={view}>
+    <section className="tour-workspace-thread aglit-web-mini-chat" aria-label={employee.name + ' conversation'}>
+      <header>
+        <ChatParticipantAvatar name={employee.name} compact />
+        <div><strong>{employee.name}</strong><small>{device.displayName}</small></div>
+      </header>
+      <div className="tour-stream-thumbnails" role="group" aria-label={employee.name + ' stream thumbnails'}>
+        {streams.map(({ name, icon: StreamIcon }) => {
+          const label = name;
+          const Icon = StreamIcon;
+          return (
+          <button key={name} type="button" aria-label={`${label} stream for ${employee.name}`}
+            aria-haspopup="dialog" onClick={() => toggleView(name)}>
+            <StreamPreviewThumbnailFrame className="tour-stream-thumbnail" label={label} icon={<Icon size={10} />}
+              selected={view === name}>
+              <div className="tour-stream-visual" data-kind={name} aria-hidden="true">
+                {name === 'Terminal' ? (
+                  <code>$ pnpm test<br />{ranChecks ? '✓ 2 checks passed' : '› checkout'}</code>
+                ) : <img src={checkoutProof} alt="" />}
+              </div>
+            </StreamPreviewThumbnailFrame>
+          </button>
+          );
+        })}
+      </div>
+      {view && (
+        <HomeTourDialog id={streamId} title={`${view} · ${device.displayName}`} closeLabel="Close stream preview"
+          onDismiss={() => setView(null)}>
+          <div className="tour-workspace-stream" data-view={view}>
           {view === 'Desktop' && (
-            <HomeSharedDesktop platform={index === 0 ? 'mac' : 'windows'} humanControls={false} showComposer={false}>
-              <div className="tour-browser-address">northline.example/checkout</div>
+            <HomeSharedDesktop platform={device.deviceId === 'jules-windows' ? 'windows' : 'mac'} humanControls={false} showComposer={false} windowAddress="northline.example/checkout">
               {checkout}
             </HomeSharedDesktop>
           )}
@@ -129,34 +115,27 @@ function WorkspaceChat({ chat, index, active }: {
               <button type="button" onClick={() => setRanChecks(true)}>{ranChecks ? 'Run again' : 'Run sample checks'}</button>
             </div>
           )}
-          {active && view === 'Voice' && <HomeVoiceDemo selected={index} />}
-        </div>
-      </section>
-      <section className="tour-workspace-thread aglit-web-mini-chat" aria-label={chat.title + ' conversation'}>
-        <header><ChatParticipantAvatar name={chat.agent} compact /><strong>{chat.title}</strong><span>{chat.agent}</span></header>
-        <div className="tour-workspace-messages">
-          <WorkspaceMessage kind="user" author="You">{chat.prompt}</WorkspaceMessage>
-          <WorkspaceMessage kind="reply" author={chat.agent}>{chat.response}</WorkspaceMessage>
-          <button type="button" className="tour-workspace-proof" onClick={() => setView('Browser')}>
-            <img src={checkoutProof} alt="" /><span>Checkout screenshot</span>
-          </button>
-          {messages.map((message, index) => <WorkspaceMessage key={index} kind="user" author="You">{message}</WorkspaceMessage>)}
-        </div>
-        <form className="tour-workspace-composer" onSubmit={event => {
-          event.preventDefault();
-          const message = draft.trim();
-          if (!message) return;
-          setMessages(items => [...items, message]);
-          setDraft('');
-        }}>
-          <NewChatComposerFrame className="tour-composer-surface">
-            <input aria-label={`Message ${chat.agent}`} placeholder={`Message ${chat.agent}…`} maxLength={140}
-              value={draft} onChange={event => setDraft(event.target.value)} />
-            <button type="submit" aria-label="Send demo message" disabled={!draft.trim()}><ChatComposerSendIcon size={16} /></button>
-          </NewChatComposerFrame>
-        </form>
-      </section>
-    </div>
+          {view === 'Voice' && <HomeVoiceDemo selected={initialIndex} />}
+          {view === 'Proof' && <img className="tour-dialog-proof" src={checkoutProof} alt="Sample checkout confirmation" />}
+          </div>
+        </HomeTourDialog>
+      )}
+      <div className="tour-workspace-messages">
+        <WorkspaceMessage kind="user" author="You">{chat.prompt}</WorkspaceMessage>
+        <WorkspaceMessage kind="reply" author={employee.name}>{chat.response}</WorkspaceMessage>
+        <button type="button" className="tour-workspace-proof" aria-haspopup="dialog" onClick={() => toggleView('Proof')}>
+          <ImageIcon size={15} aria-hidden="true" /> Screenshot
+        </button>
+      </div>
+      <div className="tour-workspace-composer" role="group" aria-label="Chat composer preview">
+        <NewChatComposerFrame className="tour-composer-surface">
+          <input aria-label={`Message ${employee.name}`} placeholder={`Message ${employee.name}…`} readOnly />
+          <button type="button" aria-label="Send message" disabled><ChatComposerSendIcon size={16} /></button>
+        </NewChatComposerFrame>
+        <button type="button" className="tour-workspace-voice-toggle" aria-label={`Voice preview for ${employee.name}`}
+          aria-haspopup="dialog" onClick={() => toggleView('Voice')}><Headphones size={15} /></button>
+      </div>
+    </section>
   );
 }
 

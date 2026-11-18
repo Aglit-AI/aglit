@@ -27,10 +27,6 @@ import { resolveTodoAction } from './shared/todoActions';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import { resolveViewedToolPreviewExecution } from './shared/viewedToolPreviewExecution';
 import {
-  AppOpenRequestPreview,
-  AppOpenResponsePreview,
-  BrowserCheckDownloadProgressPreview,
-  BrowserDownloadPreview,
   BrowserJavaScriptPreview,
   BrowserJavaScriptResponsePreview,
   FileDeletePreview,
@@ -40,7 +36,6 @@ import {
   TerminalSessionListPreview,
   getLanguageFromPath,
 } from './tool-previews';
-import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
 import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
 import { ChatResultPreview } from './tool-previews/ChatResultPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
@@ -73,27 +68,7 @@ import {
   // System (todos + wait)
   AddTodosRequest,
   AddTodosResponse,
-  BrowserCloseTabRequest,
-  BrowserCloseTabResponse,
-  BrowserListBrowsersRequest,
-  BrowserListBrowsersResponse,
-  BrowserListTabsRequest,
-  BrowserListTabsResponse,
-  BrowserListWindowsRequest,
-  BrowserListWindowsResponse,
   // Browser
-  BrowserNavigateRequest,
-  BrowserNavigateResponse,
-  BrowserNavigateWithNetworkLogsRequest,
-  BrowserNavigateWithNetworkLogsResponse,
-  BrowserOpenTabRequest,
-  BrowserOpenTabResponse,
-  BrowserSelectFileRequest,
-  BrowserSelectFileResponse,
-  BrowserSwitchTabRequest,
-  BrowserSwitchTabResponse,
-  BrowserViewLogsRequest,
-  BrowserViewLogsResponse,
   CameraResponse,
   // System (publishing)
   CreateApiKeyRequest,
@@ -108,9 +83,6 @@ import {
   DeleteTaskRequest,
   DeleteTaskResponse,
   // Desktop
-  DesktopFocusWindowResponse,
-  DesktopWindowRequest,
-  DesktopWindowResponse,
   ExecuteToolsRequest,
   ExecuteToolsResponse,
   // File
@@ -330,21 +302,9 @@ type ActionPresentationRegistry = {
   [Tool in TypedToolId]?: Partial<Record<PresentationAction<Tool>, ActionPresentation>>;
 };
 const ACTION_PRESENTATIONS: ActionPresentationRegistry = {
-  p1_browser: {
-    close_tab: { request: BrowserCloseTabRequest, response: BrowserCloseTabResponse },
-    list: { request: BrowserListBrowsersRequest, response: BrowserListBrowsersResponse },
-    list_tabs: { request: BrowserListTabsRequest, response: BrowserListTabsResponse },
-    list_windows: { request: BrowserListWindowsRequest, response: BrowserListWindowsResponse },
-    open_tab: { request: BrowserOpenTabRequest, response: BrowserOpenTabResponse },
-    switch_tab: { request: BrowserSwitchTabRequest, response: BrowserSwitchTabResponse },
-    view_logs: { request: BrowserViewLogsRequest, response: BrowserViewLogsResponse },
-  },
   p1_chat: {
     publish: { request: PublishPublicChatRequest, response: PublishPublicChatResponse },
     unpublish: { request: UnpublishPublicChatRequest, response: UnpublishPublicChatResponse },
-  },
-  p1_desktop: {
-    focus: { request: DesktopWindowRequest, response: DesktopFocusWindowResponse },
   },
   p1_file: {
     image_analyze: { request: FileImageAnalyzeRequest, response: FileImageAnalyzeResponse },
@@ -490,14 +450,6 @@ export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): b
     return false;
   }
   const executionToolId = resolveExecutionToolId(execution);
-  // These legacy request renderers contain only a heading. The dialog owns
-  // that heading, so show the saved target arguments through its safe fallback.
-  if (executionToolId === 'p1_desktop' &&
-      ['', 'view', 'screenshot', 'close', 'list_apps', 'get_displays'].includes(
-        String(execution.arguments?.action ?? '')
-      )) {
-    return false;
-  }
   if (executionToolId === 'p1_custom') {
     const args =
       execution.arguments && typeof execution.arguments === 'object'
@@ -962,74 +914,6 @@ function FormattedToolRequestAndResponseComponent({
     );
   };
 
-  const renderBrowserDownloadPreview = () => {
-    const meta = (
-      result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-    ) as Record<string, unknown> | undefined;
-    const isError =
-      (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
-      true;
-    const errorText =
-      result && typeof result === 'object'
-        ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
-            ?.find(c => c.type === 'text')
-            ?.text?.replace(/^❌\s*/, '')
-        : undefined;
-    const downloadIcon =
-      toTrimmedString(previewMeta?.appIcon) ??
-      toTrimmedString(execution.presentation?.appIcon) ??
-      null;
-    return (
-      <BrowserDownloadPreview
-        url={toTrimmedString(args.url) ?? ''}
-        title={
-          toTrimmedString(previewMeta?.actionLabel) ??
-          toTrimmedString(execution.presentation?.actionLabel) ??
-          undefined
-        }
-        icon={downloadIcon ? <ToolIcon src={downloadIcon} /> : null}
-        fileName={
-          (meta?.fileName as string | undefined) || toTrimmedString(args.file_name) || undefined
-        }
-        reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
-        screenshotUrl={
-          previewFrame && typeof previewFrame.path === 'string'
-            ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-            : undefined
-        }
-        streamId={meta?.streamId as string | undefined}
-        filePath={meta?.filePath as string | undefined}
-        isError={isError}
-        errorMessage={isError ? errorText : undefined}
-      />
-    );
-  };
-
-  const renderBrowserCheckDownloadProgressPreview = () => {
-    const meta = (
-      result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-    ) as Record<string, unknown> | undefined;
-    const isError =
-      (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
-      true;
-    const errorText =
-      isError && result && typeof result === 'object'
-        ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
-            ?.find(c => c.type === 'text')
-            ?.text?.replace(/^❌\s*/, '')
-        : undefined;
-    return (
-      <BrowserCheckDownloadProgressPreview
-        streamId={toTrimmedString(args.streamId) || (meta?.streamId as string) || ''}
-        status={meta?.status as 'running' | 'completed' | 'error' | undefined}
-        progress={meta?.progress as number | undefined}
-        fileName={meta?.fileName as string | undefined}
-        filePath={meta?.filePath as string | undefined}
-        errorMessage={errorText}
-      />
-    );
-  };
-
   // Type-safe switch using TypedToolId - legacy names will fail type check
   const typedToolId = (
     legacyFileActionByToolId[normalizedToolId] || legacyFileActionByToolId[rawNormalizedToolId]
@@ -1366,197 +1250,6 @@ function FormattedToolRequestAndResponseComponent({
           isResponse={showResponse}
         />
       );
-    }
-
-    // Browser Tools - unified p1_browser with action discriminator
-    case 'p1_browser': {
-      const browserAction = typeof args.action === 'string' ? args.action : undefined;
-      switch (browserAction) {
-        case 'navigate':
-          // Check for network logs or debugger mode
-          if (args.networkLogs) {
-            if (showResponse) {
-              return (
-                <BrowserNavigateWithNetworkLogsResponse
-                  args={args}
-                  result={result}
-                  isError={execution.isError}
-                  _meta={componentPreviewMeta}
-                />
-              );
-            }
-            return <BrowserNavigateWithNetworkLogsRequest args={args} />;
-          }
-          if (showResponse) {
-            return (
-              <BrowserNavigateResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserNavigateRequest args={args} />;
-        case 'execute_javascript':
-          return renderBrowserExecuteJavascript();
-        case 'query_dom':
-          return renderBrowserExecuteJavascript('Query DOM');
-        case 'select_file':
-          if (showResponse) {
-            return (
-              <BrowserSelectFileResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return (
-            <BrowserSelectFileRequest
-              args={args}
-              screenshotUrl={
-                previewFrame && typeof previewFrame.path === 'string'
-                  ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-                  : extractScreenshotUrl(result, previewMeta)
-              }
-            />
-          );
-        case 'download_file':
-          return renderBrowserDownloadPreview();
-        case 'check_download_progress':
-          return renderBrowserCheckDownloadProgressPreview();
-        default: {
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : extractScreenshotUrl(result, previewMeta);
-          return (
-            <BrowserActionPreview
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-              showResponse={showResponse}
-              screenshotUrl={frameSrc ?? undefined}
-            />
-          );
-        }
-      }
-    }
-
-    // Desktop Tools - unified p1_desktop with action discriminator
-    case 'p1_desktop': {
-      const desktopAction = args.action as string | undefined;
-      const reason = args.x_aglit_ai_tool_reason as string | undefined;
-      const argumentAppId =
-        (args.appId as string | undefined) ||
-        (args.bundleId as string | undefined) ||
-        ((args as Record<string, unknown>).app_id as string | undefined);
-      const argumentAppName = args.appName as string | undefined;
-      const desktopDisplayName = toTrimmedString(previewMeta?.displayName) ?? undefined;
-      const desktopActionLabel = toTrimmedString(previewMeta?.actionLabel) ?? undefined;
-      const desktopAppIcon =
-        toTrimmedString(previewMeta?.appIcon) ?? previewStreamIcon ?? undefined;
-
-      switch (desktopAction) {
-        case 'open': {
-          const waitForLaunchArg =
-            typeof args.waitForLaunch === 'boolean'
-              ? args.waitForLaunch
-              : typeof (args as Record<string, unknown>).wait_for_launch === 'boolean'
-                ? ((args as Record<string, unknown>).wait_for_launch as boolean)
-                : undefined;
-          const activateAppArg =
-            typeof args.activateApp === 'boolean'
-              ? args.activateApp
-              : typeof (args as Record<string, unknown>).activate_app === 'boolean'
-                ? ((args as Record<string, unknown>).activate_app as boolean)
-                : undefined;
-
-          if (!showResponse) {
-            return (
-              <AppOpenRequestPreview
-                appId={argumentAppId}
-                appName={argumentAppName}
-                appIcon={desktopAppIcon}
-                displayName={desktopDisplayName}
-                actionLabel={desktopActionLabel}
-                reason={reason}
-                waitForLaunch={waitForLaunchArg ?? true}
-                activateApp={activateAppArg ?? false}
-              />
-            );
-          }
-
-          const resultRecord =
-            result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
-          const meta =
-            (resultRecord?._meta as Record<string, unknown> | undefined) ??
-            (execution.metadata as Record<string, unknown> | undefined);
-          const frameSrc =
-            previewFrame && typeof previewFrame.path === 'string'
-              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : undefined;
-          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const summary = extractTextSummary(result);
-          const launchConfirmed = meta?.launchConfirmed as boolean | undefined;
-          const frontmost = meta?.frontmost as boolean | null | undefined;
-          const resolvedAppId =
-            (meta?.appId as string | undefined) ||
-            (meta?.desktopAppleBundleId as string | undefined) ||
-            argumentAppId;
-          const resolvedAppName = (meta?.appName as string | undefined) || argumentAppName;
-          const success =
-            (meta?.success as boolean | undefined) ??
-            (execution?.isError ? false : undefined) ??
-            true;
-          const liveStreamEnabled = Boolean(
-            meta?.desktopAppleBundleId || meta?.appId || argumentAppId
-          );
-          const message =
-            typeof meta?.message === 'string'
-              ? meta.message
-              : typeof resultRecord?.message === 'string'
-                ? (resultRecord.message as string)
-                : undefined;
-          return (
-            <AppOpenResponsePreview
-              appId={resolvedAppId}
-              appName={resolvedAppName}
-              appIcon={desktopAppIcon}
-              displayName={desktopDisplayName}
-              actionLabel={desktopActionLabel}
-              activateApp={activateAppArg ?? false}
-              liveStreamEnabled={liveStreamEnabled}
-              launchConfirmed={launchConfirmed}
-              frontmost={frontmost}
-              success={success}
-              summary={summary}
-              message={message}
-              screenshotUrl={screenshotUrl}
-              streamFrameSrc={frameSrc ?? screenshotUrl}
-              streamIcon={previewStreamIcon}
-            />
-          );
-        }
-
-
-        // Fallback for list, close, update_bounds, get_menu, select_menu, etc.
-        default:
-          if (showResponse) {
-            return (
-              <DesktopWindowResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <DesktopWindowRequest args={args} />;
-      }
     }
 
     // Physical mobile device tools share one structured renderer per platform.

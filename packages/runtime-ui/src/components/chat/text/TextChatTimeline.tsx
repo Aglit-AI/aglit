@@ -3974,11 +3974,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [handleLoadOlderHistory]);
   const requestOlderHistoryRef = useRef(requestOlderHistoryAtStart);
   requestOlderHistoryRef.current = requestOlderHistoryAtStart;
-  const hasHistoryRows = displayItems.length > 0;
   useEffect(() => {
     const root = scrollContainerRef.current;
     const boundary = olderHistoryBoundaryRef.current;
-    if (!root || !boundary || !hasHistoryRows || !effectiveHasOlderHistory ||
+    if (!root || !boundary || !displayItems.length || !effectiveHasOlderHistory ||
         typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting) || smoothScrollFrameRef.current !== null) return;
@@ -3987,9 +3986,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       if (!initialViewportReadyRef.current && root.scrollHeight > root.clientHeight) return;
       requestOlderHistoryRef.current();
     }, { root, rootMargin: `${TIMELINE_OLDER_HISTORY_TRIGGER_PX}px 0px 0px` });
+    // A page can leave the boundary visible (for example above task receipts).
+    // Observe it again when a page advances, including pages containing only
+    // hidden/overlapping tools, without requiring another wheel/touch gesture.
     observer.observe(boundary);
     return () => observer.disconnect();
-  }, [effectiveHasOlderHistory, hasHistoryRows, session.id]);
+  }, [effectiveHasOlderHistory, displayItems.length, session.id,
+    session.sessionContext?.nextMessageCursor, session.sessionContext?.nextMessageOffset,
+    session.sessionContext?.nextToolExecutionOffset]);
 
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {

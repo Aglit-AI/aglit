@@ -1,5 +1,7 @@
-import { Link } from 'react-router-dom';
-import guide from '../../../cli/README.md?raw';
+import { Children, isValidElement, useEffect, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import cliGuide from '../../../cli/README.md?raw';
+import selfHostingGuide from '../content/selfHosting.md?raw';
 
 import { Footer } from '../components/Footer';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
@@ -9,9 +11,24 @@ function sectionId(heading: string) {
   return heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
+const guide = `${cliGuide.trimEnd().replace(/^## Self hosting$/m, '## Self-hosting')}\n\n${selfHostingGuide}`;
 const sections = Array.from(guide.matchAll(/^## (.+)$/gm), match => match[1]);
 
+function headingText(children: ReactNode): string {
+  return Children.toArray(children).map(child =>
+    isValidElement<{ children?: ReactNode }>(child) ? headingText(child.props.children) : String(child)
+  ).join('');
+}
+
 export default function DocsPage() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    const fragment = hash || window.location.hash;
+    if (!fragment) return;
+    let id: string;
+    try { id = decodeURIComponent(fragment.slice(1)); } catch { return; }
+    document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, [hash]);
   return (
     <div className="min-h-screen bg-white text-neutral-950">
       <div className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-8">
@@ -43,13 +60,18 @@ export default function DocsPage() {
                 ),
                 h2: ({ children }) => (
                   <h2
-                    id={sectionId(String(children))}
+                    id={sectionId(headingText(children))}
                     className="mb-4 mt-12 scroll-mt-8 border-t border-neutral-200 pt-6 text-2xl font-semibold tracking-tight"
                   >
                     {children}
                   </h2>
                 ),
-                h3: ({ children }) => <h3 className="mb-3 mt-7 text-lg font-semibold">{children}</h3>,
+                h3: ({ children }) => (
+                  <h3 id={sectionId(headingText(children))} className="mb-3 mt-7 scroll-mt-8 text-lg font-semibold">{children}</h3>
+                ),
+                h4: ({ children }) => (
+                  <h4 id={sectionId(headingText(children))} className="mb-2 mt-5 scroll-mt-8 font-semibold">{children}</h4>
+                ),
                 p: ({ children }) => <p className="mb-4 leading-relaxed text-neutral-700">{children}</p>,
                 ul: ({ children }) => (
                   <ul className="mb-5 list-disc space-y-2 pl-5 leading-relaxed text-neutral-700">{children}</ul>

@@ -5,6 +5,7 @@ import { resolveConversationDisplayTitle } from './conversationDisplayTitle';
 export type CanonicalSessionMetadataInput = {
   sessionId: string;
   title?: string | null;
+  messages?: SessionConversation['messages'] | null;
   sessionContext?: SessionConversation['sessionContext'] | null;
   taskId?: string | null;
   fallbackTitle?: string | null;
@@ -25,6 +26,7 @@ export const projectCanonicalSessionMetadata = (
 ): CanonicalSessionMetadata => {
   const resolvedTitle = resolveConversationDisplayTitle({
     title: input.title,
+    messages: input.messages,
     sessionContext: input.sessionContext,
     taskId: input.taskId,
     fallback: input.fallbackTitle,

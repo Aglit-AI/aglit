@@ -10,7 +10,7 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
     ? value as Record<string, unknown>
     : undefined;
 
-function projectToolPreview(tool: ToolExecutionRecord): ToolExecutionRecord {
+function projectToolPreview(tool: ToolExecutionRecord, conversation: SessionConversation): ToolExecutionRecord {
   const result = record(tool.result);
   const resultMeta = record(result?._meta);
   const output = record(result?.structuredContent) ?? result;
@@ -51,6 +51,8 @@ function projectToolPreview(tool: ToolExecutionRecord): ToolExecutionRecord {
     metadata: {
       projectionTruncated: true,
       compactHistoryPreview: true,
+      employeeId: conversation.employeeId,
+      deviceId: conversation.sessionContext?.deviceId,
       ...(tool.metadata?.timedOut === true ? { timedOut: true } : {}),
       ...(reason ? { toolReason: reason } : {}),
       ...(framePath ? { latestFrame: {
@@ -63,5 +65,5 @@ function projectToolPreview(tool: ToolExecutionRecord): ToolExecutionRecord {
 
 export function projectCompactChatHistory(conversation: SessionConversation): SessionConversation {
   const { liveStreamSnapshots, toolExecutions, ...rest } = conversation;
-  return { ...rest, toolExecutions: toolExecutions.map(projectToolPreview) };
+  return { ...rest, toolExecutions: toolExecutions.map(tool => projectToolPreview(tool, conversation)) };
 }

@@ -19,15 +19,21 @@ export const SCOPED_CHAT_SESSION_REJECTED = 'scoped_chat_session_rejected';
 
 export function chatReadReconnectDelay(error: unknown, attempt: number): number | null {
   if (!error || typeof error !== 'object') return null;
-  const failure = error as { status?: number; code?: string; name?: string; retryAfterMs?: number };
+  const failure = error as { status?: number; code?: string; name?: string; message?: string; retryAfterMs?: number };
   if (failure.status === 401 && failure.code === SCOPED_CHAT_SESSION_REJECTED) {
     return attempt === 0 ? 5_100 : null;
   }
-  if (failure.name !== 'TimeoutError' && ![408, 502, 503, 504, 524, 530].includes(failure.status ?? 0)) {
+  const networkFailure = failure.name === 'NetworkError' ||
+    (failure.name === 'TypeError' && /^(?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? '')) ||
+    (failure.name === 'Error' && /^Fetch failed for GET https?:\/\/[^\s]+: (?:Failed to fetch|Load failed|Network request failed|NetworkError when attempting to fetch resource\.?)$/i.test(failure.message ?? ''));
+  if (!networkFailure && failure.name !== 'TimeoutError' &&
+      ![408, 429, 500, 502, 503, 504, 524, 530].includes(failure.status ?? 0)) {
     return null;
   }
-  const delay = [5_100, 10_000][attempt];
-  if (delay === undefined) return null;
+  // Keep visible chats recoverable through longer outages, with bounded traffic.
+  // Authorization denials and confirmed missing chats never enter this loop.
+  const delays = [5_100, 10_000, 30_000];
+  const delay = delays[Math.min(Math.max(0, attempt), delays.length - 1)];
   const retryAfter = failure.retryAfterMs;
   return typeof retryAfter === 'number' && Number.isFinite(retryAfter)
     ? Math.max(delay, Math.min(15_000, retryAfter))

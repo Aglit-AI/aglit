@@ -3002,6 +3002,10 @@ html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .chat-dialog-foo
       max(0.5rem, env(safe-area-inset-left)) !important;
   }
 
+html[data-aglit-mobile-layout='true'][data-aglit-native-platform='android'] .aglit-remote-chat-layout footer {
+    padding-bottom: calc(0.5rem + var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px))) !important;
+  }
+
 html[data-aglit-mobile-layout='true'] .aglit-remote-chat-layout .aglit-public-chat-pane-stacked {
     min-height: 0;
     background: #ffffff;

@@ -4,6 +4,9 @@ import { memo, useEffect, useState } from 'react';
 
 import { AuthenticationDialogHeader, CompanyEmailLoginDialog } from '@aglit-ai/shared-ui';
 import { Dialog } from '../Dialog';
+import {useLoginProviders} from '../../../../host-setup-shared/src/account-server/useLoginProviders';
+import {getPublicAppOrigin} from '../../config/service-endpoints';
+import {AccountServerSettings} from './AccountServerSettings';
 
 interface SettingsLoginDialogProps {
   isOpen: boolean;
@@ -33,8 +36,13 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   onEmailSignIn,
 }: SettingsLoginDialogProps) {
   const { t } = useTypedTranslation();
-  const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') => !enabledProviders || enabledProviders.includes(provider);
-  const showMicrosoftSignIn = false;
+  const origin = getPublicAppOrigin();
+  const options = useLoginProviders(origin, isOpen);
+  const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') =>
+    !options.providers.some(value => value.protocol === 'oidc') &&
+    options.providers.some(value => value.protocol === 'native' && value.id === provider) &&
+    (!enabledProviders || enabledProviders.includes(provider));
+  const showMicrosoftSignIn = true;
   const [signInError, setSignInError] = useState<string | null>(null);
   const [emailAvailable, setEmailAvailable] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
@@ -91,7 +99,10 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         <AuthenticationDialogHeader title="Sign in or sign up" description="Continue with one of your accounts." onClose={onClose} />
         <div className="space-y-3 px-8 pb-8">
         {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
-        {emailAvailable && onEmailSignIn ? (
+        {options.loading ? <p role="status" className="text-sm text-neutral-500">Loading sign-in options…</p> : null}
+        {options.error ? <p role="alert" className="text-sm text-red-700">{options.error} <button type="button" onClick={options.reload}>Retry</button></p> : null}
+        {options.providers.some(provider => provider.protocol === 'oidc') ? <AccountServerSettings loginOnly serverOrigin={origin}/> : null}
+        {options.providers.some(provider => provider.id === 'email' && provider.protocol === 'native') && emailAvailable && onEmailSignIn ? (
           <button type="button" onClick={() => setEmailOpen(true)}
             className="w-full rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold">
             Continue with email
