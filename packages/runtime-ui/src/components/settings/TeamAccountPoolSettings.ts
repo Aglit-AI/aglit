@@ -10,10 +10,22 @@ type Snapshot = components['schemas']['TeamAccountPoolSnapshot'];
 type Detection = {
   connectionId: string; name: string; providers: string[]; available: boolean;
   models?: { id: string; name: string }[];
+  quota?: {
+    checkedAt: number;
+    windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
+  };
 };
 
 const key = ({ deviceId, connectionId }: Reference) => JSON.stringify([deviceId, connectionId]);
 const maxAccounts = 128;
+const accountsPerPage = 8;
+
+function quotaWindowLabel(seconds: number) {
+  for (const [duration, unit] of [[86400, 'd'], [3600, 'h'], [60, 'm']] as const) {
+    if (seconds % duration === 0) return seconds / duration + unit;
+  }
+  return seconds + 's';
+}
 
 export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: AbortSignal, custom = false) {
   const includes = ({ connectionId }: { connectionId: string }) => connectionId.startsWith('local:custom:') === custom;
@@ -24,13 +36,23 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   const status = el('p', 'Loading ' + title + '…');
   status.setAttribute('role', 'status');
   const list = el('div');
+  const pagination = el('div', undefined, 'team-pagination');
+  pagination.setAttribute('role', 'group');
+  pagination.setAttribute('aria-label', 'Model account pages');
+  pagination.hidden = true;
+  const previous = el('button', 'Previous');
+  const nextPage = el('button', 'Next');
+  const pageStatus = el('small');
+  pageStatus.setAttribute('aria-live', 'polite');
+  previous.type = nextPage.type = 'button';
+  append(pagination, previous, pageStatus, nextPage);
   const actions = el('div', undefined, 'team-pool-actions');
   const save = el('button', custom ? 'Save shared models' : 'Save account pool', 'primary');
   const refresh = el('button', custom ? 'Refresh models' : 'Refresh accounts');
   save.type = refresh.type = 'button';
   save.hidden = true;
   append(actions, save, refresh);
-  append(host, el('h3', title), status, list, actions);
+  append(host, el('h3', title), status, list, pagination, actions);
   const editor = el('details', undefined, 'team-custom-model-editor');
   const editorForm = el('form');
   const target = el('select');
@@ -68,6 +90,7 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
   let inventory = new Map<string, Detection[]>();
   let selected = new Map<string, Reference>();
   let busy = true;
+  let page = 0;
   let refreshRequired = false;
   const current = () => !signal.aborted && host.isConnected;
   const canManage = () => Boolean(snapshot?.canManage && team.canManage);
@@ -85,53 +108,78 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
 
   function renderAccounts() {
     list.replaceChildren();
-    for (const device of team.agents) {
+    const rows = team.agents.flatMap(device => {
       const registered = snapshot?.accounts.filter(account => account.deviceId === device.deviceId && includes(account)) ?? [];
       const visible = new Map<string, Detection | undefined>();
       for (const account of registered) visible.set(account.connectionId, undefined);
       for (const account of inventory.get(device.deviceId) ?? []) {
         if (includes(account) && (canManage() || visible.has(account.connectionId))) visible.set(account.connectionId, account);
       }
-      if (!visible.size) continue;
-      const accounts = el('ul');
-      append(list, el('h4', device.name), accounts);
-      for (const [connectionId, detection] of visible) {
-        const reference = { deviceId: device.deviceId, connectionId };
-        const referenceKey = key(reference);
-        const fallbackName = (custom ? 'Shared model (' : 'Shared account (') + connectionId.slice(-12) + ')';
-        const providers = detection?.providers.map(provider => {
-          const known = normalizeProviderInput(provider);
-          return known ? providerDisplayLabel(known) : provider;
-        }) ?? [];
-        const models = custom ? detection?.models?.map(value => value.id) ?? [] : providers;
-        const description = [...new Set(models), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
-        const item = el('li');
-        const container = el(canManage() ? 'label' : 'div', undefined, 'team-pool-account');
-        if (canManage()) {
-          const input = el('input');
-          input.type = 'checkbox';
-          input.checked = selected.has(referenceKey);
-          input.onchange = () => {
-            const otherAccounts = snapshot?.accounts.filter(account => !includes(account)).length ?? 0;
-            if (input.checked && selected.size + otherAccounts >= maxAccounts) {
-              input.checked = false;
-              status.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
-              return;
-            }
-            if (input.checked) selected.set(referenceKey, reference);
-            else selected.delete(referenceKey);
-            updateActions();
-          };
-          append(container, input);
-        }
-        const copy = el('span');
-        append(copy, el('strong', detection?.name || fallbackName), el('small', description));
-        append(container, copy);
-        append(item, container);
-        append(accounts, item);
+      return [...visible].map(([connectionId, detection]) => ({ device, connectionId, detection }));
+    });
+    const pages = custom ? 1 : Math.max(1, Math.ceil(rows.length / accountsPerPage));
+    page = Math.min(page, pages - 1);
+    pagination.hidden = pages <= 1;
+    previous.disabled = page === 0;
+    nextPage.disabled = page + 1 === pages;
+    pageStatus.textContent = 'Page ' + (page + 1) + ' of ' + pages;
+    const shown = custom ? rows : rows.slice(page * accountsPerPage, (page + 1) * accountsPerPage);
+    let lastDevice: string | undefined;
+    let accounts: HTMLUListElement | undefined;
+    for (const { device, connectionId, detection } of shown) {
+      if (!accounts || lastDevice !== device.deviceId) {
+        accounts = el('ul');
+        append(list, el('h4', device.name), accounts);
+        lastDevice = device.deviceId;
       }
+      const reference = { deviceId: device.deviceId, connectionId };
+      const referenceKey = key(reference);
+      const fallbackName = (custom ? 'Shared model (' : 'Shared account (') + connectionId.slice(-12) + ')';
+      const providers = detection?.providers.map(provider => {
+        const known = normalizeProviderInput(provider);
+        return known ? providerDisplayLabel(known) : provider;
+      }) ?? [];
+      const models = custom ? detection?.models?.map(value => value.id) ?? [] : providers;
+      const description = [...new Set(models), detection?.available === true ? 'Available' : 'Unavailable'].join(' · ');
+      const item = el('li');
+      const container = el(canManage() ? 'label' : 'div', undefined, 'team-pool-account');
+      if (canManage()) {
+        const input = el('input');
+        input.type = 'checkbox';
+        input.checked = selected.has(referenceKey);
+        input.onchange = () => {
+          const otherAccounts = snapshot?.accounts.filter(account => !includes(account)).length ?? 0;
+          if (input.checked && selected.size + otherAccounts >= maxAccounts) {
+            input.checked = false;
+            status.textContent = 'The team can share up to 128 accounts and custom endpoints in total.';
+            return;
+          }
+          if (input.checked) selected.set(referenceKey, reference);
+          else selected.delete(referenceKey);
+          updateActions();
+        };
+        append(container, input);
+      }
+      const copy = el('span');
+      append(copy, el('strong', detection?.name || fallbackName), el('small', description));
+      if (!custom && detection?.quota) {
+        for (const window of detection.quota.windows) {
+          const remaining = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(100 - window.usedPercent);
+          const quota = el('small', quotaWindowLabel(window.windowSeconds) + ' quota · ' + remaining + '% left' +
+            (window.resetAt === undefined ? '' : ' · Resets ' + new Date(window.resetAt).toLocaleString()));
+          quota.title = 'Checked ' + new Date(detection.quota.checkedAt).toLocaleString();
+          append(copy, quota);
+        }
+      }
+      append(container, copy);
+      append(item, container);
+      append(accounts, item);
     }
+    updateActions();
   }
+
+  previous.onclick = () => { page--; renderAccounts(); };
+  nextPage.onclick = () => { page++; renderAccounts(); };
 
   async function load() {
     busy = true;
@@ -178,7 +226,8 @@ export function mountTeamAccountPool(host: HTMLElement, team: Team, signal: Abor
     } catch {
       if (!current()) return;
       snapshot = undefined;
-      list.replaceChildren();
+      inventory.clear();
+      renderAccounts();
       status.textContent = title + ' unavailable. Refresh to retry.';
     } finally {
       busy = false;
