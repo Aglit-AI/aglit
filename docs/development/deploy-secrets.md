@@ -138,12 +138,13 @@ bundle.
 Use the existing authorized App Store Connect team API key. Import its private
 JSON record into the deploy store and include the name in the runner's bundle.
 
-- Use `aglit-desktop-notarization` for the native Desktop Pipeline. The
-  preflight, app notarization, and DMG notarization all resolve the same entry.
-- Use `aglit-apple-notary-<profile>` for customer or managed DMG packaging and
-  for Desktop builds that already select that Keychain profile. The configured
-  profile name identifies the bundle entry. Its existing Keychain profile is
-  used when the named credential has not been provisioned.
+- Use `aglit-desktop-notarization` for native Desktop Pipeline and operator CLI
+  builds. Preflight, app notarization, and DMG notarization use the same entry.
+  The runner's existing owner-only `desktop-notarization.env` is supported
+  when the deploy credential is unconfigured.
+- Use `aglit-apple-notary-<profile>` for customer or managed DMG packaging.
+  The configured profile name identifies the bundle entry. Its existing
+  Keychain profile is used when the named credential is unconfigured.
 
 Import directly from the original owner-only `AuthKey_<id>.p8`. The command
 validates the key and keeps its contents out of shell arguments.

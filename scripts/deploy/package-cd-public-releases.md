@@ -61,23 +61,16 @@ Public Mac Desktop and Host installers are signed and notarized. Desktop builds
 notarize the app before archiving, then notarize and validate the signed DMG
 before sealing the build receipt.
 
-A device-owned Desktop Pipeline runner can bind the named deploy credential
-`aglit-desktop-notarization` described in the
+Mac Desktop Pipeline and operator CLI builds use the runner's
+`aglit-desktop-notarization` deploy credential described in the
 [deploy secrets guide](../../docs/development/deploy-secrets.md#apple-notarization).
-App and DMG notarization use the same credential. If the name is unconfigured,
-the existing owner-only `~/.aglit-ai/pipelines/operator-credentials/desktop-notarization.env`
-still supplies `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`, and
+Preflight, app notarization, and DMG notarization use the same credential.
+If the named credential is unconfigured, the owner-only
+`~/.aglit-ai/pipelines/operator-credentials/desktop-notarization.env`
+supplies `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`, and
 `APPLE_NOTARY_KEY_PATH`. The path is absolute and identifies the original
 owner-only `AuthKey_<id>.p8` under that operator directory.
 
-The legacy Package CD Mac Desktop target may set `macNotaryProfile` to an existing Keychain profile
-name. This closed, Mac-only setting overrides `APPLE_NOTARY_PROFILE` for that
-target's package children and participates in the frozen command signature. It
-does not import credentials, change the code signer, alter sibling targets or
-restart the launcher. Install a controller supporting the setting before adding
-it to the private target configuration, and preserve existing failed-command
-receipts when moving a new source to the current account's profile. Changing the
-profile never resumes a retained command under a different signature.
 Internal Desktop installs on registry-resolved managed VMs use the signed-VM
 admission by default, without requiring a notary ticket or Gatekeeper assessment.
 That exception retains the Aglit Developer ID team, hardened runtime, exact

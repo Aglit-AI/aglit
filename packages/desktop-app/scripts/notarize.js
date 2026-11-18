@@ -88,41 +88,32 @@ exports.default = async function notarizing(context) {
   }
 };
 
-function notarizationCredentials(env = process.env) {
-  if (env.AGLIT_PIPELINE_SOURCE_COMMIT && env.AGLIT_GITHUB_RELEASE === '1' &&
-      env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
-    const { readOperatorFile } = require('../../../scripts/deploy/pipeline-operator-config.cjs');
-    const directory = path.join(os.homedir(), '.aglit-ai/pipelines/operator-credentials');
-    const file = path.join(directory, 'desktop-notarization.env');
-    const options = { bound: true, maximumBytes: 8192 };
-    const bytes = readOperatorFile(file, options);
-    if (!bytes) throw new Error('Private Desktop Pipeline notarization env file is missing');
-    const values = parseEnv(bytes.toString('utf8'));
-    const { APPLE_NOTARY_KEY_PATH: appleApiKey, APPLE_NOTARY_KEY_ID: appleApiKeyId,
-      APPLE_NOTARY_ISSUER_ID: appleApiIssuer } = values;
-    if (Object.keys(values).length !== 3 || !/^[A-Z0-9]{10}$/.test(appleApiKeyId ?? '') ||
-        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(appleApiIssuer ?? '') ||
-        !path.isAbsolute(appleApiKey ?? '') || path.normalize(appleApiKey) !== appleApiKey ||
-        !appleApiKey.startsWith(directory + path.sep) ||
-        path.basename(appleApiKey) !== 'AuthKey_' + appleApiKeyId + '.p8') {
-      throw new Error('Invalid private Desktop Pipeline notarization env file');
-    }
-    if (!readOperatorFile(appleApiKey, options)?.length) throw new Error('Private Desktop Pipeline notarization key is missing');
-    return { appleApiKey, appleApiKeyId, appleApiIssuer };
+function readDesktopNotarizationCredentials() {
+  const { readOperatorFile } = require('../../../scripts/deploy/pipeline-operator-config.cjs');
+  const directory = path.join(os.homedir(), '.aglit-ai/pipelines/operator-credentials');
+  const file = path.join(directory, 'desktop-notarization.env');
+  const options = { bound: true, maximumBytes: 8192 };
+  const bytes = readOperatorFile(file, options);
+  if (!bytes) throw new Error('Private Desktop notarization env file is missing');
+  const values = parseEnv(bytes.toString('utf8'));
+  const { APPLE_NOTARY_KEY_PATH: appleApiKey, APPLE_NOTARY_KEY_ID: appleApiKeyId,
+    APPLE_NOTARY_ISSUER_ID: appleApiIssuer } = values;
+  if (Object.keys(values).length !== 3 || !/^[A-Z0-9]{10}$/.test(appleApiKeyId ?? '') ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(appleApiIssuer ?? '') ||
+      !path.isAbsolute(appleApiKey ?? '') || path.normalize(appleApiKey) !== appleApiKey ||
+      !appleApiKey.startsWith(directory + path.sep) ||
+      path.basename(appleApiKey) !== 'AuthKey_' + appleApiKeyId + '.p8') {
+    throw new Error('Invalid private Desktop notarization env file');
   }
-  const keychainProfile = env.APPLE_NOTARY_PROFILE;
-  if (typeof keychainProfile !== 'string' ||
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(keychainProfile)) {
-    throw new Error('Notarization profile missing or invalid (APPLE_NOTARY_PROFILE)');
-  }
-  return { keychainProfile };
+  const key = readOperatorFile(appleApiKey, options);
+  if (!key?.length) throw new Error('Private Desktop notarization key is missing');
+  key.fill(0);
+  return { appleApiKey, appleApiKeyId, appleApiIssuer };
 }
-function withNotarizationCredentials(run, env = process.env) {
-  const { credentialNameForProfile, withAppleNotaryCredentials } = require('../../../scripts/deploy/apple-notary-credential.cjs');
-  const pipelineDesktop = env.AGLIT_PIPELINE_SOURCE_COMMIT && env.AGLIT_GITHUB_RELEASE === '1' &&
-    env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
-  const name = pipelineDesktop ? 'aglit-desktop-notarization' : credentialNameForProfile(env.APPLE_NOTARY_PROFILE);
-  return withAppleNotaryCredentials(name, () => notarizationCredentials(env), run);
+
+function withNotarizationCredentials(run) {
+  const { withAppleNotaryCredentials } = require('../../../scripts/deploy/apple-notary-credential.cjs');
+  return withAppleNotaryCredentials('aglit-desktop-notarization', readDesktopNotarizationCredentials, run);
 }
 exports.withNotarizationCredentials = withNotarizationCredentials;
 

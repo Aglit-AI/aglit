@@ -975,28 +975,23 @@ function loadEnvFile() {
     loadedFiles.push(`local ${localEnvName}`);
   }
 
-  if (envPreset === 'production') {
-    const requiredAppleVars = ['APPLE_NOTARY_PROFILE'];
-    const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
-    if (missingAppleVars.length > 0 || !envVars.CSC_NAME) {
-      const devEnvPath = path.join(configRoot, '.env.development');
-      if (fs.existsSync(devEnvPath)) {
-        const devEnvVars = parseEnvFile(devEnvPath);
-        const fallbackKeys = [
-          'APPLE_NOTARY_PROFILE',
-          'APPLE_TEAM_ID',
-          'CSC_NAME',
-        ];
-        let usedFallback = false;
-        for (const key of fallbackKeys) {
-          if (!envVars[key] && devEnvVars[key]) {
-            envVars[key] = devEnvVars[key];
-            usedFallback = true;
-          }
+  if (envPreset === 'production' && !envVars.CSC_NAME) {
+    const devEnvPath = path.join(configRoot, '.env.development');
+    if (fs.existsSync(devEnvPath)) {
+      const devEnvVars = parseEnvFile(devEnvPath);
+      const fallbackKeys = [
+        'APPLE_TEAM_ID',
+        'CSC_NAME',
+      ];
+      let usedFallback = false;
+      for (const key of fallbackKeys) {
+        if (!envVars[key] && devEnvVars[key]) {
+          envVars[key] = devEnvVars[key];
+          usedFallback = true;
         }
-        if (usedFallback) {
-          loadedFiles.push('fallback root .env.development (Apple signing vars only)');
-        }
+      }
+      if (usedFallback) {
+        loadedFiles.push('fallback root .env.development (Apple signing vars only)');
       }
     }
   }
@@ -1015,21 +1010,6 @@ function loadEnvFile() {
       process.env[key] = value;
     }
 
-    // Verify notarization credentials
-    const signingVars = ['APPLE_NOTARY_PROFILE', 'CSC_NAME'];
-    const setVars = signingVars.filter(v => envVars[v]);
-    const missingVars = signingVars.filter(v => !envVars[v]);
-
-    if (setVars.length > 0) {
-      log(`Code signing variables set: ${setVars.join(', ')}`);
-    }
-
-    if (getMissingMacNotarizationEnvVars().length === 0) {
-      log('✅ Notarization Keychain profile configured');
-    } else {
-      log(`⚠️  Missing notarization credentials: ${missingVars.join(', ')}`);
-      logToFile(`[WARN] Notarization may be skipped due to missing credentials`);
-    }
   } else {
     log('No .env files found - code signing may be disabled');
   }
@@ -2124,7 +2104,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   }
 
   if (platform === 'darwin' && !noSign && !managedVmShell && !githubRelease) {
-    assertMacNotarizationCredentials();
+    require('./notarize').withNotarizationCredentials(() => {});
   }
 
   const packageScript = standardArchiveOnly && process.env.AGLIT_PIPELINE_BUILD_LANE ? 'package:pipeline' : 'package';
@@ -2427,25 +2407,6 @@ function validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManife
       process.exit(1);
     }
   }
-}
-
-function getMissingMacNotarizationEnvVars(env = process.env) {
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(env.APPLE_NOTARY_PROFILE || '') ? [] : ['APPLE_NOTARY_PROFILE'];
-}
-
-function assertMacNotarizationCredentials() {
-  if (process.platform !== 'darwin') {
-    return;
-  }
-
-  const missingVars = getMissingMacNotarizationEnvVars();
-  if (missingVars.length === 0) {
-    return;
-  }
-
-  throw new Error(
-    `macOS release packaging requires notarization credentials. Missing: ${missingVars.join(', ')}`
-  );
 }
 
 function verifyMacCodeSigning(releaseDir) {
