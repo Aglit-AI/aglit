@@ -12,6 +12,7 @@ import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
+import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
 import { useEmployeeConnectionWarnings } from '@/hooks/useEmployeeConnectionWarnings';
 import { EmployeeConnectionWarning } from './EmployeeConnectionWarning';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
@@ -142,6 +143,7 @@ export function EmployeePageHeader({
               <span className="aglit-remote-new-chat-label">New Chat</span>
             </a>
           ) : null}
+          <ApprovalOversightLauncher deviceId={recentChatDeviceId} />
           {onNewTask || newTaskHref ? (
             <a
               href={newTaskHref ?? '#'}
