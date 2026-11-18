@@ -56,15 +56,31 @@ interface TeamDevice {
   deviceName: string;
 }
 
+async function readDeviceEmployeeId(device: TeamDevice, signal: AbortSignal) {
+  if (device.employeeId) return device.employeeId;
+  // Older registrations omit the employee ID. Ask that specific verified
+  // computer and leave owner verification to the protected password endpoint.
+  const roster = await requestScopedRemoteJson<{ success?: boolean; agents?: { id?: string }[] }>(
+    { deviceId: device.deviceId }, '/agents', 'GET', undefined, {
+      signal, timeoutMs: 12000, cache: 'no-store',
+    },
+  );
+  if (roster?.success !== true || !Array.isArray(roster.agents) || roster.agents.length !== 1)
+    throw Error('Employee identity unavailable');
+  const employeeId = roster.agents[0]?.id;
+  if (typeof employeeId !== 'string' || !employeeId.trim()) throw Error('Employee identity unavailable');
+  return employeeId;
+}
+
 async function readTeamDevices(teamId: string, devices: TeamDevice[], canEdit: boolean, signal: AbortSignal) {
   let incomplete = false;
   const rows: SourcedPassword[] = [];
   for (let start = 0; start < devices.length; start += 4) {
     signal.throwIfAborted();
     const results = await Promise.allSettled(devices.slice(start, start + 4).map(async device => {
-      if (!device.employeeId) throw Error('Employee identity unavailable');
+      const employeeId = await readDeviceEmployeeId(device, signal);
       const result = await readSource({
-        employeeId: device.employeeId, deviceId: device.deviceId, teamId,
+        employeeId, deviceId: device.deviceId, teamId,
       }, signal, device.deviceName);
       return result.rows.filter(row => row.shared).map(row => ({
         ...row, canEdit: canEdit && row.canEdit,
