@@ -116,6 +116,86 @@ for(const fenced of [true,false])test('native cancellation '+(fenced?'closes onl
  const receipt=await f.service.cancelExternalNode(f.admission,verified);
  assert.equal(calls,1);assert.equal(receipt.closureConfirmed,fenced);
  assert.equal(receipt.status,fenced?'failed':'interrupted');
+ assert.equal(receipt.executionStarted,!fenced,'a positive fence proves no agent started');
  assert.equal(receipt.task,undefined,'cancellation must not manufacture a task reference');
  assert.equal(f.files.get('/fixture/external/index.json').active.includes(f.receipt.id),!fenced);
+});
+
+test('cancel step sends the signed request for an already-bound agent and waits for fenced closure',async context=>{
+ const {createDevicePipelineService}=require('../../../pipeline-app/src/device-pipeline-service.cjs');
+ const directory=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'pipeline-bound-cancel-'));fs.chmodSync(directory,0o700);
+ const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});};
+ context.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-17T12:00:00Z')});
+ const f=await destination('agent',{cancelUnstartedAdmission:async input=>{
+  assert.equal(input.admissionKey,f.receipt.id);
+  return {status:'cancelled',closureConfirmed:true,completedAt:new Date().toISOString(),error:'late enqueue fenced'};
+ }});
+ const {authorizationId,sourceCommit,configRevision,nodeKey}=f.admission;
+ const verified={...peer,authorizationId};
+ const reference={...f.admission,receiptId:f.receipt.id,platform:'darwin',binding:{
+  ...verified,platform:'darwin',sourcePipelineId:pipelineId,nodeKey,actorEmail:'owner@example.invalid',
+ }};
+ const targetRow=f.files.get('/fixture/external/receipts/'+f.receipt.id+'.json');
+ Object.assign(targetRow,{status:'interrupted',closureConfirmed:false,executionStarted:true,attemptDirectory:'/fixture/original-attempt'});
+ let cancellationCalls=0;
+ const mocks={
+  '../../config/remote-config':{getPublicApiBaseUrl:()=> 'https://example.invalid'},
+  tsyringe:{container:{resolve:()=>({})}},'@aglit-ai/types/pipeline-native-execution':parser,'./file-storage-manager':{},
+  '../devices/installed-device-employee':{},'../devices/private-employee-tools':{},
+  '../remote/notification-session-scope':{},
+  '@aglit-ai/runtime-api/node/conversations/session-config-utils':{getLocalSessionDeviceId:()=>source},
+  './native-pipeline-owner-scope':{ownerPipelineEmployeeId:()=> 'fixture',resolveOwnerPipelineEndpoints:async()=>({
+   ownerId:'owner',email:'owner@example.invalid',keys:new Map([[source,pub(pairs[0].publicKey)],[target,pub(pairs[1].publicKey)]])
+  })},
+  '@aglit-ai/crypto/managed-device-request':{
+   readManagedDeviceIdentity:()=>({keyFingerprint:peer.sourceKeyFingerprint}),
+   signedManagedDeviceRequest:async({path,body,targetDeviceId})=>{
+    assert.equal(targetDeviceId,target);
+    if(path.endsWith('/cancellations')){
+     assert.deepEqual({...body},f.admission);
+     if(++cancellationCalls===1)throw Error('original runner temporarily unavailable');
+     return f.service.cancelExternalNode(body,verified);
+    }
+    if(path.endsWith('/receipts'))return f.service.getExternalNodeReceipt(body.receiptId,verified);
+    if(path.endsWith('/logs'))return {available:false,complete:false,truncated:false,chunks:[]};
+    assert.fail('A cancellation must never send a new admission');
+   }
+  }
+ };
+ const {createNativePipelineExecutionAdapter}=load('packages/desktop-app/api/src/services/core/native-pipeline-execution-adapter.ts',mocks);
+ const adapter=createNativePipelineExecutionAdapter({resolveBinding:async()=>assert.fail('Cancellation must use the frozen runner')});
+ const node={key:nodeKey,agent:'browser acceptance',needs:[],retry:'manual'};
+ const production={key:'production',needs:[],manualApproval:true,enabledByDefault:false};
+ const attempt={id:attemptId,kind:'remote',status:'interrupted',admissionSubmitted:true,closureConfirmed:false,
+  execution:reference,lastRemoteObservationAt:Date.now()-120_000};
+ const productionCommand={id:production.key,key:production.key,status:'pending',attempts:[]};
+ const run={id:runId,pipelineId,repositoryId:'repo',sourceCommit,configRevision,createdAt:new Date().toISOString(),status:'waiting',
+  packagePath:'packages/host-app',config:{version:1,name:'Fixture',stages:[{id:'acceptance',task:{employeeId:'fixture',message:node.agent}},{id:production.key,command:'echo Production',manualApproval:true,enabledByDefault:false}]},nodes:[node,production],
+  commands:[{id:nodeKey,key:nodeKey,status:'interrupted',attempts:[attempt]},productionCommand]};
+ const runFile=path.join(directory,'runs',pipelineId,runId+'.json');
+ write(runFile,run);write(path.join(directory,'state.json'),{version:1,repositories:{repo:{id:'repo',repositoryUrl:'https://example.invalid/repo.git',lastCheckedAt:new Date().toISOString()}},
+  pipelines:{[pipelineId]:{id:pipelineId,activeRunId:runId,runIds:[runId],gates:{}}}});
+ const readRun=()=>JSON.parse(fs.readFileSync(runFile));
+ const service=createDevicePipelineService({stateRoot:directory,executionAdapter:adapter});
+ try{
+  await service.tick();
+  assert.equal(cancellationCalls,0,'ordinary reconciliation only observes the bound receipt');
+  await service.cancelCommand(pipelineId,runId,nodeKey,attemptId);
+  await service.tick();
+  assert.equal(cancellationCalls,1);
+  assert.equal(readRun().commands[0].attempts[0].closureConfirmed,false);
+  await service.tick();
+  assert.equal(cancellationCalls,1,'transient errors must not cause a tight retry loop');
+  context.mock.timers.tick(60_000);
+  await service.tick();
+  const [step,heldProduction]=readRun().commands;
+  assert.equal(cancellationCalls,2);
+  assert.equal(step.status,'skipped',step.attempts[0].observationError);
+  assert.equal(step.attempts.length,1);
+  assert.equal(step.attempts[0].closureConfirmed,true);
+  assert.deepEqual(step.attempts[0].execution,reference);
+  assert.equal(heldProduction.status,'pending');
+  assert.deepEqual(heldProduction.attempts,[]);
+  assert.equal(f.files.get('/fixture/external/index.json').active.includes(f.receipt.id),false);
+ }finally{await service.close();fs.rmSync(directory,{recursive:true,force:true});}
 });
