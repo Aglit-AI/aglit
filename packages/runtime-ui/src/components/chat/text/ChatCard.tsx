@@ -1,6 +1,15 @@
 import { type HTMLAttributes, useLayoutEffect, useRef } from 'react';
 
-import type { ChatCardKind } from './chatCardModel';
+export type ChatCardKind =
+  | 'user'
+  | 'agent-input'
+  | 'system'
+  | 'thought'
+  | 'progress'
+  | 'speech'
+  | 'clarification'
+  | 'reply'
+  | 'todo-completion';
 
 type CardProps = HTMLAttributes<HTMLDivElement> & { onOpenReasoning?: () => void };
 /** The primary agent is plain; every incoming participant uses the same user card. */

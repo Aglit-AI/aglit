@@ -1,0 +1,73 @@
+.home-tour-screen > .home-tour-desktop-surface { margin: 0; }
+.home-tour-desktop-surface {
+  --agent-cursor: #7545cd;
+  --viewer-cursor: #a43973;
+  --human-cursor: #1763c2;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: 23px minmax(0, 1fr) 32px;
+  align-items: center;
+  overflow: hidden;
+  min-height: clamp(285px, 30vw, 360px);
+  border-radius: 0 0 12px 12px;
+  background: radial-gradient(ellipse at 0 115%, #547bfe 8%, transparent 62%),
+    radial-gradient(ellipse at 98% 105%, #dfb9fc 0%, #765ee0 31%, transparent 64%),
+    linear-gradient(167deg, #142b74 0%, #3559bf 54%, #6475d6 100%);
+}
+.home-tour-desktop-surface[data-platform="windows"] {
+  background: radial-gradient(ellipse at 66% 50%, #4496ea 1%, #2665cb 32%, transparent 68%), #122d6a;
+}
+.home-tour-desktop-menubar {
+  align-self: start; display: flex; justify-content: space-between; padding: 5px 11px;
+  color: #f5f6ff; background: #12224875; font-size: 10px; font-weight: 650;
+}
+.home-tour-desktop-window {
+  overflow: hidden; width: min(86%, 440px); margin: 10px auto;
+  border: 1px solid #ffffffa8; border-radius: 12px; background: #f6f8fe;
+  box-shadow: 0 13px 29px #111c593e;
+}
+.home-tour-desktop-window-bar {
+  display: flex; align-items: center; gap: 13px; padding: 8px 10px;
+  background: white; border-bottom: 1px solid #e2e7f1; color: #52627b; font-size: 10px; font-weight: 670;
+}
+.home-tour-desktop-window-controls, .home-tour-desktop-dock { display: flex; align-items: center; gap: 4px; }
+.home-tour-desktop-window-controls i { width: 7px; height: 7px; border-radius: 50%; background: #e88992; }
+.home-tour-desktop-window-controls i:nth-child(2) { background: #e7bd70; }
+.home-tour-desktop-window-controls i:nth-child(3) { background: #73bd9e; }
+.home-tour-desktop-surface[data-platform="windows"] .home-tour-desktop-window-controls { order: 1; margin-left: auto; }
+.home-tour-desktop-surface[data-platform="windows"] .home-tour-desktop-window-controls i { border-radius: 1px; background: #8297b7; }
+.home-tour-desktop-window :is(.home-tour-work, .home-tour-proof) { margin: 0; border: 0; border-radius: 0; background: transparent; }
+.home-tour-desktop-dock {
+  align-self: end; justify-self: center; padding: 4px 7px; margin-bottom: 4px;
+  background: #f1efff7a; border: 1px solid #ffffff9e; border-radius: 9px;
+}
+.home-tour-desktop-surface[data-platform="windows"] .home-tour-desktop-dock {
+  justify-self: stretch; justify-content: center; margin: 0; border-radius: 0; background: #dce8ffde;
+}
+.home-tour-desktop-dock i { width: 12px; height: 12px; border-radius: 4px; background: #4d63ba; }
+.home-tour-desktop-dock i:nth-child(2) { background: #18748c; }
+.home-tour-desktop-dock i:nth-child(3) { background: #8253c1; }
+.home-tour-desktop-dock i:nth-child(4) { background: #364862; }
+.home-tour-desktop-presence { pointer-events: none; position: absolute; inset: 0; z-index: 2; }
+.home-tour-desktop-cursor { position: absolute; }
+.home-tour-desktop-cursor span { white-space: nowrap; }
+.home-tour-desktop-cursor--agent { left: 43%; top: 58%; animation: tour-agent-cursor 10s infinite; }
+.home-tour-desktop-cursor--viewer { left: 68%; top: 27%; }
+.home-tour-desktop-cursor--human { display: none; left: var(--pointer-x); top: var(--pointer-y); }
+.home-tour-desktop-surface[data-pointer="true"] .home-tour-desktop-cursor--human { display: block; }
+.home-tour-desktop-surface[data-pointer="true"], .home-tour-desktop-surface[data-pointer="true"] * { cursor: none; }
+.home-tour-desktop-surface[data-pointer-right="true"] .home-tour-desktop-cursor--human span { left: auto; right: 3px; }
+.home-tour-desktop-surface[data-near-agent="true"] { --human-cursor: #006c80; }
+.home-tour-desktop-surface[data-near-agent="true"] .home-tour-desktop-cursor--agent { animation-play-state: paused; }
+.home-tour-desktop-surface[data-owner="human"] { --human-cursor: #12754c; --agent-cursor: #6954a2; }
+.home-tour-desktop-surface[data-owner="human"] .home-tour-desktop-cursor--agent { animation-play-state: paused; }
+@keyframes tour-agent-cursor {
+  0%, 18%, 100% { left: 43%; top: 58%; }
+  31%, 45% { left: 52%; top: 48%; }
+  59%, 71% { left: 36%; top: 42%; }
+  84%, 93% { left: 30%; top: 67%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-tour-desktop-cursor--agent { animation: none; }
+}

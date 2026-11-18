@@ -4,6 +4,8 @@ import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-
 import {
   type CSSProperties,
   type FormEvent,
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useRef,
@@ -30,7 +32,6 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
-import { HomeDevTaskDemo } from './HomeDevTaskDemo';
 import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
@@ -607,6 +608,8 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
     </div>
   );
 }
+
+const HomeProductTour = lazy(() => import('./HomeProductTour').then(module => ({ default: module.HomeProductTour })));
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
@@ -1866,6 +1869,7 @@ function MarketingHomePage() {
 
   const useDevHero = import.meta.env.DEV && window.location.hostname === 'dev.aglit.ai';
 
+
   return (
     <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
       {!isSignInPage && <HomeSectionDepth />}
@@ -1894,7 +1898,7 @@ function MarketingHomePage() {
       )}
 
       <main className={isSignInPage ? 'hidden' : 'home-main relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28'}>
-        <section className={useDevHero ? 'home-landing-hero home-dev-hero' : 'home-landing-hero'} aria-labelledby="home-hero-title">
+        <section className="home-landing-hero" aria-labelledby="home-hero-title">
           <div className="home-hero-layout">
             <div className="home-landing-brand">
               <a href="/" aria-label="Aglit home">
@@ -1902,15 +1906,11 @@ function MarketingHomePage() {
               </a>
             </div>
             <div className="home-hero-copy">
-              <h1 className="home-hero-title" id="home-hero-title">{useDevHero ? 'Run AI agents on your own devices.' : productIntro.marketingHeadline}</h1>
+              <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
               <p className="home-hero-description">
-                {useDevHero ? (
-                  'Assign work to an enrolled Mac or PC. Follow your agents and review their results in Aglit.'
-                ) : (
-                  <Link to="/docs" className="block underline underline-offset-4 hover:decoration-2">
-                    Connect your devices so agentic swarms can build, test, and run work where it belongs.
-                  </Link>
-                )}
+                <Link to="/docs" className="block underline underline-offset-4 hover:decoration-2">
+                  Connect your devices so agentic swarms can build, test, and run work where it belongs.
+                </Link>
               </p>
               <HomeHeroInstallCommand />
               {useDevHero && (
@@ -1920,142 +1920,150 @@ function MarketingHomePage() {
               )}
             </div>
             <HomeHeroNavigation consoleHref={getAppEntryUrl()} onConsoleClick={() => { void handleConsoleClick(); }} />
-            {useDevHero && <HomeDevTaskDemo />}
             <HomeHeroTerrain />
           </div>
         </section>
 
-        <section
-          id="product-showcase"
-          className="home-capabilities w-full max-w-[1600px]"
-          data-analytics-section="product_showcase"
-        >
-          <div className="home-section-index">
-            SYSTEM CAPABILITIES <span>{String(PRODUCT_SCENES.length).padStart(3, '0')}</span>
-          </div>
-          <div className="home-capabilities-list">
-            {PRODUCT_SCENES.map((scene, index) => (
-              <article
-                key={scene.id}
-                id={scene.id === 'download-sandbox' ? scene.id : undefined}
-                className={scene.preview || scene.id === 'team-management' || scene.id === 'team-sync' ? 'home-capability-with-preview' : undefined}
-              >
-                <span>{String(index + 1).padStart(2, '0')}</span>
-                <div>
-                  <small>{scene.shortTitle}</small>
-                  <h2>{scene.title}</h2>
-                </div>
-                <p>{scene.caption}</p>
-                {scene.id === 'team-management' || scene.id === 'team-sync' ? (
-                  <HomeTeamPreview kind={scene.id} />
-                ) : scene.id === 'multi-chat' ? (
-                  <HomeHeroDepth />
-                ) : scene.id === 'download-sandbox' ? (
-                  <div className="home-sandbox-call-to-action"><HomeSandboxDownload /></div>
-                ) : scene.preview ? (
-                  <ProductPreview image={scene.preview} />
-                ) : (
-                  <CapabilityMachine visual={scene.visual} />
-                )}
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section
-          className="home-manifesto w-full max-w-[1600px]"
-          data-analytics-section="trust_features"
-        >
-          <div className="home-manifesto-heading">
-            <span>NOT A CHATBOT</span>
-            <h2>
-              A machine.
-              <br />A job.
-              <br />
-              Boundaries.
-            </h2>
-            <p>Autonomy without invisibility. Execution without ambiguity.</p>
-          </div>
-          <div className="home-manifesto-steps">
-            {WORKFLOW_CARDS.map(card => (
-              <article key={card.title}>
-                <span>{card.stat}</span>
-                <h3>{card.title}</h3>
-                <p>{card.body}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section
-          className="home-proof-register w-full max-w-[1600px]"
-          data-analytics-section="security_resources"
-        >
-          <div className="home-proof-clock">
-            <small>ACTIVE SESSION</small>
-            <strong>00:42</strong>
-            <span>LIVE / REVIEWABLE / YOURS</span>
-          </div>
-          <div className="home-proof-copy">
+        {useDevHero && <Suspense fallback={null}><HomeProductTour /></Suspense>}
+        {!useDevHero && (
+          <section
+            id="product-showcase"
+            className="home-capabilities w-full max-w-[1600px]"
+            data-analytics-section="product_showcase"
+          >
             <div className="home-section-index">
-              CONTROL SURFACE <span>004</span>
+              SYSTEM CAPABILITIES <span>{String(PRODUCT_SCENES.length).padStart(3, '0')}</span>
             </div>
-            <h2>The work stays visible.</h2>
-            <p>Aglit keeps the machine, decisions, and evidence in one inspectable surface.</p>
-            <dl>
-              <div>
-                <dt>APPROVALS</dt>
-                <dd>Explicit gates for sensitive actions</dd>
-              </div>
-              <div>
-                <dt>PROOF</dt>
-                <dd>Screenshots, live sessions, and artifacts</dd>
-              </div>
-              <div>
-                <dt>SCOPE</dt>
-                <dd>Device and workspace routing stays explicit</dd>
-              </div>
-              <div>
-                <dt>AUDIT</dt>
-                <dd>Structured outputs from the underlying tools</dd>
-              </div>
-            </dl>
-          </div>
-        </section>
+            <div className="home-capabilities-list">
+              {PRODUCT_SCENES.map((scene, index) => (
+                <article
+                  key={scene.id}
+                  id={scene.id === 'download-sandbox' ? scene.id : undefined}
+                  className={scene.preview || scene.id === 'team-management' || scene.id === 'team-sync' ? 'home-capability-with-preview' : undefined}
+                >
+                  <span>{String(index + 1).padStart(2, '0')}</span>
+                  <div>
+                    <small>{scene.shortTitle}</small>
+                    <h2>{scene.title}</h2>
+                  </div>
+                  <p>{scene.caption}</p>
+                  {scene.id === 'team-management' || scene.id === 'team-sync' ? (
+                    <HomeTeamPreview kind={scene.id} />
+                  ) : scene.id === 'multi-chat' ? (
+                    <HomeHeroDepth />
+                  ) : scene.id === 'download-sandbox' ? (
+                    <div className="home-sandbox-call-to-action"><HomeSandboxDownload /></div>
+                  ) : scene.preview ? (
+                    <ProductPreview image={scene.preview} />
+                  ) : (
+                    <CapabilityMachine visual={scene.visual} />
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
-        <section className="home-workforce w-full max-w-[1600px]">
-          <div className="home-section-index">
-            WORKFORCE ORCHESTRATION <span>005</span>
-          </div>
-          <div className="home-workforce-layout">
-            <div className="home-workforce-copy">
-              <small>ONE CONTROL PLANE</small>
+        {!useDevHero && (
+          <section
+            className="home-manifesto w-full max-w-[1600px]"
+            data-analytics-section="trust_features"
+          >
+            <div className="home-manifesto-heading">
+              <span>NOT A CHATBOT</span>
               <h2>
-                One workforce.
+                A machine.
+                <br />A job.
                 <br />
-                Many machines.
+                Boundaries.
               </h2>
-              <p>
-                Assign agents to build, test, and run work across your enrolled devices. Choose
-                where each task runs and follow its progress from one place.
-              </p>
-              <h3 className="mt-7 text-xl font-semibold tracking-tight">Cross-agent device control</h3>
-              <p>
-                Let agents securely SSH between your enrolled personal Macs through Aglit’s
-                private tunnel. Access stays tied to your account and the destination’s
-                “Allow SSH between your devices” setting.
-              </p>
-              <p className="text-sm">Available in the macOS canary with compatible runtimes.</p>
-              <a
-                href="/blog/private-tunnels-2fa-end-to-end-encryption"
-                className="mt-3 inline-flex font-semibold underline underline-offset-4 hover:text-neutral-600"
-              >
-                How private SSH and device verification work →
-              </a>
+              <p>Autonomy without invisibility. Execution without ambiguity.</p>
             </div>
-            <ProductPreview image={COMPUTER_PREVIEW} />
-          </div>
-        </section>
+            <div className="home-manifesto-steps">
+              {WORKFLOW_CARDS.map(card => (
+                <article key={card.title}>
+                  <span>{card.stat}</span>
+                  <h3>{card.title}</h3>
+                  <p>{card.body}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!useDevHero && (
+          <section
+            className="home-proof-register w-full max-w-[1600px]"
+            data-analytics-section="security_resources"
+          >
+            <div className="home-proof-clock">
+              <small>ACTIVE SESSION</small>
+              <strong>00:42</strong>
+              <span>LIVE / REVIEWABLE / YOURS</span>
+            </div>
+            <div className="home-proof-copy">
+              <div className="home-section-index">
+                CONTROL SURFACE <span>004</span>
+              </div>
+              <h2>The work stays visible.</h2>
+              <p>Aglit keeps the machine, decisions, and evidence in one inspectable surface.</p>
+              <dl>
+                <div>
+                  <dt>APPROVALS</dt>
+                  <dd>Explicit gates for sensitive actions</dd>
+                </div>
+                <div>
+                  <dt>PROOF</dt>
+                  <dd>Screenshots, live sessions, and artifacts</dd>
+                </div>
+                <div>
+                  <dt>SCOPE</dt>
+                  <dd>Device and workspace routing stays explicit</dd>
+                </div>
+                <div>
+                  <dt>AUDIT</dt>
+                  <dd>Structured outputs from the underlying tools</dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+        )}
+
+        {!useDevHero && (
+          <section className="home-workforce w-full max-w-[1600px]">
+            <div className="home-section-index">
+              WORKFORCE ORCHESTRATION <span>005</span>
+            </div>
+            <div className="home-workforce-layout">
+              <div className="home-workforce-copy">
+                <small>ONE CONTROL PLANE</small>
+                <h2>
+                  One workforce.
+                  <br />
+                  Many machines.
+                </h2>
+                <p>
+                  Assign agents to build, test, and run work across your enrolled devices. Choose
+                  where each task runs and follow its progress from one place.
+                </p>
+                <h3 className="mt-7 text-xl font-semibold tracking-tight">Cross-agent device control</h3>
+                <p>
+                  Let agents securely SSH between your enrolled personal Macs through Aglit’s
+                  private tunnel. Access stays tied to your account and the destination’s
+                  “Allow SSH between your devices” setting.
+                </p>
+                <p className="text-sm">Available in the macOS canary with compatible runtimes.</p>
+                <a
+                  href="/blog/private-tunnels-2fa-end-to-end-encryption"
+                  className="mt-3 inline-flex font-semibold underline underline-offset-4 hover:text-neutral-600"
+                >
+                  How private SSH and device verification work →
+                </a>
+              </div>
+              <ProductPreview image={COMPUTER_PREVIEW} />
+            </div>
+          </section>
+        )}
 
         <section className="home-platforms w-full max-w-[1600px]">
           <div className="home-platforms-copy">
@@ -2088,34 +2096,60 @@ function MarketingHomePage() {
           </div>
         </section>
 
-        <section className="home-system-map w-full max-w-[1600px]">
-          <div className="home-system-map-copy">
-            <div className="home-section-index">
-              EXECUTION ENVIRONMENT <span>007</span>
+        {!useDevHero && (
+          <section className="home-system-map w-full max-w-[1600px]">
+            <div className="home-system-map-copy">
+              <div className="home-section-index">
+                EXECUTION ENVIRONMENT <span>007</span>
+              </div>
+              <h2>Connected to where work lives.</h2>
+              <p>
+                One employee can move between apps, data, communication, and tracked work without
+                hiding the path it took.
+              </p>
             </div>
-            <h2>Connected to where work lives.</h2>
-            <p>
-              One employee can move between apps, data, communication, and tracked work without
-              hiding the path it took.
-            </p>
-          </div>
-          <div className="home-system-map-visual" aria-hidden="true">
-            <div className="home-system-core">
-              AGLIT AI
-              <br />
-              <small>WORKFORCE OS</small>
+            <div className="home-system-map-visual" aria-hidden="true">
+              <div className="home-system-core">
+                AGLIT AI
+                <br />
+                <small>WORKFORCE OS</small>
+              </div>
+              {['Browser', 'Terminal', 'Mac Apps', 'Gmail', 'Drive', 'Jira / Linear'].map(
+                (label, index) => (
+                  <div key={label} className={`home-system-node home-system-node-${index + 1}`}>
+                    <span>0{index + 1}</span>
+                    {label}
+                  </div>
+                )
+              )}
             </div>
-            {['Browser', 'Terminal', 'Mac Apps', 'Gmail', 'Drive', 'Jira / Linear'].map(
-              (label, index) => (
-                <div key={label} className={`home-system-node home-system-node-${index + 1}`}>
-                  <span>0{index + 1}</span>
-                  {label}
-                </div>
-              )
-            )}
+          </section>
+        )}
+        {!useDevHero && <HomeOperationsSections />}
+
+        {useDevHero && (
+          <div className="grid w-full max-w-6xl gap-4 px-4 pb-20 pt-10 sm:grid-cols-2 sm:px-6">
+            <section id="request-a-demo" aria-labelledby="home-request-demo-title"
+              className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
+              <h2 id="home-request-demo-title" className="text-2xl font-semibold tracking-tight md:text-3xl">Request a Demo</h2>
+              <p className="text-neutral-600">See how Aglit fits your devices, team, and workflows.</p>
+              <button type="button" onClick={openRequestDemoFlow}
+                className="mt-auto rounded-lg bg-neutral-950 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-800">
+                Request a Demo
+              </button>
+            </section>
+            <section id="enterprise-solutions" aria-labelledby="home-enterprise-title"
+              className="flex flex-col items-start gap-4 rounded-2xl border border-black/10 bg-white p-6 md:p-8">
+              <h2 id="home-enterprise-title" className="text-2xl font-semibold tracking-tight md:text-3xl">Custom Enterprise Solutions</h2>
+              <p className="text-neutral-600">Tell us about your deployment, security requirements, and workflows.</p>
+              <button type="button" onClick={openRequestDemoFlow}
+                className="mt-auto rounded-lg border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-950 hover:bg-neutral-100">
+                Talk to us
+              </button>
+            </section>
           </div>
-        </section>
-        <HomeOperationsSections />
+        )}
+
       </main>
 
       {isLoginDialogOpen && (

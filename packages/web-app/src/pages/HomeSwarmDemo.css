@@ -1,0 +1,26 @@
+.tour-swarm{min-width:0;background:#fff;color:#17243b;border:1px solid #ccd9ec;border-radius:22px;overflow:hidden;box-shadow:0 24px 46px -35px #0e245b85;font-size:13px}
+.tour-swarm-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#dae4f3}
+.tour-swarm-meta>div,.tour-swarm-row,.tour-swarm-status{display:flex;align-items:center;gap:9px;padding:12px 14px}
+.tour-swarm-meta>div{background:#ecf2fc}.tour-swarm-meta svg,.tour-swarm-status svg{flex:none;color:#315a97}
+.tour-swarm small{display:block;color:#4b5d79;margin-top:2px;overflow-wrap:anywhere}
+.tour-swarm-row{border-bottom:1px solid #e0e8f4}.tour-swarm-row>div{flex:1;min-width:0}
+.tour-swarm-avatar{display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:8px;background:#e5eeff;color:#1d489b;font-weight:700}
+.tour-swarm-avatar[data-agent="1"]{background:#f5e8ff;color:#6d3989}.tour-swarm-avatar[data-agent="2"]{background:#e5f3ed;color:#2f634a}
+.tour-swarm button{display:inline-flex;align-items:center;gap:5px;border:1px solid #c7d7ee;background:white;border-radius:7px;padding:7px 9px;white-space:nowrap;color:#214579}
+.tour-swarm button[aria-pressed=true],.tour-swarm-actions button:first-child{color:white;background:#244b8c;border-color:#244b8c}
+.tour-swarm-status{background:#f5f8fd;color:#314967}.tour-swarm-actions{display:flex;gap:7px;padding:10px 14px}
+.tour-swarm-detail{padding:10px 14px;background:#f0f5fe;border-bottom:1px solid #dce5f3}
+.tour-swarm-detail p{display:flex;align-items:center;gap:6px;margin:3px 0;color:#3a5070}.tour-swarm-detail img{display:block;width:min(100%,240px);margin-top:8px;border-radius:8px;border:1px solid #cfdffc}
+.home-tour-desktop-surface:has(.tour-stream-composer) .home-tour-desktop-window{align-self:start}
+.home-tour-desktop-surface:has(.tour-stream-composer){min-height:350px}
+.tour-stream-composer{z-index:3;position:absolute;inset:auto 8% 10px;display:flex;align-items:center;gap:6px;padding:6px;border:1px solid #cbd7e8;border-radius:24px;background:#fffffff5;box-shadow:0 8px 19px #14264b49}
+.tour-stream-composer input{font-size:12px;flex:1;min-width:0;padding:4px 6px;background:transparent;color:#243756;outline-offset:2px}
+.tour-stream-composer button{display:grid;place-items:center;flex:none;width:29px;height:29px;background:#224680;color:white;border-radius:50%}
+.tour-stream-composer button:disabled{opacity:.55}
+.tour-stream-chat-status{position:absolute;z-index:3;bottom:55px;right:8%;left:8%;padding:5px 8px;font-size:11px;color:#eef7ff;background:#203858e8;border-radius:7px;overflow-wrap:anywhere}
+.tour-proof-attachment{display:block;width:100%;border:1px solid #c0cbdf;border-radius:10px}
+.home-tour-proof-notification .home-tour-notification-actions{display:grid;justify-content:stretch;padding:6px 9px 8px}
+.home-tour-proof-notification .home-tour-notification-actions button:last-child{justify-self:end;color:#21458d}
+@media(max-width:430px){.tour-swarm-meta{grid-template-columns:1fr}.tour-swarm-meta>div,.tour-swarm-row,.tour-swarm-status{padding:9px 10px}.tour-swarm-row code{font-size:10px}}
+
+.tour-proof-attachment,.tour-swarm-detail img{max-height:166px;object-fit:cover;object-position:top}
