@@ -890,6 +890,15 @@ class SSESubscriptionManager {
     const sourceSessionToken = getRemoteSessionToken();
     const isCurrentConnection = () =>
       !controller.signal.aborted && this.abortController === controller;
+    // The idle watchdog only starts after the authenticated stream is ready.
+    // Bound stalled response headers or key readiness separately.
+    const setupTimer = window.setTimeout(() => {
+      if (!isCurrentConnection()) return;
+      controller.abort();
+      this.isConnecting = false;
+      this.scheduleReconnect({ transientTunnel: true });
+    }, 30_000);
+    controller.signal.addEventListener('abort', () => clearTimeout(setupTimer), { once: true });
 
     const connectToStream = async () => {
       let authFailureDispatched = false;
@@ -981,6 +990,7 @@ class SSESubscriptionManager {
           ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
           : null;
 
+        clearTimeout(setupTimer);
         if (!isCurrentConnection()) return;
 
         debugLog('✅ [SSEManager] Connected via HTTP SSE');
@@ -1077,6 +1087,8 @@ class SSESubscriptionManager {
         } else {
           this.updateConnectionState('disconnected');
         }
+      } finally {
+        clearTimeout(setupTimer);
       }
     };
 
