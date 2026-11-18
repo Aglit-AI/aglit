@@ -1721,7 +1721,7 @@ export class TaskExecutionService {
     const hasConfiguredSupervisor =
       Number.isFinite(configuredSupervisorPort) && configuredSupervisorPort > 0;
     const ownsInstalledComputerUsePrimary = !currentGenerationId && !hasConfiguredSupervisor &&
-      !activeGenerationId && computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath());
+      !activeGenerationId && await computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath());
     const ownsIsolatedLocalDevState =
       process.env.NODE_ENV !== 'production' &&
       path.basename(PathManager.getUserDataPath()) === 'Aglit AI (Dev)';
@@ -1797,7 +1797,7 @@ export class TaskExecutionService {
       this.leaseStaleMs
     );
     if (acquired && ownsInstalledComputerUsePrimary &&
-        !computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath())) {
+        !(await computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath()))) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
       return false;
     }
