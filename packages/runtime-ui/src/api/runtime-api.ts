@@ -1592,14 +1592,30 @@ const repairRemoteSessionAuth = async (
   }
 
   if (isMobileRemoteEmbedContext() && !fromNative) {
-    await requestMobileRemoteSessionMaterial();
+    const deviceId = getRemoteDeviceId();
+    const clientId = getRemoteSessionClientId();
+    const rejectedToken = getRemoteSessionToken();
+    await requestMobileRemoteSessionMaterial(deviceId);
+    if (deviceId !== getRemoteDeviceId() || clientId !== getRemoteSessionClientId()) {
+      return false;
+    }
     clearDerivedKeyCache();
-    const shouldBootstrapMobileSession =
+    const restoredToken = getRemoteSessionToken();
+    const requiresKeyRepair =
       reason === 'client_key_mismatch' ||
       reason === 'e2e_decrypt_failed' ||
       reason === 'no_encryption_key';
-    if (!shouldBootstrapMobileSession) {
-      return Boolean(getRemoteSessionToken());
+    const requiresNewSession =
+      reason === 'missing_session' ||
+      reason === 'invalid_session' ||
+      reason === 'expired' ||
+      reason === 'revoked';
+    // Native may reinject the same cached token while handling the material
+    // request. Only a replacement can recover a rejected session; otherwise
+    // continue through the scoped, signed bootstrap below.
+    if (!requiresKeyRepair &&
+      (!requiresNewSession || (restoredToken && restoredToken !== rejectedToken))) {
+      return Boolean(restoredToken);
     }
   }
 
@@ -1700,6 +1716,10 @@ const repairRemoteSessionAuth = async (
           }),
         });
         const payload = await readRemoteAuthPayload(response);
+        if (payload?.requiresTwoFactor === true && payload?.reason === 'challenge_required') {
+          authFailureReason = 'challenge_required';
+          return null;
+        }
         if (!response.ok) {
           authFailureReason =
             payload?.reason ?? payload?.error ?? payload?.message ?? `http_${response.status}`;
@@ -1755,6 +1775,9 @@ const repairRemoteSessionAuth = async (
             ? REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS
             : REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS),
       };
+      if (authFailureReason === 'challenge_required' && deviceId) {
+        window.dispatchEvent(new CustomEvent('remoteSessionChallengeRequired', { detail: { deviceId } }));
+      }
     }
     return repaired;
   })
