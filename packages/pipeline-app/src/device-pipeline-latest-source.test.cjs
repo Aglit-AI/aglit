@@ -44,10 +44,11 @@ test('a closed Windows readiness probe does not hold the CLI run during its retr
   assert.equal(isIdleUnavailableRun(run), false);
 });
 
-test('a failed run drains its admitted work and leaves only the newest source queued', async t => {
+for (const promotion of ['disabled', 'enabled', 'approved']) test(`a failed run drains admitted work and queues the latest source with promotion ${promotion}`, async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pipeline-latest-source-'));
   const oldSource = 'a'.repeat(40);
   const latestSource = 'c'.repeat(40);
+  const config = { version: 1, name: 'Candidate isolation', stages: [{ id: 'build', command: 'pnpm run build-ios' }] };
   const binding = {
     authorizationId: 'android-grant', sourceDeviceId: 'controller', targetDeviceId: 'runner',
     sourceKeyFingerprint: 'c'.repeat(64), targetKeyFingerprint: 'f'.repeat(64),
@@ -58,10 +59,11 @@ test('a failed run drains its admitted work and leaves only the newest source qu
     { key: 'ios/build', command: 'build-ios', needs: [], retry: 'automatic' },
     { key: 'android/build', command: 'build-android', needs: [] },
     { key: 'android/publish', command: 'publish-android', needs: ['android/build'] },
+    { key: 'production', command: 'promote', manualApproval: true, enabledByDefault: false, needs: ['ios/build', 'android/build'] },
   ];
   const run = {
     id: 'old-run', pipelineId: 'mobile', repositoryId: 'repo', sourceCommit: oldSource,
-    createdAt: '2026-11-10T00:00:00.000Z', status: 'running', nodes, commands: [
+    createdAt: '2026-11-10T00:00:00.000Z', status: 'running', config, nodes, commands: [
       { id: 'ios/build', status: 'failed', retryAt: '2000-01-01T00:00:00.000Z', attempts: [
         { id: 'failed', kind: 'remote', status: 'failed', closureConfirmed: true, completedAt: '2000-01-01T00:00:00.000Z' },
       ] },
@@ -69,7 +71,9 @@ test('a failed run drains its admitted work and leaves only the newest source qu
         { id: 'running', kind: 'remote', status: 'running', execution },
       ] },
       { id: 'android/publish', status: 'pending', attempts: [] },
+      { id: 'production', status: 'pending', attempts: [] },
     ],
+    ...(promotion === 'approved' ? { promotions: { production: { runId: 'old-run', sourceCommit: oldSource } } } : {}),
   };
   const statePath = path.join(root, 'state.json');
   const runPath = path.join(root, 'runs', 'mobile', 'old-run.json');
@@ -80,13 +84,18 @@ test('a failed run drains its admitted work and leaves only the newest source qu
     repositories: { repo: { id: 'repo', pipelineIds: ['mobile'], lastCheckedAt: '2099-01-01T00:00:00.000Z' } },
     pipelines: { mobile: {
       id: 'mobile', repositoryId: 'repo', status: 'running', activeRunId: run.id, runIds: [run.id],
-      sourceCommit: latestSource, pendingSourceCommit: latestSource, nodes, gates: {},
+      sourceCommit: latestSource, pendingSourceCommit: latestSource, config, nodes, gates: { production: promotion !== 'disabled' },
     } },
   }), { mode: 0o600 });
   let siblingClosed = false;
   let dispatches = 0;
   let receiptReads = 0;
-  const service = createDevicePipelineService({ stateRoot: root, executionAdapter: {
+  const admissions = [];
+  const service = createDevicePipelineService({ stateRoot: root,
+    admissionPolicy: async (_pipeline, sourceCommit) => {
+      admissions.push(sourceCommit);
+      return { allowed: false, reason: 'Fixture stops before source preparation' };
+    }, executionAdapter: {
     poll: async () => {
       receiptReads++;
       return siblingClosed ? { status: 'succeeded', closureConfirmed: true, exitCode: 0 } : { status: 'running' };
@@ -128,5 +137,10 @@ test('a failed run drains its admitted work and leaves only the newest source qu
   assert.equal(readRun().commands[0].retryAt, undefined);
   assert.equal(readRun().commands[1].status, 'succeeded');
   assert.equal(readRun().commands[2].status, 'skipped');
+  assert.equal(readRun().commands[3].status, 'skipped');
+  assert.equal(readPipeline().gates.production, promotion !== 'disabled');
+  assert.deepEqual(readRun().promotions, run.promotions);
   assert.equal(dispatches, 0);
+  await service.tick();
+  assert.deepEqual(admissions, [latestSource], JSON.stringify(readPipeline()));
 });

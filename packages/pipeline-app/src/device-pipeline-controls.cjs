@@ -82,14 +82,13 @@ function isIdleApprovalRun(run, gates = {}) {
   return pending.length>0&&pending.every(command=>held.has(command.id));
 }
 
-function shouldReplaceFailedRun(run, gates = {}, currentNodes = []) {
+function shouldReplaceFailedRun(run) {
   if (run.imported || run.historicalOnly || run.cancelRequestedAt) return false;
-  if (run.nodes.some(node=>isRunPromoted(run,node.key))) return false;
-  if (!run.commands.some(command => ['failed', 'interrupted'].includes(command.status) &&
-      command.attempts.at(-1)?.closureConfirmed === true)) return false;
-  const commands = new Map(run.commands.map(command => [command.id, command]));
-  return ![...run.nodes, ...currentNodes].some(node => node.manualApproval === true &&
-    ((gates[node.key] ?? node.enabledByDefault) !== false || commands.get(node.key)?.attempts.length));
+  // Promotion belongs to this candidate. Its enabled gate or prior approval
+  // cannot hold newer source after failure. The service still drains every
+  // original native owner before releasing the reusable build lane.
+  return run.commands.some(command => ['failed', 'interrupted'].includes(command.status) &&
+    command.attempts.at(-1)?.closureConfirmed === true);
 }
 // Explicitly replacing the old, unbound Windows transport must not discard its
 // unknown receipt or a QA task. Retain both and give the new candidate a separate
