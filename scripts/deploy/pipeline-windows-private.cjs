@@ -23,4 +23,4 @@ function createExclusiveDirectory(file){
  if(fs.existsSync(file))throw Object.assign(Error('Original Pipeline directory already exists'),{code:'EEXIST'});
  return custody.createPrivateWindowsChild(path.dirname(file),file);
 }
-module.exports={ensurePrivateDirectory,createExclusiveDirectory,writePrivateBytes:(file,bytes)=>custody.writePrivateWindowsFile(file,bytes),admitPrivateDirectory:file=>custody.admitWindowsDirectory(nativeDirectory(file),true),heldPrivateBytes:(file,maximum)=>custody.heldPrivateWindowsBytes(file,maximum)};
+module.exports={ensurePrivateDirectory,createExclusiveDirectory,writePrivateBytes:(file,bytes)=>custody.writePrivateWindowsFile(file,bytes),admitPrivateDirectory:file=>custody.admitWindowsDirectory(nativeDirectory(file),true),admitPrivateDirectoryAsync:file=>custody.admitPrivateWindowsDirectoryAsync(nativeDirectory(file)),heldPrivateBytesAsync:(file,maximum)=>custody.heldPrivateWindowsBytesAsync(file,maximum),heldPrivateBytes:(file,maximum)=>custody.heldPrivateWindowsBytes(file,maximum)};

@@ -410,7 +410,7 @@ export const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
   }
   // A migrated standalone profile can retain the previous managed deployment's
   // record. Use the same verified native ownership check as the task scheduler.
-  if (require('../task/computer-use-scheduler-owner.cjs').qualifies(PathManager.getUserDataPath())) {
+  if (await require('../task/computer-use-scheduler-owner.cjs').qualifies(PathManager.getUserDataPath())) {
     return true;
   }
   const currentAppPaths = await getCurrentManagedGenerationAppPaths();

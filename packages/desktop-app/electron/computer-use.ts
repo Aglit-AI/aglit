@@ -64,7 +64,7 @@ export function captureInterruptedComputerUseChats() {
   }
 }
 
-export function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): void {
+export async function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): Promise<void> {
   if (!isComputerUse()) return;
   if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
     throw new Error('Computer Use cannot adopt an existing guest identity');
@@ -85,7 +85,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     throw new Error('Computer Use installed executable differs');
   if (!development) {
     try {
-      const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
+      const releaseSchedulerOwner = await require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
       app.once('before-quit', releaseSchedulerOwner);
     } catch (error) {
       if (process.platform !== 'win32' || !(error instanceof Error) ||

@@ -11807,7 +11807,7 @@ if (shouldRunRuntimeSupervisor) {
         const team = devices.find(device => device.deviceId === remoteAccessDeviceId)?.employeeTeam;
         if (typeof team?.name === 'string' && team.name.trim()) return formatTeamDisplayName(team.name, team.ownerEmail);
       });
-      initializeComputerUse({
+      await initializeComputerUse({
         permissions: getComputerUsePermissionStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         setWindowMode: mode => setComputerUseWindowMode(mode, {
