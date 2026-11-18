@@ -2609,11 +2609,32 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
       void runAuthCheck();
     };
+    const handleRemoteSessionChallenge = (event: Event) => {
+      const challengeDeviceId = event instanceof CustomEvent ? event.detail?.deviceId : null;
+      if (!challengeDeviceId || challengeDeviceId !== getCurrentRouteDeviceId() ||
+          !canPromptForRemoteLogin || showLoginDialog || showTwoFactorPage ||
+          document.visibilityState === 'hidden') return;
+
+      // The server explicitly requires approval for this device. Stop scoped
+      // requests while the ordinary device verification UI owns recovery.
+      latestAuthCheckIdRef.current += 1;
+      authCheckInFlightScopeRef.current = null;
+      lastAuthenticatedScopeRef.current = null;
+      setAuthenticatedAccountUsesUserOauth(false);
+      setRemoteRuntimeAuthReady(false);
+      setIsAuthenticated(false);
+      setIsInitializing(false);
+      setIsRemoteScopeSwitching(false);
+      setError(null);
+      setShowTwoFactorPage(true);
+    };
     window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
+    window.addEventListener('remoteSessionChallengeRequired', handleRemoteSessionChallenge);
     return () => {
       window.removeEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
+      window.removeEventListener('remoteSessionChallengeRequired', handleRemoteSessionChallenge);
     };
-  }, [runAuthCheck]);
+  }, [runAuthCheck, getCurrentRouteDeviceId, canPromptForRemoteLogin, showLoginDialog, showTwoFactorPage]);
 
   useEffect(() => {
     return () => {
