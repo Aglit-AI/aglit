@@ -816,7 +816,7 @@ export const AssistantReasoningTimeline = memo(
                       }`}
                     />
                   </span>
-                  <div className="rounded-[14px] border border-neutral-200 bg-white px-3 py-2.5 text-sm text-neutral-950 shadow-sm">
+                  <div className="min-w-0 bg-white px-3 py-2.5 text-sm text-neutral-950">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <MarkdownRenderer

@@ -85,7 +85,7 @@ export function TimelinePreviewViewport({
           type="button"
           aria-label="Open larger tool preview"
           aria-haspopup="dialog"
-          className="absolute inset-0 cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
+          className="absolute inset-0 cursor-zoom-in rounded border-0 bg-transparent p-0 shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
           onClick={event => {
             event.stopPropagation();
             const images = contentRef.current?.querySelectorAll<HTMLButtonElement>(
