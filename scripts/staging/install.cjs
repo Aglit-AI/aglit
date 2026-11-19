@@ -3,7 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const https=require('node:https');
-const {manifestAt,privateJson,ORIGIN,digest}=require('./runtime.cjs');
+const {manifestAt,privateJson,ORIGIN,digest,
+ requireOpenOrangeState,installedOpenOrange,OPEN_ORANGE_VERSION}=require('./runtime.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -118,7 +119,7 @@ async function waitForIngress(port, sourceSha, artifactSha256) {
     readIngress(port,'console.'+new URL(ORIGIN).hostname,'/health'),
    ]);
    const served=JSON.parse(revision);
-   if (served.sourceSha === sourceSha && served.artifactSha256 === artifactSha256) return;
+   if (served.serverRuntime === 'open-orange' && served.sourceSha === sourceSha && served.artifactSha256 === artifactSha256) return;
   } catch {/* launchd may still be starting the original listener. */}
   await new Promise(resolve=>setTimeout(resolve,500));
  }
@@ -129,7 +130,7 @@ async function completeWhenReady(port,sourceSha,artifactSha256,complete){
  while(Date.now()<deadline){
   let ready=false;
   try{const response=await fetch('http://127.0.0.1:'+port+'/__aglit_staging_revision',{signal:AbortSignal.timeout(2000)});const result=await response.json();
-   ready=response.ok&&result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256;
+   ready=response.ok&&result.serverRuntime==='open-orange'&&result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256;
   }catch{/* Only health transport/response failures are retryable here. */}
   if(ready){await complete();return true;}
   await new Promise(resolve=>setTimeout(resolve,500));
@@ -141,6 +142,7 @@ async function install(){
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
+ requireOpenOrangeState(state);
  const artifact=manifestAt(__dirname);
  const args=process.argv.slice(2);if(args.length!==2)throw Error('Explicit original transfer owner and binding digest required');
  const custody=require('./transfer-custody.cjs').createCustody();
@@ -174,7 +176,8 @@ async function install(){
  const userConfig=path.join(installRoot,'user.npmrc'),globalConfig=path.join(installRoot,'global.npmrc');
  fs.writeFileSync(userConfig,'',{mode:0o600});fs.writeFileSync(globalConfig,'',{mode:0o600});
  const environment={HOME:os.homedir(),PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',NPM_CONFIG_USERCONFIG:userConfig,NPM_CONFIG_GLOBALCONFIG:globalConfig,NPM_CONFIG_CACHE:path.join(os.homedir(),'.npm'),NO_COLOR:'1'};
- execFileSync(npm,['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
+ execFileSync(npm,['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz'),'open-orange@'+OPEN_ORANGE_VERSION],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
+ installedOpenOrange(installRoot);
  const installed=path.join(installRoot,'node_modules/@aglit-ai/server');
  if(fs.realpathSync(installed)!==installed||JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).name!=='@aglit-ai/server')throw Error('Actual installed server package required');
  const members=execFileSync('/usr/bin/tar',['-tzf',path.join(next,'server.tgz')],{encoding:'utf8',maxBuffer:1024*1024}).trim().split('\n');
@@ -191,7 +194,7 @@ async function install(){
  if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
  fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true}),{mode:0o600});
  const cli=path.join(installed,'dist/cli.cjs');
- execFileSync(process.execPath,[cli,'check','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
+ execFileSync(process.execPath,[cli,'check','--open-orange','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
 
  const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
  const gateway=privateJson(gatewayFile);
@@ -202,7 +205,7 @@ async function install(){
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
  const artifactSha256=digest(path.join(__dirname,'manifest.json'));
  try {
-  atomicAgentPlist(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`);
+  atomicAgentPlist(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>15</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`);
   if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
   else run(['bootstrap',domain,plist]);
   const ready=await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{

@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
-const {privateJson,ORIGIN}=require('./runtime.cjs');
+const {privateJson,hasLegacyServerState,ORIGIN}=require('./runtime.cjs');
 const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 function target(){
@@ -109,7 +109,7 @@ async function confirmInstallAfterDisconnect(selected,binding,hash){
     const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)});
     if(response.ok){
      const revision=await response.json();
-     if(revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
+     if(revision.serverRuntime==='open-orange'&&revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
     }
    }
   }catch{/* The original endpoint may still be restarting. */}
@@ -166,6 +166,10 @@ async function deploy(reuseOnly=false){
  // Confirm the target is already provisioned before spending resources on a build.
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
  const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
+ const runtimeState="const fs=require('node:fs'),path=require('node:path');"+
+  "console.log(("+hasLegacyServerState.toString()+")(path.join(require('node:os').homedir(),'.aglit-ai/staging')));";
+ if(JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)))!==false)
+  throw Error('Staging needs its Miniflare state migrated to OpenOrange before deployment');
  const artifact=await require('./prepare.cjs').prepare({reuseOnly});
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const owner=require('node:crypto').randomUUID(),binding={version:1,owner,receiverHardwareUuid:receiver.hardwareUuid,sourceSha:source.sourceSha,artifactSha256:transfer.sha(fs.readFileSync(path.join(artifact,'manifest.json'))),producer:transfer.currentProducer(source.sourceSha)};
