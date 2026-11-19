@@ -85,7 +85,7 @@ import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
+import { readPersistedTaskPresentationMetadata, resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -3202,6 +3202,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     deviceId: effectiveRemoteDeviceId,
   });
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
+  const savedTaskContext = sessionTitleSource?.sessionContext;
+  const embeddedTaskMetadata = readPersistedTaskPresentationMetadata(
+    savedTaskContext && 'task' in savedTaskContext ? savedTaskContext.task : null
+  );
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project: persistedTaskMetadata?.project,
     deviceId: effectiveRemoteDeviceId,
@@ -7963,20 +7967,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {deleteDialog}
         {(
           <ChatToolApprovalDialog
-            pendingApprovals={currentSession?.pendingApprovals ?? []}
-            ownerScope={
-              effectiveRemoteDeviceId && currentSession?.employeeId
-                ? {
-                    deviceId: effectiveRemoteDeviceId,
-                    employeeId: currentSession.employeeId,
-                  }
-                : undefined
-            }
             taskId={linkedTaskId}
-            ticketId={persistedTaskMetadata?.ticketLabel}
-            taskTitle={persistedTaskTitle}
+            ticketId={persistedTaskMetadata?.ticketLabel || embeddedTaskMetadata.ticketLabel}
+            taskTitle={persistedTaskTitle || embeddedTaskMetadata.title || (linkedTaskId ? baseSessionTitle : undefined)}
             pendingApproval={effectivePendingApproval}
-            shouldShow={shouldShowApprovalDialog && !isMiniChatDialog}
+            shouldShow={isOpen && shouldShowApprovalDialog && !isMiniChatDialog}
             approvalExecution={approvalMockExecution}
             approvalRequestText={approvalRequestText}
             approvalPreview={approvalPreview}
@@ -7984,10 +7979,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             isApproving={approvalLoadingState.isApproving}
             isRejecting={approvalLoadingState.isRejecting}
             trackChatInteraction={trackChatInteraction}
-            onApproveAllTools={handleAvatarApproveAllTools}
             onDismiss={dismissApprovalDialog}
             onApproveTool={handleApproveTool}
-            onRequestToolRejection={requestToolRejection}
+            onRejectTool={handleRejectTool}
           />
         )}
         <ChatReasoningDialogs

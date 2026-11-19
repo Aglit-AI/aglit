@@ -4758,7 +4758,8 @@ export class RuntimeAPI {
 
   async decideApprovalOversight(
     row: RuntimeApi.ApprovalOversightApproval,
-    action: 'approve' | 'reject'
+    action: 'approve' | 'reject',
+    reason?: string
   ): Promise<RuntimeApi.ApprovalOversightDecisionResult> {
     const binding = readSessionRequestBinding(row.sessionId, {
       deviceId: row.deviceId,
@@ -4785,7 +4786,7 @@ export class RuntimeAPI {
       this.context,
       'POST',
       url.pathname + url.search,
-      { id: row.id, action },
+      { id: row.id, action, ...(action === 'reject' && reason ? { reason } : {}) },
       { sessionId: row.sessionId }
     );
   }
@@ -5389,8 +5390,8 @@ export const runtimeAPI = {
     return getRuntimeAPI().listApprovalOversight(sessionId, employeeId, scope);
   },
 
-  decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject') {
-    return getRuntimeAPI().decideApprovalOversight(row, action);
+  decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject', reason?: string) {
+    return getRuntimeAPI().decideApprovalOversight(row, action, reason);
   },
 
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {

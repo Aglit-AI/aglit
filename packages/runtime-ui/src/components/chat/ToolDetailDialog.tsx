@@ -46,6 +46,8 @@ import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from './utils/too
 
 interface ToolDetailDialogProps {
   approvalNavigation?: ReactNode;
+  inlineApproval?: boolean;
+  canDecide?: boolean;
   approvalContext?: ReactNode;
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
   execution: ToolExecutionRecord | null;
@@ -70,8 +72,7 @@ interface ToolDetailDialogProps {
   } | null;
   /** Approval handlers */
   onApprove?: () => void;
-  onApproveAll?: () => void;
-  onReject?: () => void;
+  onReject?: (reason: string) => void;
   /** Loading states for approval actions */
   isApproving?: boolean;
   isRejecting?: boolean;
@@ -130,6 +131,8 @@ NODE`;
  */
 function ToolDetailDialogComponent({
   approvalNavigation,
+  inlineApproval = false,
+  canDecide = true,
   approvalContext,
   execution: rawExecution,
   pendingApproval,
@@ -160,6 +163,9 @@ function ToolDetailDialogComponent({
   const isApprovalMode = Boolean(
     isNativeApprovalPausedAction(pendingApproval) && !execution?.result
   );
+  const useApprovalDialog = Boolean(approvalNavigation || (isApprovalMode && onApprove && onReject));
+  const [askingForRejection, setAskingForRejection] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState('');
   const secondaryActionLabel = t('common.toolDetail.approval.reject');
 
   const buildExecutionFromPendingApproval = useToolPresentationStore(
@@ -292,7 +298,7 @@ function ToolDetailDialogComponent({
   const rawToolName = presentation.rawToolName;
   const isSystemTool = rawToolName.startsWith('p1_system_');
   const primaryActionLabel = isExecuteToolsBatch
-    ? 'Approve All'
+    ? 'Approve request'
     : t('common.toolDetail.approval.approve');
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
@@ -578,7 +584,7 @@ function ToolDetailDialogComponent({
     })?.streamId;
   }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
 
-  useEscapeToClose(!approvalNavigation, onClose, overlayZIndex);
+  useEscapeToClose(!useApprovalDialog && !inlineApproval, onClose, overlayZIndex);
 
   const handleApproveClick = () => {
     if (isApproving || isRejecting) {
@@ -591,7 +597,7 @@ function ToolDetailDialogComponent({
     if (isApproving || isRejecting) {
       return;
     }
-    onReject?.();
+    setAskingForRejection(true);
   };
 
   useEffect(() => {
@@ -705,25 +711,32 @@ function ToolDetailDialogComponent({
   );
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
   const headerTitle = (
-    <span className="inline-flex flex-col items-start gap-1 min-w-0">
+    <span className="inline-flex min-w-0 flex-col items-start gap-1.5">
+      {approvalContext && <span className="break-words text-sm font-semibold text-neutral-950">{approvalContext}</span>}
       <span className="inline-flex items-center gap-2 min-w-0">
         {headerToolExecution ? (
           <ToolPillDisplay
             tool={headerToolExecution}
             pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
-            executeToolsChildren={visibleExecuteToolsChildren}
+            executeToolsChildren={isApprovalMode ? undefined : visibleExecuteToolsChildren}
             maxLabelLength={96}
           />
         ) : null}
       </span>
-      {approvalContext ? (
-        <span className="text-[10px] font-normal text-neutral-500 break-words">
-          {approvalContext}
-        </span>
-      ) : null}
     </span>
   );
-  const batchHeaderTabs = isExecuteToolsBatch ? (
+  const batchHeaderTabs = isExecuteToolsBatch && isApprovalMode ? (
+    <label className="mt-2 block text-xs text-neutral-600">
+      Requested actions
+      <select value={selectedExecuteToolsChild?.id ?? ''}
+        onChange={event => setSelectedExecuteToolsChildId(event.target.value)}
+        className="mt-1 block w-full rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-950">
+        {visibleExecuteToolsChildren.map(child => (
+          <option key={child.id} value={child.id}>{resolvePresentation({ execution: child }).actionTitle}</option>
+        ))}
+      </select>
+    </label>
+  ) : isExecuteToolsBatch ? (
     <div className="-mx-1 overflow-x-auto px-1 pb-1">
       <div className="flex w-max min-w-full gap-2">
         {visibleExecuteToolsChildren.map(childTool => {
@@ -759,14 +772,32 @@ function ToolDetailDialogComponent({
     : null;
 
   const footer =
-    isApprovalMode && onApprove && onReject ? (
+    isApprovalMode && onApprove && onReject ? askingForRejection ? (
+      <form className="space-y-2" onSubmit={event => {
+        event.preventDefault();
+        if (canDecide && !isApproving && !isRejecting) onReject(rejectionReason.trim());
+      }}>
+        <label className="block text-sm text-neutral-800">Rejection reason (optional)
+          <textarea rows={3} maxLength={2000} value={rejectionReason} autoFocus
+            disabled={isRejecting} onChange={event => setRejectionReason(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base text-neutral-950" />
+        </label>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={secondaryFooterButtonClass} disabled={isRejecting}
+            onClick={() => { setAskingForRejection(false); setRejectionReason(''); }}>Cancel</button>
+          <button type="submit" className={primaryFooterButtonClass} disabled={!canDecide || isApproving || isRejecting}>
+            {isRejecting ? 'Rejecting…' : 'Confirm rejection'}
+          </button>
+        </div>
+      </form>
+    ) : (
       <div className="flex items-center justify-end gap-2">
         <button
           type="button"
           className={`${approvalButtonBase} ${secondaryFooterButtonClass}`}
           data-testid="tool-approval-reject-button"
           onClick={handleRejectClick}
-          disabled={isApproving || isRejecting}
+          disabled={!canDecide || isApproving || isRejecting}
         >
           {isRejecting ? 'Rejecting...' : secondaryActionLabel}
         </button>
@@ -775,14 +806,14 @@ function ToolDetailDialogComponent({
           className={`${approvalButtonBase} ${primaryFooterButtonClass}`}
           data-testid="tool-approval-approve-button"
           onClick={handleApproveClick}
-          disabled={isApproving || isRejecting}
+          disabled={!canDecide || isApproving || isRejecting}
         >
           {isApproving ? 'Approving...' : primaryActionLabel}
         </button>
       </div>
     ) : null;
   const body = (
-    <div className={`flex min-h-0 flex-col ${approvalNavigation ? '' : 'h-full'}`}>
+    <div className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
       {isApprovalMode && approvalImageSrc ? (
         <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
           <ExpandableSecureImage
@@ -927,16 +958,29 @@ function ToolDetailDialogComponent({
     </div>
   );
 
-  if (approvalNavigation) {
+  if (inlineApproval) {
     return (
       <ToolPreviewBodyProvider value={true}>
-        <Dialog isOpen onClose={onClose} title="Needs Attention"
+        <div className="min-w-0 space-y-3">
+          <div className="font-semibold">{headerTitle}</div>
+          {batchHeaderTabs}
+          {body}
+          {footer}
+        </div>
+      </ToolPreviewBodyProvider>
+    );
+  }
+
+  if (useApprovalDialog) {
+    return (
+      <ToolPreviewBodyProvider value={true}>
+        <Dialog isOpen onClose={onClose} title={approvalNavigation ? 'Needs Attention' : 'Tool approval'}
           showHeaderIcon={false} maxWidth="2xl" zIndex={overlayZIndex} fullScreenOnCompact
           footer={footer} footerClassName="px-4 py-3 sm:px-6" contentClassName="px-4 py-3 sm:px-6">
           <OverlayLayerContext.Provider value={overlayZIndex}>
             {approvalNavigation}
             <div className="mt-3 font-semibold">{headerTitle}</div>
-            {headerDescription && <p className="mt-1 text-sm text-neutral-600">{headerDescription}</p>}
+            {batchHeaderTabs}
             {body}
           </OverlayLayerContext.Provider>
         </Dialog>
@@ -972,7 +1016,7 @@ function ToolDetailDialogComponent({
             isOpen={true}
             onClose={onClose}
             title={headerTitle}
-            description={headerDescription}
+            description={isApprovalMode ? undefined : headerDescription}
             headerExtra={batchHeaderTabs}
             widthClassName={isApprovalMode ? 'w-[min(92vw,40rem)]' : 'w-[min(92vw,56rem)]'}
             className="flex max-h-[82vh] select-text flex-col bg-white text-neutral-950"

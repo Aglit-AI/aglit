@@ -1631,7 +1631,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
       return result.success;
     },
-    decide: async (scope, id, action) => {
+    decide: async (scope, id, action, reason) => {
       const decisionGuard = async () => {
         const snapshot = await readOversight(scope);
         const original = toolApprovalService.getPendingApproval(id);
@@ -1649,7 +1649,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const result = await employeeManagementService.approvePendingTool(scope.employeeId, id, undefined, undefined, decisionGuard);
         if (result.isError) return false;
       } else {
-        await employeeManagementService.rejectPendingTool(scope.employeeId, id, 'Rejected from approval oversight.', { decisionGuard });
+        await employeeManagementService.rejectPendingTool(scope.employeeId, id, reason || 'Rejected from approval oversight.', { decisionGuard });
       }
       return !toolApprovalService.getPendingApproval(id);
     },

@@ -3451,6 +3451,7 @@ paths:
               properties:
                 id: { type: string, minLength: 1 }
                 action: { type: string, enum: [approve, reject] }
+                reason: { type: string, maxLength: 2000, description: Optional reason supplied only when rejecting }
       responses:
         '200':
           description: Individual native decision outcome

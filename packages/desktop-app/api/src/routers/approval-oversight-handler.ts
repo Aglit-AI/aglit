@@ -14,7 +14,7 @@ export function createApprovalOversightHandlers(deps: {
   read: (scope: Scope) => Promise<OversightSnapshot>;
   audit: (scope: Scope, id: string, action: 'approve' | 'reject') => Promise<void>;
   confirm: (scope: Scope, id: string, action: 'approve' | 'reject') => Promise<boolean>;
-  decide: (scope: Scope, id: string, action: 'approve' | 'reject') => Promise<boolean>;
+  decide: (scope: Scope, id: string, action: 'approve' | 'reject', reason?: string) => Promise<boolean>;
 }) {
   const scopeFor = (req: Request): Scope | undefined => {
     const scope = (req as RemoteAccessRequest).authorizedApprovalOversight;
@@ -78,14 +78,16 @@ export function createApprovalOversightHandlers(deps: {
         !body ||
         typeof body !== 'object' ||
         Array.isArray(body) ||
-        Object.keys(body).some(key => !['id', 'action'].includes(key)) ||
+        Object.keys(body).some(key => !['id', 'action', 'reason'].includes(key)) ||
         typeof body.id !== 'string' ||
         !body.id.trim() ||
-        !['approve', 'reject'].includes(body.action)
+        !['approve', 'reject'].includes(body.action) ||
+        (body.reason !== undefined &&
+          (body.action !== 'reject' || typeof body.reason !== 'string' || body.reason.length > 2000))
       ) {
         return res.status(400).json({ error: 'Exact individual decision required' });
       }
-      const { id, action } = body as { id: string; action: 'approve' | 'reject' };
+      const { id, action, reason } = body as { id: string; action: 'approve' | 'reject'; reason?: string };
       const time = (value: Date) => (value instanceof Date ? value.getTime() : Date.parse(value));
       const sameRequest = (current: SessionPausedAction, original: SessionPausedAction) =>
         current.type === original.type && time(current.createdAt) === time(original.createdAt);
@@ -130,7 +132,7 @@ export function createApprovalOversightHandlers(deps: {
         if (!current || current.status !== 'pending') return outcome('already_resolved');
         if (!sameRequest(current, original))
           return outcome('denied', 'Original request changed. Refresh before deciding.');
-        const resolved = await deps.decide(scope, id, action);
+        const resolved = await deps.decide(scope, id, action, reason?.trim());
         return outcome(
           resolved ? (action === 'approve' ? 'approved' : 'rejected') : 'failed',
           resolved ? undefined : 'Native decision remains pending.'

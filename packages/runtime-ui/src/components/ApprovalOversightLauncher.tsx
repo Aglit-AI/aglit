@@ -156,8 +156,9 @@ export function ApprovalOversightLauncher({
         <Bell size={16} aria-hidden="true" />
         <CountBadge count={actionCount ?? 0} className="absolute -right-1 -top-1" />
       </button>
-      <ApprovalOversightDialog
-        isOpen={open}
+      {open && <ApprovalOversightDialog
+        key={scope}
+        isOpen
         onClose={() => {
           generation.current++;
           inFlight.current = false;
@@ -165,7 +166,6 @@ export function ApprovalOversightLauncher({
           setOpen(false);
         }}
         items={items}
-        inventoryScope={scope}
         notice={
           !deviceId
             ? 'Select a connected computer to review requests.'
@@ -174,12 +174,16 @@ export function ApprovalOversightLauncher({
         hasMoreChats={Boolean(deviceId) && hasMore}
         loadingChats={loading}
         onLoadMoreChats={() => void refresh(true)}
-        onDecision={(row, action) => runtimeAPI.decideApprovalOversight(row, action)}
+        onDecision={(row, action, reason) => runtimeAPI.decideApprovalOversight(row, action, reason)}
+        onResolved={row => {
+          setItems(previous => previous.filter(item => oversightKey(item) !== oversightKey(row)));
+          void refreshActionCount();
+        }}
         onRefresh={() => {
           void refresh();
           void refreshActionCount();
         }}
-      />
+      />}
     </>
   );
 }
