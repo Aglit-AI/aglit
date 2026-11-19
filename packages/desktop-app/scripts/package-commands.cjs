@@ -28,15 +28,18 @@ function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed'
   return value;
 }
 const assets = (directory, version) => receiptCustody.assets(directory, version, 'desktop-app', platform);
-function writeStagingResult(value) {
+function writeStagingResult(value, pending = false) {
   const file = process.env.AGLIT_PIPELINE_RESULT_FILE;
-  if (file === undefined) return;
+  if (file === undefined) return false;
   if (!path.isAbsolute(file) || process.env.AGLIT_PIPELINE_SOURCE_COMMIT !== value.sourceCommit ||
       process.env.AGLIT_PIPELINE_PENDING_RESULT_VERSION !== '1' || !/^[a-f0-9-]{36}$/.test(process.env.AGLIT_PIPELINE_RUN_ID || ''))
     throw Error('Bound native staging result context required');
   receiptFiles.directory(path.dirname(file), true);
-  const previous = receiptFiles.read(file), bytes = JSON.stringify({version: 1, message: JSON.stringify(value)}) + '\n';
+  const previous = receiptFiles.read(file);
+  const message = pending ? value.message : JSON.stringify(value);
+  const bytes = JSON.stringify({version: 1, ...(pending ? {pending: true} : {}), message}) + '\n';
   if (previous) receiptFiles.replace(file, bytes, previous); else receiptFiles.exclusive(file, bytes);
+  return true;
 }
 async function runStaging(verifyOnly) {
   if (!platform) throw Error('Native Windows or Mac staging runner required');
@@ -63,6 +66,8 @@ async function runStaging(verifyOnly) {
     if (git('rev-parse', 'HEAD') !== source) throw Error('Native staging source changed');
     // Stage both identities for the paired CLI. The staging channel never moves a production tag.
     execFileSync(process.execPath, [__filename, ...command], {cwd: path.join(root, 'packages/desktop-app'), env, stdio: 'inherit', windowsHide: true});
+    const resultFile = process.env.AGLIT_PIPELINE_RESULT_FILE;
+    if (resultFile && require('../../pipeline-app/src/device-pipeline-result.cjs').readCommandState(resultFile)?.pending) return;
   }
   const file = path.join(root, '.deploy-state', 'desktop-app-staging-package.json');
   const held = receiptFiles.read(file);
@@ -244,7 +249,17 @@ async function main() {
     if(verificationChannel==='canary')require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/desktop-app',platform,version:verified.version,build:verified.version,artifactSha256:verified.archiveSha256,channel:'canary'});
     return;
   }
-  await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
+  try {
+    await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
+  } catch (error) {
+    if (channel !== 'staging' || error?.message !== 'NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING') throw error;
+    receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+    if (writeStagingResult({
+      sourceCommit: source,
+      message: 'Desktop runtime uploads were accepted by npm. Waiting for public archive verification.',
+    }, true)) return;
+    throw error;
+  }
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
   console.log('Desktop runtime published to npm.');
   } finally { acceptance?.close(); }

@@ -539,11 +539,31 @@ async function waitPublishedPackages(packages, context, manifests) {
     pending = waiting;
     if (attempt < 59) await new Promise(resolve => setTimeout(resolve, 15000));
   }
+  context.assert();
   throw Error('NPM_RUNTIME_ACCEPTED_AVAILABILITY_PENDING');
+}
+function readUploadIntent(item) {
+  const file = path.join(item.directory, 'publication.json');
+  const held = files.read(file);
+  if (!held) return null;
+  const value = JSON.parse(held.bytes);
+  need(Object.keys(value).sort().join(',') === 'accepted,integrity,version' &&
+    value.version === item.manifest.version && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value.integrity) &&
+    typeof value.accepted === 'boolean', 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
+  return {file, held, value};
 }
 async function preparePackage(item, context) {
   const started = Date.now();
-  unchangedPackage(item); const config = path.join(item.directory, 'npmrc');
+  unchangedPackage(item);
+  const upload = context.staging ? readUploadIntent(item) : null;
+  if (upload?.value.accepted) {
+    files.unchanged(upload.file, upload.held);
+    // The common Staging readback still checks the original integrity and every
+    // public tarball. A missing download must not send this upload through pack.
+    const {version, integrity} = upload.value;
+    return {existing: {version, integrity}};
+  }
+  const config = path.join(item.directory, 'npmrc');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
   const configStarted = Date.now();
   const previousConfig = files.read(config);
@@ -578,12 +598,13 @@ async function publishPackage(item, context, token, native, deferReadback = fals
   unchangedPackage(item);
   if (existing) return existing;
   try {
-    const intentFile = path.join(item.directory, 'publication.json'), held = files.read(intentFile);
+    const intentFile = path.join(item.directory, 'publication.json');
+    const upload = readUploadIntent(item);
+    const held = upload?.held;
     const intentBytes = Buffer.from(json({version: item.manifest.version, integrity: receipt.integrity, accepted: false}));
-    let previous;
-    if (held) {
-      previous = JSON.parse(held.bytes);
-      need(Object.keys(previous).sort().join(',') === 'accepted,integrity,version' && previous.version === item.manifest.version && previous.integrity === receipt.integrity && typeof previous.accepted === 'boolean', 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
+    const previous = upload?.value;
+    if (previous) {
+      need(previous.integrity === receipt.integrity, 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
       if (!previous.accepted) {
         const closedAttempts = require('./pipeline-publication-source-admission.cjs').assertClosedPublisherAttempts(context.admission);
         console.log(JSON.stringify({phase: 'npm-runtime-immutable-retry', version: item.manifest.version, closedAttempts}));
@@ -653,7 +674,11 @@ async function publishOriginal(context, channel) {
   const version = selectedRuntimeVersion(context);
   let existing;
   try { existing = await registry.qualifiedVersion(context.built.platform, version, {requireArchives: context.staging}); }
-  catch (error) { need(['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(error.message), error.message); }
+  catch (error) {
+    const unresolved = ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(error.message);
+    // The retained plan still checks every accepted part's integrity.
+    if (!unresolved && !(context.staging && error.message === 'NPM_RUNTIME_PART_UNAVAILABLE')) throw error;
+  }
   if (existing) {
     need(channel === 'staging' && !context.pairedProduction || !existing.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(existing.sourceCommit === context.built.source && existing.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_EXISTING_QUALIFICATION_DIFFERS');
@@ -853,7 +878,6 @@ function validateCleanup(packages, directory) {
     const allowed = new Set(['package.json', 'runtime', 'npmrc', 'registry-source.tgz', 'publication.json', 'aglit-ai-cli-' + item.manifest.version + '.tgz']);
     const entries = fs.readdirSync(item.directory); need(entries.every(name => allowed.has(name)), 'NPM_RUNTIME_CLEANUP_UNKNOWN_OUTPUT');
     const runtime = path.join(item.directory, 'runtime'); files.directory(runtime, true);
-    need(!context.pairedProduction || !result.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(same(fs.readdirSync(runtime), [path.basename(item.payloads[0].path)]), 'NPM_RUNTIME_CLEANUP_PAYLOAD');
     for (const file of [path.join(runtime, path.basename(item.payloads[0].path)), ...entries.filter(name => name !== 'runtime').map(name => path.join(item.directory, name))]) {
       const stat = fs.lstatSync(file); need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && (typeof process.getuid !== 'function' || stat.uid === process.getuid()) && fs.realpathSync(file) === file, 'NPM_RUNTIME_CLEANUP_FILE');
@@ -873,6 +897,7 @@ function cleanup(packages, directory) {
 async function verify(channel) {
   return withOriginal(channel, {}, async context => {
     const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, selectedRuntimeVersion(context), {requireArchives: true}), channel} : await registry.ready(context.built.platform, channel, context.built.aglitDesktopEnvironment);
+    need(!context.pairedProduction || !result.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
     need(result.sourceCommit === context.built.source && result.version === context.built.version, 'NPM_RUNTIME_PUBLIC_SOURCE_DIFFERS');
     const zip = context.built.assets.find(asset => asset.name.endsWith('.zip')); need(result.archiveSha256 === zip?.sha256, 'NPM_RUNTIME_PUBLIC_ARCHIVE_DIFFERS');
     context.assert(); return result;
