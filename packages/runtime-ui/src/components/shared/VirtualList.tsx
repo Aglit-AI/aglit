@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 type Props<T> = {
   items: readonly T[];
@@ -16,15 +16,24 @@ export function VirtualList<T>({ items, itemKey, children, estimatedHeight, gap 
   const root = useRef<HTMLDivElement>(null);
   const sizes = useRef(new Map<string, number>());
   const [viewport, setViewport] = useState({ top: 0, height: 800, width: 0 });
-  const [, measure] = useState(0);
+  const [measurement, measure] = useState(0);
   const columns = minColumnWidth ? Math.max(1, Math.min(maxColumns, Math.floor(viewport.width / minColumnWidth))) : 1;
-  const rows = Array.from({ length: Math.ceil(items.length / columns) }, (_, index) => items.slice(index * columns, (index + 1) * columns));
-  const keys = rows.map(row => JSON.stringify(row.map(itemKey)));
-  const offsets = [0];
-  for (const key of keys) offsets.push(offsets[offsets.length - 1] + (sizes.current.get(key) ?? estimatedHeight) + gap);
+  const rows = useMemo(() => Array.from({ length: Math.ceil(items.length / columns) }, (_, index) => items.slice(index * columns, (index + 1) * columns)), [items, columns]);
+  const keys = useMemo(() => rows.map(row => JSON.stringify(row.map(itemKey))), [rows, itemKey]);
+  const offsets = useMemo(() => {
+    const next = [0];
+    for (const key of keys) next.push(next[next.length - 1] + (sizes.current.get(key) ?? estimatedHeight) + gap);
+    return next;
+  }, [keys, estimatedHeight, gap, measurement]);
   const overscan = 600;
-  let start = 0;
-  while (start < rows.length && offsets[start + 1] < viewport.top - overscan) start++;
+  let lower = 0;
+  let upper = rows.length;
+  while (lower < upper) {
+    const middle = Math.floor((lower + upper) / 2);
+    if (offsets[middle + 1] < viewport.top - overscan) lower = middle + 1;
+    else upper = middle;
+  }
+  const start = lower;
   let end = start;
   while (end < rows.length && offsets[end] < viewport.top + viewport.height + overscan) end++;
 
