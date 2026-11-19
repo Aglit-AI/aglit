@@ -1968,7 +1968,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     setAutoScrollFrames(false);
                     onChangeStartFrame?.(frame.timestamp);
                   }}
-                  className={`flex flex-shrink-0 cursor-pointer flex-col items-center transition-all ${frameReason ? 'w-24' : ''} ${
+                  className={`flex flex-shrink-0 cursor-pointer flex-col items-center transition-all ${
                     isActive
                       ? 'scale-105 opacity-100'
                       : 'opacity-60 hover:opacity-100 hover:scale-105'
@@ -1978,12 +1978,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">
                     {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
-                  {frameReason ? (
-                    <div className="mb-1 line-clamp-2 w-24 text-center text-[9px] leading-3 text-neutral-600"
-                      title={frameReason} data-audit-frame-reason={originalFrameIndex}>
-                      {frameReason}
-                    </div>
-                  ) : null}
                   <div
                     className={`relative rounded border bg-black ${
                       isActive ? 'border-neutral-950 ring-1 ring-neutral-950' : 'border-neutral-300'
@@ -2056,7 +2050,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     ) : null}
                   </div>
                   {/* Action description below thumbnail */}
-                  {frameAction ? (
+                  {frameReason ? (
+                    <div className="mt-0.5 w-[56px] truncate text-center text-[7px] leading-3 text-neutral-600"
+                      title={frameReason} data-audit-frame-reason={originalFrameIndex}>
+                      {frameReason}
+                    </div>
+                  ) : frameAction ? (
                     <div className="mt-0.5 max-w-[56px] truncate text-center text-[8px] text-neutral-700">
                       {(
                         frameAction.toolReason?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') ||
