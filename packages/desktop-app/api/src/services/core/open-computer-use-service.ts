@@ -99,18 +99,25 @@ export class OpenComputerUseService {
     await invocation.assertAdmitted();
     if(session.closed||session.active!==invocation||invocation.signal?.aborted)throw Error('Computer execution cancelled.');
   }
-  private capture(result:Value):OpenAutomationCapture|undefined{
+  private observeWindow(result:Value){
     if(result.isError||!Array.isArray(result.content))return;
-    const images=result.content.filter((item:any)=>item?.type==='image');
     const text=result.content.filter((item:any)=>item?.type==='text').map((item:any)=>String(item.text)).join('\n');
-    const app=/^App=(.+?) \(pid \d+\)/m.exec(text);
+    const app=/^App=(.+?) \(pid (\d+)\)/m.exec(text);
     const window=/^Window: ("(?:[^"\\]|\\.)*"), App: (.+)\.$/m.exec(text);
-    if(!app||!window||images.length!==1||!['image/png','image/jpeg'].includes(images[0].mimeType))return;
+    if(!app||!window)return;
+    return {
+      target:{appId:app[1],appName:window[2],windowName:JSON.parse(window[1])},
+      processId:Number(app[2]),
+    };
+  }
+  private capture(result:Value,target:OpenAutomationCapture['target']):OpenAutomationCapture|undefined{
+    const images=result.content.filter((item:any)=>item?.type==='image');
+    if(images.length!==1||!['image/png','image/jpeg'].includes(images[0].mimeType))return;
     const image=images[0];if(typeof image.data!=='string'||image.data.length>14*1024*1024)return;
     const bytes=Buffer.from(image.data,'base64');if(bytes.toString('base64')!==image.data)return;
     // No OS window ID is attested in the published native snapshot. Preserve
     // snapshot-only identity; never guess a frontmost/same-title window.
-    return {version:1,backend:'open-computer-use',target:{appId:app[1],appName:window[2],windowName:JSON.parse(window[1])},
+    return {version:1,backend:'open-computer-use',target,
       mimeType:image.mimeType,sha256:createHash('sha256').update(bytes).digest('hex')};
   }
   private async dispatch(session:Session,invocation:Invocation,method:string,params:Value):Promise<Value>{
@@ -123,7 +130,8 @@ export class OpenComputerUseService {
     await this.admitted(session,invocation);await session.initialized;await this.admitted(session,invocation);
     const result=record(await session.peer.request(method,{name:params.name,arguments:args},25_000));
     delete result._meta;
-    const capture=this.capture(result);
+    const observedWindow=this.observeWindow(result);
+    const capture=observedWindow && this.capture(result,observedWindow.target);
     if(capture){
       result._meta={'aglit/openAutomationCapture':capture};
       const prior=invocation.captures.get(capture.sha256);
@@ -140,18 +148,17 @@ export class OpenComputerUseService {
     }
     await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
       invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:params.name,arguments:args,result,...(capture?{target:capture.target}:{})});
-    if(capture&&this.options.captureWindowPreview){
-      // The upstream app snapshot has no OS handle. A separate, genuinely
-      // window-scoped native frame supplies the preview; never relabel its image.
-      const text=result.content.filter((item:any)=>item.type==='text').map((item:any)=>item.text).join('\n');
-      const processId=Number(/^App=.+? \(pid (\d+)\)/m.exec(text)?.[1]);
+    if(observedWindow&&this.options.captureWindowPreview){
+      // Text-only observations can also identify the app and window. Capture a
+      // separate verified window frame without replacing the caller's AX state.
+      const {target,processId}=observedWindow;
       if(Number.isSafeInteger(processId)&&processId>0){
         let preview:Value|undefined;
-        try{preview=await this.options.captureWindowPreview(capture.target,processId,()=>this.admitted(session,invocation));}
+        try{preview=await this.options.captureWindowPreview(target,processId,()=>this.admitted(session,invocation));}
         catch{await this.admitted(session,invocation);}
         if(preview){
             const exact=preview._meta?.['aglit/openAutomationCapture'] as OpenAutomationCapture;
-            invocation.previews.set(JSON.stringify(capture.target),preview);
+            invocation.previews.set(JSON.stringify(target),preview);
             await this.options.onNativeCall?.({backend:'open-computer-use',employeeId:invocation.employeeId,sessionId:invocation.sessionId,
               invocationId:invocation.id,toolReason:invocation.toolReason,callId:randomUUID(),tool:'capture_window',
               arguments:{appId:exact.target.appId,windowId:exact.target.windowId},target:exact.target,result:preview});

@@ -2568,6 +2568,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handoffStreamSessionId: publicStreamOnlySessionId,
       currentSession,
       employeeId,
+      deviceId: effectiveRemoteDeviceId,
       isPublicLayout,
       storeActiveSession,
       storeSessionEnded,

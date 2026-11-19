@@ -475,6 +475,7 @@ export const useLiveStreams = ({
       currentSessionEmployeeId,
       resolvedEmployeeIdFromContext,
       employeeId,
+      deviceId,
       snapshotToLiveStreamEvent,
       liveStreamHydrationTail,
       markSessionEnded,

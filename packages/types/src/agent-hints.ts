@@ -6,6 +6,9 @@ export interface AgentHint {
   enabled: boolean;
 }
 
+export const LIVE_STREAM_THUMBNAIL_GUIDANCE =
+  'Before handing off a browser tab or app window, reuse the focusable thumbnail from native automation. If the tool did not return one, view the exact target with action="capture" and its bound target_variable in p1_browser_use (Chrome) or p1_computer_use (native apps, including Safari). Keep the target open for the handoff. Only direct the user to the thumbnail when the tool has returned a focusable stream with a preview.';
+
 export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
   {
     id: 'todo-progress', title: 'Finish verified todos', enabled: true,
@@ -18,6 +21,10 @@ export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
   {
     id: 'proactive-recovery', title: 'Repair blockers and continue', enabled: true,
     text: 'Recovery reminder: If a tool, service or test environment breaks during authorized work, diagnose the actual failure and repair it through supported routes, or delegate a bounded repair through the task system to a capable available employee. Preserve the original task, ownership, active work and approvals. Verify the failed flow after recovery, then continue the original task through its acceptance checks; do not stop at a blocker report or treat the repair as the final deliverable. Continue independent authorized work while recovery is pending. Ask for input only when a concrete decision, approval or human-only action remains; retain unfinished work and resume after it is resolved.',
+  },
+  {
+    id: 'live-stream-thumbnail', title: 'Show a focusable stream thumbnail', enabled: true,
+    text: LIVE_STREAM_THUMBNAIL_GUIDANCE,
   },
 ];
 

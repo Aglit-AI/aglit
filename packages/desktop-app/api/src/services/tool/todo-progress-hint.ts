@@ -36,6 +36,14 @@ export const attachTodoProgressHints = (
   const checkpoint = isTodoCompletionCheckpoint(options.toolId, options.action);
   const selected = resolveAgentHints(options.hints).filter((hint, index) => {
     if (!hint.enabled) return false;
+    if (hint.id === 'live-stream-thumbnail') {
+      const hasFocusableThumbnail = result.structuredContent?.focusSupported === true &&
+        typeof result.structuredContent.imageAssetUri === 'string';
+      return !result.isError &&
+        (options.toolId === 'p1_computer_use' || options.toolId === 'p1_browser_use') &&
+        options.action === 'execute' &&
+        !hasFocusableThumbnail;
+    }
     const builtin = DEFAULT_AGENT_HINTS.some(value => value.id === hint.id);
     if (builtin && !checkpoint && !options.hasUnresolvedTodos) return false;
     return checkpoint || (index === 0 ? todoRandomValue : index === 1 ? proofRandomValue : Math.random()) < REMINDER_PROBABILITY;

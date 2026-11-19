@@ -93,6 +93,7 @@ export type UseChatDialogLiveStreamsViewParams = {
   participantSessionIds?: readonly string[];
   currentSession: SessionConversation | null;
   employeeId: string | null | undefined;
+  deviceId?: string | null;
   isPublicLayout: boolean;
   storeActiveSession: { status?: string; isStreaming?: boolean } | undefined;
   storeSessionEnded: boolean;
@@ -114,6 +115,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     participantSessionIds = EMPTY_PARTICIPANT_SESSIONS,
     currentSession,
     employeeId,
+    deviceId,
     isPublicLayout,
     storeActiveSession,
     storeSessionEnded,
@@ -121,7 +123,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     applySnapshotsToLiveStreamStore,
     sessionContextRef,
   } = params;
-  const publicStateBackfillAttemptAtRef = useRef<Record<string, number>>({});
   const [retainedPublicStreams, setRetainedPublicStreams] = useState<LiveStream[]>([]);
   const retainedPublicStreamSessionId = sessionId ?? currentSession?.id ?? null;
 
@@ -471,6 +472,10 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     return candidates.find(isStreamRunning) ?? candidates[0];
   }, [orderedStreams]);
 
+  const hasNonDesktopVisualStream = orderedStreams.some(
+    stream => !isDesktopStream(stream) && getVisualFrames(stream).length > 0
+  );
+
   useEffect(() => {
     if (!isPublicLayout) {
       return;
@@ -481,22 +486,13 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       return;
     }
 
-    const hasNonDesktopVisualStream = orderedStreams.some(
-      stream => !isDesktopStream(stream) && getVisualFrames(stream).length > 0
-    );
     if (hasNonDesktopVisualStream) {
       return;
     }
 
-    const lastAttemptAt = publicStateBackfillAttemptAtRef.current[targetSessionId] ?? 0;
-    if (Date.now() - lastAttemptAt < 2_000) {
-      return;
-    }
-    publicStateBackfillAttemptAtRef.current[targetSessionId] = Date.now();
-
     let cancelled = false;
     void runtimeAPI
-      .getLiveStreamState(targetSessionId, targetEmployeeId)
+      .getLiveStreamState(targetSessionId, targetEmployeeId, deviceId)
       .then(state => {
         if (cancelled || !state || typeof state !== 'object') {
           return;
@@ -524,11 +520,12 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     };
   }, [
     employeeId,
+    deviceId,
     applySnapshotsToLiveStreamStore,
     currentSession?.employeeId,
     currentSession?.id,
     isPublicLayout,
-    orderedStreams,
+    hasNonDesktopVisualStream,
     sessionId,
   ]);
 

@@ -4083,7 +4083,7 @@ export class RuntimeAPI {
         return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
           this.context,
           'GET',
-          pathWithQuery
+          appendDeviceIdIfProvided(pathWithQuery, deviceId)
         );
       } catch {
         return null;

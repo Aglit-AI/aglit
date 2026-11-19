@@ -231,7 +231,8 @@ export class OpenBrowserUseService {
     }
     this.inventory(session, method, result);
     let id: number | undefined;
-    const suppliedId = params.tabId ?? record(params.target).tabId;
+    // createTab only gets its exact target ID after the native call succeeds.
+    const suppliedId = method === 'createTab' ? record(result).id : params.tabId ?? record(params.target).tabId;
     if (suppliedId !== undefined) id = tabId(suppliedId);
     const target = this.target(session, id);
     if (target && id) {
