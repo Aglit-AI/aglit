@@ -76,10 +76,12 @@ export function getCodexNativeControlService(): CodexNativeControlService {
         if(!await desktop.focusWindow(target.executablePath,numericId,target.processName,target.pid))throw Error('Original native Windows window focus failed.');
         return;
       }
-      const window = (await desktop.getWindows(appId)).find(window => window.id === numericId && window.appId === appId);
-      if (!window) throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
+      const window = await desktop.getWindowById(numericId, appId);
+      if (window?.id !== numericId || window.appId !== appId) {
+        throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
+      }
       await assertCurrent?.();
-      if (!await desktop.focusWindow(appId, numericId, window.ownerName)) {
+      if (!await desktop.focusWindow(appId, numericId, window.ownerName, window.ownerProcessId)) {
         throw new Error('Native app window is no longer available for focus.');
       }
     },

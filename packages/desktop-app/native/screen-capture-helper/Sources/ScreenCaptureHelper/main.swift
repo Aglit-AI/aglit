@@ -1771,6 +1771,11 @@ private func focusExactAppWindow(_ command: InputCommand) throws {
               _AXUIElementGetWindow(window, &number) == .success, number == windowNumber else { continue }
         guard isCurrent() else { throw failure }
         if hasExactFocusedAppKeyWindow(pid: pid, windowNumber: windowNumber) { return }
+        if running.isHidden {
+            _ = running.unhide()
+        }
+        guard isCurrent() else { throw failure }
+        _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         guard isCurrent() else { throw failure }
         _ = running.activate(options: [])

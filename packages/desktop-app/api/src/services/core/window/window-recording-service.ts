@@ -2009,6 +2009,11 @@ export class WindowRecordingService {
     return this.encodeScreenCaptureKitPngBuffer(result.buffer, format, quality);
   }
 
+  async listMacCaptureWindows() {
+    const { windows } = await this.getScreenCaptureKitWorker().listWindows({ includeOffScreen: true });
+    return windows;
+  }
+
   private async captureWindowScreenshotViaDesktopCapturerToBuffer(
     windowInfo: WindowCaptureRequest,
     format: 'webp' | 'jpeg' | 'png',
