@@ -1205,9 +1205,10 @@ export class EmployeeManagementService {
       ) => Promise<void>;
     },
     decisionGuard?: () => Promise<void>,
-    userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers
+    userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers,
+    userInputAuthor?: import('@aglit-ai/types/generated/runtime-api-types').MessageAuthor
   ): Promise<CallToolResult> {
-    return this.approvals.approvePendingTool(employeeId, toolExecutionId, manualActionId, decisionOptions, decisionGuard, userInputAnswers);
+    return this.approvals.approvePendingTool(employeeId, toolExecutionId, manualActionId, decisionOptions, decisionGuard, userInputAnswers, userInputAuthor);
   }
 
 

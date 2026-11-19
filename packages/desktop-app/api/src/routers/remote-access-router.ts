@@ -1,3 +1,4 @@
+import { resolveAuthenticatedMessageAuthor } from '../services/chat/authenticated-message-author';
 import { createSshTunnelRouter } from './ssh-tunnel-router';
 import { createRemoteSystemSettingsRouter } from './remote-system-settings-router';
 import { matchRoute } from '@aglit-ai/types';
@@ -685,13 +686,16 @@ const handleToolApproval = async (
       );
       const resolution = await resolvePendingApprovalIdempotently({
         toolExecutionId: pendingEntry.id,
-        resolve: () =>
+        resolve: async () =>
           employeeManagementService
             .approvePendingTool(
               pendingEntry.employeeId,
               pendingEntry.id,
               normalizeRequestString(body.manualActionId), undefined, undefined,
-              body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
+              body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined,
+              (await resolveAuthenticatedMessageAuthor(
+                container.resolve(FileStorageManager), (req as RemoteAccessRequest).remoteUser?.email
+              )) ?? undefined
             )
             .then(() => undefined),
         hadPendingApproval: hadAuthoritativePendingApproval,

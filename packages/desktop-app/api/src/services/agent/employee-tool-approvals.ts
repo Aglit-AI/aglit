@@ -67,7 +67,8 @@ export class EmployeeToolApprovals {
       ) => Promise<void>;
     },
     decisionGuard?: () => Promise<void>,
-    userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers
+    userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers,
+    userInputAuthor?: import('@aglit-ai/types/generated/runtime-api-types').MessageAuthor
   ): Promise<CallToolResult> {
     const approvals = this.getToolApprovalService();
     if (!approvals) throw new Error('Tool approval service is unavailable');
@@ -90,6 +91,7 @@ export class EmployeeToolApprovals {
       ...(decisionOptions?.decisionActor ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
       ...(userInputAnswers ? { userInputAnswers } : {}),
+      ...(pending.userInputRequest && userInputAuthor ? { userInputAuthor } : {}),
     });
     if (!entry) throw new Error('Approval already resolved');
     return { content: [{ type: 'text', text: 'Decision delivered to the original tool call.' }], isError: false };

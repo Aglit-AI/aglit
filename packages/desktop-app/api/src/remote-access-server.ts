@@ -1,3 +1,4 @@
+import { resolveAuthenticatedMessageAuthor } from './services/chat/authenticated-message-author';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 /**
@@ -2231,7 +2232,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             ? req.body.manualActionId.trim()
             : undefined,
           undefined, undefined,
-          req.body?.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
+          req.body?.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined,
+          (await resolveAuthenticatedMessageAuthor(
+            container.resolve(FileStorageManager), getVerifiedRemoteWorkerEmail(req)
+          )) ?? undefined
         );
         return res.status(200).json({
           success: true,
