@@ -115,6 +115,8 @@ function createDevicePipelineService(options = {}) {
     if(!entry.isFile()||entry.isSymbolicLink())throw Error('Pipeline supervisor resource custody unavailable');
     return filename;
   }
+  // Packaged native inspector by default; never a caller-supplied proof file.
+  const inspectBuildClosure=options.inspectInterruptedBuildClosure||require('./device-pipeline-closure-inspector.cjs').inspectInterruptedBuildClosure;
   let externalService;
   let state, lease, serial = Promise.resolve(), closed = false, timer, ticking, mutationsPending=0, controllerTransfer, activationAttached;
   function initialize() {
@@ -948,6 +950,28 @@ function createDevicePipelineService(options = {}) {
       isDraining:()=>Boolean(state.controllerDrain),readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
     return externalService;
   }
+  // An interrupted local build (controller crash or OS reboot) keeps its
+  // pipeline waiting until native closure is proven. Prove it automatically
+  // with the trusted inspector; the original outcome stays unknown and nothing
+  // is replayed. Deploys and other nodes are never touched here.
+  const closureInspections=new Map();
+  async function recoverInterruptedBuilds(value){
+    if(!value.activeRunId||typeof inspectBuildClosure!=='function')return;
+    const run=getRunRecord(value.id,value.activeRunId);
+    if(run.imported||run.historicalOnly)return;
+    for(const command of run.commands){
+      const node=run.nodes.find(item=>item.key===command.id),attempt=command.attempts.at(-1);
+      if(node?.command!=='build'||node.agent||command.status!=='interrupted'||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
+      const key=run.id+'\0'+attempt.id,last=closureInspections.get(key);
+      if(last&&Date.now()-last<60000)continue;
+      closureInspections.set(key,Date.now());
+      if(closureInspections.size>256)closureInspections.delete(closureInspections.keys().next().value);
+      try{
+        await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input:{pipelineId:value.id,runId:run.id,commandId:command.id,attemptId:attempt.id},attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
+        saveRun(run);save();closureInspections.delete(key);
+      }catch{/* Unproven closure stays visible as interrupted; retried later. */}
+    }
+  }
   async function tick() {
     if(ticking)return ticking;
     ticking=(async()=>{
@@ -964,6 +988,7 @@ function createDevicePipelineService(options = {}) {
       }
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
+        try{await recoverInterruptedBuilds(value);}catch{}
         try{await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
@@ -1178,7 +1203,7 @@ function createDevicePipelineService(options = {}) {
       if(!input||Object.keys(input).sort().join(',')!=='attemptId,commandId,pipelineId,runId'||Object.values(input).some(value=>typeof value!=='string'))throw Error('Exact interrupted build binding required');
       const value=pipeline(input.pipelineId);if(value.activeRunId!==input.runId)throw Error('Original active build changed');
       const run=getRunRecord(value.id,input.runId);
-      const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:options.inspectInterruptedBuildClosure,now});
+      const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
       saveRun(run);save();return publicRun(result);
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
