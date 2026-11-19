@@ -1,5 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
+import { useEffect } from 'react';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { subscribeTaskChanges } from './internal/taskChangesSubscription';
 import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 import { useDocumentVisibility } from './useDocumentVisibility';
 
@@ -13,6 +14,71 @@ import { executeTool } from './useToolsAPI';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 
 const remoteTaskMetadataReads = new IdentityBoundedQueue(3);
+
+// `tasks_changed` carries no task IDs and fires on every managed runtime tick.
+// Every visible chat row reads its own title, so refreshing each row per event
+// turned one running task into a continuous stream of p1_task reads. Titles
+// change rarely: one device-level subscription refreshes the visible rows at
+// most once per window, still driven by the stream rather than a poller.
+const TITLE_REFRESH_MIN_INTERVAL_MS = 30_000;
+const titleChangeSubscriptions = new WeakMap<
+  QueryClient,
+  Map<string, { users: number; release: () => void }>
+>();
+
+const isDisplayTitleQueryFor = (queryKey: readonly unknown[], deviceId: string, identity: string) =>
+  queryKey[0] === 'tasks' &&
+  queryKey[1] === 'display-title' &&
+  queryKey[3] === deviceId &&
+  queryKey[5] === identity;
+
+function subscribeTitleChanges(identity: string, deviceId: string, queryClient: QueryClient) {
+  let entries = titleChangeSubscriptions.get(queryClient);
+  if (!entries) {
+    entries = new Map();
+    titleChangeSubscriptions.set(queryClient, entries);
+  }
+  const key = JSON.stringify([identity, deviceId]);
+  let entry = entries.get(key);
+  if (!entry) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastRefreshAt = 0;
+    const refresh = () => {
+      timer = undefined;
+      lastRefreshAt = Date.now();
+      void queryClient.invalidateQueries(
+        {
+          predicate: query => isDisplayTitleQueryFor(query.queryKey, deviceId, identity),
+          refetchType: 'active',
+        },
+        { cancelRefetch: false }
+      );
+    };
+    const release = subscribeTaskChanges(identity, deviceId ? { deviceId } : undefined, () => {
+      if (timer) return;
+      const wait = Math.max(250, lastRefreshAt + TITLE_REFRESH_MIN_INTERVAL_MS - Date.now());
+      timer = setTimeout(refresh, wait);
+    });
+    entry = {
+      users: 0,
+      release: () => {
+        clearTimeout(timer);
+        release();
+      },
+    };
+    entries.set(key, entry);
+  }
+  const own = entry;
+  own.users++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--own.users) return;
+    own.release();
+    entries?.delete(key);
+  };
+}
 
 type TaskTitleLookupScope = {
   taskId?: string | null;
@@ -44,12 +110,10 @@ const usePersistedTaskPresentationQuery = ({
     'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedEmployeeId, identity.key,
   ];
   const canRead = enabled && Boolean(lookupId) && identity.ready;
-  useLiveTaskChanges(
-    canRead,
-    identity.key,
-    [{ deviceId: normalizedDeviceId, queryKey }],
-    queryClient
-  );
+  useEffect(() => {
+    if (!canRead || !isVisible) return;
+    return subscribeTitleChanges(identity.key, normalizedDeviceId, queryClient);
+  }, [canRead, isVisible, identity.key, normalizedDeviceId, queryClient]);
 
   return useQuery({
     queryKey,

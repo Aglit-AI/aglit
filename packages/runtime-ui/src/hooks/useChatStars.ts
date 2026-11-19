@@ -54,6 +54,30 @@ function readNativeStarChoices(deviceId: string): Choice[] {
 }
 const STARS_CHANGED = 'aglit-chat-stars-changed';
 const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
+// Every chat header and the recent-chats panel mount this hook, and each mount,
+// focus and visibility change used to read the list again. Share one read per
+// account and reuse it briefly; local star changes clear it via STARS_CHANGED.
+const SHARED_READ_REUSE_MS = 30_000;
+const sharedReads = new Map<string, { at: number; promise: Promise<{ choices: Choice[] }> }>();
+function readRemoteStarChoices(accountKey: string): Promise<{ choices: Choice[] }> {
+  const cached = sharedReads.get(accountKey);
+  if (cached && Date.now() - cached.at < SHARED_READ_REUSE_MS) return cached.promise;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  const promise = client
+    .invoke('/users/me/chat-stars', {}, { signal: controller.signal })
+    .then(response => {
+      if (!('choices' in response)) throw new Error('Invalid star list response');
+      return { choices: response.choices };
+    })
+    .finally(() => clearTimeout(timeout));
+  const entry = { at: Date.now(), promise };
+  sharedReads.set(accountKey, entry);
+  promise.catch(() => {
+    if (sharedReads.get(accountKey) === entry) sharedReads.delete(accountKey);
+  });
+  return promise;
+}
 
 export function useChatStars(
   enabled: boolean,
@@ -91,13 +115,11 @@ export function useChatStars(
   const refresh = useCallback(async () => {
     if (!enabled || !accountKey) return;
     const epoch = ++generation.current;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8_000);
     setLoadingAccountKey(accountKey);
     try {
       const response = localDeviceId
         ? { choices: readNativeStarChoices(localDeviceId) }
-        : await client.invoke('/users/me/chat-stars', {}, { signal: controller.signal });
+        : await readRemoteStarChoices(accountKey);
       if (!('choices' in response)) throw new Error('Invalid star list response');
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
@@ -117,7 +139,6 @@ export function useChatStars(
       if (epoch === generation.current && accountRef.current === accountKey)
         setError('Could not load starred chats. Try again.');
     } finally {
-      clearTimeout(timeout);
       if (epoch === generation.current && accountRef.current === accountKey) setLoadingAccountKey(null);
     }
   }, [enabled, accountKey, localDeviceId]);
@@ -135,6 +156,7 @@ export function useChatStars(
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
       if (!detail || detail.accountKey !== accountKey) return;
+      sharedReads.delete(accountKey);
       ++generation.current;
       setLoadingAccountKey(null);
       acknowledged.current.set(chatStarIdentity(detail.choice), {
@@ -174,12 +196,25 @@ export function useChatStars(
       ),
     [summaries, deviceId]
   );
+  // Summaries and choices get new identities on every list refresh. Key the
+  // hydration on the starred chats that are actually missing so unchanged lists
+  // do not re-read every starred chat.
+  const missingKey = useMemo(
+    () =>
+      JSON.stringify(
+        choices
+          .filter(choice => choice.starred && !summaryIds.has(chatStarIdentity(choice)))
+          .map(choice => [choice.deviceId, choice.employeeId, choice.sessionId])
+          .sort()
+      ),
+    [choices, summaryIds]
+  );
   useEffect(() => {
     if (!ready || !hydrateMissing) return;
     let cancelled = false;
     // The preference list is authorized per user; read each chat in its saved scope.
-    const missing = choices.filter(
-      choice => choice.starred && !summaryIds.has(chatStarIdentity(choice))
+    const missing = (JSON.parse(missingKey) as Array<[string, string, string]>).map(
+      ([deviceId, employeeId, sessionId]) => ({ deviceId, employeeId, sessionId })
     );
     void (async () => {
       const loaded: P1ChatConversationSummary[] = [];
@@ -217,7 +252,7 @@ export function useChatStars(
     return () => {
       cancelled = true;
     };
-  }, [choices, summaryIds, ready, accountKey, deviceId, hydrateMissing]);
+  }, [missingKey, ready, accountKey, hydrateMissing]);
   const setStarred = useCallback(
     async (ref: Ref, starred: boolean) => {
       if (!ready) return;

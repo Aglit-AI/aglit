@@ -11,7 +11,10 @@ import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
 /** Use the authorized action inventory for the badge and the Notifications dialog. */
 export function useNotificationActionCount(deviceId?: string | null, employeeId?: string | null) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
-  const eventRevision = useSessionStreamingStore(state => state.eventRevision);
+  // The active-sessions stream owns pending state. Reconcile only when the pending
+  // set (or a session's pending request id) changes — never per stream event and
+  // never on a timer: per-event refreshes re-read every pending chat while any
+  // session was streaming tokens.
   const targetsKey = useSessionStreamingStore(state => JSON.stringify(
     Object.entries(state.activeSessions)
       .filter(([, row]) => (!employeeId || row.employeeId === employeeId) &&
@@ -30,9 +33,9 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
     // Discover requests even when the local stream missed the first pending flag.
     enabled: Boolean(account && deviceId),
     retry: false,
-    // More than one request can arrive while the session's pending flag stays true.
-    // Reconcile with the original inventory without requiring the dialog to open.
-    refetchInterval: 15_000,
+    // A second request in a pending session changes its pausedAction id, which is
+    // part of targetsKey, so the stream drives that reconciliation too.
+    refetchInterval: false,
     queryFn: async ({ signal }) => {
       const items = new Map<string, OversightItem>();
       let incomplete = false;
@@ -62,23 +65,23 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
       } catch {
         incomplete = true;
       }
-      for (const target of discovered.values()) {
+      await Promise.all([...discovered.values()].map(async target => {
         if (!target.employeeId) {
           incomplete = true;
-          continue;
+          return;
         }
         try {
           const response = await runtimeAPI.listApprovalOversight(target.sessionId, target.employeeId, { deviceId });
           if (!Array.isArray(response.items) || response.items.some(row =>
             row.deviceId !== deviceId || row.employeeId !== target.employeeId || row.sessionId !== target.sessionId)) {
             incomplete = true;
-            continue;
+            return;
           }
           for (const row of response.items) items.set(oversightKey(row), row);
         } catch {
           incomplete = true;
         }
-      }
+      }));
       return { count: items.size, items: [...items.values()], incomplete };
     },
   });
@@ -86,12 +89,12 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!account || !deviceId || refreshTimer.current !== null) return;
-    // Throttle: continuous stream events must not postpone reconciliation forever.
+    // Coalesce bursts of pending-state changes into one reconciliation.
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
       void refresh({ cancelRefetch: false });
-    }, 2_000);
-  }, [account, deviceId, employeeId, targetsKey, eventRevision, refresh]);
+    }, 500);
+  }, [account, deviceId, employeeId, targetsKey, refresh]);
   useEffect(() => () => {
     if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
     refreshTimer.current = null;
