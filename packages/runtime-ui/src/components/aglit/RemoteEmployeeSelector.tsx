@@ -11,6 +11,8 @@ import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComp
 import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+import { useNativeWorkspaceEmployees } from '../../hooks/useNativeWorkspaceEmployees';
+import { normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
 
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -119,6 +121,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   deferOpenUntilOptionsReady = false,
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
+  const workspace = useNativeWorkspaceEmployees();
+  const localEmployee = workspace.computers.find(employee => employee.local);
+  const effectiveSelectedDeviceId = workspace.peer?.deviceId ?? localEmployee?.deviceId ?? selectedDeviceId;
   const [removing, setRemoving] = useState(false);
   const [removalTarget, setRemovalTarget] = useState<{deviceId:string;name:string}|null>(null);
   const [actionError, setActionError] = useState('');
@@ -222,12 +227,22 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     };
   }, []);
 
-  const normalizedDevices = useMemo(() => mergeCanonicalDeviceOptions(devices), [devices]);
+  const normalizedDevices = useMemo(() => {
+    if (!workspace.computers.length) return mergeCanonicalDeviceOptions(devices);
+    const employees: RemoteHeaderDeviceOption[] = workspace.computers.map(employee => {
+      const computer = employee.devices.find(device => device.deviceId === employee.deviceId);
+      const platform = normalizeDesktopPlatform(computer?.platform);
+      return { deviceId: employee.deviceId, employeeId: employee.employeeId, deviceName: employee.name,
+        agentEmailBoxes: [{ employeeId: employee.employeeId }],
+        ...(platform === 'apple' ? { platform: 'mac' as const } : platform === 'windows' ? { platform: 'win' as const } : computer?.platform === 'linux' ? { platform: 'linux' as const } : {}) };
+    });
+    return mergeCanonicalDeviceOptions(employees);
+  }, [devices, workspace.computers]);
 
   const selectedDevice =
-    normalizedDevices.find(device => device.deviceId === selectedDeviceId) ??
-    (!selectedDeviceId ? normalizedDevices[0] : undefined);
-  const selectedDeviceNameLoading = Boolean(selectedDeviceId && !selectedDevice);
+    normalizedDevices.find(device => device.deviceId === effectiveSelectedDeviceId) ??
+    (!effectiveSelectedDeviceId ? normalizedDevices[0] : undefined);
+  const selectedDeviceNameLoading = Boolean(effectiveSelectedDeviceId && !selectedDevice);
   const toDeviceLabel = (device: RemoteHeaderDeviceOption): string =>
     typeof device.deviceName === 'string' && device.deviceName.trim().length > 0
       ? device.deviceName
@@ -286,7 +301,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     option => option.device.deviceId === selectedDevice?.deviceId
   );
   const flattenedSelectedOption = exactFlattenedSelectedOption ??
-    (!selectedDeviceId ? visibleEmployeeOptions[0] : undefined);
+    (!effectiveSelectedDeviceId ? visibleEmployeeOptions[0] : undefined);
   const selectedLabel =
     flattenedSelectedOption?.label ||
     (selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : null) ||
@@ -340,6 +355,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   }
 
   {
+    const isLocalEmployee = Boolean(localEmployee && selectedDevice?.employeeId === localEmployee.employeeId);
     const visibleSelectedLabel = openingSelectedLabel ?? selectedLabel;
     const selectedTooltip = flattenedSelectedOption?.device
       ? getDeviceTooltip(
@@ -409,6 +425,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
           <EmployeeSelectorTriggerContent
             label={visibleSelectedLabel}
             open={isOpen}
+            isCurrent={isLocalEmployee}
             loading={selectedDeviceNameLoading || openingSelectorRefresh}
           />
         </button>
@@ -443,6 +460,8 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             </div>
             <div ref={menuListRef} className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               {actionError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{actionError}</p>}
+              {workspace.error && <p role="status" className="px-3 py-2 text-xs text-neutral-600">{workspace.error}<button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button></p>}
+              {workspace.switching && <p role="status" className="px-3 py-2 text-xs text-neutral-500">Connecting…</p>}
               <HostComputerOptions onClose={() => setIsOpen(false)} />
               <MobileComputerEmployees inventory={deviceInventory} includeRemote={useNativeEmployeeCatalog} onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
@@ -472,8 +491,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                               return;
                             }
                             event.preventDefault();
-                            onSelectDevice(device.deviceId);
-                            setIsOpen(false);
+                            if (workspace.computers.some(employee => employee.deviceId === device.deviceId)) {
+                              void workspace.select(device.deviceId).then(selected => { if (selected) setIsOpen(false); });
+                            } else {
+                              onSelectDevice(device.deviceId);
+                              setIsOpen(false);
+                            }
                           }}
                           className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
                             isSelected
@@ -490,6 +513,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                             <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-neutral-950">
                               {warning && <EmployeeConnectionWarning message={warning} />}
                               <span className="truncate">{option.label}</span>
+                              {localEmployee?.employeeId === option.employeeId ? <span className="shrink-0 text-[11px] font-normal text-neutral-500">(This Employee)</span> : null}
                             </span>
                             {metaLine ? (
                               <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
