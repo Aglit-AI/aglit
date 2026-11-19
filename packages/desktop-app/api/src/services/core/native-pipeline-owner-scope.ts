@@ -26,6 +26,11 @@ export function ownerPipelineKeys(membership: any, catalog: any, email: string, 
   }
   return keys;
 }
+export class NativePipelineOwnerInventoryUnavailable extends Error {
+  constructor() {
+    super('Waiting for the enrolled Pipeline owner inventory');
+  }
+}
 async function boundedJson(response: globalThis.Response) {
   if (!response.ok || !response.body) throw Error('Native pipeline owner inventory unavailable');
   const reader = response.body.getReader(), chunks: Uint8Array[] = []; let size = 0;
@@ -38,9 +43,26 @@ export async function resolveOwnerPipelineEndpoints(storage: FileStorageManager,
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
     throw Error('Native pipeline owner scope requires personal Computer Use');
   const owner = await currentModelOwner(storage), client = createDesktopPublicApiClient();
-  const request = async (url: string) => boundedJson(await fetch(url, {
-    headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-  }));
+  const request = async (url: string) => {
+    try {
+      const response = await fetch(url, {
+        headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+      });
+      if (response.status === 408 || response.status === 429 || response.status >= 500) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new NativePipelineOwnerInventoryUnavailable();
+      }
+      return await boundedJson(response);
+    } catch (error) {
+      const failure = error as { name?: string; cause?: { code?: string } } | null;
+      if (failure?.name === 'TimeoutError' ||
+          ['EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']
+            .includes(failure?.cause?.code ?? '')) {
+        throw new NativePipelineOwnerInventoryUnavailable();
+      }
+      throw error;
+    }
+  };
   const [membership, catalog] = await Promise.all([
     request(client.resolveUrl('/users/me/devices', {})),
     request(new URL('/users/me/remote-pipeline-devices', getAppBaseUrl()).toString()),

@@ -10,6 +10,7 @@ import { FileStorageManager } from './file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
+import { NativePipelineOwnerInventoryUnavailable } from './native-pipeline-owner-scope';
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
 import { readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
@@ -176,7 +177,18 @@ export function getDevicePipelineRuntime(): Service {
     })?.commandContext ?? null,
     executionAdapter: createNativePipelineExecutionAdapter(),
     externalAdmissionPolicy: async context => {
-      await revalidateNativePipelineAuthorization(context.authorization);
+      const before = await qualifyNewAdmission();
+      if (!before.allowed) return before;
+      try {
+        await revalidateNativePipelineAuthorization(context.authorization);
+      } catch (error) {
+        const current = await qualifyNewAdmission();
+        if (!current.allowed) return current;
+        if (error instanceof NativePipelineOwnerInventoryUnavailable) {
+          return { allowed: false, reason: error.message };
+        }
+        throw error;
+      }
       const qualification = await qualifyNewAdmission();
       if (!qualification.allowed) return qualification;
       const local = readLocalPipelineExecution({ repositoryUrl: context.authorization.repositoryUrl,
