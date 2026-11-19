@@ -311,13 +311,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const settings = element('details'); append(settings, element('summary', 'Progression settings'));
     for (const step of view.definition.steps) {
       const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
-      const approval = step.manualApproval === true && !enabled, label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
+      if (step.manualApproval === true && !enabled) continue;
+      const label = enabled ? 'Pause' : 'Enable';
       const toggle = actionButton(label, () => changeDevicePipeline(view, 'deviceGate',
         { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
-      toggle.disabled = disabled || approval && !management.activeRunId; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
+      toggle.disabled = disabled; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
       append(row, element('span', stepName(step)), toggle); append(settings, row);
     }
-    append(controls, settings); return controls;
+    if (settings.children.length > 1) append(controls, settings);
+    return controls;
   }
   function renderRunner(step: Step, attempt?: Attempt) {
     const runner = attempt?.runner;
@@ -346,13 +348,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const runner = renderRunner(step, attempt);
     if (runner) append(card, runner);
     append(card, renderTargetMetadata(view, step.id));
-    if (awaitingApproval && view.management?.canManage) {
-      append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
-      const approve = actionButton('Approve ' + stepName(step), () => changeDevicePipeline(view, 'deviceGate',
-        { enabled: true, expectedRevision: view.management!.revision }, { commandId: step.id }));
-      approve.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
-      append(card, approve);
-    }
     if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
       const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
@@ -429,27 +424,29 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function appendProgression(flow: HTMLElement, next: HTMLElement, view?: Queue, step?: Step) {
     const previous = flow.lastElementChild;
-    if (previous) {
-      const states = Array.from(previous.querySelectorAll<HTMLElement>('[data-step-status]'), card => card.dataset.stepStatus);
+    const management = view?.management;
+    const enabled = !step || management?.gates[step.id] !== false;
+    const approval = step?.manualApproval === true && !enabled;
+    if (previous || approval) {
+      const states = Array.from(previous?.querySelectorAll<HTMLElement>('[data-step-status]') ?? [], card => card.dataset.stepStatus);
       if (previous instanceof HTMLElement && previous.dataset.stepStatus) states.unshift(previous.dataset.stepStatus);
       const tone = states.length && states.every(status => status === 'Success') ? ' completed'
         : states.some(status => ['Failed', 'Cancelled', 'Skipped'].includes(status ?? '')) ? ' stopped' : '';
-      const management = view?.management;
-      const enabled = step ? management?.gates[step.id] !== false : true;
-      const approval = step?.manualApproval === true && !enabled;
-      const label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
       const arrow = view && step && management
         ? actionButton('↓', () => changeDevicePipeline(view, 'deviceGate',
             { enabled: !enabled, expectedRevision: management.revision }, { commandId: step.id }))
         : element('span', '↓');
       arrow.className = 'step-connector' + (!enabled ? ' paused' : tone);
       if (view && step && management) {
-        append(arrow, element('small', enabled ? 'Auto' : approval ? 'Approval' : 'Paused', 'connector-label'));
-        arrow.setAttribute('aria-label', label + ' progression to ' + stepName(step));
-        arrow.setAttribute('aria-pressed', String(!enabled));
-        arrow.title = label + ' progression to ' + stepName(step);
+        const label = (approval ? 'Promote to ' : (enabled ? 'Pause' : 'Enable') + ' progression to ') + stepName(step);
+        append(arrow, element('small', approval ? 'Promote' : enabled ? 'Auto' : 'Paused', 'connector-label'));
+        arrow.setAttribute('aria-label', label);
+        if (!approval) arrow.setAttribute('aria-pressed', String(!enabled));
+        arrow.title = label;
         (arrow as HTMLButtonElement).disabled = !management.canManage || !fresh(view) || needsSignIn ||
-          nativeRequests.has(view.definition.id) || approval && !management.activeRunId;
+          nativeRequests.has(view.definition.id) || approval && (!view.run || view.run.id !== management.activeRunId ||
+            view.run.historicalOnly === true || Boolean(view.run.cancelRequestedAt) ||
+            step.cancellationRequested === true || step.commandState === 'skipped');
       } else arrow.setAttribute('aria-hidden', 'true');
       append(flow, arrow);
     }
@@ -466,8 +463,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         for (const [name, children] of Object.entries(entry.parallel)) {
           const lane = element('section', undefined, 'platform-lane branch-lane');
           lane.setAttribute('aria-label', name);
-          const direction = element('span', '↓', 'branch-direction'); direction.setAttribute('aria-hidden', 'true');
-          append(lane, element('h2', name, 'platform-name'), direction, renderLayout(view, children, scope ? scope + '/' + name : name));
+          const branch = renderLayout(view, children, scope ? scope + '/' + name : name);
+          append(lane, element('h2', name, 'platform-name'));
+          if (!branch.firstElementChild?.classList.contains('step-connector')) {
+            const direction = element('span', '↓', 'branch-direction'); direction.setAttribute('aria-hidden', 'true');
+            append(lane, direction);
+          }
+          append(lane, branch);
           append(branches, lane);
         }
         append(group, branches);
