@@ -90,6 +90,7 @@ import {
   recentChatTaskMetadata,
 } from './recentChatFilters';
 import { SecureImage } from './shared/SecureMedia';
+import { VirtualList } from './shared/VirtualList';
 import { TaskSprintFilter } from './tasks/TaskSprintFilter';
 import { planningCycleDate } from './tasks/taskTimelineDate';
 
@@ -2440,7 +2441,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {visibleDisplaySummaries.map(entry => {
+              <VirtualList items={visibleDisplaySummaries} estimatedHeight={52} gap={6}
+                itemKey={entry => JSON.stringify([entry.summary.sessionContext?.deviceId, entry.summary.employeeId, entry.summary.id])}>
+              {entry => {
                 const {
                   summary,
                   isActive,
@@ -2573,7 +2576,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     {renderStar(summary, displayTitle)}
                   </div>
                 );
-              })}
+              }}
+              </VirtualList>
               {isLoadingMoreHistory ? (
                 <div className="flex justify-center py-1">
                   <div className="h-3.5 w-3.5 rounded-full border border-slate-500 border-t-transparent animate-spin" />
@@ -3167,7 +3171,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           ) : (
             <div className="flex flex-col">
-              {visibleDisplaySummaries.map(entry => {
+              <VirtualList items={visibleDisplaySummaries} estimatedHeight={112}
+                itemKey={entry => JSON.stringify([entry.summary.sessionContext?.deviceId, entry.summary.employeeId, entry.summary.id])}>
+              {entry => {
                 const {
                   summary,
                   isActive,
@@ -3343,7 +3349,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     {disabled || isSynthetic ? null : renderStar(summary, displayTitle)}
                   </div>
                 );
-              })}
+              }}
+              </VirtualList>
               {isLoadingMoreHistory ? (
                 <div className="py-2 text-center text-xs text-slate-400">
                   {t('chat.loadingMore')}

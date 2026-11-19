@@ -1,6 +1,7 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
+import { VirtualList } from '../shared/VirtualList';
 import { TaskCardDetails } from './TaskCardDetails';
 import { type ParentTaskLabel, TaskCompactMetadata } from './TaskCompactMetadata';
 import { TaskProjectHeading } from './TaskProjectHeading';
@@ -86,8 +87,9 @@ export function TaskTimelinePanel(props: Props) {
             }
           />
         ) : null}
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {group.summaries.map(summary => (
+        <VirtualList items={group.summaries} itemKey={summary => summary.id} estimatedHeight={220}
+          minColumnWidth={280} gap={8}>
+          {summary => (
             <div
               key={summary.id}
               className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-3"
@@ -107,8 +109,8 @@ export function TaskTimelinePanel(props: Props) {
               <TaskCardDetails summary={summary} />
               {metadata(summary)}
             </div>
-          ))}
-        </div>
+          )}
+        </VirtualList>
       </section>
     ));
 
@@ -193,7 +195,8 @@ export function TaskTimelinePanel(props: Props) {
                     />
                   </div>
                 ) : null}
-                {group.summaries.map(summary => {
+                <VirtualList items={group.summaries} itemKey={summary => summary.id} estimatedHeight={160}>
+                {summary => {
                   const project = groupTasksByProject([summary], projects, true)[0];
                   return (
                     <div
@@ -240,7 +243,8 @@ export function TaskTimelinePanel(props: Props) {
                       </div>
                     </div>
                   );
-                })}
+                }}
+                </VirtualList>
               </section>
             ))}
           </div>

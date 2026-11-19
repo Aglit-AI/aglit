@@ -2559,6 +2559,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     live: true,
+    paginate: true,
     employeeId: isRemoteScopedPage ? taskEmployeeId : null,
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
@@ -3772,6 +3773,16 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               />
             )}
           </section>
+          {tasksQuery.nextPageError ? <p role="alert" className="px-4 py-1 text-xs text-red-600">{tasksQuery.nextPageError.message}</p> : null}
+          {tasksQuery.hasNextPage ? (
+            <div className="flex shrink-0 justify-center py-2">
+              <button type="button" disabled={tasksQuery.isFetching || tasksQuery.isFetchingNextPage}
+                onClick={() => void tasksQuery.fetchNextPage()}
+                className="rounded-lg border border-neutral-200 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-50">
+                {tasksQuery.isFetchingNextPage ? 'Loading tasks…' : 'Load more tasks'}
+              </button>
+            </div>
+          ) : null}
         </main>
       </div>
       <NewTaskDialog

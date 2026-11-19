@@ -6,6 +6,7 @@ import {
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import { VirtualList } from '../shared/VirtualList';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { TaskCardDetails } from './TaskCardDetails';
 import {
@@ -228,8 +229,9 @@ export function TaskListPanel({
           No tasks found
         </div>
       ) : (
-        <div className="divide-y divide-neutral-100">
-          {summaries.map(summary => {
+        <VirtualList items={summaries} estimatedHeight={compactRows ? 160 : 100}
+          itemKey={summary => summary.id} className="divide-y divide-neutral-100">
+          {summary => {
             const focused = isTaskSummaryFocused(summary, focusedTaskId);
             const preview = getTaskPreview(summary);
             const previewFrameSrc = getTaskPreviewFrameSrc(summary);
@@ -479,8 +481,8 @@ export function TaskListPanel({
                 ) : null}
               </div>
             );
-          })}
-        </div>
+          }}
+        </VirtualList>
       )}
     </div>
   );

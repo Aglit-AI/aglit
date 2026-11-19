@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
 import { taskKeys, toTimestamp, sortTasksByActivity, shouldRetryTaskList } from './taskQueryHelpers';
 import {
@@ -334,9 +334,15 @@ export function useTasks(options?: {
   rangeEnd?: string;
   dateField?: 'activity' | 'created' | 'updated';
   kind?: 'task' | 'project';
+  paginate?: boolean;
 }) {
   const identity = useTaskQueryIdentity();
   const queryClient = useQueryClient();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState<Error | null>(null);
+  const currentIdentity = useRef(identity.key);
+  currentIdentity.current = identity.key;
+  const loadingMoreRef = useRef(false);
   const live = options?.live === true;
   const employeeId =
     typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
@@ -407,7 +413,24 @@ export function useTasks(options?: {
     options?.rangeEnd ?? null,
     options?.dateField ?? 'activity',
     options?.kind ?? null,
+    options?.paginate === true,
   ];
+  const readScopePage = (scope: TaskEmployeeScope, cursor?: string) => executeTool({
+    toolName: 'p1_task',
+    args: {
+      action: 'list', prioritize_actionable: true, limit: 25,
+      ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
+      ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
+      date_field: options?.dateField ?? 'activity',
+      ...(options?.kind ? { kind: options.kind } : {}),
+      ...(cursor ? { cursor } : {}),
+    },
+    persistExecution: false,
+    x_aglit_ai_tool_reason: 'List tasks from Console',
+    x_aglit_ai_risk_score: 10,
+    ...(scope.employeeId ? { employeeId: scope.employeeId } : {}),
+    ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
+  });
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
       queryKey: scopeQueryKey(scope),
@@ -429,32 +452,15 @@ export function useTasks(options?: {
         const loadScopeTasks = async (scope: TaskEmployeeScope): Promise<Task[]> => {
           const queryKey = scopeQueryKey(scope);
           const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
+          // Revalidate only the range the user has loaded. Keep the current rows
+          // visible until that range is authoritative, including removals.
+          const refreshCount = Math.max(25, previousTasks.length);
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;
 
           do {
-            const result = await executeTool({
-              toolName: 'p1_task',
-              args: {
-                action: 'list',
-                prioritize_actionable: true,
-                ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
-                ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
-                date_field: options?.dateField ?? 'activity',
-                ...(options?.kind ? { kind: options.kind } : {}),
-                // Bound response work on each device.
-                // Pages are published as they arrive, so large boards stay usable.
-                limit: 25,
-                ...(cursor ? { cursor } : {}),
-              },
-              // Reading the board must not write a tool-execution record on every poll.
-              persistExecution: false,
-              x_aglit_ai_tool_reason: 'List tasks from Console',
-              x_aglit_ai_risk_score: 10,
-              ...(scope.employeeId ? { employeeId: scope.employeeId } : {}),
-              ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
-            });
+            const result = await readScopePage(scope, cursor);
             if (!result.success || !result.data) {
               const toolCompletedAt =
                 typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -497,7 +503,12 @@ export function useTasks(options?: {
               seenCursors.add(nextCursor);
               cursor = nextCursor;
             }
-          } while (cursor);
+          } while (cursor && (!options?.paginate || loadedTasks.length < refreshCount));
+          if (options?.paginate) {
+            const cursorKey = [...queryKey, 'next-page'];
+            queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });
+            queryClient.setQueryData(cursorKey, cursor ?? null);
+          }
 
           const toolCompletedAt =
             typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -546,8 +557,10 @@ export function useTasks(options?: {
       // Task lists are read-only. Recover brief tunnel failures instead of leaving
       // every employee in an error state until the user presses Retry.
       retry: shouldRetryTaskList,
-      retryDelay: attempt => Math.min(1000 * 2 ** attempt, 4000),
-      staleTime: live || remoteTasksPersisted ? 0 : 60 * 1000,
+      retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
+      staleTime: Infinity,
+      gcTime: Infinity,
+      refetchOnMount: 'always' as const,
       refetchInterval: false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
@@ -570,8 +583,48 @@ export function useTasks(options?: {
     })),
     queryClient
   );
+  const hasNextPage = Boolean(options?.paginate && scopesToLoad.some(scope =>
+    queryClient.getQueryData<string | null>([...scopeQueryKey(scope), 'next-page'])));
+  const fetchNextPage = async () => {
+    if (!remoteWorkspaceAuthReady || loadingMoreRef.current || result.isFetching) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setPageError(null);
+    const requestIdentity = identity.key;
+    try {
+      await Promise.all(scopesToLoad.map(async scope => {
+        const queryKey = scopeQueryKey(scope);
+        const cursorKey = [...queryKey, 'next-page'];
+        const cursor = queryClient.getQueryData<string | null>(cursorKey);
+        if (!cursor) return;
+        const response = await readScopePage(scope, cursor);
+        if (currentIdentity.current !== requestIdentity) return;
+        if (!response.success || !response.data) throw new Error(response.error || 'Failed to load more tasks');
+        const page = response.data as { tasks?: ApiTask[]; hasMore?: boolean; nextCursor?: string };
+        const next = page.hasMore && page.nextCursor !== cursor ? page.nextCursor?.trim() : null;
+        queryClient.setQueryData(cursorKey, next || null);
+        const tasks = (page.tasks ?? []).map(task => ({
+          ...normalizeTask(task, scope),
+          ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
+          ...(scope.employeeId ? { __remoteEmployeeId: scope.employeeId } : {}),
+          ...(scope.agentName ? { __remoteAgentName: scope.agentName } : {}),
+        }));
+        queryClient.setQueryData<Task[]>(queryKey, previous =>
+          sortTasksByActivity(dedupeTasks([...tasks, ...(previous ?? [])])));
+      }));
+    } catch (error) {
+      setPageError(error instanceof Error ? error : new Error('Failed to load more tasks'));
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  };
   const scopedResult = {
     ...result,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage: loadingMore,
+    nextPageError: pageError,
     errors: result.errors.map(error => ({
       ...error,
       scope: scopesToLoad[error.scopeIndex],
