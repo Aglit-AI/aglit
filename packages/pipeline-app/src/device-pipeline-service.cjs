@@ -28,6 +28,8 @@ const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
+// An agent workflow that never reports would otherwise hold its run for hours.
+const DEFAULT_AGENT_TIMEOUT_MINUTES = 5;
 const digest = input => crypto.createHash('sha256').update(input).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 const scriptKey = node => node.shellCommand ? 'shell:' + node.key : node.packageSource ? node.packageSource + '/' + node.command : node.command;
@@ -561,6 +563,15 @@ function createDevicePipelineService(options = {}) {
         command.status='pending';
         continue;
       }
+      // Time out unreported agent workflows through the original cancellation
+      // path, without marking the run as user-cancelled.
+      const timeoutNode=run.nodes.find(value=>value.key===command.key);
+      if((attempt.kind==='agent'||attempt.kind==='remote'&&(attempt.execution?.kind==='agent'||Boolean(timeoutNode?.agent)))&&
+          command.status==='running'&&attempt.closureConfirmed!==true&&!attempt.timeoutRequestedAt){
+        const minutes=timeoutNode?.agentTimeoutMinutes??DEFAULT_AGENT_TIMEOUT_MINUTES,started=Date.parse(attempt.startedAt);
+        if(Number.isFinite(started)&&Date.now()-started>=minutes*60_000){attempt.timeoutRequestedAt=now();attempt.timeoutMinutes=minutes;}
+      }
+      const cancellationRequested=Boolean(command.cancelRequestedAt||run.cancelRequestedAt||attempt.timeoutRequestedAt);
       if (attempt.kind==='agent') {
         if(!attempt.task&&options.agentAdapter?.recoverAdmission)try{
           attempt.task=await options.agentAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
@@ -568,7 +579,7 @@ function createDevicePipelineService(options = {}) {
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         // A cancellation can close a lost local admission only when the task
         // runtime atomically proves it never queued and fences late enqueue.
-        if(!attempt.task&&(command.cancelRequestedAt||run.cancelRequestedAt)&&options.agentAdapter?.cancelUnstartedAdmission)try{
+        if(!attempt.task&&cancellationRequested&&options.agentAdapter?.cancelUnstartedAdmission)try{
           const receipt=await options.agentAdapter.cancelUnstartedAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision});
           if(receipt?.status==='cancelled'&&receipt.closureConfirmed===true&&typeof receipt.completedAt==='string'&&Number.isFinite(Date.parse(receipt.completedAt))){
@@ -579,7 +590,7 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
-          if ((command.cancelRequestedAt || run.cancelRequestedAt) && options.agentAdapter.cancelAdmittedWorkflow) {
+          if (cancellationRequested && options.agentAdapter.cancelAdmittedWorkflow) {
             await options.agentAdapter.cancelAdmittedWorkflow({admissionKey:attempt.id,pipelineId:run.pipelineId,
               runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,task:clone(attempt.task)});
           }
@@ -603,6 +614,7 @@ function createDevicePipelineService(options = {}) {
           const cancellationAt = Math.max(
             Date.parse(command.cancelRequestedAt) || 0,
             Date.parse(run.cancelRequestedAt) || 0,
+            Date.parse(attempt.timeoutRequestedAt) || 0,
           );
           const canCancel = attempt.execution ? options.executionAdapter.cancel : options.executionAdapter.recoverAdmission;
           // Older controllers marked agent cancellation sent on mere admission.
@@ -825,10 +837,19 @@ function createDevicePipelineService(options = {}) {
       } catch { /* Shared push failures must not block Pipeline progression. */ }
     }
   }
+  function settleTimedOutAgents(run) {
+    for (const command of run.commands) {
+      const attempt=command.attempts.at(-1);
+      if(!attempt?.timeoutRequestedAt||attempt.closureConfirmed!==true||attempt.status==='succeeded'||attempt.timeoutSettled)continue;
+      command.status=attempt.status='failed';attempt.timeoutSettled=true;
+      attempt.error='Agent workflow timed out after '+attempt.timeoutMinutes+' minutes without reporting an outcome';
+    }
+  }
   async function advance(value) {
     if(!value.activeRunId)return;
     const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
     await reconcile(run);
+    settleTimedOutAgents(run);
     await observeRetainedRepairs(run);
     settleCancelledSteps(run);
     // A later command's preparation failure must not hide an already completed

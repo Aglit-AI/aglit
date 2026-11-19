@@ -5,6 +5,8 @@ export type PipelineNode = {
   key:string; branch:string; stageId:string; name:string; needs:string[];
   command?:string; shellCommand?:string; packageSource?:string; agent?:string; platform?:'darwin'|'win32'|'linux'; employeeId?:string;
   agentModel?:import('./device-pipeline-service.cjs').PipelineAgentModel;
+  /** Minutes before an unreported agent workflow is cancelled and failed. Defaults to 5. */
+  agentTimeoutMinutes?:number;
   acceptance?:import('./device-pipeline-service.cjs').PipelineAgentAcceptance;
   workflow?:boolean; retry:'manual'|'automatic'; enabledByDefault?:boolean; manualApproval?:boolean;
 };

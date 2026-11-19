@@ -34,8 +34,11 @@ function parsePipelineConfig(value) {
     if (Object.hasOwn(item,'employeeId') && (Object.hasOwn(item,'task') || typeof item.employeeId !== 'string' || !employee.test(item.employeeId)))
       throw Error('Pipeline commands use employeeId and tasks use task.employeeId');
     if (Object.hasOwn(item,'task')) {
-      object(item.task, ['employeeId', 'message', 'model'], 'task');
-      const { employeeId, message, model } = item.task;
+      object(item.task, ['employeeId', 'message', 'model', 'timeoutMinutes'], 'task');
+      const { employeeId, message, model, timeoutMinutes } = item.task;
+      // Agent workflows that never report would otherwise hold a run for hours.
+      if (timeoutMinutes !== undefined && (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 1440))
+        throw Error('Pipeline task timeoutMinutes must be an integer from 1 to 1440');
       if (typeof employeeId !== 'string' || !employee.test(employeeId)) throw Error('Pipeline task requires an employeeId');
       if (typeof message !== 'string' || !message.trim() || message.length > 16000 || message.includes('\0')) throw Error('Invalid pipeline task message');
       if (model !== undefined) {
@@ -115,7 +118,8 @@ function parsePipelineConfig(value) {
 function compilePipelineConfig(input) {
   const config = parsePipelineConfig(input), nodes = [];
   const executionFields = item => {
-    if (item.task) return {agent:item.task.message,...(item.task.model ? {agentModel:{...item.task.model}} : {})};
+    if (item.task) return {agent:item.task.message,...(item.task.model ? {agentModel:{...item.task.model}} : {}),
+      ...(item.task.timeoutMinutes !== undefined ? {agentTimeoutMinutes:item.task.timeoutMinutes} : {})};
     // The exact pnpm form keeps the existing script hash, specialized publisher
     // authorization and bundled pnpm execution for Aglit's existing packages.
     const script = /^pnpm run ([a-z0-9][a-z0-9:-]{0,127})$/.exec(item.command);

@@ -22,6 +22,7 @@ stages:
       - id: staging-acceptance
         name: Browser acceptance
         task:
+          timeoutMinutes: 20
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           message: |
             Exercise this exact Public API candidate at https://staging.aglit.ai using its real browser UI and the registered staging device pool. Use the original task ID and this run's frozen source; qualification-ref candidates cannot pass stable acceptance. Read docs/development/staging-environment.md and the relevant product acceptance runbook from this frozen source.

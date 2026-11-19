@@ -68,6 +68,7 @@ stages:
         acceptance:
           target: cli
         task:
+          timeoutMinutes: 45
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           message: |
             Verify the paired CLI candidate from this run on the enrolled Mac runner.
@@ -80,6 +81,7 @@ stages:
         acceptance:
           target: cli
         task:
+          timeoutMinutes: 45
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
           message: |
             Verify the paired CLI candidate from this run on the enrolled Windows runner.
