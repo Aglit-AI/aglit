@@ -578,6 +578,10 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
+          if ((command.cancelRequestedAt || run.cancelRequestedAt) && options.agentAdapter.cancelAdmittedWorkflow) {
+            await options.agentAdapter.cancelAdmittedWorkflow({admissionKey:attempt.id,pipelineId:run.pipelineId,
+              runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,task:clone(attempt.task)});
+          }
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.agentAdapter.poll(clone(attempt.task)));
           if (!receipt) continue;
           retainResult(run,attempt,receipt);
@@ -600,7 +604,11 @@ function createDevicePipelineService(options = {}) {
             Date.parse(run.cancelRequestedAt) || 0,
           );
           const canCancel = attempt.execution ? options.executionAdapter.cancel : options.executionAdapter.recoverAdmission;
-          sendCancellation = cancellationAt > 0 && Boolean(canCancel) && attempt.remoteCancellationSent !== true &&
+          // Older controllers marked agent cancellation sent on mere admission.
+          // Require closure for agents so those persisted acknowledgements can recover.
+          const cancellationAcknowledged = attempt.execution?.kind === 'agent'
+            ? attempt.closureConfirmed === true : attempt.remoteCancellationSent === true;
+          sendCancellation = cancellationAt > 0 && Boolean(canCancel) && !cancellationAcknowledged &&
             (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
              observedAt < lastObservation || observedAt - lastObservation >= 60_000);
           // After the first recovery read, wait for a runner event or a

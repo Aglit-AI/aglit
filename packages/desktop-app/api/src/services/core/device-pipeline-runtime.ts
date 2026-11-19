@@ -176,6 +176,7 @@ export function getDevicePipelineRuntime(): Service {
       notifyStepCompleted: input => agentRuntime().notifyStepCompleted(input),
       start: input => agentRuntime().start(input),
       recoverAdmission: input => agentRuntime().recoverAdmission(input),
+      cancelAdmittedWorkflow: input => agentRuntime().cancelAdmittedWorkflow(input),
       cancelUnstartedAdmission: input => agentRuntime().cancelUnstartedAdmission(input),
       readUnstartedAdmissionFence: input => agentRuntime().readUnstartedAdmissionFence(input),
       poll: reference => agentRuntime().poll(reference),
