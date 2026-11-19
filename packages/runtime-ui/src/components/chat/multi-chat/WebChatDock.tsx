@@ -55,6 +55,7 @@ import {
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
+import { getToolPillMouseWheelDelta } from '../text/toolPillWheel';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
@@ -943,6 +944,7 @@ export function WebChatDock({
     () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const wheelStripRef = useRef<HTMLDivElement | null>(null);
   const hasPresentedChatsRef = useRef(false);
   const hasUserScrollIntentRef = useRef(false);
   useEffect(() => {
@@ -954,6 +956,26 @@ export function WebChatDock({
     window.addEventListener('resize', updateViewport);
     return () => window.removeEventListener('resize', updateViewport);
   }, []);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const strip = wheelStripRef.current;
+    if (!container || !strip) return;
+    const handleWheel = (event: WheelEvent) => {
+      const delta = getToolPillMouseWheelDelta(event, container.clientWidth);
+      if (!delta || container.scrollWidth <= container.clientWidth) return;
+      const nextLeft = Math.max(0, Math.min(
+        container.scrollLeft + delta,
+        container.scrollWidth - container.clientWidth
+      ));
+      if (nextLeft === container.scrollLeft) return;
+      event.preventDefault();
+      hasUserScrollIntentRef.current = true;
+      container.scrollLeft = nextLeft;
+    };
+    strip.addEventListener('wheel', handleWheel, { passive: false });
+    return () => strip.removeEventListener('wheel', handleWheel);
+  }, [floatingChatViewport, chats.length, reservePendingPositions, layoutChats.length]);
 
   const handleMinimize = useCallback(
     (chat: MiniChatDescriptor) => updateChat(chat, { minimized: true }),
@@ -1083,6 +1105,12 @@ export function WebChatDock({
         }, DOCK_SCROLL_SETTLE_MS);
       }}
     >
+      <div
+        ref={wheelStripRef}
+        aria-label="Scroll open chats"
+        title="Scroll to move between chats"
+        className="pointer-events-auto fixed inset-x-0 bottom-0 h-4"
+      />
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {positionedChats
           .filter(chat => miniChatIdentityKey(chat) !== excludedChatKey)
