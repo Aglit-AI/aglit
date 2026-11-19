@@ -561,7 +561,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const pending = await storage.get<{ signature: string; requestId: string }>('computer-use', 'pending-team-setup');
         const requestId = pending?.signature === signature ? pending.requestId : randomUUID();
         await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
-        const team = await createAccountTeam(storage, settings, { name: input.name, workspaceId: input.workspaceId,
+        const team = await createAccountTeam(storage, settings, { name: input.name,
           teamId: input.teamId, requestId }, body => publicRequest('/team/setup', body, 'POST')) as { teamId: string };
         await storage.put('computer-use', 'team', { teamId: team.teamId });
         await storage.delete('computer-use', 'pending-team-setup');
