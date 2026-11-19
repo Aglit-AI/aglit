@@ -13,7 +13,7 @@ import {
 } from './codex-native-invocation';
 import { createHash } from 'node:crypto';
 import path from 'path';
-import type { ProviderIdentifier, ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
+import type { ProviderIdentifier, ProviderInvocationHandle, ProviderInvocationRequest } from '../chat/chat-orchestrator-service';
 
 interface SpawnInvocationOptions {
   provider: ProviderIdentifier;
@@ -25,6 +25,8 @@ interface SpawnInvocationOptions {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   codexNative: {
+    taskRunIdentity?: ProviderInvocationRequest['taskRunIdentity'];
+    onProtocolTiming?: CodexNativeInvocationOptions['onProtocolTiming'];
     sessionId: string;
     employeeId: string;
     input: CodexNativeInput;
@@ -141,7 +143,7 @@ export class ProviderProcessManagerService {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
-        tools: await createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId),
+        tools: await createCodexRuntimeTools(options.codexNative.employeeId, options.codexNative.sessionId, options.codexNative.taskRunIdentity),
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       };
       if (!options.codexNative.resident) {
@@ -158,7 +160,7 @@ export class ProviderProcessManagerService {
       if (!home) throw new Error('Resident Codex requires its original scoped home');
       const digest = createHash('sha256');
       digest.update(JSON.stringify({command, args, cwd, employeeId: options.codexNative.employeeId,
-        sessionId: options.codexNative.sessionId, guard: nativeOptions.guard,
+        sessionId: options.codexNative.sessionId, taskRunIdentity: nativeOptions.tools.nativeTaskBinding, guard: nativeOptions.guard,
         tools: nativeOptions.tools.definitions,
         developerInstructions: options.codexNative.input.developerInstructions,
         env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
