@@ -3704,7 +3704,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
   margin: 0;
   max-width: 100%;
-  padding: 8px 24px 4px;
+  padding: 6px 24px 2px;
   scrollbar-width: none;
 }
 
@@ -3716,16 +3716,24 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
    buttons; portalled popovers keep their own surfaces in every layout. */
 @media (min-width: 641px) {
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-    min-height: 60px;
+    min-height: 56px;
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-input {
-    min-height: 44px;
-    padding-block: 9px;
+    min-height: 40px;
+    padding-block: 8px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] .text-xs {
+    font-size: 11px;
   }
 
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup],
   html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-device-selector-slot'] button[aria-label='Assigned device'] {
+    height: 36px;
+    min-height: 36px;
+    padding-block: 3px;
+    font-size: 11px;
     border: 0;
     background: transparent;
     box-shadow: none;
