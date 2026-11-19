@@ -23,6 +23,7 @@ target_compile_options(aglit_mobile_codex_jni PRIVATE "-Wno-error=deprecated-dec
 # JNI entry points are defined by this shared target and remain exported.
 target_link_options(aglit_mobile_codex_jni PRIVATE
     "-Wl,-z,max-page-size=16384"
+    "-Wl,--pack-dyn-relocs=android"
     "-Wl,--exclude-libs,ALL"
     "-Wl,--gc-sections")
 target_link_libraries(aglit_mobile_codex_jni aglit_mobile_codex android log dl z m)

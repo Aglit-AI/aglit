@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+PROXY_REVISION = "ceb045a129d43f805e93a5e4aef3a59b108f34f7"
+
 TARGETS = {"arm64-v8a": "aarch64-linux-android", "armeabi-v7a": "armv7-linux-androideabi",
            "x86_64": "x86_64-linux-android", "x86": "i686-linux-android"}
 
@@ -79,6 +81,8 @@ def input_signature(root, build, ndk, environment, commands, *, legacy=False):
     archive = pathlib.Path(commands[1][commands[1].index("--source-archive") + 1])
     go_names = {"GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED", "CGO_CFLAGS", "CGO_CXXFLAGS",
                 "CGO_LDFLAGS", "GOTOOLCHAIN", "GOEXPERIMENT", "SOURCE_DATE_EPOCH"}
+    if not legacy:
+        go_names.update({"CGO_LDFLAGS_ALLOW", "CGO_LDFLAGS_DISALLOW"})
     compiler_environment = {key: value for key, value in environment.items()
                             if key.startswith(("RUST", "CARGO_", "CC_", "CXX_", "AR_")) or
                             key in go_names or key in {"CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}}
@@ -184,7 +188,7 @@ def native_commands(root, build, ndk, abi):
          "--build-dir", str(build), "--android-ndk", str(ndk),
          "--target", target, "--release"],
         [sys.executable, str(root / "scripts/mobile/cli-proxy-embed/build.py"),
-         "--source-archive", str(pathlib.Path.home() / ".aglit-ai/toolchains/cliproxyapi-ceb045a129d43f805e93a5e4aef3a59b108f34f7.tar.gz"),
+         "--source-archive", str(pathlib.Path.home() / f".aglit-ai/toolchains/cliproxyapi-{PROXY_REVISION}.tar.gz"),
          "--go", str(pathlib.Path.home() / ".aglit-ai/toolchains/go1.26.10/bin/go"),
          "--output", str(proxy), "--cache-root", str(build / "go-cache"),
          "--target", "android", "--android-abi", abi, "--android-ndk", str(ndk)],
