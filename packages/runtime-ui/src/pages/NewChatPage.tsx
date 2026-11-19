@@ -90,7 +90,7 @@ import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
-import { selectMiniChatDesktop } from '../components/chat/multi-chat/miniChatNavigation';
+import { openRegisteredDeviceStream } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
@@ -2482,9 +2482,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     sessionId: string | null;
     deviceId: typeof selectedLiveStreamDeviceId;
   } | null>(null);
+  const [desktopOverlay, setDesktopOverlay] = React.useState<{
+    stream: LiveStream;
+    sessionId: string | null;
+    employeeId: string;
+    deviceId?: string | null;
+  } | null>(null);
   const streamTileOpenRequest = React.useRef(0);
   React.useEffect(() => {
     setStreamAudit(null);
+    setDesktopOverlay(null);
     return () => { streamTileOpenRequest.current += 1; };
   }, [selectedLiveStreamDeviceId, stableSessionLaunchEmployeeId, streamSessionId]);
   const handleSelectLiveStreamTile = React.useCallback(
@@ -2499,6 +2506,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const targetSessionId =
         requestedSessionId?.trim() || selectedStream?.sessionId?.trim() || streamSessionId;
       if (selectedStream) {
+        if (openRegisteredDeviceStream(selectedStream, stableSessionLaunchEmployeeId)) return;
         const openAudit = () => {
           if (streamTileOpenRequest.current !== request) return;
           setStreamAudit({
@@ -2515,22 +2523,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
             deviceId: selectedLiveStreamDeviceId,
             onFocused: () => {
               if (streamTileOpenRequest.current !== request) return;
-              if (desktopLiveStream?.status === 'running') {
-                handleFocusLiveStream(
-                  desktopLiveStream.sessionId?.trim() || targetSessionId,
-                  desktopLiveStream.streamId,
-                  { requestRetry: false, fullscreen: true }
-                );
-              } else {
-                openAudit();
-              }
+              setDesktopOverlay({
+                stream: selectedStream,
+                sessionId: targetSessionId,
+                employeeId: selectedStream.employeeId || stableSessionLaunchEmployeeId,
+                deviceId: selectedLiveStreamDeviceId,
+              });
             },
             onOpenAudit: openAudit,
           });
           return;
         }
-        if (isDesktopLiveStream(selectedStream) && selectedStream.status !== 'running') {
-          openAudit();
+        if (isDesktopLiveStream(selectedStream)) {
+          if (openNativeMobileDesktop(selectedStream)) return;
+          if (selectedStream.status !== 'running') openAudit();
+          else setDesktopOverlay({
+            stream: selectedStream,
+            sessionId: targetSessionId,
+            employeeId: selectedStream.employeeId || stableSessionLaunchEmployeeId,
+            deviceId: selectedLiveStreamDeviceId,
+          });
           return;
         }
       }
@@ -4519,14 +4531,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setFullscreenLiveStreamId(terminal.streamId);
         return;
       }
-      if (openNativeMobileDesktop(compactDesktopStream)) return;
-      setParticipantDesktopOpenScope(participantDesktopScope);
-      if (compactDesktopStream) {
-        setFocusedLiveStreamId(compactDesktopStream.streamId);
-        if (type === 'live_stream_focus' || isCompactStreamViewport) {
-          setFullscreenLiveStreamId(compactDesktopStream.streamId);
-        }
-      }
+      const selected = Object.values(allLiveStreamMaps[activeChatSessionId] ?? {}).find(stream =>
+        stream.streamId === streamId && stream.employeeId === activeChatEmployeeId);
+      if (!selected) return;
+      if (openRegisteredDeviceStream(selected, activeChatEmployeeId) || openNativeMobileDesktop(selected)) return;
+      setDesktopOverlay({
+        stream: selected,
+        sessionId: selected.sessionId || activeChatSessionId,
+        employeeId: activeChatEmployeeId,
+        deviceId: runtimeDeviceId,
+      });
     };
     window.addEventListener(eventName, revealLinkedDesktop);
     return () => window.removeEventListener(eventName, revealLinkedDesktop);
@@ -4534,9 +4548,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeChatSessionId,
     activeChatEmployeeId,
     allLiveStreamMaps,
-    participantDesktopScope,
-    compactDesktopStream?.streamId,
-    isCompactStreamViewport,
+    runtimeDeviceId,
   ]);
   const participantDesktopOpen =
     participantDesktopOpenScope === participantDesktopScope && Boolean(compactDesktopStream);
@@ -4589,17 +4601,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     placeholderStreamId: compactDesktopStream?.streamId,
   });
   const openChatDesktopFullscreen = React.useCallback<NonNullable<ChatDialogProps['onRequestStreamSelect']>>(owner => {
-    if (owner) {
-      selectMiniChatDesktop(owner);
-      return;
-    }
-    if (openNativeMobileDesktop(compactDesktopStream)) return;
-    setParticipantDesktopOpenScope(participantDesktopScope);
-    if (compactDesktopStream) {
-      setFocusedLiveStreamId(compactDesktopStream.streamId);
-      setFullscreenLiveStreamId(compactDesktopStream.streamId);
-    }
-  }, [participantDesktopScope, compactDesktopStream?.streamId]);
+    if (!compactDesktopStream) return;
+    if (!owner && openNativeMobileDesktop(compactDesktopStream)) return;
+    const otherDevice = owner && owner.deviceId !== runtimeDeviceId;
+    setDesktopOverlay({
+      stream: {
+        ...compactDesktopStream,
+        employeeId: owner?.employeeId || activeChatEmployeeId,
+        sessionId: owner ? buildRemoteDesktopStreamSessionId({ deviceId: owner.deviceId, remoteScoped: true }) : compactDesktopStream.sessionId,
+        ...(otherDevice ? { frames: [], displayBounds: undefined } : {}),
+      },
+      sessionId: owner ? buildRemoteDesktopStreamSessionId({ deviceId: owner.deviceId, remoteScoped: true }) : compactDesktopStream.sessionId || null,
+      employeeId: owner?.employeeId || activeChatEmployeeId,
+      deviceId: owner?.deviceId || runtimeDeviceId,
+    });
+  }, [compactDesktopStream, runtimeDeviceId, activeChatEmployeeId]);
   // Apply the URL launch intent once per route; closing fullscreen stays closed.
   const desktopFullscreenLaunchRef = React.useRef<{ scope: string; streamId: string } | null>(null);
   React.useEffect(() => {
@@ -4641,16 +4657,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             selected={selectedDesktopParticipant?.deviceId === participant.deviceId}
             allowLiveWebRtcPreview={false}
             onExpand={() => {
-              const deviceId = participant.deviceId;
-              if (isRemoteScopedRoute && deviceId !== headerSelectorSelectedDeviceId) {
-                openChatDesktopFullscreen(participant);
-                return;
-              }
-              chatDesktopParticipants.selectParticipant(deviceId);
-              // A text-only chat may have no registered desktop event yet. Open the
-              // existing desktop placeholder directly; the viewer starts the selected
-              // device's real stream with its explicit session/device scope.
-              openChatDesktopFullscreen();
+              openChatDesktopFullscreen(participant);
             }}
           />
         ))}
@@ -4864,6 +4871,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }`}
       style={usesWindowsDragRegions ? undefined : { WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
+      {desktopOverlay ? (
+        <ActivityStreamDialog
+          isOpen
+          audit={false}
+          stream={desktopOverlay.stream}
+          sessionId={desktopOverlay.sessionId}
+          employeeId={desktopOverlay.employeeId}
+          deviceId={desktopOverlay.deviceId}
+          onClose={() => setDesktopOverlay(null)}
+        />
+      ) : null}
       {streamAudit && streamAudit.deviceId === selectedLiveStreamDeviceId ? (
         <ActivityStreamDialog
           isOpen

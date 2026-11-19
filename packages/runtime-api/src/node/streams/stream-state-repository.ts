@@ -271,12 +271,18 @@ export class StreamStateRepository {
       appId?: string | null;
       appName?: string | null;
       desktopPlatform?: string | null;
+      streamId?: string;
+      registeredDeviceId?: string;
     },
   >(entry: T): T {
     if (!entry || entry.appId !== WELL_KNOWN_APP_IDS.DESKTOP) {
       return entry;
     }
     const next = { ...entry };
+    // Older peripheral snapshots omitted metadata but retained the device-prefixed identity.
+    next.registeredDeviceId = next.registeredDeviceId?.trim() ||
+      (next.streamId?.startsWith('device:') ? next.streamId.slice('device:'.length).trim() || undefined : undefined);
+    if (next.registeredDeviceId) return next;
     if (
       typeof next.appName !== 'string' ||
       next.appName.trim() === '' ||
@@ -1838,6 +1844,7 @@ export class StreamStateRepository {
         ...(update.url ?? existing.url ? { url: update.url ?? existing.url } : {}),
         ...(update.tabUrl ?? existing.tabUrl ? { tabUrl: update.tabUrl ?? existing.tabUrl } : {}),
         type: incomingStreamType,
+        registeredDeviceId: update.registeredDeviceId?.trim() || existing.registeredDeviceId,
         ...(typeof updateMetadata.displayName === 'string' &&
         updateMetadata.displayName.trim().length > 0
           ? { displayName: updateMetadata.displayName.trim() }

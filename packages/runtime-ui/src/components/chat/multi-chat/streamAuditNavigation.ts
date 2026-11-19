@@ -32,6 +32,7 @@ export async function openStreamAuditTarget({
     employeeId,
     sessionId,
     deviceId,
+    reveal: false,
   }).catch(() => false);
   if (focused) onFocused();
   else onOpenAudit();

@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom';
 
 const CHAT_TRANSITION_CLASS = 'aglit-chat-view-transition';
 
-type ViewTransition = { finished: Promise<unknown> };
+type ViewTransition = { finished: Promise<unknown>; ready?: Promise<unknown> };
 type ViewTransitionDocument = Document & {
   startViewTransition?: (update: () => void | Promise<void>) => ViewTransition;
 };
@@ -19,7 +19,7 @@ export const runChatPresentationTransition = (
   documentRef: Document | null = typeof document === 'undefined' ? null : document
 ): void => {
   const transitionDocument = documentRef as ViewTransitionDocument | null;
-  if (!transitionDocument?.startViewTransition || !documentRef?.documentElement) {
+  if (!transitionDocument?.startViewTransition || !documentRef?.documentElement || documentRef.visibilityState === 'hidden') {
     update();
     return;
   }
@@ -40,6 +40,8 @@ export const runChatPresentationTransition = (
     documentRef.documentElement.classList.remove(CHAT_TRANSITION_CLASS);
     return;
   }
+  // Chrome rejects ready when a tab becomes hidden even if the update commits.
+  void transition.ready?.catch(() => undefined);
   void transition.finished
     .catch(() => undefined)
     .finally(() => {

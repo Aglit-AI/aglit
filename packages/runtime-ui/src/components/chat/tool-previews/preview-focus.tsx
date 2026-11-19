@@ -5,6 +5,7 @@ import { parseNativeWindowReference, type LiveStream, type NativeWindowId } from
 import { p1_browser_useTools, p1_computer_useTools, p1_livestreamTools } from '../../../generated/tool-client';
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
 import { extractNumericId, resolveBrowserStreamTarget } from '../live-stream/visualStreamIdentity';
+import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 
 type LiveStreamFocusContext = {
   employeeId?: string | null;
@@ -63,12 +64,15 @@ export const focusLiveStreamPreviewTarget = async ({
   employeeId,
   sessionId,
   deviceId,
+  reveal = true,
 }: {
   stream: LiveStream;
   employeeId?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
+  reveal?: boolean;
 }): Promise<boolean> => {
+  if (openRegisteredDeviceStream(stream, employeeId)) return true;
   // Legacy Chrome tab streams were labeled as apps. An explicit tab ID identifies
   // the extension target; its window ID belongs to Chrome, not the native desktop.
   const hasBrowserTab =
@@ -90,7 +94,7 @@ export const focusLiveStreamPreviewTarget = async ({
   });
   const revealFocusedDevice = (): true => {
     const targetSessionId = stream.sessionId ?? sessionId;
-    if (targetSessionId && typeof window !== 'undefined') {
+    if (reveal && targetSessionId && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(`aglit-session-event-${targetSessionId}`, {
         detail: { type: 'live_stream_focus', streamId: stream.streamId },
       }));
