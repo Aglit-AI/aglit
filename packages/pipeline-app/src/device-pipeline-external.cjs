@@ -220,8 +220,18 @@ function createExternalNodeService(deps,options){
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
   async function cancelExternalNode(input,verified){
     const row=bindRequest(input,verified,true);
-    if(row.kind!=='agent'||row.status!=='interrupted'||row.closureConfirmed===true||row.task||row.hostExecution||row.repair||
-      !options.agentAdapter?.cancelUnstartedAdmission)return publicReceipt(row);
+    if(row.kind!=='agent'||row.closureConfirmed===true||row.hostExecution||row.repair)return publicReceipt(row);
+    if(row.task){
+      if(row.task.runId!==row.id||!options.agentAdapter?.cancelAdmittedWorkflow)return publicReceipt(row);
+      await options.agentAdapter.cancelAdmittedWorkflow({
+        admissionKey:row.id,pipelineId:row.pipelineId,runId:row.runId,commandId:row.nodeKey,
+        sourceCommit:row.sourceCommit,configRevision:row.configRevision,task:copy(row.task),
+      });
+      const fresh=readRow(row.id);verify(authorization(fresh.authorizationId),verified);
+      await observe(fresh);
+      return publicReceipt(fresh);
+    }
+    if(row.status!=='interrupted'||!options.agentAdapter?.cancelUnstartedAdmission)return publicReceipt(row);
     const receipt=await options.agentAdapter.cancelUnstartedAdmission({admissionKey:row.id,pipelineId:row.pipelineId,
       runId:row.runId,commandId:row.nodeKey,sourceCommit:row.sourceCommit,configRevision:row.configRevision});
     if(receipt?.status!=='cancelled'||receipt.closureConfirmed!==true)return publicReceipt(readRow(row.id));

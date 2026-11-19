@@ -2,9 +2,128 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
+const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest}=require('./runtime.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
+const ingressLabel='ai.aglit.staging.tls-gateway';
+const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
+
+function agentIsLoaded(domain, label) {
+ try {
+  run(['print', domain+'/'+label]);
+  return true;
+ } catch(error) {
+  if (error.status === 113) return false;
+  throw error;
+ }
+}
+
+function atomicAgentPlist(file, contents) {
+ const temporary=file+'.'+process.pid+'.next';
+ const fd=fs.openSync(temporary,'wx',0o600);
+ try {
+  try {
+   fs.writeFileSync(fd,contents);
+   fs.fsyncSync(fd);
+  } finally {
+   fs.closeSync(fd);
+  }
+  execFileSync('/usr/bin/plutil', ['-lint', temporary], {stdio:'pipe', timeout:5000});
+  fs.renameSync(temporary, file);
+ } finally {
+  if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+ }
+}
+
+function ingressRelease({domain, cli, configFile, lock, install, environment}) {
+ const plist=path.join(os.homedir(), 'Library/LaunchAgents', ingressLabel+'.plist');
+ let previous=null;
+ try {
+  const stat=fs.lstatSync(plist);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
+      stat.mode & 0o077 || fs.realpathSync(plist) !== plist)
+   throw Error('Original owner-only Staging ingress service required');
+  const label=execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :Label', plist],
+    {encoding:'utf8', timeout:5000}).trim();
+  if (label !== ingressLabel) throw Error('Original Staging ingress label differs');
+  previous=fs.readFileSync(plist);
+ } catch(error) {
+  if (error.code !== 'ENOENT') throw error;
+ }
+ const wasLoaded=agentIsLoaded(domain, ingressLabel);
+ if (wasLoaded && !previous) throw Error('Loaded Staging ingress service has no original configuration');
+ execFileSync(process.execPath, [cli,'ingress','--config',configFile,'--check'],
+  {cwd:install, env:environment, stdio:'inherit', timeout:15000});
+
+ if (previous) fs.writeFileSync(path.join(lock,'ingress.previous.plist'), previous, {mode:0o600, flag:'wx'});
+ const programArgs=[process.execPath,cli,'ingress','--config',configFile]
+  .map(value=>'<string>'+xml(value)+'</string>').join('');
+ const contents=`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>${ingressLabel}</string>
+<key>ProgramArguments</key><array>${programArgs}</array>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>10</integer>
+<key>StandardOutPath</key><string>${xml(path.join(state,'ingress.log'))}</string>
+<key>StandardErrorPath</key><string>${xml(path.join(state,'ingress-error.log'))}</string>
+</dict></plist>`;
+ let changed=false;
+ return {
+  activate() {
+   changed=true;
+   if (wasLoaded) run(['bootout', domain+'/'+ingressLabel]);
+   atomicAgentPlist(plist,contents);
+   run(['bootstrap',domain,plist]);
+  },
+  rollback() {
+   if (!changed) return;
+   if (agentIsLoaded(domain, ingressLabel)) run(['bootout', domain+'/'+ingressLabel]);
+   if (previous) atomicAgentPlist(plist,previous);
+   else if (fs.existsSync(plist)) fs.unlinkSync(plist);
+   if (wasLoaded) run(['bootstrap',domain,plist]);
+  },
+ };
+}
+
+function readIngress(port, hostname, requestPath) {
+ return new Promise((resolve,reject)=>{
+  const request=https.get({host:'127.0.0.1',port,servername:hostname,path:requestPath,
+   headers:{Host:hostname},signal:AbortSignal.timeout(2000),agent:false},response=>{
+   if (response.statusCode !== 200) {
+    response.resume();
+    reject(Error('Staging ingress probe did not return HTTP 200'));
+    return;
+   }
+   response.setEncoding('utf8');
+   response.on('error',reject);
+   let body='';
+   response.on('data',chunk=>{
+    body+=chunk;
+    if (body.length > 8192) response.destroy(Error('Staging ingress probe response too large'));
+   });
+   response.on('end',()=>resolve(body));
+  });
+  request.on('error',reject);
+ });
+}
+
+async function waitForIngress(port, sourceSha, artifactSha256) {
+ const deadline=Date.now()+15000;
+ while (Date.now() < deadline) {
+  try {
+   const [revision]=await Promise.all([
+    readIngress(port,new URL(ORIGIN).hostname,'/__aglit_staging_revision'),
+    readIngress(port,'console.'+new URL(ORIGIN).hostname,'/health'),
+   ]);
+   const served=JSON.parse(revision);
+   if (served.sourceSha === sourceSha && served.artifactSha256 === artifactSha256) return;
+  } catch {/* launchd may still be starting the original listener. */}
+  await new Promise(resolve=>setTimeout(resolve,500));
+ }
+ throw Error('Packaged Staging ingress did not serve the candidate on both TLS authorities');
+}
 async function completeWhenReady(port,sourceSha,artifactSha256,complete){
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
@@ -12,7 +131,7 @@ async function completeWhenReady(port,sourceSha,artifactSha256,complete){
   try{const response=await fetch('http://127.0.0.1:'+port+'/__aglit_staging_revision',{signal:AbortSignal.timeout(2000)});const result=await response.json();
    ready=response.ok&&result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256;
   }catch{/* Only health transport/response failures are retryable here. */}
-  if(ready){complete();return true;}
+  if(ready){await complete();return true;}
   await new Promise(resolve=>setTimeout(resolve,500));
  }
  return false;
@@ -35,12 +154,16 @@ async function install(){
  fs.writeFileSync(path.join(lock,'owner.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(__dirname,'manifest.json')),transferOwner:args[0],createdAt:new Date().toISOString()}),{mode:0o600});
  const previous=fs.existsSync(current)?fs.realpathSync(current):null;
  const next=path.join(slots,previous===path.join(slots,'a')?'b':'a');
+ const installRoot=path.join(state,'server-install-'+path.basename(next));
+ const domain=`gui/${process.getuid()}`;
+ if (agentIsLoaded(domain,ingressLabel) &&
+     run(['print',domain+'/'+ingressLabel]).includes(installRoot+path.sep))
+  throw Error('The expected inactive server slot is still owned by Staging ingress');
  if(fs.existsSync(next)){
   if(fs.realpathSync(next)!==next||path.dirname(next)!==slots)throw Error('Original inactive staging slot required');
   fs.rmSync(next,{recursive:true});
  }
  fs.cpSync(__dirname,next,{recursive:true,errorOnExist:true});manifestAt(next);
- const installRoot=path.join(state,'server-install-'+path.basename(next));
  if(fs.existsSync(installRoot)){
   if(fs.realpathSync(installRoot)!==installRoot||path.dirname(installRoot)!==state)throw Error('Original inactive server installation required');
   fs.rmSync(installRoot,{recursive:true});
@@ -67,26 +190,50 @@ async function install(){
  const classification=JSON.parse(fs.readFileSync(path.join(installed,'dist/build-classification.json'),'utf8'));
  if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
  fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true}),{mode:0o600});
- execFileSync(process.execPath,[path.join(installed,'dist/cli.cjs'),'check','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
+ const cli=path.join(installed,'dist/cli.cjs');
+ execFileSync(process.execPath,[cli,'check','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
 
+ const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
+ const gateway=privateJson(gatewayFile);
+ if(gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
+ const ingress=ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
  const temp=current+'.next';if(fs.existsSync(temp))throw Error('Unfinished staging activation requires inspection');
  fs.symlinkSync(next,temp);fs.renameSync(temp,current);
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
- const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
- fs.writeFileSync(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`,{mode:0o600});
- const domain=`gui/${process.getuid()}`;
- try{run(['print',domain+'/'+label]);run(['kickstart','-k',domain+'/'+label]);}catch{run(['bootstrap',domain,plist]);}
  const artifactSha256=digest(path.join(__dirname,'manifest.json'));
- if(await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,()=>custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256))){
-  const intake=path.join(state,'incoming','transfers',args[0]);
-  if(__dirname===path.join(intake,'artifact')){
-   try{fs.rmSync(intake,{recursive:true});}
-   catch(error){console.warn('Could not retire installed Staging intake: '+error.code);}
-  }
-  console.log('Staging activated '+artifact.sourceSha+'; candidate lease remains held for acceptance');return;
+ try {
+  atomicAgentPlist(plist,`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(path.join(current,'runtime.cjs'))}</string><string>${xml(current)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>StandardOutPath</key><string>${xml(path.join(state,'api.log'))}</string><key>StandardErrorPath</key><string>${xml(path.join(state,'api-error.log'))}</string></dict></plist>`);
+  if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
+  else run(['bootstrap',domain,plist]);
+  const ready=await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{
+   ingress.activate();
+   await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256);
+   custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256);
+  });
+  if (!ready) throw Error('Staging candidate did not become ready');
+ } catch (error) {
+  const failures=[];
+  try {
+   if (previous) {
+    fs.symlinkSync(previous,temp);fs.renameSync(temp,current);
+    if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
+    else run(['bootstrap',domain,plist]);
+   } else {
+    if (agentIsLoaded(domain,label)) run(['bootout',domain+'/'+label]);
+    if (fs.realpathSync(current)===next) fs.unlinkSync(current);
+   }
+  } catch {failures.push('renderer/API');}
+  try {ingress.rollback();} catch {failures.push('TLS ingress');}
+  if (failures.length)
+   throw Error(error.message+'; could not restore '+failures.join(' and ')+'; preserved the candidate lease for inspection');
+  throw Error(error.message+'; preserved the candidate lease for inspection'+(previous?' and restored the prior release':''));
  }
- if(previous){fs.symlinkSync(previous,temp);fs.renameSync(temp,current);run(['kickstart','-k',domain+'/'+label]);}
- throw Error('Staging candidate did not become ready; preserved candidate lease for inspection'+(previous?' and restored prior artifact':''));
+ const intake=path.join(state,'incoming','transfers',args[0]);
+ if(__dirname===path.join(intake,'artifact')){
+  try{fs.rmSync(intake,{recursive:true});}
+  catch(error){console.warn('Could not retire installed Staging intake: '+error.code);}
+ }
+ console.log('Staging activated '+artifact.sourceSha+' with its packaged TLS ingress; candidate lease remains held for acceptance');
 }
 module.exports={completeWhenReady};
 if(require.main===module)install().catch(e=>{console.error(e.message);process.exitCode=1;});
