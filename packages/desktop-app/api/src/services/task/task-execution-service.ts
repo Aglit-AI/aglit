@@ -2517,6 +2517,11 @@ export class TaskExecutionService {
       )
     );
     if (completedByOwningSession && persistedRun) {
+      // A Pipeline QA checklist can finish while the provider is still writing
+      // its final report. Keep the same run open until that turn closes.
+      if (run.payload?.pipelineQa === true && await this.isTaskRunProviderActive(persistedRun)) {
+        return true;
+      }
       if (persistedRun.status !== 'succeeded') {
         const finishedAt = new Date().toISOString();
         await this.taskService.recordTaskRun(task.id, {
