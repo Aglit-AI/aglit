@@ -112,6 +112,25 @@ const canResumeNativeHistory = (scope: NativeSessionHistoryScope, ownsDelivery: 
   scope.deviceNative ? deviceNativeResumeSupported : ownsDelivery;
 const isRolloutInHome = (home: string, rollout: unknown): rollout is string =>
   typeof rollout === 'string' && path.normalize(rollout) === rollout && rollout.startsWith(home + path.sep);
+async function hasOriginalDeviceRollout(home: string, rollout: unknown): Promise<boolean> {
+  if (!isRolloutInHome(home, rollout)) return false;
+  try {
+    // Check each parent before descending so a symlink cannot redirect the scan
+    // to another home. The index is a selector and does not prove file custody.
+    const parents = path.relative(home, path.dirname(rollout));
+    let current = home;
+    for (const parent of parents ? parents.split(path.sep) : []) {
+      current = path.join(current, parent);
+      if (!(await fs.promises.lstat(current)).isDirectory()) return false;
+    }
+    const file = await fs.promises.lstat(rollout);
+    return file.isFile() && file.nlink === 1 && await fs.promises.realpath(rollout) === rollout;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+    throw error;
+  }
+}
+
 const sameBinding = (a: any, b: any) => ['version', 'originalDeviceId', 'employeeId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'].every(key => a?.[key] === b?.[key]);
 async function nativeHistoryOwner(storage: FileStorageManager, employeeId: string,
   profileRoot: string, originalDeviceId: string, config: Record<string, any> = {}) {
@@ -429,16 +448,8 @@ async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, ope
         const result = await admittedOwner.request(method, params);
         if (method === 'thread/list' && Array.isArray(result?.data)) return { ...result,
           data: result.data.filter((thread: { path?: string }) => isRolloutInHome(scope.originalCodexHome, thread.path)) };
-        if (method === 'thread/read') {
-          const rollout = result?.thread?.path;
-          let canonicalRollout: string | undefined;
-          if (isRolloutInHome(scope.originalCodexHome, rollout)) {
-            try { canonicalRollout = fs.realpathSync(rollout); }
-            catch { /* The original rollout is unavailable. */ }
-          }
-          if (!canonicalRollout || canonicalRollout !== rollout)
-            throw scopeDenied('Original native thread is unavailable in this runtime');
-        }
+        if (method === 'thread/read' && !await hasOriginalDeviceRollout(scope.originalCodexHome, result?.thread?.path))
+          throw scopeDenied('Original native thread is unavailable in this runtime');
         return result;
       } };
     }
@@ -913,8 +924,9 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               consumed += count;
               if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
             },
-            admit: async summary => {
+            admit: async (summary, rolloutPath) => {
               if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
+              if (scope.deviceNative && !await hasOriginalDeviceRollout(scope.originalCodexHome, rolloutPath)) return false;
               if (moved && metadata.nativeCodexHistory?.threadId === summary.id) return false;
               const pointer = await readConfigAsync(
                 storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }), options.signal

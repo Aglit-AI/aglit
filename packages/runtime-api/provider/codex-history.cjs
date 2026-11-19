@@ -73,15 +73,20 @@ class CodexHistory {
     };
   }
 
-  async list(options = {}) {
-    const { searchTerm, ...pagination } = options;
+  async #listThreads(input, searchTerm) {
     if (searchTerm !== undefined && (typeof searchTerm !== 'string' || !searchTerm.trim() || searchTerm.length > 1024))
       throw new Error('Invalid native history search');
-    const input = page(pagination);
     const response = await this.adapter.listThreads({ ...input, sortKey: 'updated_at', sortDirection: 'desc',
       ...(searchTerm !== undefined ? { searchTerm: searchTerm.trim() } : {}),
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'] });
     if (!Array.isArray(response?.data)) throw new Error('Invalid native thread page');
+    return response;
+  }
+
+  async list(options = {}) {
+    const { searchTerm, ...pagination } = options;
+    const input = page(pagination);
+    const response = await this.#listThreads(input, searchTerm);
     return {
       success: true, summaries: response.data.map(thread => this.summary(thread, input.archived)),
       nextCursor: response.nextCursor ?? null, hasMore: Boolean(response.nextCursor),
@@ -97,14 +102,17 @@ class CodexHistory {
     const summaries = [], cursors = new Set();
     let cursor;
     while (true) {
-      const page = await this.list({ limit: Math.min(50, count - summaries.length),
-        ...(cursor ? { cursor } : {}), ...(searchTerm !== undefined ? { searchTerm } : {}) });
-      await onPage(page.summaries.length);
-      for (const summary of page.summaries) if (await admit(summary)) summaries.push(summary);
-      if (!page.hasMore) return { summaries, exhausted: true };
+      const input = page({ limit: Math.min(50, count - summaries.length), cursor });
+      const response = await this.#listThreads(input, searchTerm);
+      await onPage(response.data.length);
+      for (const thread of response.data) {
+        const summary = this.summary(thread, input.archived);
+        if (await admit(summary, thread.path)) summaries.push(summary);
+      }
+      if (!response.nextCursor) return { summaries, exhausted: true };
       if (summaries.length >= count) return { summaries, exhausted: false };
-      if (!page.nextCursor || cursors.has(page.nextCursor)) throw new Error('Invalid native history cursor');
-      cursor = page.nextCursor; cursors.add(cursor);
+      if (cursors.has(response.nextCursor)) throw new Error('Invalid native history cursor');
+      cursor = response.nextCursor; cursors.add(cursor);
     }
   }
 
