@@ -61,7 +61,7 @@ async function main() {
     process.stdout.write(documentationHelp(values.help ? positionals[0] : undefined, { optional: true }));
     return;
   }
-  const delegated = installation.development || values.build ? null : updates.delegate(__filename);
+  const delegated = installation.development ? null : updates.delegate(__filename);
   if (delegated !== null) { process.exitCode = delegated; return; }
   const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   if (installation.miniComputer && !['install','status','update','updates'].includes(command))
