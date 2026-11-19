@@ -855,6 +855,24 @@ function createDevicePipelineService(options = {}) {
       save();
       return;
     }
+    // A failed sibling must not discard an admitted branch's automatic delivery.
+    // Continue only work already admitted or ready behind this candidate's own
+    // completed/running work; existing paused, approval and unavailable gates win.
+    const commandsByKey=new Map(run.commands.map(command=>[command.id,command]));
+    const hasAdmission=command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true ||
+      attempt.execution || attempt.task || Number.isInteger(attempt.supervisorPid)&&attempt.supervisorPid>0);
+    const canFinish=command=>command && (command.status==='succeeded' ||
+      command.status==='running'&&hasAdmission(command));
+    const automaticWorkRemaining=()=>run.nodes.some(node=>{
+      const command=commandsByKey.get(node.key);
+      if(!command || command.cancelRequestedAt ||
+        (value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key))return false;
+      if(command.status==='running')return hasAdmission(command);
+      const unavailable=command.waitReason && !['Awaiting manual approval','Stage paused'].includes(command.waitReason);
+      return command.status==='pending' && !unavailable && !(command.capacityRetryAt>Date.now()) &&
+        command.admissionNotStarted!==true && node.needs.length>0 &&
+        node.needs.every(key=>canFinish(commandsByKey.get(key)));
+    });
     const newerSource=value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit;
     const replaceFailed=newerSource && shouldReplaceFailedRun(run);
     // Finish an admitted candidate's rollout before taking newer source. Yield
@@ -862,7 +880,7 @@ function createDevicePipelineService(options = {}) {
     // every production hold and unresolved native owner.
     const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
     const canSupersede=replaceFailed || !admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes);
-    if(newerSource && canSupersede && !run.imported && !run.historicalOnly &&
+    if(newerSource && canSupersede && !automaticWorkRemaining() && !run.imported && !run.historicalOnly &&
       ![...run.nodes,...value.nodes].some(node=>!replaceFailed && node.manualApproval===true &&
         (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
          run.commands.find(command=>command.id===node.key)?.attempts.length ||
@@ -923,7 +941,7 @@ function createDevicePipelineService(options = {}) {
     saveRun(run);save();
     // One active run and one coalesced next source. Settle only after advancing
     // ready work, through the same control used by an explicit run request.
-    if(value.activeRunId===run.id && newerSource && !run.commands.some(unsettled) &&
+    if(value.activeRunId===run.id && newerSource && !automaticWorkRemaining() && !run.commands.some(unsettled) &&
       (replaceFailed || isIdleUnavailableRun(run,value.gates,value.nodes)))
       await controls.requestRun(value.id,{sourceCommit:value.pendingSourceCommit,expectedRunId:run.id});
   }
