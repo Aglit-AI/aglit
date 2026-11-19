@@ -47,7 +47,6 @@ interface DialogProps {
   title?: React.ReactNode;
   description?: string;
   showHeaderIcon?: boolean;
-  showHeaderDivider?: boolean;
   headerIcon?: React.ReactNode;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
@@ -80,7 +79,6 @@ export const Dialog = memo(function Dialog({
   title,
   description,
   showHeaderIcon = true,
-  showHeaderDivider = true,
   headerIcon,
   children,
   maxWidth = 'sm',
@@ -197,7 +195,7 @@ export const Dialog = memo(function Dialog({
     headerContent !== undefined ? (
       headerContent
     ) : description ? (
-      <p className={`${showHeaderDivider ? 'border-b border-neutral-200' : ''} px-4 py-3 text-sm text-neutral-600`}>
+      <p className="px-4 py-3 text-sm text-neutral-600">
         {description}
       </p>
     ) : null
@@ -210,7 +208,7 @@ export const Dialog = memo(function Dialog({
     ) : null
   ) : title ? (
     <div
-      className={`flex flex-shrink-0 items-center justify-between bg-white px-4 sm:px-6 ${showHeaderDivider ? 'border-b border-neutral-200' : ''} ${
+      className={`flex flex-shrink-0 items-center justify-between bg-white px-4 sm:px-6 ${
         mobileSheet ? 'pb-3 pt-2' : 'py-4 sm:py-5'
       }`}
     >
@@ -328,7 +326,7 @@ export const Dialog = memo(function Dialog({
             {mobileSheet ? <ResponsiveOverlayGrabber /> : null}
             {mobilePage ? (
               <div
-                className={`flex flex-none items-center gap-3 ${showHeaderDivider ? 'border-b border-neutral-200' : ''} bg-white px-3 pb-3`}
+                className="flex flex-none items-center gap-3 bg-white px-3 pb-3"
                 style={{
                   paddingTop:
                     'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
