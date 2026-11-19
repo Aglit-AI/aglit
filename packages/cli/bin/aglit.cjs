@@ -248,7 +248,7 @@ async function main() {
   if (command === 'models-accounts') { const view=await require('../src/model-connections.cjs').listModelConnections(control);ui.result({accounts:view.connections.filter(value=>value.kind==='local'&&!value.id.startsWith('local:team-pool:')),warnings:view.warnings||[]});ui.finish('Model accounts');return; }
   if (command === 'status') { ui.result(state); ui.finish('Computer status'); return; }
   if (command === 'browser') {
-    ui.result(email === 'status' ? await control('browser-status') : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive));
+    ui.result(email === 'status' ? await control('browser-status') : await require('../src/browser-setup.cjs').setupBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name}));
     ui.finish('Browser extension'); return;
   }
   if (['devices-discover','devices-attached','devices-interfaces','devices-attach','devices-detach','devices-register'].includes(command)) {
@@ -386,7 +386,7 @@ async function main() {
       ui.info('Enable Anywhere Access to register this computer with the selected team.');
     }
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;
-    const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive);
+    const browser = await require('../src/browser-setup.cjs').setupOptionalBrowser(control, ui, interactive, {environment: installation.development ? 'dev' : installation.environment.name});
     await control('window', { mode });
     state = await require('../src/setup-readiness.cjs').verifySetup(setupControl, {
       name, connectionId: selected.connectionId, anywhereAccess: useAnywhereAccess,

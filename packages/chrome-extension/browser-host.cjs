@@ -7,6 +7,7 @@ const { execFileSync } = require('node:child_process');
 const HOST = 'ai.aglit.browser_use';
 const store = require('./store-identity.json');
 const bundledManifest = require('./manifest.json');
+const browserProfileAccessErrorCode = 'BROWSER_PROFILE_ACCESS_DENIED';
 
 function read(file, limit = 65536) {
   const st = fs.lstatSync(file);
@@ -52,13 +53,18 @@ function browserRoot() {
 }
 function inspect(userData, chromeRoot = browserRoot()) {
   const extension = prepared(userData);
-  let profiles = ['Default'];
-  try { profiles = [...new Set([...profiles,...Object.keys(read(path.join(chromeRoot,'Local State'),4194304).profile?.info_cache || {})])]; } catch {}
+  let profiles = ['Default'], profileAccessDenied = false;
+  const recordAccessFailure = error => {
+    if (process.platform === 'darwin' && ['EPERM','EACCES'].includes(error?.code)) profileAccessDenied = true;
+  };
+  try { profiles = [...new Set([...profiles,...Object.keys(read(path.join(chromeRoot,'Local State'),4194304).profile?.info_cache || {})])]; }
+  catch (error) { recordAccessFailure(error); }
   const matches=[];
   for (const profile of profiles.filter(n=>/^(Default|Profile [0-9]+)$/.test(n)).slice(0,32)) {
     for (const name of ['Preferences','Secure Preferences']) {
       let settings;
-      try { settings = read(path.join(chromeRoot,profile,name),4194304).extensions?.settings || {}; } catch { continue; }
+      try { settings = read(path.join(chromeRoot,profile,name),4194304).extensions?.settings || {}; }
+      catch (error) { recordAccessFailure(error); continue; }
       for (const id of [extension.id, store.extensionId]) {
         const record = settings[id];
         if (!record || typeof record.path !== 'string') continue;
@@ -85,6 +91,9 @@ function inspect(userData, chromeRoot = browserRoot()) {
       }
     }
   }
+  // An unreadable profile could contain another matching extension. Preserve the
+  // original-profile ambiguity check instead of declaring the extension absent.
+  if (profileAccessDenied) throw Object.assign(Error('macOS blocked access to the original Chrome profile.'), {code:browserProfileAccessErrorCode});
   if(matches.length>1)throw Error('Original Aglit browser profile is ambiguous; preserve installed profiles');
   return matches[0] || {...extension, installed:false, enabled:false, disabled:false};
 }
@@ -181,4 +190,4 @@ function writeRegistration(userData, file, node, extension, existingOnly = false
   }
   return extension.id;
 }
-module.exports = { nativeHost: HOST, inspect, register, refreshExistingRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
+module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
