@@ -391,6 +391,19 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.searchParams.delete('mode');
   }
 
+  // Bootstrap canonicalization must retain a notification's exact Pipeline
+  // target until its settings panel mounts. A user navigation or scope change
+  // clears it through the ordinary route writer.
+  const pipelineKeys = ['pipelineId', 'pipelineRunId', 'pipelineAttemptId'];
+  if (replace && deviceId && sourceUrl.searchParams.get('deviceId') === deviceId &&
+      (!sourceRoute.employeeId || sourceRoute.employeeId === employeeId) &&
+      sourceUrl.searchParams.get('settings') === 'pipelines' &&
+      pipelineKeys.every(key => /^[A-Za-z0-9._:-]{1,200}$/.test(sourceUrl.searchParams.get(key) || ''))) {
+    url.searchParams.set('deviceId', deviceId);
+    url.searchParams.set('settings', 'pipelines');
+    for (const key of pipelineKeys) url.searchParams.set(key, sourceUrl.searchParams.get(key)!);
+  }
+
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   const currentHistoryState = {
