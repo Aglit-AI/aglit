@@ -44,12 +44,29 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
     captureWindowPreview: async (target, processId, assertCurrent) => {
       if (!['darwin', 'win32'].includes(process.platform)) return;
       const desktop = this.desktop ??= container.resolve(DesktopService);
+      const recording = container.resolve(WindowRecordingService);
       // Match the window the native action observed within the same process.
       // Ambiguous titles cannot bind a window ID. Never use foreground order.
-      const matchingWindows = async () => (await desktop.getWindows()).filter(window =>
-        window.ownerProcessId === processId && window.title === target.windowName &&
-        Number.isSafeInteger(window.id) && window.id > 0 &&
-        window.bounds.width > 0 && window.bounds.height > 0);
+      const matchingWindows = async () => {
+        // The app runtime can lack Screen Recording while its signed capture
+        // helper has it. Read window titles from the same owner as the capture.
+        const windows = process.platform === 'darwin'
+          ? (await recording.listMacCaptureWindows()).flatMap(window =>
+              window.bounds && window.appBundleId ? [{
+                id: window.windowNumber,
+                appId: window.appBundleId,
+                ownerName: window.appName || window.appBundleId,
+                ownerProcessId: window.appPid,
+                title: window.title ?? '',
+                bounds: window.bounds,
+              }] : [])
+          : await desktop.getWindows();
+        return windows.filter(window =>
+          window.ownerProcessId === processId && window.title === target.windowName &&
+          window.title.toLowerCase() !== 'aglit remote desktop host' &&
+          Number.isSafeInteger(window.id) && window.id > 0 &&
+          window.bounds.width > 0 && window.bounds.height > 0);
+      };
       const candidates = await matchingWindows();
       if (candidates.length !== 1) return;
       const window = candidates[0];
@@ -58,10 +75,10 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (!app || app.pid !== processId) return;
       } else if (window.appId !== target.appId) return;
       await assertCurrent();
-      const bytes = await container.resolve(WindowRecordingService).captureWindowScreenshotBuffer({
+      const bytes = await recording.captureWindowScreenshotBuffer({
         id: String(window.id), numericId: window.id, title: window.title,
         appId: window.appId, appName: window.ownerName, bounds: window.bounds,
-      }, {format:'png', allowFocus:false, allowRetry:false, allowBoundsFallback:false});
+      }, {format:'png', allowFocus:false, allowRetry:false, allowBoundsFallback:false, nativeOwnerOnly:true});
       await assertCurrent();
       const current = await matchingWindows();
       if (current.length !== 1 || current[0].id !== window.id || current[0].appId !== window.appId ||
@@ -83,8 +100,9 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (!await desktop.focusWindow(app.executablePath, numericId, app.processName, app.pid)) throw Error('Native window focus failed.');
         return {processId:app.pid};
       } else {
-        const window = (await desktop.getWindows(target.appId)).find(item => item.id === numericId && item.appId === target.appId);
-        if (!window) throw Object.assign(Error('Original native window is unavailable.'), {code:'native_target_unavailable'});
+        const window = await desktop.getWindowById(numericId, target.appId);
+        if (window?.id !== numericId || window.appId !== target.appId)
+          throw Object.assign(Error('Original native window is unavailable.'), {code:'native_target_unavailable'});
         target.appName = window.ownerName;
         target.windowName = window.title;
         await assertCurrent();
