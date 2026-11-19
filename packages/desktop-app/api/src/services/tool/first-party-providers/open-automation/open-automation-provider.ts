@@ -5,7 +5,7 @@ import { DesktopService } from '../../../core/desktop-automation-service';
 import { resolveNativeWindowsApp } from '../../../core/window/windows-native-app';
 import { readManagedSystemCredential, resolveCredentialReference } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
-import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, parseNativeWindowId, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
 import { EmployeeManagementService } from '../../../agent/employee-management-service';
@@ -384,22 +384,28 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           await native.assertCurrent();
         }:undefined;
         await assertFocusOwner?.();
+        const windowId = typeof args.window_id === 'string' ? parseNativeWindowId(args.window_id) : undefined;
         if (args.action === 'focus_window') {
           if (typeof args.app_id !== 'string' || !args.app_id.trim() || args.app_id.length > 1024 ||
-              /[\x00-\x1f\x7f]/.test(args.app_id) || typeof args.window_id !== 'string' ||
-              !/^[1-9]\d{0,15}$/.test(args.window_id) || !Number.isSafeInteger(Number(args.window_id))) {
+              /[\x00-\x1f\x7f]/.test(args.app_id) || !windowId) {
             throw Error('Exact live native app and window identity required.');
           }
           this.scopes.add(key);
           const target = await this.service.focusWindow(context.employeeId!, context.sessionId!, {
-            appId:args.app_id, appName:args.app_id, windowName:'', windowId:args.window_id,
+            appId:args.app_id, appName:args.app_id, windowName:'', windowId,
           }, context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
           emitEventToSession(context.sessionId!, { type: 'live_stream_focus' });
           return {content:[{type:'text' as const,text:'Focused the verified native window.'}],
             structuredContent:{success:true,...target},_meta:{action:'focus_window',...target}};
         }
+        if (name === 'p1_computer_use' && !windowId) {
+          throw new Error('Native app focus requires the exact window ID from the saved stream.');
+        }
+        const requested = windowId && name === 'p1_computer_use'
+          ? { kind: 'app' as const, windowId }
+          : { kind: 'browser' as const };
         const focused = await getCodexNativeControlService().focusStream(
-          scoped, args.stream_id, name === 'p1_browser_use',
+          scoped, args.stream_id, requested,
           async target => {
             if (!target.tabId) throw new Error('An exact browser tab is required for focus.');
             this.scopes.add(key);
@@ -480,7 +486,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const code = `(async () => { const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); })()`;
       const first = await capture(code, 'Native target screenshot', context.abortSignal, args.action === 'start_stream', receiptPrefix);
       if (first.isError) return first;
-      if (!first.structuredContent?.imageAssetUri) {
+      if (!first.structuredContent?.imageAssetUri || !first.structuredContent.streamId ||
+          (name === 'p1_computer_use' && !parseNativeWindowId(first.structuredContent.windowId))) {
         // Retain the native image/error in the failed audit receipt. A blank or
         // unbound frame must not appear as a successful capture or live stream.
         const diagnostics = first._meta?.evidenceDiagnostics;

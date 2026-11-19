@@ -131,10 +131,11 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
   const controller = getCodexNativeControlService();
   // The host populated this target only after a native action succeeded. Publish
   // its identity even if the bounded screenshot capture is deferred or fails.
-  const browserTarget = call.backend === 'open-browser-use' && call.target?.tabId && !isError &&
+  const observedBrowserTarget = call.backend === 'open-browser-use' && call.target?.tabId && !isError &&
     !['attach', 'detach', 'closeTab'].includes(call.tool)
     ? bindOpenAutomationTarget(call.backend, call.target)
     : undefined;
+  const browserTarget = observedBrowserTarget?.streamType === 'browser' ? observedBrowserTarget : undefined;
   const evidence = { ...controller.describeRegistryTarget(scoped, call.target), ...await controller.projectRegistryResult(scoped, {
     type: 'mcp_tool_call', server: call.backend, tool: call.tool, id: call.callId,
     status: isError ? 'failed' : 'completed', arguments: { title }, result: call.result,

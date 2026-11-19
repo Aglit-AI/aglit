@@ -1,3 +1,5 @@
+import type { NativeWindowId } from '@aglit-ai/types';
+
 /** Target identity comes from native metadata or the registry's bounded native
  * capture receipt. Never parse IDs from model-authored code or accessibility text. */
 export type NativeRecord = Record<string, unknown>;
@@ -24,15 +26,12 @@ const samePageUrl = (left: string | undefined, right: string): boolean => {
   try { return new URL(left).href === new URL(right).href; } catch { return left === right; }
 };
 
-export interface CodexNativeTarget {
+interface NativeTargetMetadata {
   key: string;
   streamId: string;
-  streamType: 'browser' | 'app';
   appId: string;
   appName: string;
-  windowId: string;
   windowName: string;
-  tabId?: string;
   url?: string;
   browserId?: string;
   extensionInstanceId?: string;
@@ -42,13 +41,24 @@ export interface CodexNativeTarget {
   appIcon?: string;
   /** Chrome has an exact-tab platform focus adapter; other native families do not. */
   canFocus: boolean;
-  /** Exact Windows window returned with the hashed native screenshot. */
-  nativeWindowIdentity?: true;
 }
 
+export type NativeAppTarget = NativeTargetMetadata & {
+  streamType: 'app'; windowId: NativeWindowId; tabId?: never;
+  nativeWindowIdentity: true;
+};
+export type NativeBrowserTarget = NativeTargetMetadata & {
+  streamType: 'browser'; windowId: string; tabId: string; nativeWindowIdentity?: never;
+};
+export type CodexNativeTarget = NativeAppTarget | NativeBrowserTarget;
+export type ObservedNativeTarget = CodexNativeTarget | (NativeTargetMetadata & {
+  streamType: 'app'; windowId?: never; tabId?: never;
+  nativeWindowIdentity?: never; canFocus: false;
+});
+
 export interface CodexNativeObservation {
-  targets: CodexNativeTarget[];
-  frameTarget?: CodexNativeTarget;
+  targets: ObservedNativeTarget[];
+  frameTarget?: ObservedNativeTarget;
   image?: { data: string; mimeType: string };
   /** Present only when native metadata explicitly reports its owned open-tab inventory. */
   openTargetKeys?: string[];

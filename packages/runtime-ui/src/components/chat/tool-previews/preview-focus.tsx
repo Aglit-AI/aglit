@@ -1,6 +1,6 @@
-import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
+import { nativeBrowserUi as p1_browserTools } from '../../../utils/native-control-ui';
 
-import type { LiveStream } from '@aglit-ai/types';
+import { parseNativeWindowReference, type LiveStream, type NativeWindowId } from '@aglit-ai/types';
 
 import { p1_browser_useTools, p1_computer_useTools, p1_livestreamTools } from '../../../generated/tool-client';
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
@@ -41,14 +41,19 @@ const assertToolSucceeded = (
   }
 };
 
-const assertNativeFocusSucceeded = (result: unknown, streamId: string): void => {
+const assertNativeFocusSucceeded = (result: unknown, target: {
+  streamId?: string;
+  windowId?: NativeWindowId;
+}): void => {
   const record = (value: unknown): Record<string, unknown> | undefined =>
     value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
   const outer = record(result);
   const envelopes = [outer, record(outer?.data), record(outer?.raw)];
   const receipts = envelopes.flatMap(value => [value, record(value?.structuredContent)]).filter(Boolean);
   if (receipts.some(value => value?.isError === true || value?.success === false) ||
-      !receipts.some(value => value?.success === true && value?.streamId === streamId)) {
+      !receipts.some(value => value?.success === true &&
+        (target.streamId === undefined || value.streamId === target.streamId) &&
+        (target.windowId === undefined || value.windowId === target.windowId))) {
     throw new Error('Exact native target activation was not confirmed.');
   }
 };
@@ -107,40 +112,21 @@ export const focusLiveStreamPreviewTarget = async ({
   // Re-observe that exact tab through the canonical adapter to recover its binding.
   const hasLegacyNativeTabAlias = streamType === 'browser' && browserTabId != null &&
     stream.streamId === String(browserTabId);
-  if (stream.captureTransport === 'native-screenshot-frames' && streamType === 'app' &&
-      stream.appId && extractNumericId(stream.windowId, { prefix: 'window' }) == null) {
-    // An old app screenshot has no OS handle. Observe the app again through the
-    // canonical capture path; only a new exact-window receipt may authorize focus.
-    const observed = await p1_desktopTools.desktop(
-      { action: 'capture', appId: stream.appId },
-      'Refresh app thumbnail target before focus from Console',
-      context
-    );
-    assertToolSucceeded(observed);
-    const target = observed?.data;
-    if (target?.appId !== stream.appId || target?.focusSupported !== true ||
-        typeof target.streamId !== 'string' || !target.streamId || target.streamId === stream.streamId ||
-        !/^[1-9]\d{0,15}$/.test(String(target.windowId)) ||
-        !Number.isSafeInteger(Number(target.windowId))) return false;
-    const focused = await p1_computer_useTools.computer(
-      { action: 'focus', stream_id: target.streamId },
-      'Focus freshly verified app thumbnail target from Console',
-      context
-    );
-    assertNativeFocusSucceeded(focused, target.streamId);
-    return revealFocusedDevice();
-  }
+  const windowId = parseNativeWindowReference(stream.windowId);
+  // An archived screenshot without an exact window ID can still open its audit.
+  // Opening the app again cannot establish the identity of the original window.
+  if (streamType === 'app' && !windowId) return false;
   if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId &&
       !hasLegacyNativeTabAlias) {
-    const focus = streamType === 'browser'
-      ? p1_browser_useTools.browser
-      : p1_computer_useTools.computer;
-    const result = await focus(
-      { action: 'focus', stream_id: stream.streamId },
-      'Focus saved native stream from thumbnail from Console',
-      context
-    );
-    assertNativeFocusSucceeded(result, stream.streamId);
+    const reason = 'Focus saved native stream from thumbnail from Console';
+    const result = streamType === 'browser'
+      ? await p1_browser_useTools.browser({ action: 'focus', stream_id: stream.streamId }, reason, context)
+      : windowId && await p1_computer_useTools.computer(
+          { action: 'focus', stream_id: stream.streamId, window_id: windowId }, reason, context
+        );
+    if (!result) return false;
+    assertNativeFocusSucceeded(result, { streamId: stream.streamId,
+      ...(streamType === 'app' && { windowId }) });
     return revealFocusedDevice();
   }
 
@@ -159,17 +145,13 @@ export const focusLiveStreamPreviewTarget = async ({
     );
     assertToolSucceeded(result);
 
-    const nativeWindowId = /^window:\d+/i.test(String(stream.windowId ?? '').trim())
-      ? extractNumericId(stream.windowId, { prefix: 'window' })
-      : null;
-    if (nativeWindowId != null) {
+    const nativeWindowId = /^window[:_]/.test(stream.windowId ?? '')
+      ? parseNativeWindowReference(stream.windowId)
+      : undefined;
+    if (nativeWindowId && stream.appId) {
       try {
-        await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            windowId: nativeWindowId,
-            ...(stream.appId ? { appId: stream.appId } : {}),
-          },
+        await p1_computer_useTools.computer(
+          { action: 'focus_window', app_id: stream.appId, window_id: nativeWindowId },
           'Bring browser window to the front from live stream thumbnail from Console',
           context
         );
@@ -180,19 +162,12 @@ export const focusLiveStreamPreviewTarget = async ({
     return revealFocusedDevice();
   }
 
-  const numericWindowId = extractNumericId(stream.windowId, { prefix: 'window' });
-  if (numericWindowId == null) {
-    return false;
-  }
-  const result = await p1_desktopTools.desktop(
-    {
-      action: 'focus',
-      windowId: numericWindowId,
-      ...(stream.appId ? { appId: stream.appId } : {}),
-    },
-    'Focus exact app or window from live stream thumbnail from Console',
+  if (!windowId || !stream.appId || streamType !== 'app') return false;
+  const result = await p1_computer_useTools.computer(
+    { action: 'focus_window', app_id: stream.appId, window_id: windowId },
+    'Focus exact app window from live stream thumbnail from Console',
     context
   );
-  assertToolSucceeded(result);
+  assertNativeFocusSucceeded(result, { windowId });
   return revealFocusedDevice();
 };

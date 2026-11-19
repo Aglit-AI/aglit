@@ -1,3 +1,4 @@
+import type { NativeWindowId } from '@aglit-ai/types';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID, createHash } from 'crypto';
 import fs from 'fs';
@@ -13,6 +14,7 @@ import { PathManager } from '../../utils/path-manager';
 import { verifyScreenControlExecutable } from './screen-control-native';
 
 type Value = Record<string, any>;
+type AppWindowFocusTarget = OpenAutomationCapture['target'] & { windowId: NativeWindowId };
 type NativeWindowFocus = {processId?:number;bounds?:{x:number;y:number;width:number;height:number}};
 type Peer = { initialize(): Promise<unknown>; request(method:string, params:Value, timeout?:number):Promise<Value>; close():void };
 type Invocation = {id:string;employeeId:string;sessionId:string;signal?:AbortSignal;captureOnly:boolean;toolReason:string;
@@ -56,7 +58,7 @@ export class OpenComputerUseService {
   private readonly sessions=new Map<string,Session>();
   private readonly opening=new Map<string,Promise<Session>>();
   constructor(private readonly options:{onNativeCall?:(call:OpenAutomationNativeCall)=>Promise<void>;
-    focusWindow?:(target:OpenAutomationCapture['target'],assertCurrent:()=>Promise<void>)=>Promise<NativeWindowFocus>;
+    focusWindow?:(target:AppWindowFocusTarget,assertCurrent:()=>Promise<void>)=>Promise<NativeWindowFocus>;
     captureWindowPreview?:(target:OpenAutomationCapture['target'],processId:number,assertCurrent:()=>Promise<void>)=>Promise<Value|undefined>}={}){}
   private key(employeeId:string,sessionId:string):string{
     if(!employeeId||!sessionId)throw Error('Computer employee and session are required.');
@@ -74,7 +76,8 @@ export class OpenComputerUseService {
     const session:Session={agentSocket:process.platform==='darwin'?undefined:openComputerAgentSocket(namespace),executable:assets.executable,worker,child,peer,initialized:peer.initialize(),queue:Promise.resolve(),nativeQueue:Promise.resolve(),queued:0,closed:false};
     session.initialized.catch(()=>{});this.sessions.set(key,session);
     worker.on('message',message=>{
-      if(message?.type==='result'&&session.active?.id===message.invocationId)session.active.resolve(record(message.result));
+      const active = session.active;
+      if (message?.type === 'result' && active && active.id === message.invocationId) active.resolve(record(message.result));
       else if(message?.type==='native'){
         const dispatch=async()=>{
           try{
@@ -225,10 +228,10 @@ export class OpenComputerUseService {
   }
   /** Called only with the scoped registry's verified native target. Snapshot-only
    * captures cannot be promoted to focusable windows by title or frontmost state. */
-  async focusWindow(employeeId:string,sessionId:string,target:OpenAutomationCapture['target'],signal?:AbortSignal,
-    assertAdmitted:()=>Promise<void>=async()=>{},toolReason='Focus the window'):Promise<OpenAutomationCapture['target']&NativeWindowFocus>{
+  async focusWindow(employeeId:string,sessionId:string,target:AppWindowFocusTarget,signal?:AbortSignal,
+    assertAdmitted:()=>Promise<void>=async()=>{},toolReason='Focus the window'):Promise<AppWindowFocusTarget & NativeWindowFocus>{
     this.key(employeeId,sessionId);
-    if(!target.windowId||!/^[1-9]\d{0,15}$/.test(target.windowId)||!Number.isSafeInteger(Number(target.windowId))||!this.options.focusWindow)
+    if (!this.options.focusWindow)
       throw Error('This capture has no verified native window focus target.');
     const assertCurrent=async()=>{if(signal?.aborted)throw Error('Native focus cancelled.');await assertAdmitted();if(signal?.aborted)throw Error('Native focus cancelled.');};
     await assertCurrent();

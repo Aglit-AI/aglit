@@ -17,7 +17,7 @@ import type {
   VisualFrame,
   WindowIdentity,
 } from '@aglit-ai/types';
-import { COMPUTER_APP_ICONS, WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId, parseNativeWindowId } from '@aglit-ai/types';
 
 import { APP_SCHEME } from '@aglit-ai/runtime-api/node/conversations/app-scheme';
 import {
@@ -544,6 +544,10 @@ export class LiveStreamControllerService implements LiveStreamController {
       });
       return;
     }
+    if (event.captureTransport === 'native-screenshot-frames' && event.type === 'app' &&
+        !parseNativeWindowId(event.windowId)) {
+      throw new Error('Native app stream publication requires an exact window ID.');
+    }
 
     const explicitIncomingAppIcon =
       typeof event.appIcon === 'string' && event.appIcon.trim().length > 0
@@ -887,6 +891,10 @@ export class LiveStreamControllerService implements LiveStreamController {
         params
       );
       return;
+    }
+    if (snapshot.captureTransport === 'native-screenshot-frames' && streamType === 'app' &&
+        !parseNativeWindowId(snapshot.windowId)) {
+      throw new Error('Native app stream persistence requires an exact window ID.');
     }
 
     const normalizedSnapshot: LiveStreamSnapshotPayload = { ...snapshot };

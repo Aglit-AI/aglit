@@ -1,5 +1,6 @@
+import { parseNativeWindowId } from '@aglit-ai/types';
 import { createHash } from 'crypto';
-import { nativeRecord, type NativeRecord, type CodexNativeObservation } from './browser/codex-browser-extension-service';
+import { nativeRecord, type NativeRecord, type CodexNativeObservation, type ObservedNativeTarget } from './browser/codex-browser-extension-service';
 
 /** Written only by the host executor after an actual native tool response.
  * This metadata is never accepted from evaluated JavaScript or tool arguments. */
@@ -39,8 +40,7 @@ export function observeOpenAutomationCapture(result: NativeRecord): CodexNativeO
       Object.keys(target).some(key => !['appId', 'appName', 'windowName', 'windowId', 'tabId'].includes(key)) ||
       !bounded(target.appId, 1024) || !bounded(target.appName, 500) ||
       typeof target.windowName !== 'string' || target.windowName.length > 500 || /[\x00-\x1f\x7f]/.test(target.windowName) ||
-      target.windowId !== undefined && (typeof target.windowId !== 'string' || !/^[1-9]\d{0,15}$/.test(target.windowId) ||
-        !Number.isSafeInteger(Number(target.windowId))) ||
+      target.windowId !== undefined && (typeof target.windowId !== 'string' || !parseNativeWindowId(target.windowId)) ||
       target.tabId !== undefined && !bounded(target.tabId, 200) ||
       receipt.backend === 'open-browser-use' && !bounded(target.tabId, 200) ||
       receipt.backend === 'open-computer-use' && target.tabId !== undefined ||
@@ -53,26 +53,30 @@ export function observeOpenAutomationCapture(result: NativeRecord): CodexNativeO
   const bytes = Buffer.from(images[0].data, 'base64');
   if (bytes.length > 10 * 1024 * 1024 || bytes.toString('base64') !== images[0].data ||
       createHash('sha256').update(bytes).digest('hex') !== receipt.sha256) return invalid();
-  const bound = bindOpenAutomationTarget(receipt.backend, target as OpenAutomationCapture['target']);
+  const bound = bindOpenAutomationTarget(String(receipt.backend), target as OpenAutomationCapture['target']);
   return { targets: [bound], frameTarget: bound,
     image: { data: images[0].data, mimeType: String(images[0].mimeType) } };
 }
 
 /** Build the same stable stream identity for a brokered target and its later frames. */
-export function bindOpenAutomationTarget(backend: string, target: OpenAutomationCapture['target']) {
+export function bindOpenAutomationTarget(backend: string, target: OpenAutomationCapture['target']): ObservedNativeTarget {
   const identity = createHash('sha256').update(JSON.stringify([
     backend, target.appId, target.windowId ?? null, target.tabId ?? null,
     // Titles can change during navigation. Exact native IDs retain the live
     // target; snapshot-only desktop captures still need their original title.
     target.tabId || target.windowId ? null : target.windowName,
   ])).digest('hex').slice(0, 24);
-  return {
+  const base = {
     key: `open-automation:${identity}`, streamId: `open-automation-${identity}`,
-    streamType: target.tabId ? 'browser' as const : 'app' as const,
-    appId: target.appId, appName: target.appName,
-    windowId: target.windowId ?? `snapshot-${identity}`, windowName: target.windowName,
-    ...(target.tabId ? { tabId: target.tabId } : {}),
-    ...(target.windowId && !target.tabId ? { nativeWindowIdentity: true as const } : {}),
-    canFocus: Boolean(target.tabId),
+    appId: target.appId, appName: target.appName, windowName: target.windowName,
   };
+  if (target.tabId) {
+    return { ...base, streamType: 'browser', tabId: target.tabId,
+      windowId: target.windowId ?? target.tabId, canFocus: true };
+  }
+  const windowId = parseNativeWindowId(target.windowId);
+  if (windowId) {
+    return { ...base, streamType: 'app', windowId, nativeWindowIdentity: true, canFocus: false };
+  }
+  return { ...base, streamType: 'app', canFocus: false };
 }

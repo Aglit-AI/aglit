@@ -23,6 +23,7 @@ import { customerHostConfiguredEmployeeId, isCustomerHostGuestView } from '../..
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
+import { p1_computer_useTools } from '../../../generated/tool-client';
 import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 
 import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
@@ -1125,6 +1126,16 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       if (!sessionId || !employeeId) {
         throw new Error('A live session is required to control an app.');
       }
+      if (target.type === 'app') {
+        const focused = await p1_computer_useTools.computer(
+          { action: 'focus_window', app_id: target.app.appId, window_id: target.window.id },
+          'Focus selected app window from Console',
+          { employeeId, sessionId, deviceId: deviceId ?? undefined, source: 'user', userHidden: true, userInitiated: true }
+        );
+        if (!focused.success) throw new Error(focused.error || `Failed to focus ${target.app.name}.`);
+        keepDesktopStreamPrimary();
+        return;
+      }
       const now = Date.now();
       if (getRemoteRuntime().enabled) {
         if (target.type === 'desktop') {
@@ -1211,30 +1222,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           return;
         }
 
-        const app = target.app;
-        const targetWindowId = target.window?.id ?? app.windows?.[0]?.id ?? app.appId;
-        const focusResult = await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            appId: app.appId,
-            appName: app.name,
-            windowId: targetWindowId,
-            ...(target.window?.title ? { windowTitle: target.window.title } : {}),
-          } as any,
-          'Focus app from live stream app picker from Console',
-          {
-            employeeId,
-            sessionId,
-            source: 'user',
-            userHidden: true,
-            userInitiated: true,
-          }
-        );
-        if (!focusResult.success) {
-          throw new Error(focusResult.error || `Failed to focus ${app.name}.`);
-        }
-        keepDesktopStreamPrimary();
-        return;
       }
 
       if (target.type === 'desktop') {
@@ -1325,33 +1312,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         return;
       }
 
-      const app = target.app;
-      const windowId = target.window?.id;
-      const windowTitle = target.window?.title;
-      const focusArgs = {
-        action: 'focus',
-        appId: app.appId,
-        appName: app.name,
-        ...(windowId ? { windowId } : {}),
-        ...(windowTitle ? { windowTitle } : {}),
-      } as any;
-
-      try {
-        await p1_desktopTools.desktop(focusArgs, 'Focus app from live stream app picker from Console', {
-          employeeId,
-          sessionId,
-          source: 'user',
-          userHidden: true,
-          userInitiated: true,
-        });
-      } catch (error) {
-        console.warn('[WebRTCLiveStreamWindow] App focus before control failed:', error);
-      }
-
-      keepDesktopStreamPrimary();
     },
     [
       employeeId,
+      deviceId,
       desktopDisplayId,
       keepDesktopStreamPrimary,
       onOpenStream,

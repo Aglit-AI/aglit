@@ -3,10 +3,11 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import sharp from 'sharp';
 import { observeCustomerGuestNativeReadiness } from '../user/customer-guest-native-readiness-authority';
-import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getDefaultAppName, type LiveStream } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getDefaultAppName, parseNativeWindowId, type NativeWindowId, type LiveStream } from '@aglit-ai/types';
 import {
-  CodexBrowserExtensionService, nativeIcon, nativeRecord, nativeString,
-  type CodexNativeObservation, type CodexNativeTarget, type NativeRecord,
+  CodexBrowserExtensionService, nativeRecord, nativeString,
+  type CodexNativeObservation, type CodexNativeTarget, type NativeAppTarget,
+  type NativeBrowserTarget, type ObservedNativeTarget, type NativeRecord,
 } from '../core/browser/codex-browser-extension-service';
 import { CodexCuaService } from '../core/desktop/codex-cua-service';
 import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
@@ -42,7 +43,7 @@ export interface NativeControlPorts {
   focusChromeTab(tabId: number, assertCurrent?: () => Promise<void>): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }>;
   focusAppWindow?(windowId: number, appId: string, assertCurrent?: () => Promise<void>): Promise<void>;
   /** Resolve only a unique OS window for the native app selector; never choose frontmost. */
-  resolveAppCaptureWindow?(appId: string, capturedWindowName?: string): Promise<{ windowId: string; windowName: string } | null>;
+  resolveAppCaptureWindow?(appId: string, capturedWindowName?: string): Promise<{ windowId: NativeWindowId; windowName: string } | null>;
   resolveAppIcon?(appId: string): Promise<string | null>;
   onError(error: unknown): void;
 }
@@ -83,10 +84,24 @@ export class CodexNativeControlService {
           if (fs.statSync(bindingsPath).size > 128 * 1024) throw new Error('Oversized native bindings.');
           const bindings = JSON.parse(fs.readFileSync(bindingsPath, 'utf8'));
           if (Array.isArray(bindings)) for (const target of bindings.slice(0, 128)) {
-            if (typeof target.key === 'string' && typeof target.streamId === 'string' &&
-                (process.platform==='win32' ? typeof target.appId==='string'&&target.appId.length<=1024&&!/[\x00-\x1f\x7f]/.test(target.appId) : /^[a-zA-Z0-9_.-]{1,180}$/.test(target.appId)) && typeof target.windowId === 'string' &&
-                ['app', 'browser'].includes(target.streamType) &&
-                (!target.tabId || /^[1-9]\d*$/.test(target.tabId))) state.targets.set(target.key, target);
+            const receipt = nativeRecord(target);
+            if (typeof receipt.key !== 'string' || typeof receipt.streamId !== 'string' ||
+                typeof receipt.appId !== 'string' || typeof receipt.appName !== 'string' ||
+                typeof receipt.windowName !== 'string' || typeof receipt.canFocus !== 'boolean' ||
+                (process.platform === 'win32'
+                  ? !receipt.appId.trim() || receipt.appId.length > 1024 || /[\x00-\x1f\x7f]/.test(receipt.appId)
+                  : !/^[a-zA-Z0-9_.-]{1,180}$/.test(receipt.appId))) continue;
+            const metadata = { ...receipt, key: receipt.key, streamId: receipt.streamId,
+              appId: receipt.appId, appName: receipt.appName, windowName: receipt.windowName,
+              canFocus: receipt.canFocus };
+            const windowId = typeof receipt.windowId === 'string' ? parseNativeWindowId(receipt.windowId) : undefined;
+            if (receipt.streamType === 'app' && receipt.tabId === undefined && windowId) {
+              state.targets.set(receipt.key, { ...metadata, streamType: 'app', windowId, nativeWindowIdentity: true });
+            } else if (receipt.streamType === 'browser' && typeof receipt.windowId === 'string' &&
+                typeof receipt.tabId === 'string' && receipt.tabId && receipt.nativeWindowIdentity === undefined) {
+              state.targets.set(receipt.key, { ...metadata, streamType: 'browser',
+                windowId: receipt.windowId, tabId: receipt.tabId });
+            }
           }
         } catch { /* A fresh native capture repairs missing or invalid routing receipts. */ }
       }
@@ -130,11 +145,11 @@ export class CodexNativeControlService {
   describeRegistryTarget(context: NativeControlContext, target?: {
     appId: string; windowId?: string; tabId?: string;
   }): NativeRecord {
-    if (!target) return {};
+    if (!target || (!target.tabId && !parseNativeWindowId(target.windowId))) return {};
     const matches = [...this.state(context).targets.values()].filter(value =>
       value.key.startsWith('open-automation:') && value.appId === target.appId &&
       (target.tabId === undefined ? !value.tabId : value.tabId === target.tabId) &&
-      (target.windowId === undefined || value.windowId === target.windowId));
+      (target.tabId ? value.streamType === 'browser' : value.windowId === target.windowId));
     if (matches.length !== 1) return {};
     const value = matches[0];
     return { streamId: value.streamId, appId: value.appId, windowId: value.windowId,
@@ -223,11 +238,17 @@ export class CodexNativeControlService {
   }
 
   /** Saved bindings locate an exact live target; they never grant caller authority. */
-  async focusStream(context: NativeControlContext, streamId: string, browserOnly = false,
-    focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
+  async focusStream(context: NativeControlContext, streamId: string,
+    requested: { kind: 'browser' } | { kind: 'app'; windowId: NativeWindowId },
+    focusTab?:(target:Readonly<NativeBrowserTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
     assertCurrent?:()=>Promise<void>,
-    focusApp?:(target:Readonly<CodexNativeTarget>)=>Promise<void>): Promise<NativeRecord> {
+    focusApp?:(target:Readonly<NativeAppTarget>)=>Promise<void>): Promise<NativeRecord> {
+    const browserOnly = requested.kind === 'browser';
     const target=await this.focusTarget(context,streamId,browserOnly);
+    if (requested.kind === 'app' &&
+        (target.streamType !== 'app' || target.windowId !== requested.windowId)) {
+      throw new Error('The saved stream does not match the requested native window ID.');
+    }
     // Native focus emits audited observations that replace the presentation record.
     // Keep the original routing identity fixed without treating that refresh as a new target.
     const identity=(value:CodexNativeTarget)=>JSON.stringify(
@@ -243,7 +264,7 @@ export class CodexNativeControlService {
         throw Error('Original native focus target changed.');
     };
     await assertTargetCurrent();
-    if (target.tabId) {
+    if (target.streamType === 'browser') {
       if (target.key.startsWith('open-automation:') && !focusTab) throw new Error('Scoped open browser focus adapter required.');
       const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId),assertTargetCurrent);
       await assertTargetCurrent();
@@ -251,7 +272,7 @@ export class CodexNativeControlService {
         if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
         throw new Error(result.error ?? 'Native browser focus failed.');
       }
-    } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && (focusApp || this.ports.focusAppWindow)) {
+    } else if (focusApp || this.ports.focusAppWindow) {
       try {
         await assertTargetCurrent();
         if (focusApp) await focusApp(target);
@@ -271,7 +292,7 @@ export class CodexNativeControlService {
   }
 
   private async saveImage(context: NativeControlContext, itemId: string,
-    target: CodexNativeTarget, data: string, mimeType: string): Promise<string> {
+    target: ObservedNativeTarget, data: string, mimeType: string): Promise<string> {
     if (!['image/png', 'image/jpeg'].includes(mimeType) || data.length > MAX_FRAME_BYTES * 1.4 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) {
       throw new Error('Invalid or oversized native proof image.');
@@ -318,9 +339,7 @@ export class CodexNativeControlService {
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
       url: target.url, tabUrl: target.url, timestamp, updatedAt: timestamp,
-      // Snapshot-only apps must not launch a viewer that guesses another app window.
-      status: ended || (!context.nativeFrameStream && target.streamType === 'app' && !/^[1-9]\d*$/.test(target.windowId))
-        ? 'ended' : 'running',
+      status: ended ? 'ended' : 'running',
       ...(proof ? { frames: [{ type: 'visual', path: proof, timestamp }] } : {}),
     };
   }
@@ -343,42 +362,41 @@ export class CodexNativeControlService {
     const diagnostics = observation.diagnostic ? [observation.diagnostic] : [];
     const isError = item.status === 'failed' || Boolean(item.error || result.isError);
     let proof: string | undefined;
-    const accepted = new Set<string>();
+    const accepted = new Map<string, CodexNativeTarget>();
+    const frameTarget = observation.frameTarget;
     if (!isError) {
-      for (const target of observation.targets) {
+      for (const observed of observation.targets) {
+        let target: CodexNativeTarget;
+        if (observed.streamType === 'browser' || observed.nativeWindowIdentity) {
+          target = { ...observed };
+        } else {
+          // Open Computer Use supplies its own verified binding or a proof image only.
+          // Only the original CUA adapter may resolve its unbound app selector here.
+          const binding = !meta['aglit/openAutomationCapture']
+            ? await this.ports.resolveAppCaptureWindow?.(observed.appId, context.capturedWindowName).catch(() => null)
+            : null;
+          if (!binding) {
+            diagnostics.push('Native app proof has no unique OS window ID.');
+            continue;
+          }
+          target = { ...observed, ...binding, nativeWindowIdentity: true,
+            key: `cua:${observed.appId}:${binding.windowId}`,
+            streamId: `codex-window-${binding.windowId}` };
+        }
         const canonical = resolveCanonicalToolAppIcon(target.appId, null);
         target.appIcon = canonical ?? await this.ports.resolveAppIcon?.(target.appId).catch(() => null) ?? undefined;
-        if (target.nativeWindowIdentity) target.canFocus = Boolean(this.ports.focusAppWindow);
-        if (!target.tabId && !target.nativeWindowIdentity && !meta['aglit/openAutomationCapture'] && this.ports.resolveAppCaptureWindow) {
-          try {
-            const binding = await this.ports.resolveAppCaptureWindow(target.appId, context.capturedWindowName);
-            if (binding && /^[1-9]\d*$/.test(binding.windowId) &&
-                Number.isSafeInteger(Number(binding.windowId))) {
-              target.windowId = binding.windowId;
-              target.windowName = binding.windowName;
-              target.canFocus = Boolean(this.ports.focusAppWindow);
-              target.key = `cua:${target.appId}:${binding.windowId}`;
-              target.streamId = `codex-window-${binding.windowId}`;
-            } else {
-              diagnostics.push('Native app has no unique OS window; continuous video is unavailable.');
-            }
-          } catch {
-            diagnostics.push('Native app window lookup failed; continuous video is unavailable.');
-          }
-        }
+        if (target.streamType === 'app') target.canFocus = Boolean(this.ports.focusAppWindow);
         state.targets.set(target.key, target);
-        accepted.add(target.key);
+        accepted.set(observed.key, target);
       }
-      const target = observation.frameTarget;
-      if (observation.image && target && accepted.has(target.key)) {
-        try { proof = await this.saveImage(context, executionId, target,
+      if (observation.image && frameTarget) {
+        try { proof = await this.saveImage(context, executionId, accepted.get(frameTarget.key) ?? frameTarget,
           observation.image.data, observation.image.mimeType); }
         catch (error) { diagnostics.push(error instanceof Error ? error.message : 'Native proof write failed.'); }
       }
-      for (const target of observation.targets) {
-        if (!accepted.has(target.key)) continue;
+      for (const [observedKey, target] of accepted) {
         await this.ports.publish(context, this.snapshot(context, target, timestamp,
-          target.key === observation.frameTarget?.key ? proof : undefined));
+          observedKey === frameTarget?.key ? proof : undefined));
       }
       if (observation.openTargetKeys && observation.inventoryScope) {
         for (const target of [...state.targets.values()]) {
@@ -401,15 +419,16 @@ export class CodexNativeControlService {
     }
     const openBackend = nativeRecord(meta['aglit/openAutomationCapture']).backend;
     const browser = openBackend === 'open-browser-use' || !windowsCapture && nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
-    const target = observation.frameTarget && accepted.has(observation.frameTarget.key)
-      ? observation.frameTarget : observation.targets.find(t => accepted.has(t.key));
+    const target = frameTarget ? accepted.get(frameTarget.key) : accepted.values().next().value;
+    const presentation = target ?? frameTarget;
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';
     const metadata = {
-      provider: openBackend ?? 'codex', source: openBackend ? 'open_automation' : 'codex_native_control', previewKind: 'live_stream',
-      displayName: target?.appName && target.appName !== target.appId
-        ? target.appName : target?.appId ? getDefaultAppName(target.appId) : browser ? 'Browser' : 'Desktop',
+      provider: openBackend ?? 'codex', source: openBackend ? 'open_automation' : 'codex_native_control', previewKind: target ? 'live_stream' : 'screenshot',
+      displayName: presentation?.appName && presentation.appName !== presentation.appId
+        ? presentation.appName : presentation?.appId ? getDefaultAppName(presentation.appId) : browser ? 'Browser' : 'Desktop',
       actionLabel: title, toolReason: title,
-      streamId: target?.streamId, appId: target?.appId, windowId: target?.windowId,
+      streamId: target?.streamId, appId: presentation?.appId, windowId: target?.windowId,
+      windowName: presentation?.windowName,
       appIcon: target?.appIcon ?? nativeControlPresentationIcon(target ? target.streamType === 'browser' : browser),
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
@@ -417,7 +436,7 @@ export class CodexNativeControlService {
       evidenceMode: context.nativeFrameStream ? 'native-continuous-frames' : 'native-result-snapshot',
       focusSupported: target?.canFocus ?? false,
       continuousNativeFramesSupported: Boolean(target),
-      continuousVideoSupported: Boolean(!context.nativeCaptureTransport && target && !target.tabId && /^[1-9]\d*$/.test(target.windowId)),
+      continuousVideoSupported: Boolean(!context.nativeCaptureTransport && target?.streamType === 'app'),
       ...(diagnostics.length ? { evidenceDiagnostics: diagnostics } : {}),
     };
     // Do not persist base64 images, native documentation, or executable JS in the preview.

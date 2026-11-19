@@ -204,8 +204,12 @@ p1_computer_use:
             type: string
             minLength: 1
             maxLength: 240
-            description: Exact native stream ID returned by this tool. Focus its captured tab or window without legacy browser session recovery.
-        required: [action, stream_id]
+            description: Exact native app stream ID returned by this tool.
+          window_id:
+            type: string
+            pattern: '^[1-9][0-9]{0,15}$'
+            description: Exact OS window ID returned by the same capture. Must match the saved stream's window ID.
+        required: [action, stream_id, window_id]
       - type: object
         additionalProperties: false
         properties:
