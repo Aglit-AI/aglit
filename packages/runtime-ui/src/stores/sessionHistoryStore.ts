@@ -985,6 +985,8 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           retainedEntry.page = {
             summaries: snapshot.summaries,
             defaultSummaries: snapshot.defaultSummaries,
+            partialHistory: data.partialHistory,
+            unavailableTargets: data.unavailableTargets,
             totalCount: snapshot.totalCount,
             hasMore: snapshot.hasMore,
             nextOffset: snapshot.nextOffset,
