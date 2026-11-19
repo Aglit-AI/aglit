@@ -104,7 +104,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action === 'configure' && input.model_id && !input.model_connection_id) throw new Error('Choose a model connection');
   if (Object.hasOwn(input, 'provider') && !(input.model_id && (input.action === 'models-setup' || input.model_connection_id)
       ? /^[a-z0-9._-]{1,64}$/.test(input.provider) : ['aglit', 'codex', 'claude'].includes(input.provider))) throw new Error('Unsupported provider');
-  if (input.action === 'permissions' && input.permission !== undefined && !['screen-recording', 'accessibility'].includes(input.permission))
+  if (input.action === 'permissions' && input.permission !== undefined && !['screen-recording', 'accessibility', 'chrome-profile-access'].includes(input.permission))
     throw Error('Unknown permission setup step');
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');
   if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');

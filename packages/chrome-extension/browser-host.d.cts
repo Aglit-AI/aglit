@@ -7,3 +7,4 @@ export function resolveConnection(userData: string): Promise<{
   socketPath: string; token: string; extensionId: string; extensionVersion: string; profile: string;
   browser: { pid: number; appId: string; appName: string };
 }>;
+export const browserProfileAccessErrorCode: 'BROWSER_PROFILE_ACCESS_DENIED';
