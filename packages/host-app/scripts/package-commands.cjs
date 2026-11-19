@@ -8,10 +8,15 @@ const receiptCustody=require('../../../scripts/deploy/package-build-receipt.cjs'
 const root=path.resolve(__dirname,'../../..'),state=path.join(root,'.deploy-state/host-app-package.json');
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
+const waitingForCapacityExitCode=75;
 const assets=(directory,version)=>receiptCustody.assets(directory,version,'host-app',platform);
 async function prepareNativeBuild(source,requireMacAppStore=false){
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
  if(platform==='win'&&(selector!==undefined||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)){
+  if(typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)
+   throw Error('Closed unsigned native Windows Store build inputs required');
+  // The OpenVMM input contract uses the Host workspace's pinned schema validator.
+  require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root,'packages/host-app'));
   const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
   const admission=await native.admit({sourceRoot:root,source,packageName:'host-app',selector});
   const environment=native.environment(process.env,admission);
@@ -97,4 +102,7 @@ async function main(){
   return;
  }
 }
-void main().catch(error=>{console.error(error.message);process.exitCode=1;});
+void main().catch(error=>{
+ if(error.exitCode!==waitingForCapacityExitCode)console.error(error.message);
+ process.exitCode=error.exitCode===waitingForCapacityExitCode?waitingForCapacityExitCode:1;
+});
