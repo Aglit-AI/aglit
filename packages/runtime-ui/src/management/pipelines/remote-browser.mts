@@ -3,7 +3,8 @@ import type { requestScopedRemoteRaw } from '../../api/scoped-remote-request';
 import { compilePipelineConfig } from '../../../dist/management/pipeline-config.js';
 import { proofImageReference, readPipelineProof } from './proof';
 import type { PipelineRunnerActivityView } from './contracts';
-import { parseSessionAssetReference } from '@aglit-ai/types';
+import { parseSessionAssetReference, buildEmployeeChatPath } from '@aglit-ai/types';
+import { resolvePublicAccountOrigin } from '../../config/publicAccountOrigin';
 import { isPipelineDeviceId } from '@aglit-ai/types/pipeline-native-execution';
 import { extractRemoteDeviceRouteParams } from '../../config/remote-route-paths';
 import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
@@ -626,6 +627,8 @@ function setupRegistration() {
   };
 }
 const remote = { api, pageRoutes,
+  chatUrl: (employeeId: string, sessionId: string, deviceId: string) =>
+    new URL(buildEmployeeChatPath(employeeId, { sessionId, deviceId }), resolvePublicAccountOrigin(window.location.origin)).href,
   employeeName: (employeeId: string) => catalog?.devices.find(device => device.employeeId === employeeId)?.name,
   deviceName: (deviceId: string) => catalog?.devices.find(device => device.deviceId === deviceId)?.name,
 };
