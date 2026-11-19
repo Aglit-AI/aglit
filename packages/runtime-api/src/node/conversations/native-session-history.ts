@@ -15,7 +15,7 @@ import type { HistoryStorage as FileStorageManager } from './history-runtime-bin
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
-import { createCodexHistoryIndexReader } from '../../../provider/codex-history-index.cjs';
+import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
 import { readRecentSessionTimelineEntries } from './session-timeline-log';
 
@@ -838,6 +838,40 @@ async function withLinkedTaskTitle(conversation: any): Promise<any> {
     taskTitle: title, titleSource: 'explicit' } };
 }
 
+// Reuse unchanged directory membership, then recheck each known session's
+// current metadata and home availability before reading its catalogue.
+const catalogueInventories = new Map<string, { revision: string; sources: string[] }>();
+const readIndexedCataloguePage = createCodexHistoryListProjection();
+
+async function catalogueDirectoryRevision(root: string): Promise<string | null> {
+  try {
+    const stat = await fs.promises.lstat(root, { bigint: true });
+    if (!stat.isDirectory() || await fs.promises.realpath(root) !== root) return null;
+    return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs].join(':');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function readCatalogueDirectory(root: string): Promise<string[]> {
+  const revision = await catalogueDirectoryRevision(root);
+  const previous = catalogueInventories.get(root);
+  if (revision && previous?.revision === revision) return previous.sources;
+  catalogueInventories.delete(root);
+  let entries: fs.Dirent[];
+  try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
+  const sources = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name))
+    .map(entry => entry.name);
+  if (revision && revision === await catalogueDirectoryRevision(root)) {
+    catalogueInventories.set(root, { revision, sources });
+    if (catalogueInventories.size > 4) catalogueInventories.delete(catalogueInventories.keys().next().value!);
+  }
+  return sources;
+}
+
 async function listNativeEmployeeConversations(storage: FileStorageManager, employeeId: string,
   options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; allowPartial?: boolean; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; partial: boolean; lastScanTime: Date }> {
   if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
@@ -850,24 +884,20 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   });
   options.signal?.throwIfAborted();
   const root = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false });
-  let entries: fs.Dirent[];
-  try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') entries = []; else throw error; }
-  if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
   const sourceNames: string[] = [];
-  const sourceCandidates = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name));
+  const sourceCandidates = await readCatalogueDirectory(root);
   const discoveryBatchSize = 8;
   for (let offset = 0; offset < sourceCandidates.length; offset += discoveryBatchSize) {
     options.signal?.throwIfAborted();
     const candidates = sourceCandidates.slice(offset, offset + discoveryBatchSize);
-    const admitted = await Promise.all(candidates.map(async entry => {
-      const sessionDirectory = path.join(root, entry.name);
+    const admitted = await Promise.all(candidates.map(async sourceName => {
+      const sessionDirectory = path.join(root, sourceName);
       const config = await readConfigAsync(path.join(sessionDirectory, 'session-config.json'), options.signal);
       if (config?.nativeHistoryExecutionSourceSessionId === DEVICE_NATIVE_SOURCE) return null;
       const nativeHome = path.join(sessionDirectory, '.codex-home', '.codex');
       const hasHistory = await pathExistsAsync(path.join(nativeHome, 'sessions')) ||
         await pathExistsAsync(path.join(nativeHome, 'state_5.sqlite'));
-      return hasHistory ? entry.name : null;
+      return hasHistory ? sourceName : null;
     }));
     for (const source of admitted) if (source) sourceNames.push(source);
   }
@@ -886,19 +916,29 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   const desired = options.offset + options.limit;
   const indexReader = createCodexHistoryIndexReader(options.signal);
   const readCatalogue = async <T>(scope: NativeSessionHistoryScope,
-    operation: (history: CodexHistory, owner: CodexHistoryOwner) => Promise<T>): Promise<T> => {
+    operation: (history: CodexHistory, readSelectedThread: (id: string) => ReturnType<CodexHistoryOwner['request']>) => Promise<T>): Promise<T> => {
     await scope.assertCurrent();
+    const readThread = (owner: CodexHistoryOwner, threadId: string) =>
+      owner.request('thread/read', { threadId, includeTurns: false });
     // Legacy homes without a native index still use the qualified import reader.
     // Indexed homes need no app-server startup, resume or writer lease to list.
     if (bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome) ||
         !await pathExistsAsync(path.join(scope.originalCodexHome, 'state_5.sqlite')))
-      return withNativeSessionHistory(scope, operation);
-    const owner: CodexHistoryOwner = { ...scope, request: async (method, input) => {
-      await scope.assertCurrent();
-      const result = await indexReader.request(scope.originalCodexHome, method, input);
-      await scope.assertCurrent(); return result;
+      return withNativeSessionHistory(scope, (history, owner) => operation(history, id => readThread(owner, id)));
+    const projectionScope = [scope.profileRoot, scope.originalDeviceId, scope.employeeId, scope.accountNamespace];
+    const owner: CodexHistoryOwner = { ...scope, request: (method, input) => {
+      const load = () => indexReader.request(scope.originalCodexHome, method, input);
+      return scope.deviceNative ? load()
+        : readIndexedCataloguePage(projectionScope, scope.originalCodexHome, method, input, load, options.signal);
     } };
-    return operation(new CodexHistory(owner), owner);
+    // CodexHistory checks the current owner immediately before and after each indexed
+    // request. The direct single-thread lookup below needs the same checks explicitly.
+    return operation(new CodexHistory(owner), async id => {
+      await scope.assertCurrent();
+      const result = await readThread(owner, id);
+      await scope.assertCurrent();
+      return result;
+    });
   };
   const workers = await Promise.allSettled(Array.from({ length: Math.min(2, sourceNames.length) }, async () => {
     while (next < sourceNames.length) {
@@ -917,7 +957,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           storage, metadata.taskId, { sessionId: scope.sourceSessionId,
             employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
         );
-        output[index] = await readCatalogue(scope, async (history, owner) => {
+        output[index] = await readCatalogue(scope, async (history, readSelectedThread) => {
           let selectedBinding: CodexHistoryBinding | undefined;
           const { summaries, exhausted } = await history.listAdmitted({
             count: desired, searchTerm: options.searchTerm,
@@ -942,7 +982,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           if (!exhausted) nativeHasMore = true;
           // A sole native thread is unambiguous; never choose the latest of forks.
           if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
-            const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
+            const result = await readSelectedThread(summaries[0].id);
             if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
             const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);
             selectedBinding = binding;

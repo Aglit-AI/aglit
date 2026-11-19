@@ -3,3 +3,7 @@ export function createCodexHistoryIndexReader(signal?: AbortSignal): {
   request(home: string, method: string, input: Record<string, unknown>): ReturnType<CodexRequest>;
   close(): Promise<void>;
 };
+export function createCodexHistoryListProjection(): (
+  scope: readonly string[], home: string, method: string, input: Record<string, unknown>,
+  load: () => ReturnType<CodexRequest>, signal?: AbortSignal
+) => ReturnType<CodexRequest>;
