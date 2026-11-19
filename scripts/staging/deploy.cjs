@@ -167,8 +167,8 @@ async function deploy(reuseOnly=false){
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
  const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
  const runtimeState="const fs=require('node:fs'),path=require('node:path');"+
-  "console.log(("+stagingServerRuntime.toString()+")(path.join(require('node:os').homedir(),'.aglit-ai/staging')));";
- const serverRuntime=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
+  "console.log(JSON.stringify({serverRuntime:("+stagingServerRuntime.toString()+")(path.join(require('node:os').homedir(),'.aglit-ai/staging'))}));";
+ const {serverRuntime}=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
  if(!['miniflare','open-orange'].includes(serverRuntime))throw Error('Original Staging storage engine required');
  const artifact=await require('./prepare.cjs').prepare({reuseOnly});
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
