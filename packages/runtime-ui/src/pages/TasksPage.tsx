@@ -2587,6 +2587,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     scopes: taskEmployeeScopes,
     scopeDeviceIds: selectedCycles.length === 0 ? [] : taskDeviceFilter,
     cycleStartDate: queryCycle,
+    cycleStartDates: !selectedCycles.includes('all') && selectedWeeks.length > 1 ? selectedCycles : undefined,
+    category: selectedTaskTag !== 'all' ? selectedTaskTag : undefined,
     search: taskQuerySearch,
     includeCycleless: Boolean(queryCycle && queryCycle !== 'backlog' && selectedCycles.includes('backlog')),
     kind: 'task',

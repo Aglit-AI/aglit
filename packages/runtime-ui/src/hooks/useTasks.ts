@@ -325,6 +325,8 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
 }
 
 const TASK_LIST_PAGE_SIZE = 20;
+type TaskListFilterSupport = { cycles: boolean; category: boolean };
+type TaskListContinuation = { cursor: string; filters?: TaskListFilterSupport };
 
 export function useTasks(options?: {
   enabled?: boolean;
@@ -335,6 +337,8 @@ export function useTasks(options?: {
   scopeDeviceIds?: readonly string[];
   cycleStartDate?: string;
   includeCycleless?: boolean;
+  cycleStartDates?: readonly string[];
+  category?: string;
   search?: string;
   rangeStart?: string;
   rangeEnd?: string;
@@ -350,6 +354,8 @@ export function useTasks(options?: {
   currentIdentity.current = identity.key;
   const loadingMoreRef = useRef(false);
   const search = options?.search?.trim().toLowerCase() || undefined;
+  const category = options?.category?.trim() || undefined;
+  const cycleStartDates = options?.cycleStartDates;
   const live = options?.live === true;
   const employeeId =
     typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
@@ -387,7 +393,7 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !employeeId) return null;
-    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || search || options?.rangeStart || options?.rangeEnd || options?.kind)
+    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || cycleStartDates || category || search || options?.rangeStart || options?.rangeEnd || options?.kind)
       return null;
     if (!remoteWorkspaceContext && !deviceId) return null;
     return loadPersistedRemoteTasks(deviceId, employeeId, identity.principal);
@@ -399,6 +405,8 @@ export function useTasks(options?: {
     employeeScopes.length,
     options?.scopeDeviceIds,
     options?.cycleStartDate,
+    cycleStartDates,
+    category,
     search,
     remoteWorkspaceContext,
     options?.rangeStart,
@@ -430,29 +438,67 @@ export function useTasks(options?: {
     options?.paginate === true,
     options?.cycleStartDate ?? null,
     options?.includeCycleless === true,
+    cycleStartDates ?? null,
+    category ?? null,
     search ?? null,
   ];
-  const readScopePage = (scope: TaskEmployeeScope, cursor?: string) => executeTool({
-    toolName: 'p1_task',
-    args: {
-      action: 'list', prioritize_actionable: true, limit: TASK_LIST_PAGE_SIZE,
-      ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
-      ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
-      date_field: options?.dateField ?? 'activity',
-      ...(options?.kind ? { kind: options.kind } : {}),
-      ...(options?.cycleStartDate ? {
-        cycle_start_date: options.cycleStartDate,
-        include_cycleless: options.includeCycleless === true,
-      } : {}),
-      ...(search ? { search } : {}),
-      ...(cursor ? { cursor } : {}),
-    },
-    persistExecution: false,
-    x_aglit_ai_tool_reason: 'List tasks from Console',
-    x_aglit_ai_risk_score: 10,
+  const executionScope = (scope: TaskEmployeeScope) => ({
     ...(scope.employeeId ? { employeeId: scope.employeeId } : {}),
     ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
   });
+  const readFilterSupport = async (scope: TaskEmployeeScope) => {
+    if (!cycleStartDates && !category) return undefined;
+    const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId];
+    return queryClient.getQueryData<TaskListFilterSupport>(key) ??
+      queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: async () => {
+          const schema = await executeTool({
+            toolName: 'p1_system',
+            args: { action: 'view_action_input_schema', tool_name: 'p1_task', tool_action: 'list' },
+            ...executionScope(scope),
+            persistExecution: false,
+            x_aglit_ai_tool_reason: 'Read the original device task-list filter schema',
+            x_aglit_ai_risk_score: 0,
+          });
+          if (!schema.success) throw new Error(schema.error || 'Task filter schema unavailable');
+          const input = schema.data?.toolName === 'p1_task' ? schema.data.inputSchema : undefined;
+          const properties = input && 'properties' in input ? input.properties : undefined;
+          const supports = (field: string) =>
+            !!properties && typeof properties === 'object' && Object.prototype.hasOwnProperty.call(properties, field);
+          return { cycles: supports('cycle_start_dates'), category: supports('category') };
+        },
+      });
+  };
+  const readScopePage = (
+    scope: TaskEmployeeScope,
+    capabilities?: TaskListFilterSupport,
+    cursor?: string,
+    signal?: AbortSignal
+  ) =>
+    executeTool({
+      toolName: 'p1_task',
+      args: {
+        action: 'list', prioritize_actionable: true, limit: TASK_LIST_PAGE_SIZE,
+        ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
+        ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
+        date_field: options?.dateField ?? 'activity',
+        ...(options?.kind ? { kind: options.kind } : {}),
+        ...(options?.cycleStartDate ? {
+          cycle_start_date: options.cycleStartDate,
+          include_cycleless: options.includeCycleless === true,
+        } : {}),
+        ...(capabilities?.cycles && cycleStartDates ? { cycle_start_dates: [...cycleStartDates] } : {}),
+        ...(capabilities?.category && category ? { category } : {}),
+        ...(search ? { search } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+      persistExecution: false,
+      x_aglit_ai_tool_reason: 'List tasks from Console',
+      x_aglit_ai_risk_score: 10,
+      ...executionScope(scope),
+      signal,
+    });
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
       queryKey: scopeQueryKey(scope),
@@ -480,9 +526,11 @@ export function useTasks(options?: {
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;
+          const filters = await readFilterSupport(scope);
+          signal.throwIfAborted();
 
           do {
-            const result = await readScopePage(scope, cursor);
+            const result = await readScopePage(scope, filters, cursor, signal);
             if (!result.success || !result.data) {
               const toolCompletedAt =
                 typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -529,7 +577,11 @@ export function useTasks(options?: {
           if (options?.paginate) {
             const cursorKey = [...queryKey, 'next-page'];
             if (!search) queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });
-            queryClient.setQueryData(cursorKey, cursor ?? null);
+            // A continuation always uses the schema that produced its cursor,
+            // even if the device upgrades in between pages.
+            queryClient.setQueryData<TaskListContinuation | null>(
+              cursorKey, cursor ? { cursor, filters } : null
+            );
           }
 
           const toolCompletedAt =
@@ -562,6 +614,8 @@ export function useTasks(options?: {
             !options?.kind &&
             !options?.scopeDeviceIds &&
             !options?.cycleStartDate &&
+            !cycleStartDates &&
+            !category &&
             !search &&
             employeeScopes.length === 0 &&
             (remoteWorkspaceContext || devId)
@@ -609,7 +663,7 @@ export function useTasks(options?: {
     queryClient
   );
   const hasNextPage = Boolean(options?.paginate && scopesToLoad.some(scope =>
-    queryClient.getQueryData<string | null>([...scopeQueryKey(scope), 'next-page'])));
+    queryClient.getQueryData<TaskListContinuation | null>([...scopeQueryKey(scope), 'next-page'])));
   const fetchNextPage = async () => {
     if (!remoteWorkspaceAuthReady || loadingMoreRef.current || result.isFetching) return;
     loadingMoreRef.current = true;
@@ -620,14 +674,15 @@ export function useTasks(options?: {
       await Promise.all(scopesToLoad.map(async scope => {
         const queryKey = scopeQueryKey(scope);
         const cursorKey = [...queryKey, 'next-page'];
-        const cursor = queryClient.getQueryData<string | null>(cursorKey);
-        if (!cursor) return;
-        const response = await readScopePage(scope, cursor);
+        const continuation = queryClient.getQueryData<TaskListContinuation | null>(cursorKey);
+        if (!continuation) return;
+        const { cursor, filters } = continuation;
+        const response = await readScopePage(scope, filters, cursor);
         if (currentIdentity.current !== requestIdentity) return;
         if (!response.success || !response.data) throw new Error(response.error || 'Failed to load more tasks');
         const page = response.data as { tasks?: ApiTask[]; hasMore?: boolean; nextCursor?: string };
         const next = page.hasMore && page.nextCursor !== cursor ? page.nextCursor?.trim() : null;
-        queryClient.setQueryData(cursorKey, next || null);
+        queryClient.setQueryData<TaskListContinuation | null>(cursorKey, next ? { cursor: next, filters } : null);
         const tasks = (page.tasks ?? []).map(task => ({
           ...normalizeTask(task, scope),
           ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
