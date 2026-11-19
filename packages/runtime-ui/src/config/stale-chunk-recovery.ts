@@ -6,18 +6,25 @@ export const recoverStartupRenderError = (_error: Error, _hot: boolean, _target:
 const missingModuleMessage =
   /failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|loading chunk [\w-]+ failed/i;
 
-/** Give a failed module fetch one retry without navigating away from the current page. */
-export async function retryTransientModuleLoad<T>(load: () => Promise<T>): Promise<T> {
-  try {
-    return await load();
-  } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      (error.name !== 'ChunkLoadError' && !missingModuleMessage.test(error.message))
-    ) {
-      throw error;
+/** Retry a module fetch without navigating away or rejecting a live Suspense tree. */
+export async function retryTransientModuleLoad<T>(
+  load: () => Promise<T>,
+  reconnect = false
+): Promise<T> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await load();
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        (error.name !== 'ChunkLoadError' && !missingModuleMessage.test(error.message)) ||
+        (!reconnect && attempt > 0)
+      ) {
+        throw error;
+      }
+      const delayMs = Math.min(30_000, 500 * 2 ** Math.min(attempt++, 6));
+      await new Promise<void>(resolve => setTimeout(resolve, delayMs));
     }
-    await new Promise<void>(resolve => setTimeout(resolve, 500));
-    return load();
   }
 }

@@ -50,6 +50,7 @@ export function useRestoredDockChatState(
   const generation = useRef(0);
   const nativeOwnerGeneration = useRef(0);
   const restorationInFlight = useRef(false);
+  const reconnectAttempts = useRef({ account: accountScopeKey, counts: new Map<string, number>() });
   const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
   const chatsRef = useRef(chats);
@@ -123,6 +124,11 @@ export function useRestoredDockChatState(
     // Resolve the account layout before reading individual saved chats. Otherwise
     // the cached layout starts a batch that the server snapshot immediately aborts.
     if (!accountScopeKey || layoutRestoring) return;
+    if (reconnectAttempts.current.account !== accountScopeKey) {
+      reconnectAttempts.current = { account: accountScopeKey, counts: new Map() };
+    }
+    const retryCounts = reconnectAttempts.current.counts;
+    let retryDelayMs = 30_000;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const retryKeys = new Set<string>();
@@ -294,6 +300,7 @@ export function useRestoredDockChatState(
             if (taskId && taskId !== chat.taskId) {
               useWebChatDockStore.getState().updateChat(chat, { taskId });
             }
+            retryCounts.delete(key);
             keys.add(key);
             checkedKeys.add(key);
             // Publish each authenticated identity in saved layout order without
@@ -305,8 +312,19 @@ export function useRestoredDockChatState(
               useWebChatDockStore.getState().forgetMissingRestoredChat(accountScopeKey, chat);
             }
             if (shouldRevokeChatRead(error)) revoke(key);
-            if (chatReadReconnectDelay(error, 1) !== null) retryKeys.add(key);
-            checkedKeys.add(key);
+            const attempt = retryCounts.get(key) ?? (silentReconnect ? 1 : 0);
+            const delayMs = chatReadReconnectDelay(error, attempt);
+            if (delayMs !== null) {
+              retryCounts.set(key, attempt + 1);
+              retryDelayMs = Math.min(retryDelayMs, delayMs);
+              retryKeys.add(key);
+              // This is still reconnecting, not a failed saved chat. Keep the
+              // quiet loading shell and any previously authorized transcript.
+              checkedKeys.delete(key);
+            } else {
+              retryCounts.delete(key);
+              checkedKeys.add(key);
+            }
             // A timeout, 5XX, or transport failure is not deletion or revocation.
             // Keep an already verified chat mounted; never authorize a new one here.
           }
@@ -314,7 +332,7 @@ export function useRestoredDockChatState(
       }));
       if (currentRequest()) {
         // These grants remain in memory and are reset on credential changes.
-        keys.forEach(key => checkedKeys.add(key));
+        keys.forEach(key => { if (!retryKeys.has(key)) checkedKeys.add(key); });
         publish(true);
       }
     })().catch(() => {
@@ -338,7 +356,7 @@ export function useRestoredDockChatState(
           for (const key of retryKeys) checkedKeys.delete(key);
           setRetryRevision(value => value + 1);
         };
-        retryTimer = setTimeout(retry, 30_000);
+        retryTimer = setTimeout(retry, retryDelayMs);
       }
     });
     return () => {

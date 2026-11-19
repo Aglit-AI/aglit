@@ -1,4 +1,6 @@
-import { Component, lazy, Suspense, useCallback, useMemo, useState, type ErrorInfo, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+
+import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { retryTransientModuleLoad } from '../../../config/stale-chunk-recovery';
@@ -15,39 +17,9 @@ import {
 import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
 
 const loadWebChatDock = () =>
-  retryTransientModuleLoad(() => import('./WebChatDock')).then(module => ({
+  retryTransientModuleLoad(() => import('./WebChatDock'), true).then(module => ({
     default: module.WebChatDock,
   }));
-
-class ChatDockErrorBoundary extends Component<
-  { children: ReactNode; onRetry(): void },
-  { failed: boolean }
-> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[WebChatDock] Could not render open chats', error, info.componentStack);
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <div
-        role="alert"
-        className="fixed right-4 top-16 z-50 flex items-center gap-3 rounded-lg border border-neutral-200 bg-white p-3 text-sm text-neutral-900 shadow-md"
-      >
-        <span>Couldn’t load open chats.</span>
-        <button type="button" className="font-semibold underline" onClick={this.props.onRetry}>
-          Retry
-        </button>
-      </div>
-    );
-  }
-}
 
 export function UniversalChatDock({
   accountScopeKey,
@@ -97,8 +69,8 @@ export function UniversalChatDock({
   if (activeAccountScopeKey !== accountScopeKey || !accountScopeKey) return null;
 
   return (
-    <ChatDockErrorBoundary
-      key={JSON.stringify([accountScopeKey, loadAttempt])}
+    <ChatReconnectBoundary
+      key={accountScopeKey}
       onRetry={() => setLoadAttempt(attempt => attempt + 1)}
     >
       <Suspense fallback={null}>
@@ -116,6 +88,6 @@ export function UniversalChatDock({
           onExpand={handleExpandDockChat}
         />
       </Suspense>
-    </ChatDockErrorBoundary>
+    </ChatReconnectBoundary>
   );
 }
