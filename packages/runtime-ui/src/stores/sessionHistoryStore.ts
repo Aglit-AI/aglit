@@ -28,6 +28,7 @@ import { getRemoteUserEmail } from '../config/api-auth-storage';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
+  RECENT_CONVERSATIONS_PAGE_SIZE,
 } from '../constants/sessionHistoryPagination';
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
 import { useProviderSettingsStore } from './providerSettingsStore';
@@ -463,7 +464,7 @@ const loadRecentConversationSummaries = async (
     const readTarget = async (target: RecentChatTarget) => {
       const request = {
         deviceId: target.deviceId,
-        limit: Math.min(100, normalizedOffset + limit),
+        limit: Math.min(RECENT_CONVERSATIONS_PAGE_SIZE, limit),
         offset: 0,
         ...(normalizedEmployeeId ? { employeeId: normalizedEmployeeId } : {}),
         ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
@@ -511,8 +512,8 @@ const loadRecentConversationSummaries = async (
         if (!page.summaries.length && page.hasMore) throw new Error('Native recent chat page did not advance');
         return page.summaries;
       };
+      let firstLegacyPage: NativeRecentPage | undefined;
       if (before && (!nativeContext || selectedNativeTarget)) {
-        request.limit = limit;
         path.searchParams.set('beforeActivity', before.activity);
         path.searchParams.set('beforeId', before.id);
         const page = await readPage();
@@ -522,6 +523,7 @@ const loadRecentConversationSummaries = async (
             totalCount: page.totalCount ?? summaries.length, hasMore: page.hasMore === true,
             partial: page.partial === true }, target.deviceId);
         }
+        firstLegacyPage = page;
         path.searchParams.delete('beforeActivity');
         path.searchParams.delete('beforeId');
       }
@@ -529,8 +531,8 @@ const loadRecentConversationSummaries = async (
       while (data.summaries.length < (before ? limit : desired) && data.hasMore) {
         signal.throwIfAborted();
         request.offset = targetOffset;
-        request.limit = Math.min(100, before ? limit : desired - targetOffset);
-        const page = await readPage();
+        const page = firstLegacyPage ?? await readPage();
+        firstLegacyPage = undefined;
         const rows = validatePage(page);
         if (!targetOffset) data.defaultSummaries = page.defaultSummaries ?? [];
         targetOffset += rows.length;

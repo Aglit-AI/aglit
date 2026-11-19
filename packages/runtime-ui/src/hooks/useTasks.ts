@@ -324,12 +324,18 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
   };
 }
 
+const TASK_LIST_PAGE_SIZE = 20;
+
 export function useTasks(options?: {
   enabled?: boolean;
   live?: boolean;
   employeeId?: string | null;
   deviceId?: string | null;
   scopes?: readonly TaskEmployeeScope[];
+  scopeDeviceIds?: readonly string[];
+  cycleStartDate?: string;
+  includeCycleless?: boolean;
+  search?: string;
   rangeStart?: string;
   rangeEnd?: string;
   dateField?: 'activity' | 'created' | 'updated';
@@ -343,6 +349,7 @@ export function useTasks(options?: {
   const currentIdentity = useRef(identity.key);
   currentIdentity.current = identity.key;
   const loadingMoreRef = useRef(false);
+  const search = options?.search?.trim().toLowerCase() || undefined;
   const live = options?.live === true;
   const employeeId =
     typeof options?.employeeId === 'string' && options.employeeId.trim().length > 0
@@ -380,7 +387,7 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !employeeId) return null;
-    if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd || options?.kind)
+    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || search || options?.rangeStart || options?.rangeEnd || options?.kind)
       return null;
     if (!remoteWorkspaceContext && !deviceId) return null;
     return loadPersistedRemoteTasks(deviceId, employeeId, identity.principal);
@@ -390,13 +397,16 @@ export function useTasks(options?: {
     identity.principal,
     remoteWorkspaceAuthReady,
     employeeScopes.length,
+    options?.scopeDeviceIds,
+    options?.cycleStartDate,
+    search,
     remoteWorkspaceContext,
     options?.rangeStart,
     options?.rangeEnd,
     options?.kind,
   ]);
 
-  const scopesToLoad: TaskEmployeeScope[] =
+  const availableScopes: TaskEmployeeScope[] =
     employeeScopes.length > 0
       ? employeeScopes
       : [
@@ -406,6 +416,10 @@ export function useTasks(options?: {
             agentName: null,
           },
         ];
+  const allowedDevices = options?.scopeDeviceIds;
+  const scopesToLoad = allowedDevices
+    ? availableScopes.filter(scope => allowedDevices.includes(scope.deviceId))
+    : availableScopes;
   const scopeQueryKey = (scope: TaskEmployeeScope) => [
     ...taskKeys.list(scope.employeeId, scope.deviceId),
     identity.key,
@@ -414,15 +428,23 @@ export function useTasks(options?: {
     options?.dateField ?? 'activity',
     options?.kind ?? null,
     options?.paginate === true,
+    options?.cycleStartDate ?? null,
+    options?.includeCycleless === true,
+    search ?? null,
   ];
   const readScopePage = (scope: TaskEmployeeScope, cursor?: string) => executeTool({
     toolName: 'p1_task',
     args: {
-      action: 'list', prioritize_actionable: true, limit: 25,
+      action: 'list', prioritize_actionable: true, limit: TASK_LIST_PAGE_SIZE,
       ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
       ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
       date_field: options?.dateField ?? 'activity',
       ...(options?.kind ? { kind: options.kind } : {}),
+      ...(options?.cycleStartDate ? {
+        cycle_start_date: options.cycleStartDate,
+        include_cycleless: options.includeCycleless === true,
+      } : {}),
+      ...(search ? { search } : {}),
       ...(cursor ? { cursor } : {}),
     },
     persistExecution: false,
@@ -454,7 +476,7 @@ export function useTasks(options?: {
           const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
           // Revalidate only the range the user has loaded. Keep the current rows
           // visible until that range is authoritative, including removals.
-          const refreshCount = Math.max(25, previousTasks.length);
+          const refreshCount = Math.max(TASK_LIST_PAGE_SIZE, previousTasks.length);
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;
@@ -506,7 +528,7 @@ export function useTasks(options?: {
           } while (cursor && (!options?.paginate || loadedTasks.length < refreshCount));
           if (options?.paginate) {
             const cursorKey = [...queryKey, 'next-page'];
-            queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });
+            if (!search) queryClient.setQueryDefaults(cursorKey, { gcTime: Infinity });
             queryClient.setQueryData(cursorKey, cursor ?? null);
           }
 
@@ -538,6 +560,9 @@ export function useTasks(options?: {
             !options?.rangeStart &&
             !options?.rangeEnd &&
             !options?.kind &&
+            !options?.scopeDeviceIds &&
+            !options?.cycleStartDate &&
+            !search &&
             employeeScopes.length === 0 &&
             (remoteWorkspaceContext || devId)
           ) {
@@ -559,7 +584,7 @@ export function useTasks(options?: {
       retry: shouldRetryTaskList,
       retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
       staleTime: Infinity,
-      gcTime: Infinity,
+      ...(!search ? { gcTime: Infinity } : {}),
       refetchOnMount: 'always' as const,
       refetchInterval: false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
