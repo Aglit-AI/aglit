@@ -4601,6 +4601,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
               taskRunId: sessionConfigTaskRunId,
+              taskRunIdentity: sessionConfigTaskId && sessionConfigTaskRunId && sessionConfigTaskRunOwnerId
+                ? {taskId:sessionConfigTaskId,runId:sessionConfigTaskRunId,ownerId:sessionConfigTaskRunOwnerId}
+                : undefined,
               additionalEnv: {
                 ...additionalEnvForAttempt,
                 // Persisted session scope is attribution, not model-proxy authorization.

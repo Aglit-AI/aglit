@@ -234,6 +234,7 @@ export interface ProviderInvocationRequest {
   codexResumeSessionId?: string | null;
   /** Set only after the internal provider route verifies durable launch ownership. */
   taskRunId?: string;
+  taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>;
 }
 
 export interface ProviderInvocationHandle {
@@ -5391,6 +5392,7 @@ configEnv.OPENAI_MODEL = requestedModel;
         onHistoryBinding: params.onHistoryBinding,
               sessionId,
               employeeId,
+              taskRunIdentity: request.taskRunIdentity,
               resident: !params.nativeHistoryScope.nativeExecution && request.isSubInvocation !== true && request.retainCodexProcess === true,
               canCloseResident: async () => {
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
