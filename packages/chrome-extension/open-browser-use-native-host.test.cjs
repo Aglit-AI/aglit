@@ -9,7 +9,8 @@ const {socketRoot}=require('./open-browser-use-native-host.cjs');
 test('connection resolution retains the verified original browser PID on every platform',async()=>{
   const vm=require('node:vm');
   const source=fs.readFileSync(path.join(__dirname,'open-browser-use-native-host.cjs'),'utf8');
-  for(const platform of ['darwin','linux','win32']){
+  for(const variant of ['darwin','darwin-user','linux','win32']){
+    const platform=variant==='darwin-user'?'darwin':variant;
     const browserPid=55589,profile='/profile',root=profile+'/open-browser-use';
     const appId=platform==='linux'?'google-chrome':'com.google.Chrome';
     const record={version:1,nativeHost:'ai.aglit.browser_use',pid:123,browserPid,
@@ -24,13 +25,53 @@ test('connection resolution retains the verified original browser PID on every p
     const sandbox={module:{exports:{}},process:{platform,getuid:()=>501,kill:()=>{}},Buffer,
       require:name=>name==='node:fs'?fakeFs:name==='node:child_process'?{
         execFileSync:(_command,args)=>args.includes('uid=')?'501':platform==='darwin'
-          ?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome',
+          ?(variant==='darwin-user'?path.join(os.homedir(),'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'):'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'):'/usr/bin/google-chrome',
       }:name==='./browser-host.cjs'?{inspect:()=>({installed:true,enabled:true,id:record.extensionId,profile:record.profile,version:'1'})}
         :name==='./open-browser-use-windows.cjs'?{windowsCall:action=>action==='browser-parent'?{appId,pid:browserPid}:undefined}:require(name)};
     vm.runInNewContext(source,sandbox);
     const resolved=await sandbox.module.exports.resolveConnection(profile);
     assert.equal(resolved.browser.pid,browserPid,platform);
     assert.equal(resolved.browser.appId,appId,platform);
+  }
+});
+
+test('Mac browser identity accepts signed standard installs and rejects replacements',()=>{
+  const vm=require('node:vm');
+  const source=fs.readFileSync(path.join(__dirname,'open-browser-use-native-host.cjs'),'utf8');
+  const home='/Users/browser-owner',suffix='/Google Chrome.app/Contents/MacOS/Google Chrome';
+  for(const executable of ['/Applications'+suffix,home+'/Applications'+suffix]){
+    for(const invalid of [null,'signature','symlink','user']){
+      const signatures=[];
+      const sandbox={module:{exports:{}},Buffer,process:{platform:'darwin',ppid:123,getuid:()=>501},
+        require:name=>name==='node:fs'?{existsSync:p=>p===executable,realpathSync:p=>invalid==='symlink'?'/replacement':p}:
+          name==='node:os'?{homedir:()=>home}:name==='node:child_process'?{
+            execFileSync:(command,args)=>{
+              if(command==='/usr/bin/codesign'){
+                signatures.push(args);
+                if(invalid==='signature')throw Error('Invalid Chrome signature');
+                return '';
+              }
+              return args.includes('uid=')?(invalid==='user'?'502':'501'):executable;
+            },
+          }:require(name)};
+      vm.runInNewContext(source+'\nmodule.exports.browserParent=browserParent;',sandbox);
+      if(invalid)assert.throws(()=>sandbox.module.exports.browserParent(),undefined,invalid);
+      else{
+        assert.equal(sandbox.module.exports.browserParent().appId,'com.google.Chrome');
+        assert.equal(signatures.length,1);
+        assert.equal(signatures[0].at(-1),executable);
+        assert.match(signatures[0][3],/^=anchor apple generic and identifier "com.google.Chrome".*EQHXZ8M8AV/);
+        assert.equal(sandbox.module.exports.resolveMacChromeBundle(),executable.slice(0,-'/Contents/MacOS/Google Chrome'.length));
+      }
+    }
+  }
+  for(const executable of ['/tmp'+suffix,home+'/Other'+suffix,'/Applications/Chromium.app/Contents/MacOS/Chromium']){
+    const sandbox={module:{exports:{}},Buffer,process:{platform:'darwin',ppid:123,getuid:()=>501},
+      require:name=>name==='node:os'?{homedir:()=>home}:name==='node:child_process'?{
+        execFileSync:(_command,args)=>args.includes('uid=')?'501':executable,
+      }:require(name)};
+    vm.runInNewContext(source+'\nmodule.exports.browserParent=browserParent;',sandbox);
+    assert.throws(()=>sandbox.module.exports.browserParent(),/could not be verified/);
   }
 });
 
