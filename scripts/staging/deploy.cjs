@@ -33,21 +33,67 @@ function onTarget(selected,script,input=selected.mode==='aglit-ssh'?'ignore':'in
  const [executable,args]=targetCommand(selected,script);
  command(executable,args,input);
 }
-async function uploadPrivateArchive(selected,remoteIntake,archive) {
+// Runs in the original owner-only intake. Only a complete, verified part
+// gets the fixed name that a retry or the final assembler can consume.
+async function receiveArchivePart(part,size,frame,digest){
+ const fs=require('node:fs'),{createHash,randomUUID}=require('node:crypto');
+ const name='transfer.part-'+part;
+ function matches(){
+  let s;
+  try{s=fs.lstatSync(name);}catch(error){if(error.code==='ENOENT')return false;throw error;}
+  if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)||s.size!==size||
+     createHash('sha256').update(fs.readFileSync(name)).digest('hex')!==digest)
+   throw Error('Saved Staging upload part differs');
+  return true;
+ }
+ if(matches()){console.log('COMPLETE '+digest);return;}
+ const temp=name+'.'+randomUUID()+'.partial';
+ const fd=fs.openSync(temp,'wx',0o600);
+ let received=0,next=Math.min(frame,size);
+ const hash=createHash('sha256');
+ try{
+  console.log('READY');
+  for await(const chunk of process.stdin){
+   if(received+chunk.length>next)throw Error('Unexpected Staging upload frame');
+   for(let offset=0;offset<chunk.length;)offset+=fs.writeSync(fd,chunk,offset,chunk.length-offset);
+   hash.update(chunk);received+=chunk.length;
+   if(received===next){console.log(received);next=Math.min(next+frame,size);}
+  }
+  if(received!==size||hash.digest('hex')!==digest)throw Error('Incomplete or changed Staging upload part');
+  fs.fsyncSync(fd);
+  try{fs.linkSync(temp,name);}catch(error){if(error.code!=='EEXIST'||!matches())throw error;}
+  console.log('COMPLETE '+digest);
+ }finally{fs.closeSync(fd);fs.unlinkSync(temp);}
+}
+
+function assembleArchive(size,partSize,expectedDigest){
+ const fs=require('node:fs'),{createHash,randomUUID}=require('node:crypto');
+ const digest=createHash('sha256'),temp='transfer.'+randomUUID()+'.partial';
+ const fd=fs.openSync(temp,'wx',0o600);
+ const parts=[];
+ try{
+  for(let offset=0;offset<size;offset+=partSize){
+   const name='transfer.part-'+parts.length,s=fs.lstatSync(name);
+   if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)||s.size!==Math.min(partSize,size-offset))
+    throw Error('Original Staging upload part unavailable');
+   const bytes=fs.readFileSync(name);
+   if(bytes.length!==s.size)throw Error('Original Staging upload part changed');
+   digest.update(bytes);
+   for(let written=0;written<bytes.length;)written+=fs.writeSync(fd,bytes,written,bytes.length-written);
+   parts.push(name);
+  }
+  if(digest.digest('hex')!==expectedDigest)throw Error('Assembled Staging archive differs');
+  fs.fsyncSync(fd);
+  fs.linkSync(temp,'transfer.tar.gz');
+ }finally{fs.closeSync(fd);fs.unlinkSync(temp);}
+ for(const part of parts)fs.unlinkSync(part);
+}
+
+async function uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,timeout){
  const {createHash}=require('node:crypto'),{createInterface}=require('node:readline');
- const frameSize=32*1024,stat=fs.statSync(archive),digest=createHash('sha256');
- if(!stat.isFile()||!Number.isSafeInteger(stat.size)||stat.size<1)throw Error('Original Staging transfer archive required');
- // The enrolled path can stall on an unbounded stdin write. Advance only after
- // Milly confirms it consumed the preceding frame, over the same verified SSH session.
- const receiver="const fs=require('node:fs'),crypto=require('node:crypto');"+
-  "const size="+stat.size+",frame="+frameSize+", hash=crypto.createHash('sha256');"+
-  "const fd=fs.openSync('transfer.tar.gz','wx',0o600);"+
-  "(async()=>{let n=0,next=Math.min(frame,size); console.log('READY');"+
-  "try{for await(const chunk of process.stdin){if(n+chunk.length>next)throw Error('Unexpected Staging upload frame');"+
-  "for(let at=0;at<chunk.length;)at+=fs.writeSync(fd,chunk,at,chunk.length-at); hash.update(chunk); n+=chunk.length;"+
-  "if(n===next){console.log(n); next=Math.min(next+frame,size);}}"+
-  "if(n!==size)throw Error('Incomplete Staging upload');fs.fsyncSync(fd); console.log(hash.digest('hex'));}finally{fs.closeSync(fd);}})()"+
-  ".catch(e=>{console.error(e.message);process.exitCode=1;});";
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const receiver='('+receiveArchivePart.toString()+')(...'+JSON.stringify([part,bytes.length,frameSize,digest])+')'+
+  '.catch(error=>{console.error(error.message);process.exitCode=1;});';
  const [executable,args]=targetCommand(selected,'cd '+remoteIntake+' && '+quote(selected.nodeBinary)+' -e '+quote(receiver));
  const child=require('node:child_process').spawn(executable,args,{stdio:['pipe','pipe','inherit']});
  const closed=new Promise(resolve=>{
@@ -57,35 +103,65 @@ async function uploadPrivateArchive(selected,remoteIntake,archive) {
  child.stdin.on('error',()=>{}); // Exit or the bounded deadline owns transport failures.
  const reader=createInterface({input:child.stdout,crlfDelay:Infinity});
  const lines=reader[Symbol.asyncIterator]();
- const timer=setTimeout(()=>{child.kill();reader.close();},10*60*1000);
+ const timer=setTimeout(()=>{child.kill();child.stdin.destroy();reader.close();},timeout);
+ const complete='COMPLETE '+digest;
  const expect=async value=>{
   const next=await lines.next();
   if(next.done||next.value!==String(value))throw Error('Staging upload acknowledgement differs');
  };
- const fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
-  await expect('READY');
-  const buffer=Buffer.alloc(frameSize);
-  for(let offset=0;offset<stat.size;){
-   const size=Math.min(frameSize,stat.size-offset);let read=0;
-   while(read<size){
-    const n=fs.readSync(fd,buffer,read,size-read,offset+read);
-    if(!n)throw Error('Original Staging archive changed during upload');
-    read+=n;
+  const first=await lines.next();
+  if(first.value===complete){
+   child.stdin.end();
+  }else{
+   if(first.done||first.value!=='READY')throw Error('Staging upload start was not acknowledged');
+   for(let offset=0;offset<bytes.length;){
+    const next=Math.min(offset+frameSize,bytes.length);
+    await new Promise((resolve,reject)=>child.stdin.write(bytes.subarray(offset,next),error=>error?reject(error):resolve()));
+    await expect(next);offset=next;
    }
-   const chunk=buffer.subarray(0,size);
-   digest.update(chunk);
-   await new Promise((resolve,reject)=>child.stdin.write(chunk,error=>error?reject(error):resolve()));
-   offset+=size;
-   await expect(offset);
+   child.stdin.end();
+   await expect(complete);
   }
-  child.stdin.end();
-  await expect(digest.digest('hex'));
   if(!await closed)throw Error('Staging upload sender did not exit successfully');
  }finally{
-  fs.closeSync(fd);clearTimeout(timer);reader.close();
+  clearTimeout(timer);reader.close();
   if(child.exitCode===null&&child.signalCode===null)child.kill();
  }
+}
+
+async function uploadPrivateArchive(selected,remoteIntake,archive) {
+ const {createHash}=require('node:crypto');
+ const frameSize=32*1024,partSize=6*1024*1024;
+ const deadline=Date.now()+18*60*1000,archiveDigest=createHash('sha256');
+ const fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ let size;
+ try{
+  const stat=fs.fstatSync(fd);size=stat.size;
+  if(!stat.isFile()||!Number.isSafeInteger(size)||size<1)throw Error('Original Staging transfer archive required');
+  for(let offset=0,part=0;offset<size;part++){
+   const bytes=Buffer.alloc(Math.min(partSize,size-offset));
+   for(let read=0;read<bytes.length;){
+    const amount=fs.readSync(fd,bytes,read,bytes.length-read,offset+read);
+    if(!amount)throw Error('Original Staging archive changed during upload');
+    read+=amount;
+   }
+   archiveDigest.update(bytes);
+   for(let attempt=1;;attempt++){
+    const remaining=deadline-Date.now();
+    if(remaining<=0)throw Error('Staging upload exceeded its retry window');
+    try{await uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,Math.min(remaining,120000));break;}
+    catch(error){
+     if(attempt>=3)throw error;
+     console.warn('Reconnecting to resume Staging upload at part '+(part+1));
+    }
+   }
+   offset+=bytes.length;
+  }
+  if(fs.fstatSync(fd).size!==size)throw Error('Original Staging archive changed during upload');
+ }finally{fs.closeSync(fd);}
+ const receiver='('+assembleArchive.toString()+')(...'+JSON.stringify([size,partSize,archiveDigest.digest('hex')])+');';
+ onTarget(selected,'cd '+remoteIntake+' && '+quote(selected.nodeBinary)+' -e '+quote(receiver));
 }
 const transfer=require('./transfer-custody.cjs');
 function receiverScript(operation,args){
