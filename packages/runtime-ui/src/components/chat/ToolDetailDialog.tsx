@@ -42,6 +42,8 @@ import { getNativeActionExecutions, getNativeActionLabel } from './shared/native
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from './utils/toolPreview';
+import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
+import { getSessionFileActivityItems } from './live-stream/sessionFileActivityStream';
 
 const toAuditTimestamp = (value: unknown): number | undefined => {
   const timestamp = typeof value === 'number' ? value
@@ -159,7 +161,15 @@ function ToolDetailDialogComponent({
 }: ToolDetailDialogProps): React.ReactElement | null {
   const parentZIndex = useContext(OverlayLayerContext);
   const overlayZIndex = Math.max(100015, parentZIndex + 1);
-  const execution = useMemo(() => resolveToolDetailExecution(rawExecution), [rawExecution]);
+  const auditSourceExecution = useMemo(() => resolveToolDetailExecution(rawExecution) ?? {
+    id: '', toolName: '', arguments: {},
+  } as ToolExecutionRecord, [rawExecution]);
+  const { previewRef: auditPreviewRef, execution: hydratedExecution } = useVisibleFilePreviewExecution(
+    auditSourceExecution,
+    sessionId ?? auditSourceExecution.sessionId ?? undefined,
+    Boolean(rawExecution)
+  );
+  const execution = rawExecution ? hydratedExecution : null;
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const [activeTab, setActiveTab] = useState<TabType>(
@@ -283,6 +293,23 @@ function ToolDetailDialogComponent({
   }, [executeToolsChildren, isApprovalMode]);
   const hasVisibleExecuteToolsChildren = visibleExecuteToolsChildren.length > 0;
   const isExecuteToolsBatch = visibleExecuteToolsChildren.length > 1;
+  const actionStripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = actionStripRef.current;
+    if (!strip) return;
+    const onWheel = (event: WheelEvent) => {
+      // Preserve native horizontal trackpad gestures and browser zoom.
+      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1);
+      const next = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, strip.scrollLeft + delta));
+      if (next === strip.scrollLeft) return;
+      strip.scrollLeft = next;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    strip.addEventListener('wheel', onWheel, { passive: false });
+    return () => strip.removeEventListener('wheel', onWheel);
+  }, [isExecuteToolsBatch, isApprovalMode]);
   const [selectedExecuteToolsChildId, setSelectedExecuteToolsChildId] = useState<string | null>(
     null
   );
@@ -541,6 +568,17 @@ function ToolDetailDialogComponent({
   );
   const detailPreviewStreamId = useMemo(() => {
     if (!detailExecution) return undefined;
+    if (rawToolName === 'p1_file' || rawToolName.startsWith('p1_file_')) {
+      const args = detailExecution.arguments ?? {};
+      const metadata = resolveToolPreviewMetadata(detailExecution);
+      const filePath = [args.file_path, args.filePath, args.path, metadata?.filePath]
+        .find(value => typeof value === 'string' && value.trim());
+      if (typeof filePath === 'string') {
+        const file = getSessionFileActivityItems(Object.values(detailSessionStreams ?? {}), derivedSessionId)
+          .find(item => item.filePath === filePath.trim());
+        if (file) return file.stream.streamId;
+      }
+    }
     const framePaths = new Set([beforeFrame?.path, afterFrame?.path].filter(Boolean));
     const frameMatches = Object.values(detailSessionStreams ?? {}).filter(stream =>
       stream.frames?.some(frame => frame.type === 'visual' && framePaths.has(frame.path))
@@ -554,7 +592,7 @@ function ToolDetailDialogComponent({
       streams: Object.values(detailSessionStreams ?? {}),
       resolveStreamById: effectiveResolveStreamById,
     })?.streamId ?? streamPreview?.streamId;
-  }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
+  }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, derivedSessionId, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
 
   const auditEvidence = activeTab === 'request' ? beforeFrame : afterFrame;
   const auditStream = useMemo<LiveStream | null>(() => {
@@ -709,8 +747,9 @@ function ToolDetailDialogComponent({
       </select>
     </label>
   ) : isExecuteToolsBatch ? (
-    <div className="-mx-1 px-1 pb-1">
-      <div className="flex min-w-0 flex-wrap gap-2">
+    <div ref={actionStripRef} tabIndex={0} aria-label="Tool actions"
+      className="-mx-1 max-w-full overflow-x-auto overscroll-x-contain px-1 pb-1">
+      <div className="flex w-max flex-nowrap gap-2">
         {visibleExecuteToolsChildren.map(childTool => {
           const isSelected = childTool.id === selectedExecuteToolsChild?.id;
           return (
@@ -718,7 +757,7 @@ function ToolDetailDialogComponent({
               key={childTool.id ?? childTool.toolName}
               type="button"
               onClick={() => setSelectedExecuteToolsChildId(childTool.id ?? null)}
-              className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 isSelected
                   ? 'border-neutral-950 bg-neutral-950 text-white'
                   : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400 hover:text-neutral-950'
@@ -790,7 +829,7 @@ function ToolDetailDialogComponent({
       </div>
     ) : null;
   const body = (
-    <div className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
+    <div ref={auditPreviewRef} className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
       {isApprovalMode && approvalImageSrc ? (
         <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
           <ExpandableSecureImage
