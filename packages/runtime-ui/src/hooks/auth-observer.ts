@@ -43,8 +43,15 @@ export function createAuthObserver<User>(options: {
       options.setUser(user);
       options.setResolved();
       if (user) { stopPolling(); options.setSigningIn(false); }
-    }, () => {
-      if (valid()) { options.setUser(null); options.setResolved(); }
+    }, error => {
+      if (!valid()) return;
+      const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
+      // A failed transport read cannot tell us whether the account signed out.
+      // Explicit null, authentication denials, and account changes still clear it.
+      if (!(error instanceof TypeError) && !(typeof status === 'number' && status >= 500 && status < 600)) {
+        options.setUser(null);
+      }
+      options.setResolved();
     }).finally(() => { if (pending === current) pending = undefined; });
     return current.promise;
   };
