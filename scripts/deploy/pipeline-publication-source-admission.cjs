@@ -3,6 +3,7 @@
 // newer Git observation queues. This confers no artifact or signing proof.
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
+const {setTimeout:pause}=require('node:timers/promises');
 const files=require('./package-receipt-files.cjs');
 const local=require('../../packages/pipeline-app/src/device-pipeline-local-execution.cjs');
 const {repositoryIdentity}=require('../../packages/pipeline-app/src/device-pipeline-repository.cjs');
@@ -13,6 +14,9 @@ const need=value=>{if(!value)throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_
 const stages=new Set(['deploy:canary','deploy','deploy:verify-canary','deploy:verify-production']);
 const stagingStages=new Set(['deploy:staging','deploy:staging-check','deploy:staging-verify']);
 const pipelineMarkers=['AGLIT_PIPELINE_RUN_ID','AGLIT_PIPELINE_SOURCE_COMMIT','AGLIT_PIPELINE_CONFIG_REVISION','AGLIT_PIPELINE_RELEASE_AUTHORIZATION'];
+const nativePublicationReadTimeoutMs=30_000;
+const nativePublicationReadRetryDelayMs=250;
+const nativePublicationReadFailures=new Set(['transport-unavailable','control-rejected','invalid-projection']);
 function hasPipelineContext(){return pipelineMarkers.some(key=>process.env[key]!==undefined);}
 function record(file,maximum=16*1024**2,privateOnly=true){
   files.canonical(file);
@@ -154,7 +158,16 @@ function remoteStaging(input,assertSource){
  let original,heldLaunch,launchPath;
  const read=()=>{
   assertSource();files.unchanged(config,heldConfig);
-  let value;try{value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:30000,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','ignore']}));}catch{need(false);}
+  let value;
+  try{
+   value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:nativePublicationReadTimeoutMs,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','pipe']}));
+  }catch(error){
+   const reported=error.stderr?.trim();
+   const reason=error.code==='ETIMEDOUT'?'read-timeout':
+     nativePublicationReadFailures.has(reported)?reported:'read-failed';
+   console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason}));
+   need(false);
+  }
   need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
   const held=files.read(value.launchPath);need(held);const plan=JSON.parse(held.bytes),projection=value.projection;
   require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(projection,projection.workflow);
@@ -176,10 +189,30 @@ async function readNativePublication(){
  let body='';for await(const chunk of process.stdin){body+=chunk;need(body.length<=16384);}const input=JSON.parse(body);
  need(input&&Object.keys(input).sort().join(',')==='configPath,runId,source'&&typeof input.configPath==='string'&&path.isAbsolute(input.configPath)&&uuid(input.runId)&&/^[a-f0-9]{40}$/.test(input.source));
  const held=files.read(input.configPath);need(held);
- const value=await require('../../packages/cli/src/control.cjs').control(input.configPath,'pipelines-cli-acceptance',{run_id:input.runId,source:input.source});files.unchanged(input.configPath,held);
- need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot');
- require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(value.projection,value.projection.workflow);
+ const control=require('../../packages/cli/src/control.cjs').control;
+ const read=()=>control(input.configPath,'pipelines-cli-acceptance',{run_id:input.runId,source:input.source});
+ let value;
+ try{value=await read();}catch(error){
+  if(!publicationTransportUnavailable(error))throw Error('control-rejected');
+  // Only replay this read. A fresh authenticated reply still has to match the
+  // original projection, active run, native supervisor and frozen source.
+  await pause(nativePublicationReadRetryDelayMs);
+  files.unchanged(input.configPath,held);
+  try{value=await read();}catch(retryError){throw Error(publicationTransportUnavailable(retryError)?'transport-unavailable':'control-rejected');}
+ }
+ files.unchanged(input.configPath,held);
+ try{
+  need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot');
+  require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(value.projection,value.projection.workflow);
+ }catch{throw Error('invalid-projection');}
  process.stdout.write(JSON.stringify(value));
+}
+function publicationTransportUnavailable(error){
+ const message=error?.message??'';
+ return ['ECONNRESET','ECONNREFUSED','EPIPE'].includes(error?.code)||message==='fetch failed'||
+   message==='Native connection closed before command acknowledgement'||
+   /^Managed-device Realtime request timed out after \d+ms$/.test(message)||
+   /^Managed-device (?:transport rejected encrypted request|Realtime request failed) \((?:408|429|5\d\d)\)(?::|$)/.test(message);
 }
 function supervisedStaging(input){
   need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source)&&['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.packageName==='desktop-app'&&input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
@@ -196,4 +229,7 @@ function supervisedStaging(input){
 }
 module.exports={hasPipelineContext,supervisedStaging,admitPipelinePublication,isAdmittedPipelinePublication,assertClosedPublisherAttempts};
 
-if(require.main===module&&process.argv[2]==='--read-native-publication')readNativePublication().catch(()=>{process.exitCode=1;});
+if(require.main===module&&process.argv[2]==='--read-native-publication')readNativePublication().catch(error=>{
+ if(nativePublicationReadFailures.has(error.message))process.stderr.write(error.message+'\n');
+ process.exitCode=1;
+});
