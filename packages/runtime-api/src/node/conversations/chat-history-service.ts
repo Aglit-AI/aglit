@@ -6277,6 +6277,23 @@ export interface SessionConfigPayload {
 
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 
+/** Read a chat's persisted config for a state patch.
+ * Missing returns null so the patch is skipped: a patch must never create an
+ * ownerless config that canonical chat authorization then rejects. An unreadable
+ * config throws so its owner fields are never replaced by a fresh object. */
+async function readExistingSessionConfig(configPath: string): Promise<SessionConfigPayload | null> {
+  let raw: string;
+  try {
+    raw = await fs.promises.readFile(configPath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  const value = JSON.parse(raw) as unknown;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Session config must be an object');
+  return value as SessionConfigPayload;
+}
+
 export async function updateSessionProfiles(
   sessionPath: string,
   updates: SessionConfigProfiles
@@ -6292,17 +6309,10 @@ export async function updateSessionProfiles(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      // Create initial config structure if missing or malformed
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     const nextProfiles: SessionConfigProfiles = {
       ...(config.profiles || {}),
@@ -6357,10 +6367,9 @@ export async function updateSessionTitle(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    await fs.promises.mkdir(sessionPath, { recursive: true });
-    // Establish an initial title, then preserve it across resumed provider turns.
-    // Read the decision under the config queue so a concurrent rename wins.
-    await ensureSessionConfigFile(configPath, {}, () => ({}));
+    // Preserve an established title across resumed provider turns. Read the decision
+    // under the config queue so a concurrent rename wins. A title never creates a
+    // chat: a missing config stays missing until its owner-writing creator runs.
     let appliedTitle = trimmedTitle;
     await patchSessionConfigFile(configPath, current => {
       const existingTitle =
@@ -6406,16 +6415,10 @@ export async function updateSessionProviderSettings(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return providerSettings;
+    let config: SessionConfigPayload = existing;
 
     const currentProviderSettings =
       (config.providerSettings as Record<string, unknown> | undefined) ?? {};
@@ -6485,17 +6488,10 @@ export async function updateSessionAgentMode(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      // Create initial config structure if missing or malformed
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     if (
       config.autoApproveTools === autoApproveTools &&
@@ -6538,16 +6534,10 @@ export async function updateSessionActivityState(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     let changed = false;
     if (userInitiated !== undefined && config.userInitiated !== userInitiated) {
@@ -6615,16 +6605,10 @@ export async function updateSessionPrewarmState(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     let changed = false;
     if (
@@ -6715,17 +6699,10 @@ export async function updateSessionVoiceMode(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      // Create initial config structure if missing or malformed
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     if (config.voiceMode === voiceMode) {
       return;
@@ -6761,15 +6738,10 @@ export async function updateSessionSceneState(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-      config.createdAt = new Date().toISOString();
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     const now = new Date().toISOString();
     config.sceneState = sceneState;
@@ -6796,15 +6768,10 @@ export async function addSpawnedObjectToSession(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-      config.createdAt = new Date().toISOString();
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
     // Remove existing object with same ID, then add new one
@@ -6835,14 +6802,10 @@ export async function removeSpawnedObjectFromSession(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      return; // Nothing to remove if config doesn't exist
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
     const prevCount = sceneState.spawnedObjects.length;
@@ -6872,15 +6835,10 @@ export async function updateSessionBackground(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-      config.createdAt = new Date().toISOString();
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
     sceneState.background = background;
@@ -6907,15 +6865,10 @@ export async function updateSessionLighting(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-      config.createdAt = new Date().toISOString();
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
     sceneState.lighting = lighting;
@@ -6947,15 +6900,10 @@ export async function updateSessionDialogContent(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-      config.createdAt = new Date().toISOString();
-    }
+    // A state patch never establishes a chat. Only its creator persists the owner.
+    const existing = await readExistingSessionConfig(configPath);
+    if (!existing) return;
+    let config: SessionConfigPayload = existing;
 
     // Note: Don't clear awaitingUserMessage/hiddenUntilUserMessage here.
     // Those flags are managed by consumePrewarmMessage (when user sends message)
