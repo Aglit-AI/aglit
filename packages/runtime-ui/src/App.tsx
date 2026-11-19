@@ -191,9 +191,14 @@ export default function App(props: AppProps = {}) {
   useLayoutEffect(observeResponsiveLayout, []);
   const [continueInBrowser, setContinueInBrowser] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openInBrowser') === '1');
   useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get('settings');
-    if (requested === 'teams' || requested === 'pipelines')
-      useSettingsStore.getState().openSettings('account', 'account-' + requested);
+    const openRequestedSettings = () => {
+      const requested = new URLSearchParams(window.location.search).get('settings');
+      if (requested === 'teams' || requested === 'pipelines')
+        useSettingsStore.getState().openSettings('account', 'account-' + requested);
+    };
+    openRequestedSettings();
+    window.addEventListener('popstate', openRequestedSettings);
+    return () => window.removeEventListener('popstate', openRequestedSettings);
   }, []);
   const [privateNativeSurface] = useState(() =>
     Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView()

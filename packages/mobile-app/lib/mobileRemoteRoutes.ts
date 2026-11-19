@@ -9,6 +9,7 @@ import {
   getRemoteSurfaceHostUrl,
 } from '../config/mobileRuntimeConfig';
 import { parseCompositeEmployeeId } from './mobileAppHelpers';
+import type { PipelineNavigationTarget } from '../types/mobileApp';
 
 const trimNonEmpty = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -104,6 +105,7 @@ export const buildMobileRemoteSurfaceUrl = (options: {
 };
 
 export type MobileRemoteChatPathOptions = {
+  pipeline?: PipelineNavigationTarget;
   sessionId?: string | null;
   title?: string | null;
   context?: string | null;
@@ -166,6 +168,12 @@ export const buildMobileRemoteChatPath = (
 
   if (deviceId && normalizedEmployeeId) params.set('deviceId', deviceId);
   appendChatContextParams(params, options);
+  if (options.pipeline) {
+    params.set('settings', 'pipelines');
+    params.set('pipelineId', options.pipeline.pipelineId);
+    params.set('pipelineRunId', options.pipeline.runId);
+    params.set('pipelineAttemptId', options.pipeline.attemptId);
+  }
   if (options.audit === true) {
     params.set('audit', '1');
   }
