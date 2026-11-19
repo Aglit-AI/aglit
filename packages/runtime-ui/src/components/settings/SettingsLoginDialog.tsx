@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useState } from 'react';
 
 import { AuthenticationDialogHeader, CompanyEmailLoginDialog } from '@aglit-ai/shared-ui';
 import { Dialog } from '../Dialog';
@@ -39,8 +39,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   const origin = getPublicAppOrigin();
   const options = useLoginProviders(origin, isOpen);
   const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') =>
-    options.providers.some(value => value.protocol === 'native' && value.id === provider) &&
-    (!enabledProviders || enabledProviders.includes(provider));
+    !enabledProviders || enabledProviders.includes(provider);
   const showMicrosoftSignIn = true;
   const [signInError, setSignInError] = useState<string | null>(null);
   const [emailAvailable, setEmailAvailable] = useState(false);
@@ -100,14 +99,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         {signInError ? <p role="alert" className="text-sm text-red-700">{signInError}</p> : null}
         {options.loading ? <p role="status" className="text-sm text-neutral-500">Loading sign-in options…</p> : null}
         {options.error ? <p role="alert" className="text-sm text-red-700">{options.error} <button type="button" onClick={options.reload}>Retry</button></p> : null}
-        {options.providers.some(provider => provider.protocol === 'oidc') ? <AccountServerSettings loginOnly serverOrigin={origin}/> : null}
-        {options.providers.some(provider => provider.id === 'email' && provider.protocol === 'native') && emailAvailable && onEmailSignIn ? (
+        {options.providers.map(provider => <Fragment key={provider.id}>
+        {provider.protocol === 'oidc' ? <AccountServerSettings loginOnly serverOrigin={origin} providerId={provider.id}/> : null}
+        {provider.id === 'email' && provider.protocol === 'native' && emailAvailable && onEmailSignIn ? (
           <button type="button" onClick={() => setEmailOpen(true)}
             className="w-full rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold">
             Email
           </button>
         ) : null}
-        {enabled('google') ? (
+        {provider.protocol === 'native' && provider.id === 'google' && enabled('google') ? (
         <button
           type="button"
           onClick={() => {
@@ -143,7 +143,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         </button>
         ) : null}
 
-        {enabled('apple') ? (
+        {provider.protocol === 'native' && provider.id === 'apple' && enabled('apple') ? (
         <button
           type="button"
           onClick={() => {
@@ -167,7 +167,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         </button>
         ) : null}
 
-        {showMicrosoftSignIn && enabled('microsoft') ? (
+        {provider.protocol === 'native' && provider.id === 'microsoft' && showMicrosoftSignIn && enabled('microsoft') ? (
           <button
             type="button"
             onClick={() => {
@@ -191,7 +191,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           </button>
         ) : null}
 
-        {enabled('facebook') ? (
+        {provider.protocol === 'native' && provider.id === 'facebook' && enabled('facebook') ? (
         <button
           type="button"
           onClick={() => {
@@ -215,7 +215,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         </button>
         ) : null}
 
-        {enabled('x') ? (
+        {provider.protocol === 'native' && provider.id === 'x' && enabled('x') ? (
         <button
           type="button"
           onClick={() => {
@@ -238,6 +238,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           <span>Continue with X</span>
         </button>
         ) : null}
+        </Fragment>)}
         </div>
       </div>
     </Dialog>

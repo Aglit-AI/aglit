@@ -21,7 +21,7 @@ export type DeploymentEnv = GmailSendEnv & {
   STRIPE_WEB_PRO_PRICE_ID?: string;
   STRIPE_PRO_PRICE_ID?: string;
 };
-export const BUILTIN_AUTH_IDS = ['google', 'apple', 'facebook', 'microsoft', 'x', 'email'] as const;
+export const BUILTIN_AUTH_IDS = ['email', 'google', 'apple', 'facebook', 'microsoft', 'x'] as const;
 export type BuiltinAuthId = typeof BUILTIN_AUTH_IDS[number];
 export type OidcConfig = {
   id: string; type: 'oidc'; displayName: string; iconUrl?: string; issuer: string; clientId: string;
