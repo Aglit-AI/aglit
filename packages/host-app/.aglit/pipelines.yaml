@@ -330,7 +330,6 @@ stages:
             - id: upload-package
               name: Upload exact AppXUpload and verify validation
               task:
-                timeoutMinutes: 20
                 employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
                 message: |
                   This workflow uploads a Windows Store package; it does not submit
@@ -384,7 +383,6 @@ stages:
             - id: submit-certification
               name: Submit exact validated candidate for review
               task:
-                timeoutMinutes: 15
                 employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
                 message: |
                   Submit only the exact candidate verified by this run's Windows
@@ -724,7 +722,6 @@ stages:
             - id: publish-approved
               name: Wait for approval, verify installation and publish
               task:
-                timeoutMinutes: 15
                 employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
                 message: |
                   Read skills/aglit-microsoft-store-submission/SKILL.md and its
