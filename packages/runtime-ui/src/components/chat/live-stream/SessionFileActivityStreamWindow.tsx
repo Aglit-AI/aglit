@@ -1,6 +1,6 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileFrame } from '@aglit-ai/types';
 import { FileText, Minus, Plus } from 'lucide-react';
@@ -261,8 +261,27 @@ function SessionFileActivitySidebarItem({
   onSelect: () => void;
 }) {
   const diffStats = summarizeDiff(item.diff);
+  const rowRef = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const list = row?.parentElement;
+    if (!selected || !row || !list) {
+      return;
+    }
+
+    const rowBounds = row.getBoundingClientRect();
+    const listBounds = list.getBoundingClientRect();
+    if (rowBounds.top < listBounds.top) {
+      list.scrollTop += rowBounds.top - listBounds.top;
+    } else if (rowBounds.bottom > listBounds.bottom) {
+      list.scrollTop += rowBounds.bottom - listBounds.bottom;
+    }
+  }, [selected]);
+
   return (
     <button
+      ref={rowRef}
       type="button"
       onClick={onSelect}
       className={`flex w-full min-w-0 items-center gap-2 border-t border-black/10 px-3 py-2 text-left transition-colors ${
