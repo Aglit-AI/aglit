@@ -13,9 +13,9 @@
     <meta name="author" content="Aglit AI Inc." />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="language" content="English" />
-    <meta name="theme-color" content="#020617" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#020617" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#020617" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#ffffff" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 
     <!-- Open Graph / Facebook -->
@@ -52,18 +52,19 @@
 
     %AGLIT_HOME_STRUCTURED_DATA%
     <script src="/oauth-callback-bridge.js?v=20260509a"></script>
-    <!-- Inline critical styles to prevent white flash before CSS loads -->
+    <!-- Match the public website before the stylesheet and route chunks load. -->
     <style>
       :root {
+        color-scheme: light;
         font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
       html,
       body {
-        background-color: #020617;
+        background-color: #fff;
         margin: 0;
         padding: 0;
         min-height: 100vh;
-        color: #cbd5f5;
+        color: #000;
       }
       body {
         position: relative;
