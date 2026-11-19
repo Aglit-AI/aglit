@@ -212,11 +212,11 @@
               "properties": {
                 "darwin-arm64": {
                   "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.staging\\.[a-f0-9]{12}$"
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64(?:\\.staging\\.[a-f0-9]{12})?$"
                 },
                 "win32-x64": {
                   "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.staging\\.[a-f0-9]{12}$"
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64(?:\\.staging\\.[a-f0-9]{12})?$"
                 }
               }
             },
@@ -237,11 +237,11 @@
                   "properties": {
                     "darwin-arm64": {
                       "type": "string",
-                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging(?:\\.staging\\.[a-f0-9]{12})?$"
                     },
                     "win32-x64": {
                       "type": "string",
-                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging(?:\\.staging\\.[a-f0-9]{12})?$"
                     }
                   }
                 }
@@ -560,11 +560,11 @@
               "properties": {
                 "darwin-arm64": {
                   "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.staging\\.[a-f0-9]{12}$"
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64(?:\\.staging\\.[a-f0-9]{12})?$"
                 },
                 "win32-x64": {
                   "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.staging\\.[a-f0-9]{12}$"
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64(?:\\.staging\\.[a-f0-9]{12})?$"
                 }
               }
             },
@@ -585,11 +585,11 @@
                   "properties": {
                     "darwin-arm64": {
                       "type": "string",
-                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.darwin-arm64\\.environment-staging(?:\\.staging\\.[a-f0-9]{12})?$"
                     },
                     "win32-x64": {
                       "type": "string",
-                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging\\.staging\\.[a-f0-9]{12}$"
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+-runtime\\.win32-x64\\.environment-staging(?:\\.staging\\.[a-f0-9]{12})?$"
                     }
                   }
                 }

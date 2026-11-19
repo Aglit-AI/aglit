@@ -31,7 +31,13 @@ function validateCandidate(candidate){
  validate(candidate,schema.properties.candidate);
  if(candidate.tag==='staging'){
   need(candidate.version.endsWith('-staging.'+candidate.sourceCommit.slice(0,12)));
-  for(const platform of ['darwin-arm64','win32-x64'])need(candidate.runtimePins[platform].endsWith('.staging.'+candidate.sourceCommit.slice(0,12))&&candidate.runtimeEnvironmentPins.staging[platform].endsWith('.environment-staging.staging.'+candidate.sourceCommit.slice(0,12)));
+  const pins = [...Object.values(candidate.runtimePins), ...Object.values(candidate.runtimeEnvironmentPins.staging)];
+  const suffix = '.staging.' + candidate.sourceCommit.slice(0, 12);
+  if (pins.some(pin => /\.staging\.[a-f0-9]{12}$/.test(pin))) {
+   need(pins.every(pin => pin.endsWith(suffix)));
+  } else {
+   need(new Set(pins.map(pin => pin.split('-runtime.')[0])).size === 1);
+  }
  }
  return candidate;
 }

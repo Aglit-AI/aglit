@@ -156,10 +156,12 @@ function prepare(directory, {revision, bootstrap = false, typescript} = {}) {
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }
-async function pairRuntime(manifest, revision, manifestFile, channel = 'stable', advancePlatform, promotion = false) {
+async function pairRuntime(manifest, revision, manifestFile, channel = 'stable', advancePlatform,
+  {promotion = false, pairedDesktop = false} = {}) {
   need(['stable', 'canary', 'staging'].includes(channel), 'RELEASE_RUNTIME_CHANNEL');
   need(advancePlatform === undefined || channel === 'staging' && ['mac', 'win'].includes(advancePlatform) &&
     manifest.bin?.['aglit-staging'] === 'bin/aglit.cjs', 'RELEASE_STAGING_ADVANCE_PLATFORM');
+  const contract = require('./npm-runtime-contract.cjs');
   const platforms = manifest.os ? ['mac', 'win'].filter(platform => manifest.os.includes(platform === 'mac' ? 'darwin' : 'win32')) : ['mac'];
   need(platforms.length > 0, 'RELEASE_SUPPORTED_PLATFORMS');
   const readiness = require('./npm-runtime-readiness.cjs');
@@ -175,7 +177,6 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
     need(!Object.hasOwn(manifest, 'aglitDesktopRuntimeVersions') && process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined, 'RELEASE_STAGING_ONLY_PRODUCTION_PINS');
     const identity = require(path.join(path.dirname(manifestFile), 'src/environment.cjs')).current('staging').identity;
     const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
-    const contract = require('./npm-runtime-contract.cjs');
     const selected = platforms.map(platform => contract.runtimeVersion(version, platform, undefined, identity));
     let assertPreviousStaging;
     let peerIndex = -1;
@@ -215,14 +216,19 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
     let selected;
     try {
       const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
-      selected = process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined
-        ? Object.fromEntries(platforms.map(platform => [platform, require('./npm-runtime-contract.cjs').stagingRuntimeVersion(version, platform, revision)]))
-        : JSON.parse(process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS);
+      if (pairedDesktop) {
+        need(process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined, 'RELEASE_STAGING_RUNTIME_SELECTION');
+        selected = Object.fromEntries(platforms.map(platform => [platform, contract.runtimeVersion(version, platform)]));
+      } else {
+        selected = process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS === undefined
+          ? Object.fromEntries(platforms.map(platform => [platform, contract.stagingRuntimeVersion(version, platform, revision)]))
+          : JSON.parse(process.env.AGLIT_CLI_STAGING_RUNTIME_VERSIONS);
+      }
     } catch { need(false, 'RELEASE_STAGING_RUNTIME_SELECTION'); }
     need(selected && !Array.isArray(selected) && Object.keys(selected).sort().join(',') === platforms.slice().sort().join(',') &&
       platforms.every(platform => /^\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64)(?:\.staging\.[a-f0-9]{12})?$/.test(selected[platform] || '') &&
         selected[platform].includes(platform === 'mac' ? '-runtime.darwin-arm64' : '-runtime.win32-x64')), 'RELEASE_STAGING_RUNTIME_SELECTION');
-    const results = await Promise.allSettled(platforms.map(platform => readiness.qualifiedVersion(platform, selected[platform])));
+    const results = await Promise.allSettled(platforms.map(platform => readiness.qualifiedVersion(platform, selected[platform], {requireArchives: pairedDesktop})));
     const runtimeFailures = results.flatMap((result, index) => result.status === 'fulfilled' ? [] : [{
       platform: platforms[index], reason: /^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE',
     }]);
@@ -232,15 +238,24 @@ async function pairRuntime(manifest, revision, manifestFile, channel = 'stable',
     runtimes = channel === 'stable' ? await readiness.assertLatestReady(platforms) : await Promise.all(platforms.map(platform => readiness.ready(platform, 'canary')));
   }
   need(runtimes.every(runtime => runtime.sourceCommit === revision), 'RELEASE_RUNTIME_SOURCE_MISMATCH');
-  if (promotion) need(runtimes.every(runtime => !runtime.stagingBuildCustody), 'RELEASE_PRODUCTION_NATIVE_INSPECTION_REQUIRED');
+  if (pairedDesktop || promotion) need(runtimes.every(runtime => !runtime.stagingBuildCustody), 'RELEASE_PRODUCTION_NATIVE_INSPECTION_REQUIRED');
+  if (pairedDesktop && promotion) {
+    const latest = await readiness.assertLatestReady(platforms);
+    need(platforms.every((platform, index) =>
+      latest[index].platform === platform && latest[index].sourceCommit === revision &&
+      latest[index].runtimeVersion === runtimes[index].runtimeVersion &&
+      latest[index].archiveSha256 === runtimes[index].archiveSha256),
+    'RELEASE_PRODUCTION_RUNTIME_PINS_CHANGED');
+  }
   manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64', runtime.runtimeVersion]));
   if (scoped) {
     const identity = require(path.join(path.dirname(manifestFile), 'src/environment.cjs')).current('staging').identity;
     let staging;
     if (channel === 'staging') {
       const version = require('./package-release-version.cjs').packageVersion(root, 'desktop-app', revision, true);
-      const selected = platforms.map(platform => require('./npm-runtime-contract.cjs').runtimeVersion(version, platform, undefined, identity));
-      const results = await Promise.allSettled(platforms.map((platform,index) => readiness.qualifiedVersion(platform, selected[index])));
+      const selected = platforms.map(platform => contract.runtimeVersion(version, platform, undefined, identity));
+      const results = await Promise.allSettled(platforms.map((platform, index) =>
+        readiness.qualifiedVersion(platform, selected[index], {requireArchives: pairedDesktop})));
       const runtimeFailures = results.flatMap((result,index) => result.status === 'fulfilled' ? [] : [{platform:platforms[index],environment:'staging',reason:/^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE'}]);
       if (runtimeFailures.length) throw Object.assign(Error('RELEASE_STAGING_RUNTIME_NOT_QUALIFIED'), {code:'RELEASE_STAGING_RUNTIME_NOT_QUALIFIED',runtimeFailures});
       staging = results.map(result => result.value);
@@ -306,9 +321,12 @@ function registryMetadata(value, manifest, receipt, tag = 'latest') {
   }
   require('./host-release-privacy.cjs').assertPublicHostBytes(Buffer.from(JSON.stringify({version: publicVersion, readme: value.readme})));
 }
-function candidateResult(manifest, receipt, sourceCommit, environment = process.env) {
+function candidateEvidence(manifest, receipt, sourceCommit) {
   const value = {sourceCommit, version: manifest.version, integrity: receipt.integrity, sha256: receipt.sha256, candidate: true, tag: manifest.version.includes('-staging.')?'staging':'cli-candidate', runtimePins: manifest.aglitDesktopRuntimeVersions, ...(manifest.version.includes('-staging.')?{runtimeEnvironmentPins:manifest.aglitDesktopRuntimeEnvironments}:{})};
-  require('./cli-device-acceptance.cjs').validateCandidate(value);
+  return require('./cli-device-acceptance.cjs').validateCandidate(value);
+}
+function candidateResult(manifest, receipt, sourceCommit, environment = process.env) {
+  const value = candidateEvidence(manifest, receipt, sourceCommit);
   const file = environment.AGLIT_PIPELINE_RESULT_FILE;
   if (file !== undefined) {
     need(typeof file === 'string' && path.isAbsolute(file) && environment.AGLIT_PIPELINE_SOURCE_COMMIT === sourceCommit &&
@@ -454,7 +472,20 @@ async function main() {
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
     if (staging && !stagingPlatform) need(JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SHARED_STAGING_PLATFORMS');
-    if (!check || staging) {try{assertPreviousStaging=await pairRuntime(manifest, revision, path.join(stage, 'package.json'), staging||promotionCandidate?.tag==='staging' ? 'staging' : candidate ? 'canary' : 'stable', advancePlatform, promotionCandidate?.tag === 'staging');}catch(error){stagingSourceSelection?.assertUnchanged();if(supervised&&check&&stagingRuntimePending(error,revision))return;throw error;}}
+    if (!check || staging) {
+      const promoteStaging = promotionCandidate?.tag === 'staging';
+      const canonicalPromotion = promoteStaging && Object.values(promotionCandidate.runtimePins)
+        .every(version => !/\.staging\.[a-f0-9]{12}$/.test(version));
+      try {
+        assertPreviousStaging = await pairRuntime(manifest, revision, path.join(stage, 'package.json'),
+          staging || promoteStaging ? 'staging' : candidate ? 'canary' : 'stable', advancePlatform,
+          {promotion: promoteStaging, pairedDesktop: pairedDesktopPipeline || canonicalPromotion});
+      } catch (error) {
+        stagingSourceSelection?.assertUnchanged();
+        if (supervised && check && stagingRuntimePending(error, revision)) return;
+        throw error;
+      }
+    }
     if (staging && check) {
       stagingSourceSelection?.assertUnchanged();
       console.log(JSON.stringify({sourceCommit: revision, runtimePins: manifest.aglitDesktopRuntimeEnvironments?.staging, ready: true}));
@@ -479,6 +510,7 @@ async function main() {
       minifyCli(stage, members, minifierVersion);
     }
     const {artifact, receipt} = minifierVersion ? packAndScan(stage, directory, options, manifest, members) : original;
+    if (supervised && !stagingPlatform) candidateEvidence(manifest, receipt, revision);
     if(promotionCandidate?.tag==='staging')need(receipt.integrity===promotionCandidate.integrity&&receipt.sha256===promotionCandidate.sha256&&JSON.stringify(manifest.aglitDesktopRuntimeVersions)===JSON.stringify(promotionCandidate.runtimePins)&&JSON.stringify(manifest.aglitDesktopRuntimeEnvironments)===JSON.stringify(promotionCandidate.runtimeEnvironmentPins),'RELEASE_STAGING_ACCEPTED_BYTES_CHANGED');
     manifestForReadback = manifest; receiptForReadback = receipt;
     const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};

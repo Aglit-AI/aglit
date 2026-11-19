@@ -102,7 +102,7 @@ function observe(binding){
     need(fs.realpathSync(process.execPath)===resolved.executable&&
       plan.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY===(binding.supervisedStaging?binding.configuredStateDirectory:path.dirname(stateRoot)));
     files.unchanged(launchPath,launchHeld);
-    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,pairedDesktop:run.packagePath==='packages/cli'&&Object.values(run.config?.sources||{}).includes('packages/desktop-app'),branch:node.branch||''};
+    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,pairedDesktop:require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').isPairedDesktopRun(run),branch:node.branch||''};
   }
   throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE');
 }
@@ -147,6 +147,28 @@ function assertClosedPublisherAttempts(capability){
   const count=closedPublisherAttempts(binding,current.pipelineId,node.command,command.attempts.slice(0,-1));
   need(JSON.stringify(observe(binding))===JSON.stringify(current));return count;
 }
+function pairedDesktopFromFrozenGraph(input, projection) {
+ if (projection.pairedDesktop === true) return true;
+ // A still-installed origin can omit the flag. The admitted config digest
+ // binds the exact graph, and the graph must contain this bound command.
+ let text;
+ try {
+  text = execFileSync('git', ['show', input.source + ':packages/cli/.aglit/pipelines.yaml'], {
+   cwd: input.root, encoding: 'utf8', timeout: 15000, maxBuffer: 1024**2,
+   stdio: ['ignore', 'pipe', 'ignore'],
+  });
+ } catch { return false; }
+ if (require('node:crypto').createHash('sha256').update(text).digest('hex') !== projection.workflow.configRevision) return false;
+ const document = require('yaml').parseDocument(text, {uniqueKeys: true, maxAliasCount: 0});
+ need(document.errors.length === 0);
+ const {config, nodes} = require('../../packages/pipeline-app/scripts/package-pipeline-definition.cjs')
+  .compilePipelineConfig(document.toJS({maxAliasCount: 0}));
+ const node = nodes.find(value => value.key === projection.workflow.nodeKey);
+ need(node?.command === projection.command && (node.branch || '') === projection.graphBranch &&
+  (node.packageSource || 'packages/cli') === projection.packagePath);
+ return require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs')
+  .isPairedDesktopRun({packagePath: 'packages/cli', config, nodes});
+}
 function isAdmittedPipelinePublication(capability,packageName,platform,source){
   const binding=capabilities.get(capability);if(!binding)return false;need(binding.packageName===packageName&&binding.platform===platform&&binding.source===source);
   capability.assertUnchanged();return true;
@@ -183,7 +205,9 @@ function remoteStaging(input,assertSource){
   if(original){need(value.launchPath===launchPath&&JSON.stringify(value.projection)===JSON.stringify(original));files.unchanged(launchPath,heldLaunch);}else{original=value.projection;launchPath=value.launchPath;heldLaunch=held;}
   files.unchanged(config,heldConfig);files.unchanged(value.launchPath,held);return value.projection;
  };
- read();const capability=Object.freeze({branch:original.graphBranch,pairedDesktop:original.pairedDesktop===true,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
+ read();
+ const pairedDesktop = pairedDesktopFromFrozenGraph(input, original);
+ const capability=Object.freeze({branch:original.graphBranch,pairedDesktop,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
 }
 async function readNativePublication(){
  let body='';for await(const chunk of process.stdin){body+=chunk;need(body.length<=16384);}const input=JSON.parse(body);

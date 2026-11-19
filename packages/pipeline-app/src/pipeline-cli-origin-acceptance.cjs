@@ -4,10 +4,17 @@ const lifecycle=require('../../../scripts/deploy/cli-device-acceptance-report.cj
 const need=value=>{if(!value)throw Error('Current original CLI promotion acceptance denied');};
 const same=(a,b)=>a&&b&&Object.keys(a).sort().join(',')===Object.keys(b).sort().join(',')&&Object.keys(a).every(key=>a[key]===b[key]);
 function selector(value){lifecycle.validate(value,schema.$defs.request);return value;}
+function isPairedDesktopRun(run) {
+ if (run?.packagePath !== 'packages/cli') return false;
+ if (Object.values(run.config?.sources || {}).includes('packages/desktop-app')) return true;
+ // Current definitions record working directories on the compiled command graph.
+ return Array.isArray(run.nodes) && ['mac', 'windows'].every(branch => run.nodes.some(node =>
+   node.branch === branch && node.command === 'build' && node.packageSource === 'packages/desktop-app'));
+}
 function project({run,pipeline,repository,node,attempt,request,verified,binding,readResult}){
  selector(request);
  const packagePath=node?.packageSource??run?.packagePath;
- const pairedDesktop=run?.packagePath==='packages/cli'&&Object.values(run.config?.sources||{}).includes('packages/desktop-app');
+ const pairedDesktop=isPairedDesktopRun(run);
  const publication=!!(node?.command&&['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(node.command)&&['packages/desktop-app','packages/cli'].includes(packagePath));
  const feature=!!(node?.agent&&node.acceptance&&node.acceptance.target!=='cli');
  need(run&&!run.imported&&run.status==='running'&&run.id===request.runId&&run.pipelineId===request.pipelineId&&run.sourceCommit===request.sourceCommit&&run.configRevision===request.configRevision&&(feature||publication||packagePath==='packages/cli'));
@@ -55,4 +62,4 @@ function validateFeatureCandidate(value,expected){
  require('./pipeline-agent-acceptance.cjs').validateCandidate(value.candidate);need(value.candidate.sourceCommit===expected.sourceCommit);
  return value;
 }
-module.exports={selector,project,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};
+module.exports={selector,project,isPairedDesktopRun,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};
