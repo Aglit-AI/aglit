@@ -38,7 +38,7 @@ import {
   executeToolsChildRequiresApproval,
 } from './shared/executeToolsModel';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
-import { getNativeActionExecutions } from './shared/nativeActionExecutions';
+import { getNativeActionExecutions, getNativeActionLabel } from './shared/nativeActionExecutions';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from './utils/toolPreview';
@@ -689,7 +689,7 @@ function ToolDetailDialogComponent({
         className="mt-1 block w-full rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-950">
         {visibleExecuteToolsChildren.map(child => (
           <option key={child.id} value={child.id}>{child.metadata?.source === 'open_automation'
-            ? `Native action: ${String(child.metadata.nativeTool ?? 'device action')}${child.isError ? ' (failed)' : ''}`
+            ? `${getNativeActionLabel(child)}${child.isError ? ' (failed)' : ''}`
             : resolvePresentation({ execution: child }).actionTitle}</option>
         ))}
       </select>
@@ -709,10 +709,12 @@ function ToolDetailDialogComponent({
                   ? 'border-neutral-950 bg-neutral-950 text-white'
                   : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400 hover:text-neutral-950'
               }`}
-              title={resolvePresentation({ execution: childTool }).actionTitle}
+              title={childTool.metadata?.source === 'open_automation'
+                ? getNativeActionLabel(childTool)
+                : resolvePresentation({ execution: childTool }).actionTitle}
             >
               {childTool.metadata?.source === 'open_automation' ? (
-                <span>{String(childTool.metadata.nativeTool ?? 'Device action').replaceAll('_', ' ')}{childTool.isError ? ' (failed)' : ''}</span>
+                <span>{getNativeActionLabel(childTool)}{childTool.isError ? ' (failed)' : ''}</span>
               ) : <ToolPillDisplay tool={childTool} maxLabelLength={56} />}
             </button>
           );

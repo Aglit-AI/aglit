@@ -32,6 +32,16 @@ export const getNativeActionExecutions = (tool: ToolExecutionRecord): ToolExecut
     : [];
 };
 
+/** Prefer the host's display label; normalize method names only for saved legacy audits. */
+export const getNativeActionLabel = (tool: ToolExecutionRecord): string => {
+  const metadata = object(tool.metadata);
+  const label = metadata?.nativeActionLabel;
+  if (typeof label === 'string' && label.trim()) return label.trim();
+  const method = typeof metadata?.nativeTool === 'string' ? metadata.nativeTool : 'Device action';
+  const words = method.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_./-]+/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /** A native action is nested only when its host-recorded parent is in this same
  * conversation page. Unmatched actions and distinct retries remain visible. */
 export const groupNativeActionExecutions = (
