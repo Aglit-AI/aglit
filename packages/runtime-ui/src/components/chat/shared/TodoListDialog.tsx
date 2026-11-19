@@ -6,6 +6,7 @@
  */
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { ExpandableText } from '@/components/shared/ExpandableText';
+import { OverlayLayerContext } from '@/components/overlayLayer';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
@@ -719,6 +720,7 @@ export const TodoListDialog = memo(function TodoListDialog({
   }
 
   return ReactDOM.createPortal(
+    <OverlayLayerContext.Provider value={100002}>
     <div className="fixed inset-0 z-[100002]">
       <button
         type="button"
@@ -869,7 +871,8 @@ export const TodoListDialog = memo(function TodoListDialog({
           resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         />
       )}
-    </div>,
+    </div>
+    </OverlayLayerContext.Provider>,
     document.body
   );
 });
