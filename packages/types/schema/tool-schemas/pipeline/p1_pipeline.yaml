@@ -1,16 +1,64 @@
 {
   "p1_pipeline": {
     "displayName": "Pipelines",
-    "description": "Inspect and manage pipelines on the explicitly selected authorized computer. UI and agents share the same device-owned controller, tool approval policy, and authenticated account scope. Writes require the exact account owner; repository holds, run revisions, native admission and production approval gates remain enforced. Device and employee routing use the normal tool execution envelope; there is no separate pipeline pairing.",
+    "description": "Inspect and manage pipelines on the explicitly selected authorized computer. UI and agents share the same device-owned controller, tool approval policy, and authenticated account scope. Writes require the exact account owner; repository holds, run revisions, native admission and production approval gates remain enforced. Device and employee routing use the normal tool execution envelope; there is no separate pipeline pairing. Agent workflows must report their original outcome and proof with report_workflow_result before finishing; only their exact admitted task execution can report. Native closure and existing QA gates remain required.",
     "x_aglit_ai_autoexecute": [
       "get",
       "get_run",
       "list",
       "list_runs",
-      "log"
+      "log",
+      "report_workflow_result"
     ],
     "inputSchema": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "attempt_id",
+            "status",
+            "response",
+            "proof"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "report_workflow_result"
+            },
+            "attempt_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The exact admitted workflow attempt ID supplied in this task instruction. Must match authenticated task run context."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "succeeded",
+                "failed",
+                "blocked"
+              ]
+            },
+            "response": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24000,
+              "description": "Original agent response explaining the outcome. Preserve any required structured QA report as this response; do not replace evidence with a summary."
+            },
+            "proof": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "description": "Original bounded evidence references or the concrete original failure/input blocker. They do not replace existing native QA proof checks."
+            }
+          }
+        },
         {
           "type": "object",
           "additionalProperties": false,

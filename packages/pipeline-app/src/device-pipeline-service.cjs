@@ -500,7 +500,7 @@ function createDevicePipelineService(options = {}) {
   function retainResult(run,attempt,receipt){
     if(!['running','waiting','succeeded','failed'].includes(receipt?.status)||(receipt.status!=='running'&&receipt.closureConfirmed!==true)||!receipt.result)return;
     const admitted=read(path.join(attemptDirectory(run,attempt),'launch.json'),null);
-    try{const result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;}catch{attempt.resultUnavailable=true;}
+    try{const result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);let preview=result.message;try{const report=JSON.parse(result.message);if(report?.kind==='aglit-workflow-result-v1'&&['succeeded','failed','blocked'].includes(report.status)&&report.sourceCommit===run.sourceCommit&&typeof report.response==='string'&&Array.isArray(report.proof))preview=report.response;}catch{}attempt.resultPreview=preview.slice(0,500);attempt.resultTruncated=result.truncated||preview.length>500;}catch{attempt.resultUnavailable=true;}
   }
   function readCliAcceptanceProjection(input,verified){
     require('./pipeline-cli-origin-acceptance.cjs').selector(input);
@@ -815,6 +815,10 @@ function createDevicePipelineService(options = {}) {
           attemptId:attempt.id,nodeKey:command.key,
           stepName:run.nodes.find(node=>node.key===command.key)?.name || command.key,
           pipelineName:run.config.name,status:command.status,completedAt:attempt.completedAt,
+          ...(attempt.task ? {task:clone(attempt.task)} : {}),
+          ...(attempt.error ? {error:attempt.error} : {}),
+          ...(read(path.join(attemptDirectory(run,attempt),'result.json'),null) ?
+            {result:validatePipelineResult(read(path.join(attemptDirectory(run,attempt),'result.json'),null))} : {}),
         });
         if(result?.delivered) { attempt.completionBroadcastedAt=now();saveRun(run); }
       } catch { /* Shared push failures must not block Pipeline progression. */ }

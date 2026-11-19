@@ -26,7 +26,7 @@ export class PipelineTool extends BaseTool {
       const storage = container.resolve<FileStorageManager>('StorageManager');
       const owner = await currentModelOwner(storage);
       const deviceId = getLocalSessionDeviceId();
-      const caller = context?.metadata?.remoteAuth?.userEmail;
+      const caller = (context?.metadata?.remoteAuth as {userEmail?: unknown} | undefined)?.userEmail;
       const remote = context?.isRemoteSession === true || caller !== undefined || context?.publicApiAccessToken !== undefined;
       const conflictingUser = !!context?.userId && context.userId !== owner.ownerId;
       const matchingEmail = typeof caller === 'string' && !!owner.email &&
@@ -44,6 +44,20 @@ export class PipelineTool extends BaseTool {
       };
       if (reads.has(action)) await waitForDevicePipelineStartup();
       await assertCurrent();
+      if (action === 'report_workflow_result') {
+        const taskId = context?.metadata?.taskId, runId = context?.metadata?.taskRunId;
+        const ownerId = context?.metadata?.taskRunOwnerId;
+        if (typeof taskId !== 'string' || typeof runId !== 'string' || typeof ownerId !== 'string' ||
+            typeof context?.sessionId !== 'string' || typeof context?.employeeId !== 'string' ||
+            runId !== args.attempt_id) throw Error('Invalid current Pipeline workflow execution context');
+        const {createDevicePipelineAgentAdapter} = await import('../../../../core/device-pipeline-agent-adapter');
+        const result = await createDevicePipelineAgentAdapter().reportWorkflowResult({
+          attemptId:args.attempt_id,status:args.status,response:args.response,proof:args.proof,
+          taskId,ownerId,sessionId:context.sessionId,employeeId:context.employeeId,
+        });
+        await assertCurrent();
+        return this.createSuccessResult(result);
+      }
       const service = getDevicePipelineRuntime();
       let result: unknown;
       switch (action) {
