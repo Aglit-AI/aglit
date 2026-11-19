@@ -14,6 +14,9 @@ function main(args=process.argv.slice(2)){
    }
    const r=cp.spawnSync('/usr/bin/codesign',args,{stdio:'inherit'});if(r.error)throw Error('Native signature inspection failed');process.exitCode=r.status??1;
   }
- }catch{process.stderr.write('Private Desktop signing failed; existing keychains preserved.\n');process.exitCode=1;}
+ }catch(error){
+  if(error?.code==='MAC_SIGNING_NATIVE_STATUS')process.stderr.write(error.message+'\n');
+  process.stderr.write('Private Desktop signing failed; existing keychains preserved.\n');process.exitCode=1;
+ }
 }
 module.exports={main};if(require.main===module)main();

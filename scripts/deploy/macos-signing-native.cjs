@@ -1,6 +1,8 @@
 "use strict";
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
 const context=require('./macos-signing-keychain.cjs');
+const timestampServiceUnavailable=-67885; // Security.framework errSecTimestampServiceNotAvailable
+const signingStages=new Set(['open','identity','static-code','signer-create','sign']);
 function need(v){if(!v)throw Error('Exact private Desktop signing operation required');}
 function parseSigningArguments(args,env){
  need(Array.isArray(args)&&args.every(a=>typeof a==='string')&&args.length<64);
@@ -36,6 +38,11 @@ function signMacCode(args,{env=process.env,timeout=120000}={}){
  const input=parseSigningArguments(args,{...env,...scoped});
  const result=cp.spawnSync('/usr/bin/python3',['-I',path.join(__dirname,'macos-signing-native.py')],{input:JSON.stringify(input),encoding:'utf8',timeout,stdio:['pipe','pipe','pipe'],env:{...env,...scoped}});
  let proof;try{proof=JSON.parse(result.stdout||'null');}catch{}
+ if(!result.error&&result.status!==0&&proof?.signed===false&&signingStages.has(proof.stage)&&Number.isInteger(proof.status)&&proof.status!==0){
+  const message=proof.stage==='sign'&&proof.status===timestampServiceUnavailable
+   ? 'The timestamp service is not available.' : `Native signer failed at ${proof.stage} (OSStatus ${proof.status}).`;
+  throw Object.assign(new Error(message),{code:'MAC_SIGNING_NATIVE_STATUS'});
+ }
  need(!result.error&&result.status===0&&proof?.signed===true&&proof.identityKeyIsOwned===true);
  const checked=cp.spawnSync('/usr/bin/codesign',['--verify','--strict',...(input.deep?['--deep']:[]),input.target],{encoding:'utf8',timeout,stdio:['ignore','pipe','pipe']});
  need(!checked.error&&checked.status===0);return {status:0,stdout:'',stderr:''};
