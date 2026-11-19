@@ -340,32 +340,6 @@ const getDialogKindPriority = (kind?: LastDialogKind | null): number => {
   return dialogKindPriority[kind] ?? 0;
 };
 
-const minNumber = (values: number[], fallback = 0): number => {
-  if (values.length === 0) {
-    return fallback;
-  }
-  let min = values[0]!;
-  for (let index = 1; index < values.length; index += 1) {
-    if (values[index]! < min) {
-      min = values[index]!;
-    }
-  }
-  return min;
-};
-
-const maxNumber = (values: number[], fallback = 0): number => {
-  if (values.length === 0) {
-    return fallback;
-  }
-  let max = values[0]!;
-  for (let index = 1; index < values.length; index += 1) {
-    if (values[index]! > max) {
-      max = values[index]!;
-    }
-  }
-  return max;
-};
-
 const conversationMessageKey = (message: SessionMessage | undefined): string => {
   if (!message) {
     return '';
@@ -834,11 +808,6 @@ const mergeConversationPreservingLocalStateUnsafe = (
   }
   const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
 
-  const incomingTimestamps = nextMessages
-    .map(message => normalizeDialogTimestamp(message.timestamp))
-    .filter(timestamp => timestamp > 0);
-  const incomingWindowStart = minNumber(incomingTimestamps);
-  const incomingWindowEnd = maxNumber(incomingTimestamps);
   const incomingFallbackKeys = new Set(nextMessages.map(conversationMessageFallbackKey));
   const incomingIsPartialNewestPage = hasPartialMessageWindow(sanitizedConversation);
   const shouldPreserveExistingMessages =
@@ -896,14 +865,10 @@ const mergeConversationPreservingLocalStateUnsafe = (
     // longer. Length is not freshness: a session id can outlive a dev-data reset, and keeping the
     // larger snapshot would permanently render the previous conversation for that id. Optimistic
     // queued/client messages were handled above; partial or causally older snapshots still merge.
-    if (!shouldPreserveExistingMessages) {
-      return false;
-    }
-    if (!incomingIsPartialNewestPage || incomingWindowEnd <= 0) {
-      return true;
-    }
-    const timestamp = normalizeDialogTimestamp(message.timestamp);
-    return timestamp < incomingWindowStart || timestamp > incomingWindowEnd;
+    // A partial page cannot establish that an omitted message was removed. The original ask
+    // may be pinned before the newest tail, so its timestamp range is not a contiguous window.
+    // Reconcile matching identities above; retain other loaded rows until a complete hydrate.
+    return shouldPreserveExistingMessages;
   });
   const mergedMessages = sortMessagesByCausalOrder(
     dedupeMessages(
