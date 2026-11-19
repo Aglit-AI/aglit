@@ -4,10 +4,11 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
+const {request: requestRegistry} = require('../../../scripts/deploy/npm-runtime-readiness.cjs');
+const {retainAcceptedPublication} = require('../../../scripts/deploy/npm-publication-pending.cjs');
 const root = path.resolve(__dirname, '..');
 const registry = 'https://registry.npmjs.org/';
 const uploadTag = 'sdk-upload';
-const registryReadTimeoutMs = 15_000;
 const registryRetryIntervalMs = 15_000;
 const registryReadbackBudgetMs = 15 * 60_000;
 function need(value, message) { if (!value) throw Error(message); }
@@ -104,7 +105,7 @@ function inspect(artifact) {
   return JSON.parse(result.stdout);
 }
 async function readPublicPackage(manifest, integrity) {
-  const response = await fetch(registry + '@aglit-ai%2fsdk', {cache: 'no-store', signal: AbortSignal.timeout(registryReadTimeoutMs)});
+  const response = await requestRegistry(registry + '@aglit-ai%2fsdk', {cache: 'no-store'});
   if (response.status === 404) return {};
   need(response.ok, 'SDK public registry readback unavailable');
   const value = await response.json(), version = value.versions?.[manifest.version];
@@ -121,8 +122,8 @@ async function archiveAvailable(version, receipt) {
   const url = new URL(version.dist.tarball);
   need(url.origin === new URL(registry).origin && !url.username && !url.password && !url.search && !url.hash &&
     url.pathname === '/@aglit-ai/sdk/-/sdk-' + receipt.version + '.tgz', 'SDK public archive URL differs');
-  const response = await fetch(url, {cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(registryReadTimeoutMs)});
-  if (response.status === 404 || response.status === 429 || response.status >= 500) {
+  const response = await requestRegistry(url, {cache: 'no-store'});
+  if (response.status === 404) {
     await response.body?.cancel();
     return false;
   }
@@ -177,7 +178,35 @@ async function main() {
     fs.writeFileSync(checkpoint, JSON.stringify(receipt) + '\n', {flag: 'wx', mode: 0o600});
   }
   if (args[0] === '--check') { console.log(JSON.stringify({...receipt, published: false})); return; }
-  const verify = args[0] === '--verify';
+  const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
+  const readPublic = () => readPublicPackage(manifest, receipt.integrity);
+  const isCurrent = value => value.latest === manifest.version && archiveAvailable(value.version, receipt);
+  if (args[0] === '--verify') {
+    let current;
+    try {
+      current = await readPublic();
+      if (await isCurrent(current)) {
+        console.log(JSON.stringify({...receipt, published: true, reused: true}));
+        return;
+      }
+    } catch (error) {
+      // Request failures are classified by the shared registry reader. An
+      // interrupted body read can also surface after fetch has returned headers.
+      if (error.code !== 'NPM_RUNTIME_REGISTRY_UNAVAILABLE' &&
+          error.name !== 'TimeoutError' &&
+          !(error instanceof TypeError && error.message === 'terminated')) throw error;
+    }
+    if (current?.latest !== manifest.version) {
+      need(advancesLatest(manifest.version, current?.latest), 'SDK latest has already advanced');
+    }
+    const saved = evidence.read(intentFile);
+    const accepted = saved && JSON.parse(saved.bytes);
+    if (accepted?.accepted === true && accepted.kind === receipt.kind &&
+        accepted.name === receipt.name && accepted.version === receipt.version &&
+        accepted.sha256 === receipt.sha256 && accepted.integrity === receipt.integrity &&
+        retainAcceptedPublication(manifest.name, manifest.version)) return;
+    throw Error('SDK public version is not available yet');
+  }
   const publicationConfig = path.join(directory, 'publication-npmrc');
   const writeRegistry = (args, beforeWrite) => {
     const token = require('../../../scripts/dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
@@ -188,15 +217,12 @@ async function main() {
       return npm([...args, '--registry', registry, '--logs-max=0', '--json'], {...options, env: {...options.env, NPM_CONFIG_USERCONFIG: publicationConfig}});
     } finally { fs.writeFileSync(publicationConfig, 'registry=' + registry + '\n', {mode: 0o600}); }
   };
-  const readPublic = () => readPublicPackage(manifest, receipt.integrity);
   const initial = await readPublic();
-  if (initial.latest === manifest.version && await archiveAvailable(initial.version, receipt)) {
+  if (await isCurrent(initial)) {
     console.log(JSON.stringify({...receipt, published: true, reused: true}));
     return;
   }
-  need(!verify, 'SDK public version is not available yet');
   need(initial.latest === manifest.version || advancesLatest(manifest.version, initial.latest), 'SDK latest has already advanced');
-  const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
   // A release uploaded by earlier tooling may already be latest while its archive propagates.
   if (initial.latest !== manifest.version || !initial.version) {
     if (fs.existsSync(intentFile)) {
@@ -225,7 +251,7 @@ async function main() {
   }
   console.log(JSON.stringify({...receipt, accepted: true, published: false}));
   if (await finish(await readPublic())) { console.log(JSON.stringify({...receipt, published: true})); return; }
-  if (require('../../../scripts/deploy/npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
+  if (retainAcceptedPublication(manifest.name, manifest.version)) return;
   const deadline = Date.now() + registryReadbackBudgetMs;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, registryRetryIntervalMs));
