@@ -1,6 +1,7 @@
 'use strict';
 // One shared download store, serialized across native lanes and idle retirement.
-// Unknown/interrupted locks are evidence, never permission to remove a lock.
+// Unknown/interrupted locks are evidence. A lock whose recorded owner process no longer
+// exists on this device is archived (renamed, not deleted) so it cannot block every later build.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const GiB = 1024 ** 3;
@@ -37,6 +38,17 @@ function storeOccupied(store) {
   try { fs.lstatSync(path.join(path.dirname(store), '.package-store-lock')); return true; }
   catch (error) { if (error.code === 'ENOENT') return false; throw error; }
 }
+function reclaimDeadOwner(lock) {
+  let owner;
+  try { owner = JSON.parse(fs.readFileSync(path.join(lock, 'owner.json'), 'utf8')); } catch { return false; }
+  if (!Number.isSafeInteger(owner?.pid) || owner.pid <= 1 || owner.pid === process.pid) return false;
+  try { process.kill(owner.pid, 0); return false; }
+  catch (error) { if (error.code !== 'ESRCH') return false; }
+  const archived = lock + '.reclaimed-' + Date.now() + '-' + owner.pid;
+  try { fs.renameSync(lock, archived); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+  console.error('Pipeline package store lock from exited process ' + owner.pid + ' archived at ' + archived);
+  return true;
+}
 async function acquireStore({ store, jobId, authorize = async () => {}, stopped = () => false, wait = true }) {
   storeRoot(store); await privateDirectory(path.dirname(store),authorize); await privateDirectory(store,authorize);
   const lock = path.join(path.dirname(store), '.package-store-lock'), owner = path.join(lock, 'owner.json');
@@ -48,6 +60,7 @@ async function acquireStore({ store, jobId, authorize = async () => {}, stopped 
     try { if(process.platform==='win32')require('./pipeline-windows-private.cjs').createExclusiveDirectory(lock);else fs.mkdirSync(lock, { mode: 0o700 }); break; }
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
+      if (reclaimDeadOwner(lock)) continue;
       if (!wait || Date.now() - started > 600000) throw Error('Pipeline package store occupied; existing owner preserved');
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
