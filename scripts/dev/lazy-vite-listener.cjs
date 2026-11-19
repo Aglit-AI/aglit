@@ -4,9 +4,18 @@ const net = require('node:net');
 // Keep the public port stable while loading each independent Vite graph only
 // when used. TCP forwarding also carries HMR upgrades without rewriting URLs.
 async function listenLazyVite({
-  port, create, idleMs = 5 * 60 * 1000, startupWaitMs = 12_000,
+  port, create,
+  // Vite 8's native resolver plugin keeps JS callbacks alive after close(), so every
+  // retired generation permanently pins its module graph (40-95 MB each; 42 of them
+  // reached 4 GB). Idle retirement therefore frees nothing and only multiplies
+  // generations; it is opt-in (finite idleMs) and off by default.
+  idleMs = Infinity, startupWaitMs = 12_000,
   coldStartDeadlineMs = 5 * 60 * 1000, onColdStartStalled,
+  // After this many generations, ask the supervisor to recycle the process
+  // (the only way to release the pinned graphs) instead of creating another one.
+  maxGenerations = 4, onGenerationBudgetExceeded,
 }) {
+  let generations = 0;
   let starting;
   let vite;
   let closed = false;
@@ -20,7 +29,7 @@ async function listenLazyVite({
     idleTimer = undefined;
   };
   const scheduleIdleClose = () => {
-    if (closed || active || !vite) return;
+    if (closed || active || !vite || !Number.isFinite(idleMs)) return;
     cancelIdleClose();
     const timer = setTimeout(() => {
       reloading = reloading.catch(() => {}).then(async () => {
@@ -92,6 +101,7 @@ async function listenLazyVite({
           await retiring.catch(() => {});
           if (closed) throw Error('Development listener closed during initialization');
           candidate = await create();
+          generations++;
           if (closed) throw Error('Development listener closed during initialization');
           await listen(candidate);
           vite = candidate;
@@ -154,10 +164,15 @@ async function listenLazyVite({
     reload() {
       reloading = reloading.catch(() => {}).then(async () => {
         if (closed || !starting) return;
+        if (generations >= maxGenerations && onGenerationBudgetExceeded) {
+          onGenerationBudgetExceeded(generations);
+          return;
+        }
         const previous = await starting;
         let candidate;
         try {
           candidate = await create();
+          generations++;
           await listen(candidate);
           if (closed) { await candidate.close(); return; }
         } catch (error) {

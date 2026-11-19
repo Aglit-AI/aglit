@@ -123,6 +123,21 @@ const getSharedRevokeCache = (): SharedRevokeCache | null => {
 
 const isolateRevokeChecks = new Map<string, { revoked: boolean; originCheckedAt: number }>();
 const ISOLATE_ORIGIN_REVOKE_RECHECK_MS = 60_000;
+const ISOLATE_REVOKE_CHECKS_MAX_ENTRIES = 4096;
+
+// One entry per canonical session id would otherwise grow for the isolate's lifetime.
+const rememberIsolateRevokeCheck = (
+  canonicalSessionId: string,
+  state: { revoked: boolean; originCheckedAt: number }
+): void => {
+  isolateRevokeChecks.delete(canonicalSessionId);
+  isolateRevokeChecks.set(canonicalSessionId, state);
+  while (isolateRevokeChecks.size > ISOLATE_REVOKE_CHECKS_MAX_ENTRIES) {
+    const oldest = isolateRevokeChecks.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    isolateRevokeChecks.delete(oldest);
+  }
+};
 
 const sharedRevokeRequest = (canonicalSessionId: string): Request => {
   const digest = createHash('sha256').update(canonicalSessionId).digest('hex');
@@ -1641,7 +1656,7 @@ export class AuthorizationService {
         await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`);
         return true;
       }
-      isolateRevokeChecks.set(canonicalSessionId, {
+      rememberIsolateRevokeCheck(canonicalSessionId, {
         revoked: true,
         originCheckedAt: Date.now(),
       });
@@ -2108,7 +2123,7 @@ export class AuthorizationService {
       }
       const shared = await readSharedRevokeState(canonicalSessionId);
       if (shared != null) {
-        isolateRevokeChecks.set(canonicalSessionId, {
+        rememberIsolateRevokeCheck(canonicalSessionId, {
           revoked: shared,
           originCheckedAt: Date.now(),
         });
@@ -2126,7 +2141,7 @@ export class AuthorizationService {
         cacheTtl: SESSION_REVOKE_CACHE_TTL_SECONDS,
       } as any);
       const isRevoked = Boolean(revoked);
-      isolateRevokeChecks.set(canonicalSessionId, {
+      rememberIsolateRevokeCheck(canonicalSessionId, {
         revoked: isRevoked,
         originCheckedAt: Date.now(),
       });
