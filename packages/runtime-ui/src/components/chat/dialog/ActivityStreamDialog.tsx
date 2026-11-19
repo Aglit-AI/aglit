@@ -111,6 +111,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       <LiveStreamWindow
         event={stream}
         interactionBlocked={interactionBlocked}
+        suppressInteractionBlockedNotice={audit}
         attachmentSessionId={sessionId ?? stream.sessionId}
         signalingSessionId={sessionId ?? stream.sessionId}
         variant="full"
