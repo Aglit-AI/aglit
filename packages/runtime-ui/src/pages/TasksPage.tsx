@@ -3727,6 +3727,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                   runningTaskId={runningTaskId}
                   summaries={statusFilteredTaskSummaries}
                   dependencySummaries={combinedTaskSummaries}
+                  hydrateConversations={false}
                   visibleColumnIds={visibleTaskColumnIds}
                   loading={tasksLoading}
                   compactCards
