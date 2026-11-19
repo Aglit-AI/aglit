@@ -85,7 +85,7 @@ import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
+import { readPersistedTaskPresentationMetadata, resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -1143,12 +1143,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // The identifier remains routing context only; the normal authenticated, device-scoped stream
   // APIs still authorize every state/frame/viewer request.
   const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId);
-  const { participants: sharedParticipants } = useAssignedStreamDevices({
-    enabled: isOpen && Boolean(effectiveLiveMapSessionId),
+  const dockParticipants = effectiveLiveMapSessionId === sessionId && effectiveRemoteDeviceId === deviceId
+    ? props.streamParticipants
+    : undefined;
+  const { participants: fetchedParticipants } = useAssignedStreamDevices({
+    enabled: dockParticipants === undefined && isOpen && Boolean(effectiveLiveMapSessionId),
     sessionId: effectiveLiveMapSessionId,
     employeeId,
     deviceId: effectiveRemoteDeviceId,
   });
+  const sharedParticipants = dockParticipants ?? fetchedParticipants;
   const liveStreamMapRaw = useLiveStreamStore(state =>
     effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
   );
@@ -2564,6 +2568,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handoffStreamSessionId: publicStreamOnlySessionId,
       currentSession,
       employeeId,
+      deviceId: effectiveRemoteDeviceId,
       isPublicLayout,
       storeActiveSession,
       storeSessionEnded,
@@ -3198,6 +3203,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     deviceId: effectiveRemoteDeviceId,
   });
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
+  const savedTaskContext = sessionTitleSource?.sessionContext;
+  const embeddedTaskMetadata = readPersistedTaskPresentationMetadata(
+    savedTaskContext && 'task' in savedTaskContext ? savedTaskContext.task : null
+  );
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project: persistedTaskMetadata?.project,
     deviceId: effectiveRemoteDeviceId,
@@ -7959,20 +7968,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {deleteDialog}
         {(
           <ChatToolApprovalDialog
-            pendingApprovals={currentSession?.pendingApprovals ?? []}
-            ownerScope={
-              effectiveRemoteDeviceId && currentSession?.employeeId
-                ? {
-                    deviceId: effectiveRemoteDeviceId,
-                    employeeId: currentSession.employeeId,
-                  }
-                : undefined
-            }
             taskId={linkedTaskId}
-            ticketId={persistedTaskMetadata?.ticketLabel}
-            taskTitle={persistedTaskTitle}
+            ticketId={persistedTaskMetadata?.ticketLabel || embeddedTaskMetadata.ticketLabel}
+            taskTitle={persistedTaskTitle || embeddedTaskMetadata.title || (linkedTaskId ? baseSessionTitle : undefined)}
             pendingApproval={effectivePendingApproval}
-            shouldShow={shouldShowApprovalDialog && !isMiniChatDialog}
+            shouldShow={isOpen && shouldShowApprovalDialog && !isMiniChatDialog}
             approvalExecution={approvalMockExecution}
             approvalRequestText={approvalRequestText}
             approvalPreview={approvalPreview}
@@ -7980,10 +7980,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             isApproving={approvalLoadingState.isApproving}
             isRejecting={approvalLoadingState.isRejecting}
             trackChatInteraction={trackChatInteraction}
-            onApproveAllTools={handleAvatarApproveAllTools}
             onDismiss={dismissApprovalDialog}
             onApproveTool={handleApproveTool}
-            onRequestToolRejection={requestToolRejection}
+            onRejectTool={handleRejectTool}
           />
         )}
         <ChatReasoningDialogs

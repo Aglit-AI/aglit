@@ -53,13 +53,20 @@ export function observeOpenAutomationCapture(result: NativeRecord): CodexNativeO
   const bytes = Buffer.from(images[0].data, 'base64');
   if (bytes.length > 10 * 1024 * 1024 || bytes.toString('base64') !== images[0].data ||
       createHash('sha256').update(bytes).digest('hex') !== receipt.sha256) return invalid();
+  const bound = bindOpenAutomationTarget(receipt.backend, target as OpenAutomationCapture['target']);
+  return { targets: [bound], frameTarget: bound,
+    image: { data: images[0].data, mimeType: String(images[0].mimeType) } };
+}
+
+/** Build the same stable stream identity for a brokered target and its later frames. */
+export function bindOpenAutomationTarget(backend: string, target: OpenAutomationCapture['target']) {
   const identity = createHash('sha256').update(JSON.stringify([
-    receipt.backend, target.appId, target.windowId ?? null, target.tabId ?? null,
+    backend, target.appId, target.windowId ?? null, target.tabId ?? null,
     // Titles can change during navigation. Exact native IDs retain the live
     // target; snapshot-only desktop captures still need their original title.
     target.tabId || target.windowId ? null : target.windowName,
   ])).digest('hex').slice(0, 24);
-  const bound = {
+  return {
     key: `open-automation:${identity}`, streamId: `open-automation-${identity}`,
     streamType: target.tabId ? 'browser' as const : 'app' as const,
     appId: target.appId, appName: target.appName,
@@ -68,6 +75,4 @@ export function observeOpenAutomationCapture(result: NativeRecord): CodexNativeO
     ...(target.windowId && !target.tabId ? { nativeWindowIdentity: true as const } : {}),
     canFocus: Boolean(target.tabId),
   };
-  return { targets: [bound], frameTarget: bound,
-    image: { data: images[0].data, mimeType: String(images[0].mimeType) } };
 }

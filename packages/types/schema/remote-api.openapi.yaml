@@ -957,6 +957,8 @@ paths:
                 properties:
                   success:
                     type: boolean
+  /chats/{sessionId}/notification-presentation/{eventId}:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1notification-presentation~1{eventId}
   /chats/{sessionId}/viewed-update:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1viewed-update
   /chats/{sessionId}/stop:
@@ -1992,6 +1994,35 @@ paths:
                     description: Authenticated ciphertext containing the session state, signed device identity proof, and request/response binding.
         '401': {description: Signed encrypted session required}
         '403': {description: Device or account access denied}
+    delete:
+      operationId: revokeEstablishedRemoteAuth
+      summary: Revoke the signed-in viewer's own device enrollment
+      description: Uses the existing signed and encrypted viewer session. The receiving computer revokes its key binding and durably queues revocation on trusted team peers. The acknowledgement is encrypted.
+      tags: [Auth]
+      security: [{oauth: [], twoFactor: [], requestSigning: []}]
+      parameters:
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: The local key binding was revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revoked, teamDeliveryPending]
+                properties:
+                  revoked: {const: true}
+                  teamDeliveryPending: {type: boolean}
+        '400': {description: Explicit target device and empty request required}
+        '401': {description: Signed encrypted viewer session required}
+        '403': {description: Device or account access denied}
+        '503': {description: Revocation could not be confirmed}
   /desktop-sessions: {}
   /desktop-sessions/capture-window: {}
   /desktop-sessions/running-applications: {}

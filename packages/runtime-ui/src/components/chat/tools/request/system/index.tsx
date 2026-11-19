@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Download, Eye, Key, List, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, Key, List, ListTodo, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 
 import {
   ExecuteToolsBatchIcons,
@@ -644,40 +644,31 @@ export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
   const status = args.status as string | undefined;
   const categories = Array.isArray(args.categories) ? args.categories : undefined;
   const nextRunAt = args.nextRunAt as string | undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="min-w-0 space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 break-words text-[10px] leading-[14px]">
-      <div className="flex items-center gap-2 text-slate-200">
-        <List size={14} className="text-blue-400" />
-        <span className="font-medium text-[11px] leading-[14px]">{t('toolRequest.listTasks')}</span>
-      </div>
-      {reason && <div className="text-[10px] leading-[14px] text-slate-500 italic">{reason}</div>}
+    <BaseRequestPreview icon={<ListTodo size={12} />} title={t('toolRequest.listTasks')}>
       {search && (
-        <div className="min-w-0 rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-[10px] leading-[14px] text-slate-300 font-mono break-words">
+        <div className="min-w-0 rounded border border-border/70 bg-muted/35 px-2 py-1.5 font-mono text-[10px] leading-[14px] text-foreground break-words">
           {search}
         </div>
       )}
       {categories && categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[10px] leading-[14px]">
+        <div className="flex min-w-0 flex-wrap gap-1 text-[10px] leading-[14px]">
           {categories.map(category => (
             <span
-              key={category as string}
-              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+              key={String(category)}
+              className="rounded border border-border/70 bg-muted/35 px-1.5 py-0.5 text-foreground break-words"
             >
               {String(category)}
             </span>
           ))}
         </div>
       )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.action'), value: action },
-          { label: t('toolRequest.labels.status'), value: status },
-          { label: t('toolRequest.labels.nextRun'), value: nextRunAt, mono: true },
-          { label: t('toolRequest.labels.search'), value: search },
-        ]}
-      />
-    </div>
+      {action && action !== 'list' && (
+        <KeyValueRow label={t('toolRequest.labels.action')} value={action} />
+      )}
+      <KeyValueRow label={t('toolRequest.labels.status')} value={status} />
+      <KeyValueRow label={t('toolRequest.labels.nextRun')} value={nextRunAt} mono />
+    </BaseRequestPreview>
   );
 });
 ListTasksRequest.displayName = 'ListTasksRequest';

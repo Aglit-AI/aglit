@@ -124,6 +124,12 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
     } catch (error) {
       const requestTooLarge = (error as NodeJS.ErrnoException | null)?.code === 'MODEL_REQUEST_TOO_LARGE';
       const accountBusy = (error as NodeJS.ErrnoException | null)?.code === 'AGLIT_CODEX_REFRESH_BUSY';
+      // An expired or missing Aglit account session is not transient. Answering 503
+      // made Codex retry ~30 times and then stop silently; 401 ends the turn with a
+      // visible sign-in error instead.
+      const message = error instanceof Error ? error.message : '';
+      const signInRequired = (error as { status?: number } | null)?.status === 401 ||
+        /sign[- ]in (again|required)|session expired|origin or expiry mismatch/i.test(message);
       console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');
       if (res.headersSent) {
         res.destroy();
@@ -131,9 +137,10 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
         const headers: Record<string, string> = { 'content-type': 'application/json' };
         if (requestTooLarge) { headers.connection = 'close'; req.resume(); }
         if (accountBusy) headers['retry-after'] = '1';
-        res.writeHead(requestTooLarge ? 413 : 503, headers);
+        res.writeHead(requestTooLarge ? 413 : signInRequired ? 401 : 503, headers);
         res.end(JSON.stringify({
-          error: requestTooLarge ? 'Model request exceeds the 32 MiB limit' : accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
+          error: requestTooLarge ? 'Model request exceeds the 32 MiB limit' : signInRequired ? 'Aglit account session expired. Sign in again to use your model accounts.'
+            : accountBusy ? 'The Codex account is busy. Please retry.' : 'Model connection unavailable',
         }));
       }
     }

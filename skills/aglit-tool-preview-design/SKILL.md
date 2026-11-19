@@ -97,3 +97,10 @@ can return 404 while the ordinary renderer is healthy. After runtime restart,
 open a new owned terminal rather than routing to the exited terminal owner.
 
 Inspect the relevant shared primitive and its consumers before editing. Use focused checks and the existing authenticated browser surface; compare a file read, diff, and terminal card at the same compact width. Report if actual UI verification was unavailable. Remote-facing changes require the authorized Public API and proxy rollout; local desktop HMR does not prove production parity.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

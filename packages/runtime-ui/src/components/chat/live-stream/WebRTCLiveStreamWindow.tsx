@@ -23,6 +23,7 @@ import { customerHostConfiguredEmployeeId, isCustomerHostGuestView } from '../..
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
+import { readDocumentVisibility, useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 
 import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -603,13 +604,14 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     source: 'host',
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
+  const documentVisible = useDocumentVisibility();
   const automaticRepairAttemptRef = useRef(0);
   const retryScopeRef = useRef(mediaScopeKey);
   retryScopeRef.current = mediaScopeKey;
   const retryInFlightRef = useRef<string | null>(null);
   useEffect(() => {
     automaticRepairAttemptRef.current = 0;
-  }, [mediaScopeKey]);
+  }, [documentVisible, mediaScopeKey]);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
   const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
@@ -1015,7 +1017,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     try {
       if (isScopedRemoteChat() && webRtcSignalingSessionId) {
         const auth = await getRuntimeAPI().checkAuth(
-          webRtcSignalingSessionId
+          webRtcSignalingSessionId,
+          { signal: AbortSignal.timeout(12_000) }
         );
         if (auth.authenticated === false) {
           const authMessage =
@@ -1050,6 +1053,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   useEffect(() => {
     if (
+      !documentVisible ||
+      !shouldAttachOwnedDedicatedWebRtc ||
+      !webRtcClientActive ||
       !webRtcUnavailableMessage ||
       webRtcConnected ||
       webRtcBootstrapping ||
@@ -1059,11 +1065,20 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     }
     const delayMs = 1_000 * 2 ** automaticRepairAttemptRef.current;
     const timer = window.setTimeout(() => {
+      if (!readDocumentVisibility()) return;
       automaticRepairAttemptRef.current += 1;
       void handleRetryWebRtcConnection();
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [handleRetryWebRtcConnection, webRtcBootstrapping, webRtcConnected, webRtcUnavailableMessage]);
+  }, [
+    documentVisible,
+    handleRetryWebRtcConnection,
+    shouldAttachOwnedDedicatedWebRtc,
+    webRtcBootstrapping,
+    webRtcClientActive,
+    webRtcConnected,
+    webRtcUnavailableMessage,
+  ]);
 
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;

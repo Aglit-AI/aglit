@@ -68,13 +68,32 @@ function createControllerParentBridge(options){
    return row;
   }catch{return null;}
  }
+ function closedBeforeNativeLaunch(row,commands){
+  // A joined pre-spawn failure can leave its private attempt directory.
+  // Only the exact closed receipt with no launch artifacts can release custody.
+  if(row.status!=='failed'||row.closureConfirmed!==true||row.executionStarted!==false||row.custodyReleasePending!==true||
+     row.repair||row.repairNativeReceipt||row.result!==undefined||row.exitCode!==undefined||
+     !uuid.test(row.token||'')||!Number.isFinite(Date.parse(row.preparationStartedAt))||
+     !(Date.parse(row.startedAt)>=Date.parse(row.preparationStartedAt))||
+     !(Date.parse(row.completedAt)>=Date.parse(row.startedAt)))return false;
+  const receiptDirectory=path.join(commands,row.id),attemptDirectory=row.attemptDirectory;
+  if(typeof attemptDirectory!=='string'||path.dirname(attemptDirectory)!==receiptDirectory||!uuid.test(path.basename(attemptDirectory)))return false;
+  for(const directory of [commands,receiptDirectory,attemptDirectory]){
+   const stat=fs.lstatSync(directory);
+   if(!stat.isDirectory()||stat.uid!==process.getuid()||(stat.mode&0o077)||fs.realpathSync(directory)!==directory)return false;
+  }
+  const attempts=fs.readdirSync(receiptDirectory);
+  return attempts.length===1&&attempts[0]===path.basename(attemptDirectory)&&fs.readdirSync(attemptDirectory).length===0;
+ }
  // Recovery handles can certify closure only. They cannot admit any work.
  function closedExternalCommand(owner){
   const reference=owner.reference,row=readExternalOwner(owner);
   if(row?.kind!=='command'||row.task||reference.task)return false;
   const external=path.join(stateRoot,'external');
   try{
-   if(isClosedSourcePreflight(row))return !fs.existsSync(path.join(external,'commands',owner.attemptId));
+   const commands=path.join(external,'commands');
+   if(isClosedSourcePreflight(row))return !fs.existsSync(path.join(commands,owner.attemptId));
+   if(row.executionStarted===false)return closedBeforeNativeLaunch(row,commands);
    if(!uuid.test(reference.token||'')||row.executionStarted!==true||row.custodyReleasePending)return false;
    const directory=reference.attemptDirectory;
    if(typeof directory!=='string'||path.dirname(directory)!==path.join(external,'commands',owner.attemptId)||

@@ -9,7 +9,7 @@ const reads = new WeakMap<FileStorageManager, { requestId: string; at: number; p
  * keys approved locally; it cannot introduce keys, replace them, or erase client pins.
  */
 export function reconcileTeamMembership(storage: FileStorageManager, deviceId: string,
-  team: ApprovedEnrollmentTeam, fresh = false): Promise<ApprovedEnrollmentTeam | undefined> {
+  team: ApprovedEnrollmentTeam, fresh: boolean | 'required' = false): Promise<ApprovedEnrollmentTeam | undefined> {
   const last = reads.get(storage);
   if (last?.requestId === team.requestId && (!fresh && Date.now() - last.at < 30000)) return last.pending;
   const pending = (async () => {
@@ -21,8 +21,11 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
         deviceId, privateKey: identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: 1500 });
       if (Object.keys(result).join(',') !== 'deviceIds' || !Array.isArray(result.deviceIds) || result.deviceIds.length > 50 ||
         result.deviceIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(id)) ||
-        new Set(result.deviceIds).size !== result.deviceIds.length || !result.deviceIds.includes(deviceId))
+        new Set(result.deviceIds).size !== result.deviceIds.length) {
+        if (fresh === 'required') throw new Error('Fresh team roster unavailable');
         return fresh ? undefined : await approvedEnrollmentTeam(storage);
+      }
+      if (!result.deviceIds.includes(deviceId)) return fresh ? undefined : await approvedEnrollmentTeam(storage);
       return await pruneEnrollmentTeam(storage, team, result.deviceIds);
     } catch (error) {
       if ((error as { status?: number })?.status === 403) {
@@ -30,6 +33,7 @@ export function reconcileTeamMembership(storage: FileStorageManager, deviceId: s
         return;
       }
       // Keep saved approvals on outages, but require a current roster for authorization.
+      if (fresh === 'required') throw error;
       return fresh ? undefined : await approvedEnrollmentTeam(storage);
     }
   })();

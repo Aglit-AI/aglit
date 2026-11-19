@@ -329,7 +329,8 @@ const MiniChat = memo(function MiniChat({
   );
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const participantInventory = useAssignedStreamDevices({
-    enabled: isDocumentVisible && isViewportRuntimeActive && !minimized,
+    enabled: isDocumentVisible && isViewportRuntimeActive && !minimized && !hideAutomaticTask,
+    refreshIntervalMs: isSessionActive || hasPendingApproval || hasActiveVoice ? undefined : 45_000,
     sessionId: chat.sessionId,
     employeeId: chat.employeeId,
     deviceId: chat.deviceId,
@@ -856,6 +857,7 @@ const MiniChat = memo(function MiniChat({
                 suppressHeaderBorder={true}
                 suppressPublicStreamPane={true}
                 additionalStreamPreview={additionalStreamPreview}
+                streamParticipants={participantInventory.participants}
                 onRequestStreamSelect={owner => selectMiniChatDesktop(owner ?? renderedChat)}
               />
             </div>
@@ -863,7 +865,11 @@ const MiniChat = memo(function MiniChat({
         ) : null}
         {!minimized && isRuntimeInRange && !hasRenderableConversation ? (
           <div
-            className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden p-3 text-sm text-neutral-600"
+            className={`flex min-h-0 flex-1 flex-col overflow-hidden text-sm text-neutral-600 ${
+              hydrationError === chatReadScopeKey
+                ? 'items-center justify-center gap-3 p-5 text-center'
+                : 'justify-end gap-2 p-3'
+            }`}
           >
             {hydrationError === chatReadScopeKey ? (
               <>

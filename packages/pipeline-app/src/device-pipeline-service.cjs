@@ -115,6 +115,8 @@ function createDevicePipelineService(options = {}) {
     if(!entry.isFile()||entry.isSymbolicLink())throw Error('Pipeline supervisor resource custody unavailable');
     return filename;
   }
+  // Packaged native inspector by default; never a caller-supplied proof file.
+  const inspectBuildClosure=options.inspectInterruptedBuildClosure||require('./device-pipeline-closure-inspector.cjs').inspectInterruptedBuildClosure;
   let externalService;
   let state, lease, serial = Promise.resolve(), closed = false, timer, ticking, mutationsPending=0, controllerTransfer, activationAttached;
   function initialize() {
@@ -576,6 +578,10 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
+          if ((command.cancelRequestedAt || run.cancelRequestedAt) && options.agentAdapter.cancelAdmittedWorkflow) {
+            await options.agentAdapter.cancelAdmittedWorkflow({admissionKey:attempt.id,pipelineId:run.pipelineId,
+              runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,task:clone(attempt.task)});
+          }
           const receipt=admitWorkflowAcceptance(run,command,attempt,await options.agentAdapter.poll(clone(attempt.task)));
           if (!receipt) continue;
           retainResult(run,attempt,receipt);
@@ -598,7 +604,11 @@ function createDevicePipelineService(options = {}) {
             Date.parse(run.cancelRequestedAt) || 0,
           );
           const canCancel = attempt.execution ? options.executionAdapter.cancel : options.executionAdapter.recoverAdmission;
-          sendCancellation = cancellationAt > 0 && Boolean(canCancel) && attempt.remoteCancellationSent !== true &&
+          // Older controllers marked agent cancellation sent on mere admission.
+          // Require closure for agents so those persisted acknowledgements can recover.
+          const cancellationAcknowledged = attempt.execution?.kind === 'agent'
+            ? attempt.closureConfirmed === true : attempt.remoteCancellationSent === true;
+          sendCancellation = cancellationAt > 0 && Boolean(canCancel) && !cancellationAcknowledged &&
             (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
              observedAt < lastObservation || observedAt - lastObservation >= 60_000);
           // After the first recovery read, wait for a runner event or a
@@ -845,6 +855,24 @@ function createDevicePipelineService(options = {}) {
       save();
       return;
     }
+    // A failed sibling must not discard an admitted branch's automatic delivery.
+    // Continue only work already admitted or ready behind this candidate's own
+    // completed/running work; existing paused, approval and unavailable gates win.
+    const commandsByKey=new Map(run.commands.map(command=>[command.id,command]));
+    const hasAdmission=command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true ||
+      attempt.execution || attempt.task || Number.isInteger(attempt.supervisorPid)&&attempt.supervisorPid>0);
+    const canFinish=command=>command && (command.status==='succeeded' ||
+      command.status==='running'&&hasAdmission(command));
+    const automaticWorkRemaining=()=>run.nodes.some(node=>{
+      const command=commandsByKey.get(node.key);
+      if(!command || command.cancelRequestedAt ||
+        (value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key))return false;
+      if(command.status==='running')return hasAdmission(command);
+      const unavailable=command.waitReason && !['Awaiting manual approval','Stage paused'].includes(command.waitReason);
+      return command.status==='pending' && !unavailable && !(command.capacityRetryAt>Date.now()) &&
+        command.admissionNotStarted!==true && node.needs.length>0 &&
+        node.needs.every(key=>canFinish(commandsByKey.get(key)));
+    });
     const newerSource=value.pendingSourceCommit && value.pendingSourceCommit!==run.sourceCommit;
     const replaceFailed=newerSource && shouldReplaceFailedRun(run);
     // Finish an admitted candidate's rollout before taking newer source. Yield
@@ -852,7 +880,7 @@ function createDevicePipelineService(options = {}) {
     // every production hold and unresolved native owner.
     const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
     const canSupersede=replaceFailed || !admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes);
-    if(newerSource && canSupersede && !run.imported && !run.historicalOnly &&
+    if(newerSource && canSupersede && !automaticWorkRemaining() && !run.imported && !run.historicalOnly &&
       ![...run.nodes,...value.nodes].some(node=>!replaceFailed && node.manualApproval===true &&
         (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
          run.commands.find(command=>command.id===node.key)?.attempts.length ||
@@ -913,7 +941,7 @@ function createDevicePipelineService(options = {}) {
     saveRun(run);save();
     // One active run and one coalesced next source. Settle only after advancing
     // ready work, through the same control used by an explicit run request.
-    if(value.activeRunId===run.id && newerSource && !run.commands.some(unsettled) &&
+    if(value.activeRunId===run.id && newerSource && !automaticWorkRemaining() && !run.commands.some(unsettled) &&
       (replaceFailed || isIdleUnavailableRun(run,value.gates,value.nodes)))
       await controls.requestRun(value.id,{sourceCommit:value.pendingSourceCommit,expectedRunId:run.id});
   }
@@ -948,6 +976,28 @@ function createDevicePipelineService(options = {}) {
       isDraining:()=>Boolean(state.controllerDrain),readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
     return externalService;
   }
+  // An interrupted local build (controller crash or OS reboot) keeps its
+  // pipeline waiting until native closure is proven. Prove it automatically
+  // with the trusted inspector; the original outcome stays unknown and nothing
+  // is replayed. Deploys and other nodes are never touched here.
+  const closureInspections=new Map();
+  async function recoverInterruptedBuilds(value){
+    if(!value.activeRunId||typeof inspectBuildClosure!=='function')return;
+    const run=getRunRecord(value.id,value.activeRunId);
+    if(run.imported||run.historicalOnly)return;
+    for(const command of run.commands){
+      const node=run.nodes.find(item=>item.key===command.id),attempt=command.attempts.at(-1);
+      if(node?.command!=='build'||node.agent||command.status!=='interrupted'||attempt?.kind!=='command'||attempt.closureConfirmed===true)continue;
+      const key=run.id+'\0'+attempt.id,last=closureInspections.get(key);
+      if(last&&Date.now()-last<60000)continue;
+      closureInspections.set(key,Date.now());
+      if(closureInspections.size>256)closureInspections.delete(closureInspections.keys().next().value);
+      try{
+        await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input:{pipelineId:value.id,runId:run.id,commandId:command.id,attemptId:attempt.id},attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
+        saveRun(run);save();closureInspections.delete(key);
+      }catch{/* Unproven closure stays visible as interrupted; retried later. */}
+    }
+  }
   async function tick() {
     if(ticking)return ticking;
     ticking=(async()=>{
@@ -964,6 +1014,7 @@ function createDevicePipelineService(options = {}) {
       }
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
+        try{await recoverInterruptedBuilds(value);}catch{}
         try{await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
@@ -1178,7 +1229,7 @@ function createDevicePipelineService(options = {}) {
       if(!input||Object.keys(input).sort().join(',')!=='attemptId,commandId,pipelineId,runId'||Object.values(input).some(value=>typeof value!=='string'))throw Error('Exact interrupted build binding required');
       const value=pipeline(input.pipelineId);if(value.activeRunId!==input.runId)throw Error('Original active build changed');
       const run=getRunRecord(value.id,input.runId);
-      const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:options.inspectInterruptedBuildClosure,now});
+      const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:inspectBuildClosure,now});
       saveRun(run);save();return publicRun(result);
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),

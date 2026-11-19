@@ -172,6 +172,11 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
 };
 
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
+  const chatReadStartedAt = process.env.AGLIT_DEV_USER_DATA_PATH &&
+    req.method === 'GET' && req.query.compactHistory === 'true' && req.query.includeMessages !== 'false' &&
+    req.query.includeFullToolData !== 'true' &&
+    /^\/remote-access\/api\/chats\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/?(?:\?|$)/i.test(req.originalUrl)
+    ? performance.now() : undefined;
   const remoteReq = req as RemoteAccessRequest;
   try {
     if (!remoteReq.remoteUser?.email) {
@@ -249,6 +254,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       } catch { res.destroy(); return; }
     }
     admitPreparedRemoteChannel(req);
+    if (chatReadStartedAt !== undefined) {
+      res.locals.compactChatTiming = { startedAt: chatReadStartedAt, admittedAt: performance.now() };
+    }
     remoteClientRequestContext.run(session.sessionId, next);
   } catch {
     res.destroy();

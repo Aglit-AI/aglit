@@ -38,3 +38,10 @@ Verify the connected mailbox, required send capability and accepted alias throug
 Use the requested feature and recipient; setup alone does not authorize test mail. Before retrying an uncertain send, inspect Sent/delivery evidence to avoid duplicates. Verify the delivered message's actual From and Reply-To, its environment-specific link when relevant, and receiving/reply routing where requested. A send receipt or Group membership does not prove these boundaries.
 
 Record verified results and concrete unresolved steps in the existing task. For invitations, preserve manager approval and invitee acceptance requirements; an unrelated Gmail message does not complete them.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

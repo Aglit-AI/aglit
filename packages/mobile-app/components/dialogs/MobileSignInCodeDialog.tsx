@@ -1,29 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MobileAppModal } from '../common/MobileAppModal';
 import type { MobileSignInChallenge } from '../../notifications/mobileSignInChallenge';
 
 export function MobileSignInCodeDialog({ challenge, onClose }: {
-  challenge: MobileSignInChallenge; onClose(): void;
+  challenge: MobileSignInChallenge; onClose(challengeId: string): void;
 }) {
   const [approved, setApproved] = useState(false);
   const [active, setActive] = useState(AppState.currentState === 'active');
-  const [now, setNow] = useState(Date.now());
+  const expiresAt = Date.parse(challenge.expiresAt);
+  const close = useCallback(() => onClose(challenge.challengeId), [challenge.challengeId, onClose]);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
     const listener = AppState.addEventListener('change', state => {
       setActive(state === 'active');
-      setApproved(false);
-      setNow(Date.now());
+      if (state !== 'active') setApproved(false);
     });
-    return () => { clearInterval(timer); listener.remove(); };
+    return () => listener.remove();
   }, []);
   useEffect(() => {
-    const timer = setTimeout(onClose, Math.max(0, Date.parse(challenge.expiresAt) - Date.now()));
+    const timer = setTimeout(close, Math.max(0, expiresAt - Date.now()));
     return () => clearTimeout(timer);
-  }, [challenge.expiresAt, onClose]);
-  const valid = now < Date.parse(challenge.expiresAt);
-  return <MobileAppModal visible={active && valid} transparent animationType="fade" onRequestClose={onClose}>
+  }, [close, expiresAt]);
+  return <MobileAppModal visible={active && Date.now() < expiresAt} transparent animationType="fade" onRequestClose={close}>
     <View style={styles.backdrop}>
       <View style={styles.dialog} accessibilityViewIsModal>
         <Text accessibilityRole="header" style={styles.title}>Approve sign-in</Text>
@@ -33,11 +31,11 @@ export function MobileSignInCodeDialog({ challenge, onClose }: {
         <Text style={styles.account}>{challenge.userEmail}</Text>
         {approved && <Text selectable accessibilityLabel={`Security code ${challenge.code.split('').join(' ')}`} style={styles.code}>{challenge.code}</Text>}
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" onPress={onClose} style={styles.button}>
+          <Pressable accessibilityRole="button" onPress={close} style={styles.button}>
             <Text style={styles.buttonText}>Close</Text>
           </Pressable>
           {!approved && <Pressable accessibilityRole="button" style={[styles.button, styles.primary]} onPress={() => {
-            if (AppState.currentState === 'active' && Date.now() < Date.parse(challenge.expiresAt)) setApproved(true);
+            if (AppState.currentState === 'active' && Date.now() < expiresAt) setApproved(true);
           }}>
             <Text style={[styles.buttonText, styles.primaryText]}>Approve sign-in</Text>
           </Pressable>}

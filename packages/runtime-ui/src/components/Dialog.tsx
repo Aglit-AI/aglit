@@ -101,9 +101,11 @@ export const Dialog = memo(function Dialog({
   const { t } = useTypedTranslation();
   const parentZIndex = useContext(OverlayLayerContext);
   const resolvedZIndex = Math.max(zIndex, parentZIndex + 1);
-  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
-    width: typeof window === 'undefined' ? 1440 : window.innerWidth,
-    height: typeof window === 'undefined' ? 900 : window.innerHeight,
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window === 'undefined' ? 1440 : window.visualViewport?.width ?? window.innerWidth,
+    height: typeof window === 'undefined' ? 900 : window.visualViewport?.height ?? window.innerHeight,
+    top: typeof window === 'undefined' ? 0 : window.visualViewport?.offsetTop ?? 0,
+    left: typeof window === 'undefined' ? 0 : window.visualViewport?.offsetLeft ?? 0,
   }));
   useEscapeToClose(isOpen, onClose, resolvedZIndex);
 
@@ -134,6 +136,8 @@ export const Dialog = memo(function Dialog({
       setViewportSize({
         width: visualViewport?.width ?? window.innerWidth,
         height: visualViewport?.height ?? window.innerHeight,
+        top: visualViewport?.offsetTop ?? 0,
+        left: visualViewport?.offsetLeft ?? 0,
       });
     };
 
@@ -257,6 +261,14 @@ export const Dialog = memo(function Dialog({
         style={{
           zIndex: resolvedZIndex,
           backgroundColor: mobilePage ? '#ffffff' : undefined,
+          ...(mobilePage && {
+            top: viewportSize.top,
+            left: viewportSize.left,
+            width: viewportSize.width,
+            height: viewportSize.height,
+            right: 'auto',
+            bottom: 'auto',
+          }),
         }}
         // Keep gesture completion events available to document-level listeners
         // (canvas drawing, text editing, drag handles). Clicks remain isolated.

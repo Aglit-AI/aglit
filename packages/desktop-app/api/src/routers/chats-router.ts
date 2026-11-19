@@ -9,6 +9,7 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { resolveInitSessionEmployeeId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
+import { findNotificationPresentation } from '../services/remote/notification-presentation-journal';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
 import { createCodexNativeVoiceHandler, prepareInitializedNativeVoice } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
@@ -1586,7 +1587,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (task && getTaskDefinitionEmployeeId(task) !== scope.employeeId) throw new Error('Original task owner changed');
       const entries = toolApprovalService.listPendingApprovalsForSession(scope.sessionId)
         .filter(entry => entry.employeeId === scope.employeeId);
+      const lastActivity = new Date(conversation.lastActivity);
+      const hold = wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active');
+      const awaitingReplyAt = !hold && conversation.sessionContext?.awaitingUserMessage === true &&
+        Number.isFinite(lastActivity.getTime()) ? lastActivity.toISOString() : undefined;
       return {
+        awaitingReplyAt,
         context: {
           employeeId: scope.employeeId, sessionId: scope.sessionId, deviceId: scope.deviceId,
           chatPath: buildEmployeeChatPath(scope.employeeId, scope),
@@ -1602,7 +1608,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           tool: { name: entry.toolName, presentation: entry.presentation,
             arguments: { action: entry.arguments.action } },
         })),
-        hold: wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active'),
+        hold,
         // ChatHistoryService resolves this from canonical session config / remoteAuth.
         // A linked task remains authoritative; an absent identity never grants approval.
         requesterEmail: task ? task.requestedByEmail : conversation.sessionContext?.requestedByEmail,
@@ -1630,7 +1636,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
       return result.success;
     },
-    decide: async (scope, id, action) => {
+    decide: async (scope, id, action, reason) => {
       const decisionGuard = async () => {
         const snapshot = await readOversight(scope);
         const original = toolApprovalService.getPendingApproval(id);
@@ -1648,13 +1654,34 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const result = await employeeManagementService.approvePendingTool(scope.employeeId, id, undefined, undefined, decisionGuard);
         if (result.isError) return false;
       } else {
-        await employeeManagementService.rejectPendingTool(scope.employeeId, id, 'Rejected from approval oversight.', { decisionGuard });
+        await employeeManagementService.rejectPendingTool(scope.employeeId, id, reason || 'Rejected from approval oversight.', { decisionGuard });
       }
       return !toolApprovalService.getPendingApproval(id);
     },
   });
 
   baseRouter.registerRoutes([
+    {
+      path: '/:sessionId/notification-presentation/:eventId',
+      method: 'GET',
+      handler: async (req, res) => {
+        const authorized = (req as RemoteAccessRequest).authorizedSessionEventScope;
+        if (!authorized?.canAccessAttention) {
+          return res.status(403).json({ error: 'Authenticated viewer scope required' });
+        }
+        const { deviceId, employeeId } = req.query;
+        const { sessionId, eventId } = req.params;
+        if (Object.keys(req.query).some(key => key !== 'deviceId' && key !== 'employeeId') ||
+            deviceId !== authorized.deviceId || typeof employeeId !== 'string' ||
+            ![employeeId, sessionId, eventId].every(id => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id))) {
+          return res.status(400).json({ error: 'Invalid notification scope' });
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        const result = await findNotificationPresentation({ deviceId, employeeId, sessionId, eventId },
+          recipientEmails => authorized.canAccessAttention!({ employeeId, sessionId, recipientEmails }));
+        return result ? res.json(result) : res.status(404).json({ error: 'Notification details unavailable' });
+      },
+    },
     { path: '/:sessionId/approval-oversight', method: 'GET', handler: oversight.inventory },
     { path: '/:sessionId/approval-oversight/decision', method: 'POST', handler: oversight.decision },
     {

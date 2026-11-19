@@ -12,6 +12,7 @@ const {folderSyncRoot}=require('./folder-sync-storage.cjs');
 const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
 const MAX_RECEIVER_SESSIONS = 4;
+const MAX_OUTBOUND_SESSIONS = 4;
 const MAX_SCAN_ENTRIES = 100_000;
 const SCAN_PAUSE_MS = 10;
 const SCAN_BUDGET_MESSAGE = 'Folder scan exceeded the 100,000-entry budget. Exclude large generated directories in .aglitignore or sync a smaller folder.';
@@ -188,7 +189,7 @@ class FolderSyncCore {
     this.layout=layout;this.projectSources=new Map();this.layoutErrors=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.savedDocuments=new WeakMap();
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map(); this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map();this.openingOutbound=0; this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
@@ -967,24 +968,46 @@ class FolderSyncCore {
   async synchronize(record,peer,authentication) {
     const binding=outboundBinding(record,peer);
     const sessionKey=hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
-    for(const [key,item]of this.outbound)if(item.expires<this.now())this.outbound.delete(key);
+    const now=this.now();
+    for(const [key,item]of this.outbound)if(item.pausedAt!==undefined&&item.expires<now)this.outbound.delete(key);
     let held=this.outbound.get(binding);
-    if(!held){if(this.outbound.size>=4)throw Error('Four partial peer transfers are already active');
-      await this.locked(record,async context=>{
-        const saved=context.receipt.peer_sessions;
-        if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid synchronization session receipt');
-        const key=sessionKey,previous=saved?.[key];
-        if(previous!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
-        const sessionId=previous||crypto.randomUUID();
-        context.receipt.peer_sessions={...saved,[key]:sessionId};
-        // Commit the stream identity before network I/O, including first ACK loss.
-        await atomic(context.location.receipt,JSON.stringify(context.receipt));
-        held={sessionId,replacesSessionId:previous?sessionId:undefined,state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};
-        held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];
-      });this.outbound.set(binding,held);}
+    if(!held){
+      if(this.outbound.size+this.openingOutbound>=MAX_OUTBOUND_SESSIONS){
+        let stalled;
+        for(const [key,item]of this.outbound){
+          if(item.pausedAt===undefined||now-item.pausedAt<STALLED_RECEIVER_MS)continue;
+          if(!stalled||item.pausedAt<stalled.pausedAt)stalled={key,pausedAt:item.pausedAt};
+        }
+        if(!stalled)throw Error('Four partial peer transfers are already active');
+        // Verified file blocks and the stream ID are durable. An abandoned partial
+        // message can restart through the existing verified session reset.
+        this.outbound.delete(stalled.key);
+      }
+      this.openingOutbound++;
+      try{
+        await this.locked(record,async context=>{
+          const saved=context.receipt.peer_sessions;
+          if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid synchronization session receipt');
+          const key=sessionKey,previous=saved?.[key];
+          if(previous!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
+          const sessionId=previous||crypto.randomUUID();
+          context.receipt.peer_sessions={...saved,[key]:sessionId};
+          // Commit the stream identity before network I/O, including first ACK loss.
+          await atomic(context.location.receipt,JSON.stringify(context.receipt));
+          held={sessionId,replacesSessionId:previous?sessionId:undefined,state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};
+          held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];
+        });
+        this.outbound.set(binding,held);
+      }finally{this.openingOutbound--;}
+    }
+    delete held.pausedAt;
     const {sessionId}=held;let {state,outgoing,offset,incoming,received,peerWant}=held;
     const deadline=this.now()+5000;
-    const pause=()=>{Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,expires:this.now()+600000});return true;};
+    const pause=()=>{
+      const pausedAt=this.now();
+      Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,pausedAt,expires:pausedAt+RECEIVER_SESSION_TTL_MS});
+      return true;
+    };
     try{for(;;){
       if(this.closed)throw Error('Synchronization stopped');
       if(this.now()>=deadline)return pause();

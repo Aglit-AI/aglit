@@ -258,9 +258,9 @@ export function createNativePipelineExecutionAdapter(options: {
       const { reference, binding, admission } = boundReference(value);
       const receipt = validateReceipt(await request(binding, 'cancellations', admission), admission, binding);
       if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
-      // Older runners can acknowledge the route before they can fence an absent task.
-      return receipt.kind === 'command' || Boolean(receipt.task) ||
-        receipt.closureConfirmed === true && receipt.executionStarted === false;
+      // A task reference only confirms admission. Keep sending cancellation to
+      // the original workflow owner until it reports a terminal closure.
+      return receipt.kind === 'command' || receipt.closureConfirmed === true;
     },
     async poll(value: unknown) {
       const { reference, binding: current, admission } = boundReference(value);

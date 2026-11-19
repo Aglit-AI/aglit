@@ -1,19 +1,53 @@
-import { useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import type { PushNotificationAuditRecord } from '@aglit-ai/types';
+import { memo, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
+
+import { runtimeAPI } from '../api/runtime-api';
 
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
+import { SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
+import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 
 const client = createDesktopPublicApiClient();
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
-/** Reads the authenticated user's durable history; All never widens its authorization. */
+const privatePushBody = 'Open Aglit to view this notification.';
+const notificationTitle: Record<PushNotificationAuditRecord['type'], string> = {
+  sign_in_requested: 'Sign-in request',
+  tool_approval_required: 'Approval requested',
+  task_clarification_required: 'Reply requested',
+  task_created: 'Task created',
+  task_updated: 'Task updated',
+  agent_message: 'New message',
+  session_completed: 'Chat completed',
+  session_error: 'Chat error',
+  todo_completed: 'To-do completed',
+  todo_cancelled: 'To-do cancelled',
+  team_invitation_sent: 'Team invitation',
+};
+
+async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortSignal) {
+  const target = row.attention;
+  if (row.body !== privatePushBody || !target?.eventId) return;
+  const content = await runtimeAPI.instance.requestEndpoint(RuntimeApiEndpoint.GET_CHAT_NOTIFICATION_PRESENTATION, {
+    input: {
+      deviceId: target.deviceId,
+      employeeId: target.employeeId,
+      sessionId: target.sessionId,
+      eventId: target.eventId,
+    },
+    transport: 'http',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (typeof content?.title === 'string' && typeof content.body === 'string') return content;
+}
+
+/** Reads the authenticated user's durable history and resolves private text on its owning device. */
 export function NotificationUpdates() {
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
-  const [filter, setFilter] = useState<'participants' | 'all'>('participants');
+  const [filter, setFilter] = useState<'participants' | 'all'>('all');
   const identity = useTaskQueryIdentity();
   const history = useInfiniteQuery({
     queryKey: ['notification-updates', identity.key, account, filter],
@@ -52,27 +86,52 @@ export function NotificationUpdates() {
         </label>
         <button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Refresh</button>
       </div>
-      <p className="text-xs leading-5 text-neutral-500">
-        {filter === 'participants' ? 'Notifications sent to you for chats you participate in.' : 'All notifications sent to you, including account and security updates.'} History is retained for 30 days.
-      </p>
       {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>{error}</p><button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Try again</button></div>}
       {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
       {!loading && !error && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
       <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
-        {row => {
-          const target = row.attention;
-          const href = target ? `/employees/${encodeURIComponent(target.employeeId)}/chats/${encodeURIComponent(target.sessionId)}?deviceId=${encodeURIComponent(target.deviceId)}` : null;
-          return <div className="space-y-2 border-b border-neutral-200 py-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h3 className="min-w-0 break-words text-sm font-semibold">{row.title || 'Notification'}</h3>
-              <time className="text-xs text-neutral-500" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
-            </div>
-            {row.body && <p className="whitespace-pre-wrap break-words text-sm leading-6 text-neutral-600">{row.body}</p>}
-            {href && <a className="inline-block py-1 text-xs font-medium underline" href={href}>Open chat</a>}
-          </div>;
-        }}
+        {row => <NotificationRow row={row} identityKey={identity.key} />}
       </VirtualList>
       {history.hasNextPage && <button type="button" className={button} disabled={loading} onClick={() => void history.fetchNextPage()}>Load older updates</button>}
     </div>
   );
 }
+
+const NotificationRow = memo(function NotificationRow({ row, identityKey }: { row: PushNotificationAuditRecord; identityKey: string }) {
+  const presentation = useQuery({
+    queryKey: ['notification-presentation', identityKey, row.id, row.attention],
+    enabled: row.body === privatePushBody && Boolean(row.attention?.eventId),
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
+      (await loadPresentation(row, signal)) ?? null,
+  });
+          const target = row.attention;
+          const href = target ? buildEmployeeChatPath(target.employeeId, target) : null;
+          const details = presentation.data;
+          const redacted = row.body === privatePushBody;
+          const title = details?.title ?? (redacted ? notificationTitle[row.type] : row.title);
+          const body = details?.body ?? (redacted ? '' : row.body);
+          const image = redacted ? details?.imageAssetUri : row.imageUrl;
+          const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
+            !/[?#]/.test(image)
+            ? `${image}?deviceId=${encodeURIComponent(target.deviceId)}`
+            : undefined;
+          const content = <>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h3 className="min-w-0 break-words text-sm font-semibold text-neutral-950">{title || 'Notification'}</h3>
+              <time className="text-xs text-neutral-500" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
+            </div>
+            {body && <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-neutral-600">{body}</p>}
+            {imageSrc && <SecureImage src={imageSrc} alt="Notification proof" loading="lazy"
+              className="mt-2 max-h-60 max-w-full rounded-lg object-contain" />}
+            {href && redacted && !details && <span className="mt-1 block text-sm text-neutral-600">Open original chat</span>}
+          </>;
+          return <div className="border-b border-neutral-200">
+            {href ? (
+              <a href={href} className="block rounded-lg px-2 py-3 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-500">
+                {content}
+              </a>
+            ) : <div className="px-2 py-3">{content}</div>}
+          </div>;
+});

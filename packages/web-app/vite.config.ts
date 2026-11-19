@@ -1,5 +1,4 @@
-import productCopy from '../types/src/product-copy.json';
-import productIntro from '../host-setup-shared/src/ui/product-intro-copy.json';
+import { buildHomeStructuredData, homeMarketing } from './src/content/marketingSeo.ts';
 import react from '@vitejs/plugin-react-swc';
 import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
@@ -87,7 +86,18 @@ export default defineConfig(({ mode, command }) => {
   ...worktreeViteConfig,
   cacheDir: viteCacheDirectory('website'),
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline).replaceAll('%AGLIT_MARKETING_HEADLINE%', productIntro.marketingHeadline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react(),
+  plugins: [{
+    name: 'home-marketing-metadata',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html: string) => html
+        .replaceAll('%AGLIT_HOME_TITLE%', homeMarketing.title)
+        .replaceAll('%AGLIT_HOME_DESCRIPTION%', homeMarketing.description)
+        .replace('%AGLIT_HOME_STRUCTURED_DATA%', () =>
+          `<script type="application/ld+json" id="aglit-seo-structured-data">${JSON.stringify(buildHomeStructuredData('https://aglit.ai')).replaceAll('<', '\\u003c')}</script>`
+        ),
+    },
+  }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),publicWebEnvironmentPlugin(),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react(),
     ...(obfuscate ? [firstPartyObfuscation(__dirname, [resolve(__dirname, 'src')])] : [])],
   base: '/',
   server: {

@@ -82,6 +82,63 @@ function createRetainedAssetResponder(state,slot,mime){
  };
 }
 
+// Reliability: bounded server memory, a short graceful drain and a census that
+// keeps the Staging host dedicated. See docs/development/environment-reliability.md.
+const WORKERD_RSS_LIMIT_MB=Number(process.env.AGLIT_STAGING_SERVER_RSS_LIMIT_MB)||3072;
+const MEMORY_SAMPLE_MS=60000,HOST_CENSUS_MS=5*60000,HOST_CENSUS_MIN_MS=30000;
+// launchd's default ExitTimeOut is 5s; drain and child shutdown stay inside it.
+const DRAIN_MS=2500,CHILD_EXIT_MS=1800;
+const HEAVY_FOREIGN_MB=512,FOREIGN_TOTAL_MB=4096,SWAP_DEGRADED_MB=4096,MEMORY_FREE_DEGRADED_PERCENT=15;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function log(message){console.log(new Date().toISOString()+' '+message);}
+function warn(message){console.error(new Date().toISOString()+' '+message);}
+function processTable(){
+ const out=execFileSync('/bin/ps',['-axo','pid=,ppid=,uid=,rss=,args='],{encoding:'utf8',timeout:5000,maxBuffer:16<<20});
+ const rows=[];
+ for(const line of out.split('\n')){
+  const m=line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
+  if(m)rows.push({pid:+m[1],ppid:+m[2],uid:+m[3],rssMb:Math.round(+m[4]/1024),args:m[5]});
+ }
+ return rows;
+}
+function descendants(rows,root){
+ const out=new Set([root]);let grew=true;
+ while(grew){grew=false;for(const r of rows)if(!out.has(r.pid)&&out.has(r.ppid)){out.add(r.pid);grew=true;}}
+ return out;
+}
+function treeRssMb(rows,root){const tree=descendants(rows,root);return rows.filter(r=>tree.has(r.pid)).reduce((sum,r)=>sum+r.rssMb,0);}
+// Processes that belong on the dedicated Staging host besides this service tree.
+const STAGING_HOST_ALLOWED=[/\/\.aglit-ai\/staging\//,/\/Aglit Computer Use \(Staging\)\//,/\/\.aglit-ai\/development\/private-dev-access\//,/stripe-listener/];
+// Development work that must run elsewhere (it caused the Nov 2026 Milly swap exhaustion).
+const DEV_WORKLOAD=/\/Projects\/|\/folder-sync\/|scripts\/dev\/dev\.js|\bvite\b|\bmetro\b|electron-vite|qwen/i;
+const DEV_AGENT=/^ai\.aglit\.(?:dev\.|development\.|local-development)/;
+function hostCensus(servicePid,childPid,limitMb){
+ const rows=processTable(),uid=process.getuid(),service=descendants(rows,servicePid);
+ const foreign=rows.filter(r=>r.uid===uid&&!service.has(r.pid)&&!STAGING_HOST_ALLOWED.some(p=>p.test(r.args)));
+ const devWorkloads=foreign.filter(r=>DEV_WORKLOAD.test(r.args));
+ const heavy=foreign.filter(r=>r.rssMb>=HEAVY_FOREIGN_MB);
+ let devAgents=[];
+ try{devAgents=execFileSync('/bin/launchctl',['list'],{encoding:'utf8',timeout:5000}).split('\n').map(l=>l.trim().split(/\s+/)).filter(c=>c.length===3&&c[0]!=='-'&&DEV_AGENT.test(c[2])).map(c=>c[2]);}catch{}
+ let swapUsedMb=0,swapTotalMb=0,memoryFreePercent=null;
+ try{const s=execFileSync('/usr/sbin/sysctl',['-n','vm.swapusage'],{encoding:'utf8',timeout:5000});swapTotalMb=Math.round(+(s.match(/total = ([\d.]+)M/)||[])[1]||0);swapUsedMb=Math.round(+(s.match(/used = ([\d.]+)M/)||[])[1]||0);}catch{}
+ try{memoryFreePercent=Number(execFileSync('/usr/sbin/sysctl',['-n','kern.memorystatus_level'],{encoding:'utf8',timeout:5000}).trim());}catch{}
+ const serverRssMb=childPid?treeRssMb(rows,childPid):0;
+ const foreignRssMb=foreign.reduce((sum,r)=>sum+r.rssMb,0);
+ const reasons=[];
+ if(serverRssMb>=limitMb*0.8)reasons.push('server-memory-near-limit');
+ if(swapUsedMb>=SWAP_DEGRADED_MB)reasons.push('swap');
+ if(memoryFreePercent!==null&&memoryFreePercent<MEMORY_FREE_DEGRADED_PERCENT)reasons.push('memory-pressure');
+ if(devWorkloads.length)reasons.push('development-workload-on-staging-host');
+ if(devAgents.length)reasons.push('development-launch-agent-on-staging-host');
+ if(heavy.length||foreignRssMb>=FOREIGN_TOTAL_MB)reasons.push('foreign-memory');
+ const name=r=>path.basename(r.args.split(' ')[0]);
+ return {
+  summary:{status:reasons.length?'degraded':'healthy',reasons,serverRssMb,swapUsedMb,swapTotalMb,memoryFreePercent,foreignRssMb,foreignHeavyCount:heavy.length,developmentWorkloadCount:devWorkloads.length,developmentAgentCount:devAgents.length},
+  // Names stay in the owner-only local log, never in the HTTP response.
+  detail:[...new Set([...heavy,...devWorkloads].map(r=>`${name(r)}[${r.pid}] ${r.rssMb}MB`)),...devAgents.map(l=>'agent '+l)],
+ };
+}
+
 function resolveStaticFile(artifact,pathname,req){return resolveSharedStaticFile(artifact,pathname,req,ORIGIN);}
 function proxyStagingRequest(req,res,headers,port=58988){return proxyRequest(req,res,headers,port);}
 
@@ -122,16 +179,86 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  const authFile=path.join(state,'auth.env'),authStat=fs.lstatSync(authFile);
  if(!authStat.isFile()||authStat.isSymbolicLink()||authStat.nlink!==1||authStat.uid!==process.getuid()||authStat.mode&0o077||fs.realpathSync(authFile)!==authFile)throw Error('Private installed server secrets required');
  await freePort(58988); // Refuse adoption of an unrelated existing listener.
- const child=spawn(process.execPath,[cli,'start','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
-  cwd:install,env:{PATH:'/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
-    AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
-    ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,
- });
- let stopping=false,server;
- const connections=new Set();
- function stop(){if(stopping)return;stopping=true;server?.close();for(const socket of connections)socket.destroy();child.kill('SIGTERM');}
- child.once('error',()=>{stop();});
- child.once('exit',()=>{if(!stopping){stop();process.exitCode=1;}});
+ function spawnServer(){
+  return spawn(process.execPath,[cli,'start','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
+   cwd:install,env:{PATH:'/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
+     AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
+     ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,
+  });
+ }
+ let stopping=false,recycling=false,server,child,inflight=0,recycles=0,lastRecycleAt=null,overLimitSamples=0;
+ let census=null,censusAt=0,lastCensusStatus='healthy',lastDegradedLogAt=0;
+ const startedAt=Date.now(),connections=new Set(),upgraded=new Set(),timers=[];
+ function watchChild(current){
+  current.once('error',()=>{if(current===child&&!recycling)stop();});
+  current.once('exit',(code,signal)=>{if(current!==child||stopping||recycling)return;warn(`Staging server exited unexpectedly (${signal||code})`);stop();process.exitCode=1;});
+ }
+ // Stop the server CLI and anything it started, so port 58988 is free for the next start.
+ async function stopChild(current){
+  if(!current||current.exitCode!==null||current.signalCode)return;
+  let tree=[];try{tree=[...descendants(processTable(),current.pid)];}catch{}
+  const exited=new Promise(resolve=>current.once('exit',resolve));
+  current.kill('SIGTERM');
+  if(await Promise.race([exited.then(()=>true),sleep(CHILD_EXIT_MS).then(()=>false)]))return;
+  for(const pid of tree.reverse()){try{process.kill(pid,'SIGKILL');}catch{}}
+  await Promise.race([exited,sleep(500)]);
+ }
+ function stop(){
+  if(stopping)return;stopping=true;for(const t of timers)clearInterval(t);
+  server?.close();for(const socket of connections)socket.destroy();child?.kill('SIGTERM');
+ }
+ // launchd SIGTERM (deploy kickstart, logout): stop accepting, let in-flight
+ // requests finish briefly, then stop the server tree before exiting.
+ async function shutdown(signal){
+  if(stopping)return;stopping=true;for(const t of timers)clearInterval(t);
+  log(`Staging service draining after ${signal} (${inflight} in flight)`);
+  server?.close();server?.closeIdleConnections?.();
+  for(const socket of upgraded)socket.destroy();
+  const deadline=Date.now()+DRAIN_MS;
+  while(inflight>0&&Date.now()<deadline)await sleep(50);
+  for(const socket of connections)socket.destroy();
+  await stopChild(child);
+  log('Staging service stopped');
+  process.exit(process.exitCode??0);
+ }
+ // Replace only the server process; the front keeps serving the renderer and
+ // returns 503 + Retry-After for API calls during the swap.
+ async function recycle(reason){
+  if(stopping||recycling)return;
+  recycling=true;recycles++;lastRecycleAt=new Date().toISOString();
+  warn(`Recycling staging server: ${reason}`);
+  const began=Date.now();
+  try{
+   for(const socket of upgraded)socket.destroy();
+   await stopChild(child);
+   const deadline=Date.now()+10000;
+   for(;;){try{await freePort(58988);break;}catch(error){if(Date.now()>deadline)throw error;await sleep(200);}}
+   child=spawnServer();watchChild(child);
+   await readyPort(58988,child);
+   log(`Staging server recycled in ${Date.now()-began}ms`);
+  }catch(error){warn('Staging server recycle failed: '+error.message);recycling=false;stop();process.exitCode=1;return;}
+  recycling=false;overLimitSamples=0;
+ }
+ function refreshCensus(force){
+  if(!force&&census&&Date.now()-censusAt<HOST_CENSUS_MIN_MS)return census;
+  try{
+   const result=hostCensus(process.pid,child?.pid,WORKERD_RSS_LIMIT_MB);
+   census=result.summary;censusAt=Date.now();
+   const repeat=census.status==='degraded'&&force&&Date.now()-lastDegradedLogAt>=3600000;
+   if(census.status==='degraded'&&(repeat||census.status!==lastCensusStatus))lastDegradedLogAt=Date.now();
+   if(census.status!==lastCensusStatus||repeat)warn(`Staging host ${census.status}: ${census.reasons.join(', ')||'ok'}${result.detail.length?' — '+result.detail.join('; '):''}`);
+   lastCensusStatus=census.status;
+  }catch(error){warn('Staging host census failed: '+error.message);}
+  return census;
+ }
+ function sampleMemory(){
+  if(stopping||recycling||!child?.pid)return;
+  let rss=0;try{rss=treeRssMb(processTable(),child.pid);}catch{return;}
+  overLimitSamples=rss>=WORKERD_RSS_LIMIT_MB?overLimitSamples+1:0;
+  // Two consecutive samples avoid recycling on a transient spike.
+  if(overLimitSamples>=2)recycle(`server tree ${rss}MB >= ${WORKERD_RSS_LIMIT_MB}MB`);
+ }
+ child=spawnServer();watchChild(child);
  try{await readyPort(58988,child);}catch(error){stop();throw error;}
  const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.ico':'image/x-icon','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.wasm':'application/wasm','.mp4':'video/mp4','.webm':'video/webm','.txt':'text/plain; charset=utf-8'};
  function requestPath(req){
@@ -153,15 +280,26 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
     res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
    }
+   if(pathname==='/__aglit_staging_host'&&['GET','HEAD'].includes(req.method)){
+    const host=refreshCensus(false)||{status:'unknown',reasons:['census-unavailable']};
+    const body={version:1,origin:ORIGIN,sourceSha:artifact.sourceSha,checkedAt:censusAt?new Date(censusAt).toISOString():null,serviceUptimeSeconds:Math.round((Date.now()-startedAt)/1000),
+     server:{state:recycling?'recycling':'running',rssLimitMb:WORKERD_RSS_LIMIT_MB,recycles,lastRecycleAt},...host};
+    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify(body));return;
+   }
    const file=resolveStaticFile(artifact,pathname,req);
    if(file){await sendAsset(req,res,file);return;}
    if(sendRetained&&await sendRetained(req,res,pathname))return;
+   if(recycling||stopping){res.writeHead(503,{'cache-control':'no-store','retry-after':'5'});res.end('Staging server restarting');return;}
+   inflight++;let counted=true;
+   res.once('close',()=>{if(counted){counted=false;inflight--;}});
    proxyStagingRequest(req,res,proxyHeaders(req));
   }catch{res.writeHead(400,{'cache-control':'no-store'});res.end('Invalid staging request');}
  });
  server.on('connection',socket=>{connections.add(socket);socket.once('close',()=>connections.delete(socket));});
  server.on('upgrade',(req,socket,head)=>{
   socket.on('error',()=>socket.destroy());
+  if(recycling||stopping){socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nConnection: close\r\n\r\n');return;}
+  upgraded.add(socket);socket.once('close',()=>upgraded.delete(socket));
   try{
    requestPath(req);
    const upstream=http.request({host:'127.0.0.1',port:58988,path:req.url,method:'GET',headers:proxyHeaders(req)});
@@ -179,9 +317,12 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   }catch{socket.destroy();}
  });
  try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(58987,'127.0.0.1',resolve);});}catch(error){stop();throw error;}
- for(const signal of ['SIGINT','SIGTERM'])process.once(signal,stop);
- console.log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
- return {server,child,stop};
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{shutdown(signal).catch(error=>{warn('Staging drain failed: '+error.message);process.exit(1);});});
+ timers.push(setInterval(sampleMemory,MEMORY_SAMPLE_MS),setInterval(()=>refreshCensus(true),HOST_CENSUS_MS));
+ for(const t of timers)t.unref();
+ log('Staging qualification renderer and installed enterprise server ready: '+artifact.sourceSha);
+ refreshCensus(true);
+ return {server,get child(){return child;},stop,shutdown,recycle};
 }
-module.exports={start,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,ORIGIN};
+module.exports={start,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});

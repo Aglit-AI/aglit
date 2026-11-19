@@ -67,7 +67,9 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
   const inventory = await loadRemoteDeviceInventory(undefined, { force: !only || reset }).catch(() => null);
   if (!current()) return [];
   const devices = Array.isArray(inventory?.devices) ? inventory.devices : [];
-  const ids = [...new Set([currentDeviceId, ...devices.map(device => device.deviceId)]
+  const candidates = devices.filter(device => device.enabled !== false && !device.localOnly &&
+    device.isHealthy !== false);
+  const ids = [...new Set([currentDeviceId, ...candidates.map(device => device.deviceId)]
     .filter((id): id is string => typeof id === 'string' && !!id.trim() && (!only || only.includes(id))))];
   const teamLabels = new Map(devices.flatMap(device => {
     const team = device.employeeTeam;
@@ -218,13 +220,14 @@ export async function listAccountApprovalTeams(account: string, destination: str
   if (!current()) return [];
   const teams = new Map<string, AccountApprovalTeam & { ownerEmail?: string }>();
   for (const device of inventory?.devices ?? []) {
-    if (device.enabled === false || device.localOnly) continue;
+    if (device.enabled === false || device.localOnly ||
+        (device.isHealthy === false && device.deviceId !== destination)) continue;
     const team = device.employeeTeam;
     const teamId = typeof team?.id === 'string' && team.id && typeof team.name === 'string' ? team.id : undefined;
     const id = teamId ?? device.deviceId;
     const row = teams.get(id) ?? { id, teamId, label: teamId && team ? team.name.trim() : device.deviceName,
       ownerEmail: team?.ownerEmail, deviceIds: [], verified: false };
-    row.deviceIds.push(device.deviceId);
+    if (!row.deviceIds.includes(device.deviceId)) row.deviceIds.push(device.deviceId);
     teams.set(id, row);
   }
   if (destination && ![...teams.values()].some(team => team.deviceIds.includes(destination)))
@@ -328,6 +331,7 @@ export async function commitAccountTeamApproval(approval: AcceptedDeviceApproval
         await runtimeAPI.commitAuthenticatedSecurityBootstrap(payload, {
           authenticatedEmail: account, encryptionKeyPair: browserKeys.encryption,
           signingKeyPair: browserKeys.signing, clientSigningPublicKey: signing.publicKeyBase64,
+          logPrefix: '[DeviceApproval]',
         });
         assertCurrent();
       } : undefined };

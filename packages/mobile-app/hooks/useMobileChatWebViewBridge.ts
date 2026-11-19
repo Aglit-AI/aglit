@@ -411,7 +411,9 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'mobileAccountSignOut') {
         if (typeof clearAuthState === 'function') {
-          await clearAuthState();
+          await clearAuthState(parsed.enrollmentPending === true
+            ? 'Signed out here. Team device revocation is pending or could not be confirmed.'
+            : undefined, { explicitSignOut: true });
         }
         return;
       }

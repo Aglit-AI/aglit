@@ -66,11 +66,14 @@ export function createTaskReassignmentRouter(storage: FileStorageManager) {
     })().catch((error: unknown) => {
       if (res.headersSent) res.destroy();
       else if (!res.destroyed) {
-        const failure = error as { status?: number; code?: string };
+        const failure = error as { status?: number; code?: string; reason?: string };
         const conflict = failure.status === 409;
         res.status(conflict ? 409 : 403).json({
           error: conflict ? 'Task reassignment conflict or resources unavailable' : 'Task reassignment access denied',
           ...(conflict && failure.code === REASSIGNMENT_PROJECT_NOT_READY ? { code: REASSIGNMENT_PROJECT_NOT_READY } : {}),
+          ...(conflict && failure.code === 'TASK_REASSIGNMENT_CONFLICT' &&
+            (failure.reason === 'capacity' || failure.reason === 'task_identity' || failure.reason === 'state')
+            ? { code: 'TASK_REASSIGNMENT_CONFLICT', reason: failure.reason } : {}),
         });
       }
     }).finally(() => { abort.abort(); res.off('close', close); });

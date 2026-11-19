@@ -11,7 +11,7 @@ import type { CodexAmbientContext } from '../provider/codex-native-ambient-conte
   AvatarTraitItem,
   SessionTodoItem,
 } from '@aglit-ai/types';
-import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@aglit-ai/types';
+import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, LIVE_STREAM_THUMBNAIL_GUIDANCE, TOOL_SCHEMAS } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
@@ -712,6 +712,7 @@ function buildSystemPromptWithAssetsInternal(
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
   if (Array.isArray(agent.toolIds) && agent.toolIds.some(id => id === 'p1_browser_use' || id === 'p1_computer_use')) {
     parts.push(NATIVE_CONTROL_WORKFLOW_GUIDANCE);
+    parts.push(LIVE_STREAM_THUMBNAIL_GUIDANCE);
     parts.push(BROWSER_SESSION_CLEANUP_GUIDANCE);
   }
   parts.push(appToolDiscoveryGuidance);

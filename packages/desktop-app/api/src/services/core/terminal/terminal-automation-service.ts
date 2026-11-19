@@ -1281,7 +1281,8 @@ export class TerminalService {
         workingDirectory: session.workingDirectory,
       });
 
-      // console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
+      // A newly opened terminal is a chat target even before its first output.
+      await this.publishTerminalEvent(session, { timestamp: Date.now() }, 'running');
       return session;
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to create session: ${error}`);
@@ -3072,7 +3073,8 @@ export class TerminalService {
 
   private async publishTerminalEvent(
     session: TerminalSession,
-    event: Pick<LiveStream, 'frame' | 'timestamp'>
+    event: Pick<LiveStream, 'frame' | 'timestamp'>,
+    status?: 'running'
   ): Promise<void> {
     if (session.privacyMode === 'private') {
       return;
@@ -3115,6 +3117,7 @@ export class TerminalService {
       windowId: session.windowId || context.streamId,
       windowName,
       frame: event.frame,
+      status,
       timestamp,
       // Include terminal frame with full backlog
       frames: terminalFrame ? [terminalFrame] : undefined,

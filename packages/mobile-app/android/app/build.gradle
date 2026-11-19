@@ -327,7 +327,7 @@ def prepareMobileCodex = tasks.register('prepareMobileCodex', Exec) {
     environment 'PATH', "${System.getProperty('user.home')}/.cargo/bin:${System.getenv('PATH')}"
     commandLine 'python3', new File(rootDir.parentFile.parentFile.parentFile, 'scripts/mobile/android-native-archives.py').absolutePath,
         '--build-dir', codexRoot.absolutePath, '--ndk', android.ndkDirectory.absolutePath,
-        '--abis', (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86,x86_64')
+        '--abis', (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86_64')
 }
 tasks.configureEach { task ->
     if (task.name.startsWith('configureCMake') || task.name == 'preBuild') task.dependsOn(prepareMobileCodex)

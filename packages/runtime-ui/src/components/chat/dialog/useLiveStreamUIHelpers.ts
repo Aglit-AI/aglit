@@ -449,13 +449,13 @@ export function getVisibleCollapsedStreams({
     if (!canRenderInLiveStreamSurface(stream)) {
       return false;
     }
-    if (!includeDesktopStream && isDesktopStream(stream)) {
+    if (!includeDesktopStream && isDesktopStream(stream) && !stream.registeredDeviceId) {
       return false;
     }
     return true;
   });
   if (!isPublicLayout) {
-    return collapseTerminalStreamsToLatest(renderableStreams);
+    return renderableStreams;
   }
   const suppressPaneStream = livePublicPaneStream ?? intendedPublicPaneStream ?? null;
   const isPrimaryPaneStream = (stream: LiveStream): boolean => {
@@ -471,7 +471,11 @@ export function getVisibleCollapsedStreams({
     const primaryRenderableStream =
       renderableStreams.find(isPrimaryPaneStream) ?? suppressPaneStream;
     const nonPrimaryStreams = renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
-    const hasNonPrimaryPreviewContent = nonPrimaryStreams.some(hasRenderablePreviewContent);
+    const hasNonPrimaryPreviewContent = nonPrimaryStreams.some(stream =>
+      hasRenderablePreviewContent(stream) ||
+      (isStreamRunning(stream) && (isTerminalStream(stream) || Boolean(stream.registeredDeviceId) ||
+        stream.captureTransport === 'native-screenshot-frames'))
+    );
     if (
       !hasNonPrimaryPreviewContent &&
       (hasRenderablePreviewContent(primaryRenderableStream) ||
@@ -486,7 +490,7 @@ export function getVisibleCollapsedStreams({
       : renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
   const seenUrlKeys = new Set<string>();
   const dedupedStreams = paneFilteredStreams.filter(stream => {
-    if (isDesktopStream(stream)) {
+    if (isDesktopStream(stream) || stream.captureTransport === 'native-screenshot-frames') {
       return true;
     }
     const url =
@@ -502,22 +506,7 @@ export function getVisibleCollapsedStreams({
     seenUrlKeys.add(key);
     return true;
   });
-  return collapseTerminalStreamsToLatest(dedupedStreams);
-}
-
-/** Keep terminal navigation compact while retaining every terminal in the detail dialog. */
-export function collapseTerminalStreamsToLatest(streams: readonly LiveStream[]): LiveStream[] {
-  let terminalIncluded = false;
-  return streams.filter(stream => {
-    if (!isTerminalStream(stream)) {
-      return true;
-    }
-    if (terminalIncluded) {
-      return false;
-    }
-    terminalIncluded = true;
-    return true;
-  });
+  return dedupedStreams;
 }
 
 export function shouldAllowPublicSidebarStreamPane({
@@ -581,14 +570,12 @@ export function getCompactPublicCollapsedStreams(
   fileActivityStreams: readonly LiveStream[],
   { includeDesktop = true }: { includeDesktop?: boolean } = {}
 ): LiveStream[] {
-  const navigation = collapseTerminalStreamsToLatest(
-    orderedStreams.filter(
-      stream =>
-        (!isDesktopStream(stream) || Boolean(stream.registeredDeviceId)) &&
-        !isFileStream(stream) &&
-        !isSessionFileActivityStream(stream) &&
-        canRenderInLiveStreamSurface(stream)
-    )
+  const navigation = orderedStreams.filter(
+    stream =>
+      (!isDesktopStream(stream) || Boolean(stream.registeredDeviceId)) &&
+      !isFileStream(stream) &&
+      !isSessionFileActivityStream(stream) &&
+      canRenderInLiveStreamSurface(stream)
   );
   const desktop = includeDesktop
     ? (orderedStreams.find(

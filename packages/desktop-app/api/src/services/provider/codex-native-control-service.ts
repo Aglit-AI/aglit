@@ -6,7 +6,7 @@ import { observeCustomerGuestNativeReadiness } from '../user/customer-guest-nati
 import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getDefaultAppName, type LiveStream } from '@aglit-ai/types';
 import {
   CodexBrowserExtensionService, nativeIcon, nativeRecord, nativeString,
-  type CodexNativeTarget, type NativeRecord,
+  type CodexNativeObservation, type CodexNativeTarget, type NativeRecord,
 } from '../core/browser/codex-browser-extension-service';
 import { CodexCuaService } from '../core/desktop/codex-cua-service';
 import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
@@ -153,11 +153,15 @@ export class CodexNativeControlService {
   }
 
   /** Registry executions already have an audit receipt; reuse projection without a second one. */
-  async projectRegistryResult(context: NativeControlContext, item: NativeRecord): Promise<NativeRecord> {
+  async projectRegistryResult(
+    context: NativeControlContext,
+    item: NativeRecord,
+    registeredTarget?: CodexNativeTarget
+  ): Promise<NativeRecord> {
     const state = this.state(context);
     const capturedAt = Date.now();
     const operation = state.queue.then(() =>
-      this.project({ ...context, nativeCaptureTransport: true }, state, item, capturedAt, false));
+      this.project({ ...context, nativeCaptureTransport: true }, state, item, capturedAt, false, registeredTarget));
     state.queue = operation.then(() => {}, () => {});
     const projection = await operation;
     return projection?.metadata ?? {};
@@ -322,12 +326,18 @@ export class CodexNativeControlService {
   }
 
   private async project(context: NativeControlContext, state: SessionState,
-    item: NativeRecord, timestamp: number, record = true): Promise<NativeControlProjection | undefined> {
+    item: NativeRecord, timestamp: number, record = true,
+    registeredTarget?: CodexNativeTarget): Promise<NativeControlProjection | undefined> {
     const started = performance.now();
     const result = nativeRecord(item.result); const meta = nativeRecord(result._meta);
     const windowsCapture = meta['aglit/windowsNativeCapture'] != null;
-    const observation = windowsCapture ? this.cua.observe(result) :
+    const captured = windowsCapture ? this.cua.observe(result) :
       this.browser.observe(result, [...state.targets.values()], context.capturedTabId) ?? this.cua.observe(result);
+    const firstTarget = registeredTarget && !state.targets.has(registeredTarget.key)
+      ? registeredTarget
+      : undefined;
+    const observation: CodexNativeObservation | undefined =
+      captured ?? (firstTarget ? { targets: [firstTarget] } : undefined);
     if (!observation) return;
     const executionId = `${context.invocationId}:${String(item.id)}`;
     const diagnostics = observation.diagnostic ? [observation.diagnostic] : [];

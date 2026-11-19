@@ -203,6 +203,10 @@ interface EncryptionKeyCacheEntry {
   expiresAt: number;
 }
 
+export class RemoteClientEnrollmentRevokedError extends Error {
+  constructor() { super('Device was revoked; pair locally again'); }
+}
+
 @singleton()
 export class RemoteSessionService {
   private sessions = new Map<string, StoredSession>();
@@ -1215,16 +1219,15 @@ export class RemoteSessionService {
     await this.ensureInitialized();
     const revoked = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
       this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
-    if (!Number.isSafeInteger(enrollmentIssuedAt) || revoked) {
-      throw new Error('Device was revoked; pair locally again');
-    }
+    if (!Number.isSafeInteger(enrollmentIssuedAt)) throw new Error('Invalid enrollment time');
+    if (revoked) throw new RemoteClientEnrollmentRevokedError();
     await this.cleanupExpiredEntries();
     const result = await this.mintSession(context);
     const latest = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
       this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
     if (latest) {
       if (result.session) await this.revokeMintedSession(result.session.sessionId);
-      throw new Error('Device was revoked; pair locally again');
+      throw new RemoteClientEnrollmentRevokedError();
     }
     return result;
   }

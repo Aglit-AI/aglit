@@ -49,3 +49,10 @@ description: Measure Aglit Staging usage and production-equivalent costs by serv
 - Translate an explicit profit-to-cost requirement into a budget. For revenue R and desired profit greater than k times cost C, use C < R / (1 + k). Include payment fees and hosting in an all-cost budget when the user includes them. State any unknown cost drivers and estimate engineering labor in person-days when no labor rate is supplied.
 
 Keep measurement work off the serving path. Reuse bounded existing logs and counters. Use one start and one end read for a live window. Avoid full traffic capture, per-request logging or writes, new indexes on live databases, continuous sampling, and new cloud bindings or services. Store aggregate counts, actual time bounds, revision, source and pricing assumptions in the requested report. Keep credentials, request bodies, raw object keys and user identifiers out of it.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

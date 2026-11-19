@@ -45,3 +45,10 @@ Use this skill when remote web or mobile fails to authenticate, repeatedly calls
 - Concrete chat route rehydrated back to new-chat by bootstrap/auth refresh.
 - Vanity root deriving workspace/device before user auth.
 - HMAC-only public sessions (`s1.` cookies) with no `session:{uuid}` KV record. Login JSON and `/me/session-transfer` must return the signed cookie value. `/remote-access/api/session/sync` rejecting an opaque UUID as `session_invalid` is this failure: hosted employee chats can still *view* while `tools/execute` 401s. Do not treat that as model-proxy or Google-password failure.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

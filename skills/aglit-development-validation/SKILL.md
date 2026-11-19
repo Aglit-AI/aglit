@@ -126,3 +126,10 @@ When handing Pipelines from a source poller to the installed runtime, verify the
 Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.
 
 Qualify signed JavaScript updates against the actual compiled native closure. Desktop 17471's retained generation supervisor transitively bundles Pipeline recovery, repair and agent admission; those source paths are not independently updateable. Its sealed native entry also bundles the application loader/control. Preserve the final byte comparison and use a native release until those boundaries are actually separated; a source-path classifier alone did not prove compatibility.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

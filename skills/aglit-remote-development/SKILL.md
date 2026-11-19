@@ -20,3 +20,10 @@ For native archive supervisors, align the archive timeout and every enclosing wa
 For embedded iOS bundle replacement, match the actual archive's export mode and Hermes toolchain. Dev14 incorrectly packaged a `--dev true` preflight bundle over Dev12's `--dev false` Hermes bundle, causing Expo's embedded devtools WebSocket exception. A successful Metro export is not startup proof. Qualify the embedded source prelude, exclude the development-only bootstrap, compile with the original Hermes version, and require the signed app's bundle hash to match that qualified output. Preserve the native executable and SDK identity; verify installed startup separately when the assigned phone is available.
 
 The November 3 cold Dev13 archive finished in about 53 minutes with two workers on Brian after the native framework-path cohort changed. Treat a cold native/Pods archive separately from a small JavaScript overlay, and choose aligned finite inner/outer deadlines from measured work before launching; a supported, recorded same-process supervisor handoff must retain original PID/birth, process-group custody and worker bounds.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

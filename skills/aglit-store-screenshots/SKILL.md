@@ -42,3 +42,10 @@ Inspect source and final-sized pixels: every name, email, chat, thumbnail, backd
 Deliver audited exports, a contact sheet, descriptions/alt text, and a manifest with original source, capture kind, viewport/crop, actual pixels, hashes, workflow proof, limitations, and upload state. Keep generated media outside Git. A ZIP includes only audited files, not the entire scratch directory. Include an audited image inline and link the pack. Restore viewport overrides, close owned intermediate tabs, and stop owned capture/preview processes.
 
 Read [Store delivery](references/store-delivery.md) only for upload/listing work. Report prepared, uploaded, submitted, tester-available, and published states separately. Screenshot creation does not authorize a new binary, cancellation of an existing review, or bypassing registered Pipeline gates.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

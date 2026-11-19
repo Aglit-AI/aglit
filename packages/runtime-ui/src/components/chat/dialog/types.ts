@@ -4,6 +4,7 @@ import type {
   ChatUIMode,
   Provider,
   ProviderModelSettings,
+  RuntimeApi,
   SessionConversation,
   SessionMessageAttachment,
   ToolId,
@@ -156,6 +157,8 @@ export type ChatDialogProps = {
   onAvatarMonitorTargetChange?: (target: HTMLElement | null) => void;
   /** Preview owned by the surrounding stream stage, sharing the normal thumbnail row. */
   additionalStreamPreview?: ReactNode;
+  /** Device participants already read by the enclosing chat dock. */
+  streamParticipants?: RuntimeApi.ChatDesktopParticipant[];
   /**
    * Select the outer desktop stage, optionally for a different stream owner.
    */

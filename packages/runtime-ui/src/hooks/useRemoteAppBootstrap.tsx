@@ -94,6 +94,8 @@ import {
   type RemoteSurfaceAuthPayload,
   authenticateRemoteSurface,
   authenticateRemoteSurfaceSession,
+  REMOTE_ENROLLMENT_RETRY_MESSAGE,
+  REMOTE_ENROLLMENT_UNAVAILABLE,
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession, shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
@@ -295,6 +297,7 @@ export const isSelectedDeviceUnavailableError = (value: string | null | undefine
     return false;
   }
   return (
+    normalized === REMOTE_ENROLLMENT_RETRY_MESSAGE.toLowerCase() ||
     isRemoteDeviceUnavailableText(normalized) ||
     isRemoteDeviceEnrollmentRequired(value) ||
     normalized.includes('selected desktop device is offline') ||
@@ -1636,17 +1639,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     const renderShellForUnavailableSelectedDevice = async (
       payload: RemoteSurfaceAuthPayload | null | undefined,
-      preferredDeviceId: string | null | undefined
+      preferredDeviceId: string | null | undefined,
+      connectionError?: string
     ): Promise<void> => {
       await verifyAccount();
       if (!isCurrentAuthCheck()) return;
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
       if (!isCurrentAuthCheck()) return;
-      const unavailableMessage = isRemoteDeviceEnrollmentRequired(payload)
-        ? REMOTE_DEVICE_ENROLLMENT_REQUIRED
-        : refreshedDevices.length > 0
-          ? 'The selected desktop device is offline or unreachable right now.'
-          : 'Unable to reach the selected desktop device.';
+      const unavailableMessage = connectionError ?? (
+        isRemoteDeviceEnrollmentRequired(payload)
+          ? REMOTE_DEVICE_ENROLLMENT_REQUIRED
+          : refreshedDevices.length > 0
+            ? 'The selected desktop device is offline or unreachable right now.'
+            : 'Unable to reach the selected desktop device.'
+      );
       const hasRetainedRuntimeAuth = Boolean(
         isCanonicalDeviceSurface &&
         getRemoteSessionId() &&
@@ -1801,6 +1807,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return result;
       };
 
+      const probedRemoteSessionToken = getRemoteSessionToken();
+      const recheckIfBindingWasReplaced = () => {
+        const liveToken = getRemoteSessionToken();
+        if (!liveToken || liveToken === probedRemoteSessionToken) return false;
+        window.setTimeout(() => {
+          if (isCurrentAuthCheck()) void runAuthCheckRef.current();
+        }, 0);
+        return true;
+      };
       let { ok, status, payload } = await runCheckAuthRequest(true);
       logHydrationPhase('auth-response', {
         ok,
@@ -1813,8 +1828,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           typeof payload?.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : null,
       });
       if (!isCurrentAuthCheck()) return;
-      if (getRemoteSessionToken() && !ok && shouldRetryRemoteAuthCheckWithoutSession(payload)) {
-        clearStaleRemoteSessionState();
+      if (probedRemoteSessionToken && !ok && shouldRetryRemoteAuthCheckWithoutSession(payload)) {
+        if (recheckIfBindingWasReplaced()) return;
         ({ ok, status, payload } = await runCheckAuthRequest(false));
         logHydrationPhase('auth-response-retry', {
           ok,
@@ -1860,13 +1875,23 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         : null;
       if (!isCurrentAuthCheck()) return;
       payload = (restored?.session?.payload as RemoteSurfaceAuthPayload | undefined) ?? payload;
+      if (
+        payload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE ||
+        restored?.response?.payload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE
+      ) {
+        if (recheckIfBindingWasReplaced()) return;
+        await renderShellForUnavailableSelectedDevice(
+          payload, payloadDeviceId || effectiveDeviceId, REMOTE_ENROLLMENT_RETRY_MESSAGE
+        );
+        return;
+      }
 
       // A challenge response can be HTTP 200 and carry authenticated=true because the
       // public email/session is valid, but it is not a remote runtime session yet.
       // Route it to the 2FA UI before attempting key/bootstrap material repair.
       if (ok && payload?.requiresTwoFactor === true) {
         if (!dockAccountEmailRef.current) await verifyAccount();
-        if (!isCurrentAuthCheck()) return;
+        if (!isCurrentAuthCheck() || recheckIfBindingWasReplaced()) return;
         const requiresEmail = payload?.requiresEmail === true;
         rootPublicDevicesAuthMissingRef.current = false;
         lastAuthenticatedScopeRef.current = null;
@@ -1947,6 +1972,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             return null;
           });
 
+        await runtimeAPI.waitForSecurityCredentialUpdate();
+        if (!isCurrentAuthCheck()) return;
         const [signingReady, encryptionReady] = await Promise.all([
           runtimeAPI.hasSecuritySigningKey().catch(() => false),
           runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
@@ -1968,13 +1995,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             localEncryptionInfo?.publicKeyBase64 === serverStoredClientKey &&
             localEncryptionInfo.hasServerKey;
           if (!storedEncryptionMatchesServer) {
-            console.warn('[RemoteSurface] Stored encryption key mismatch', {
-              localKeyPrefix: localEncryptionInfo?.publicKeyBase64?.slice(0, 16) ?? null,
-              serverKeyPrefix: serverStoredClientKey.slice(0, 16),
-            });
-            clearStaleRemoteSessionState();
-            await runtimeAPI.clearSecurityEncryptionKey().catch((error: unknown) => {
-              console.warn('[RemoteSurface] Failed to clear stale encryption key:', error);
+            // A probe can describe the session that was replaced during a repair.
+            // Rebind using the stored identity; only sign-out removes that identity.
+            console.info('[RemoteSurface] Repairing mismatched device session binding', {
+              hasStoredServerKey: Boolean(localEncryptionInfo?.hasServerKey),
             });
           }
         }
@@ -2010,13 +2034,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             });
             freshAuthenticationPayload = (result?.session?.payload as RemoteSurfaceAuthPayload | undefined)
               ?? result?.response?.payload ?? null;
-            if (result && !result.session && !result.response && requiresAuthorizedKeyEnrollment &&
-                payload?.reason === 'key_enrollment_required') {
-              // A concurrent runtime request can own the shared bootstrap, so this
-              // caller never sees its HTTP response. The auth probe already confirmed
-              // this account can request verification on the selected device.
-              freshAuthenticationPayload = { requiresTwoFactor: true, reason: 'key_enrollment_required' };
-            }
             bootstrap = result?.session?.bootstrap ?? null;
             logHydrationPhase('key-bootstrap-done', {
               success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
@@ -2055,8 +2072,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const finalRemoteSessionToken =
           bootstrap?.sessionToken ?? (requiresFreshKeyBinding ? null : getRemoteSessionToken());
         if (!finalRemoteSessionId || !finalRemoteSessionToken) {
+          if (recheckIfBindingWasReplaced()) return;
           const lastAuthenticationPayload =
             freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
+          if (lastAuthenticationPayload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE) {
+            await renderShellForUnavailableSelectedDevice(
+              payload, payloadDeviceId || effectiveDeviceId, REMOTE_ENROLLMENT_RETRY_MESSAGE
+            );
+            return;
+          }
           const tunnelUnreachable =
             isTunnelUnreachablePayload(payload) ||
             isTunnelUnreachablePayload(lastAuthenticationPayload) ||
@@ -2115,7 +2139,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             return;
           }
           lastAuthenticatedScopeRef.current = null;
-          clearStaleRemoteSessionState();
           setAuthenticatedAccountUsesUserOauth(false);
           setIsAuthenticated(false);
           setRemoteRuntimeAuthReady(false);
@@ -2254,7 +2277,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       if (status === 401) {
         const accountEmail = await verifyAccount();
-        if (!isCurrentAuthCheck()) return;
+        if (!isCurrentAuthCheck() || recheckIfBindingWasReplaced()) return;
         // This denial belongs to the selected connection. Retain other devices'
         // dock scopes until the public account changes or a chat read revokes access.
         rootPublicDevicesAuthMissingRef.current = false;
@@ -2757,15 +2780,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
 
   const handleAccountLogout = useCallback(async () => {
-    await logoutRemoteAuthSession({
+    const { enrollmentPending, signedOut } = await logoutRemoteAuthSession({
       sessionId: requestedSessionId,
       includeUserOauth: authenticatedAccountUsesUserOauth,
     });
+    if (!signedOut) return;
     setAccountScopeEmail(null);
     setAuthenticatedAccountUsesUserOauth(false);
     setIsAuthenticated(false);
     setRemoteRuntimeAuthReady(false);
-    setError(null);
+    setError(enrollmentPending ? 'Signed out here. Team device revocation is pending or could not be confirmed.' : null);
     setShowLoginDialog(true);
     setShowTwoFactorPage(false);
     invalidateRemoteUserDeviceListCache();
@@ -2912,6 +2936,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [deviceApprovalRecheckPending, showTwoFactorPage, showLoginDialog]);
 
   const handleTwoFactorComplete = useCallback(() => {
+    // The recheck must not read the pre-verification device inventory: a cached
+    // unverified team made the app ask for 2FA again until it was restarted.
+    rootPublicDevicesAuthMissingRef.current = false;
+    invalidateRemoteUserDeviceListCache();
     setShowTwoFactorPage(false);
     setShowLoginDialog(false);
     setRemoteRuntimeAuthReady(false);

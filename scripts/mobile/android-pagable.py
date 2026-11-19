@@ -1,4 +1,4 @@
-"""Keep pagable's layout assertion accurate for 32-bit Android targets."""
+"""Prepare the Android Codex manifest: pagable's 32-bit layout assertion and the release profile."""
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -17,6 +17,14 @@ REPLACEMENT = '''// Android ARM's mutex layout makes this structure ten words, n
 static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 10]);
 #[cfg(all(target_pointer_width = "32", not(all(target_os = "android", target_arch = "arm"))))]
 static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 12]);'''
+
+
+# Android ships every ABI's engine in one bundle. Whole-graph optimization
+# roughly halves the linked JNI library; thin LTO keeps peak compiler memory
+# within the 16 GB builders. Unwinding stays enabled: memory requests and
+# tokio tasks contain Rust panics before they reach the JNI boundary.
+PROFILE_ANCHOR = '[profile.release]\nopt-level = "s"\ndebug = 0\n'
+PROFILE_RELEASE = PROFILE_ANCHOR + 'lto = "thin"\ncodegen-units = 1\n'
 
 
 def selected_version(crate: Path):
@@ -40,6 +48,9 @@ def selected_version(crate: Path):
 
 
 def prepare(crate: Path, build: Path, target: str, manifest: str):
+    if manifest.count(PROFILE_ANCHOR) != 1:
+        raise SystemExit("Pinned mobile release profile changed")
+    manifest = manifest.replace(PROFILE_ANCHOR, PROFILE_RELEASE)
     version = selected_version(crate)
     package = "pagable-" + version
     cache = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/cache"

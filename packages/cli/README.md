@@ -71,6 +71,31 @@ aglit uninstall
   for scripts and agents.
 - `aglit uninstall` removes this installation and its local history.
 
+### Repair an existing computer
+
+```sh
+aglit init --repair
+aglit init --repair --json
+```
+
+Repair checks the running original installation and preserves its account/server,
+employee/device identity, team, name, model/provider/account selection and Anywhere
+Access setting. Use it for missing desktop or browser control prerequisites.
+It does not update, restart, enroll, sign in, change model choices or enable access.
+The selected native runtime must support the repair capability; an older or stopped
+runtime is reported as a blocker.
+
+Interactive repair asks before opening the supported permission/setup flow.
+macOS grants and protected prompts retain their normal user consent. JSON repair
+only reads status and reports exact blockers; it opens no permission screens.
+
+The result is scoped to desktop/browser control. Check `controls.complete` or
+`repair.complete`; model availability and inference remain `not-checked`.
+These are status-based prerequisite checks. Verify actual harmless desktop and
+browser actions before claiming end-to-end control. An incomplete control result
+exits unsuccessfully; success does not establish model inference or every
+onboarding step.
+
 ### Browser
 
 ```sh
@@ -78,7 +103,17 @@ aglit browser setup
 aglit browser status --json
 ```
 
-Browser setup installs or connects the Chrome extension.
+Browser setup first verifies Computer Use screen capture and input permissions,
+then installs or connects the Chrome extension. On macOS, if Chrome profile access
+is blocked, interactive setup explains the permission, asks to open System
+Settings → Privacy & Security → Files & Folders, and waits for you to allow Google
+Chrome for the named Aglit app or helper. This may allow access to sensitive Chrome
+profile data. Aglit does not grant the permission automatically. Setup finishes
+only after the extension is installed, enabled, and connected.
+
+Unattended setup reports the missing permission with steps to resume; it does not
+open a permission screen. `aglit browser status --json` distinguishes a blocked
+Chrome profile from a missing extension.
 
 ### Console
 

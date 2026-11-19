@@ -786,16 +786,12 @@ function FormattedToolRequestAndResponseComponent({
     toTrimmedString(previewMeta?.toolReason) ??
     toTrimmedString(previewMeta?.reason) ??
     toTrimmedString(presentation?.reason);
-  const fallbackRequest =
-    showApprovalFallback ? (
-      <ApprovalRequestFallback
-        args={argsRecord}
-        reason={fallbackReason}
-      />
-    ) : (
-      renderFallbackSummary(fallbackTitle, execution.isError,
-        normalizedToolId.startsWith('p1_file') ? 'Loading saved file details…' : 'Waiting to run')
-    );
+  const fallbackRequest = (
+    <ApprovalRequestFallback
+      args={argsRecord}
+      reason={fallbackReason}
+    />
+  );
   const fallbackImage = previewFrame && typeof previewFrame.path === 'string'
     ? (resolveSessionAssetSrc([previewFrame.path]) ?? extractScreenshotUrl(result, previewMeta))
     : extractScreenshotUrl(result, previewMeta);

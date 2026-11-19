@@ -1,4 +1,4 @@
-import {selectedAccountServerOrigin} from '../api/src/services/user/account-server-state';
+import {selectedAccountServerOrigin,readAccountServerSelection} from '../api/src/services/user/account-server-state';
 import {requireApplicationAuthorization} from '../api/src/services/user/account-server-service';
 import { createTeamEnrollmentClient } from '@aglit-ai/runtime-api/provider/teams';
 import { nodeTeamEnrollmentAdapter } from '../../runtime-api/src/node/teams-enrollment-client';
@@ -34,12 +34,16 @@ import { registerComputerUseNativeControl } from '../api/src/services/sdk/comput
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
-import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
+import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration, chromeProfileAccessSettingsUrl } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
 import { getComputerUsePermissionStatus } from './computer-use-permissions';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
+import { getActiveProviderInvocations, getResidentProviderInvocations, getActiveToolCount } from '../api/src/services/chat/chat-orchestrator-service';
+import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
+import { activeFolderSyncTransfers } from '../api/src/services/devices/folder-sync-service';
+import { readDevicePipelineRepairActivity } from '../api/src/services/core/device-pipeline-runtime';
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
 import { getDesktopBuildInfo } from '../api/src/build-info';
@@ -64,7 +68,7 @@ export function captureInterruptedComputerUseChats() {
   }
 }
 
-export function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): void {
+export async function initializeComputerUse(setup: NativeSetup, interruptedChats: ReturnType<typeof captureInterruptedComputerUseChats>): Promise<void> {
   if (!isComputerUse()) return;
   if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
     throw new Error('Computer Use cannot adopt an existing guest identity');
@@ -84,8 +88,12 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
       (scope && (installation.environment !== scope.environment || installation.root !== root || installation.profile !== profile)))
     throw new Error('Computer Use installed executable differs');
   if (!development) {
+    try { refreshComputerUseBrowserRegistration(); }
+    catch { console.warn('[Computer Use] Existing browser registration could not be refreshed; browser setup is required.'); }
+  }
+  if (!development) {
     try {
-      const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
+      const releaseSchedulerOwner = await require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
       app.once('before-quit', releaseSchedulerOwner);
     } catch (error) {
       if (process.platform !== 'win32' || !(error instanceof Error) ||
@@ -104,6 +112,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     process.env.SKY_CUA_SERVICE_PATH = helper;
     nativeComputerUseHelperAvailable = true;
   }
+  const setupRepairRuntimeId = randomUUID();
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
@@ -127,11 +136,11 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
 
   // Aglit account operations use the original, origin-bound application session.
   async function account() {
-    const {session: current, credentials, token} = await requireApplicationAuthorization(storage);
+    const {session: current, credentials, token, origin} = await requireApplicationAuthorization(storage);
     const headers: Record<string, string> = current.user.provider === 'oidc'
       ? createBearerAuthHeaders(token) as Record<string, string>
       : { Cookie: `aglit_session_id=${encodeURIComponent(credentials.sessionId)}`, 'X-AGLIT-CSRF': credentials.csrfToken };
-    return { userId: current.user.id, email: current.user.email, headers };
+    return { userId: current.user.id, email: current.user.email, headers, origin };
   }
 
   async function publicRequest(route: string, input: Record<string, unknown>, method: 'GET' | 'POST' | 'DELETE' = 'GET', expectedUserId?: string) {
@@ -155,21 +164,58 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
     return response.json();
   }
 
-  async function status() {
+  async function readRepairActivity() {
+    try {
+      const providers = new Set(getActiveProviderInvocations(true, 'runtime')
+        .filter(value => (value.status !== 'ended' && value.status !== 'stopped') || value.hasPendingApproval === true ||
+          getActiveToolCount(value.sessionId ?? '') > 0).map(value => value.streamId));
+      for (const value of getResidentProviderInvocations('runtime')) providers.add(value.streamId);
+      const pipeline = await readDevicePipelineRepairActivity();
+      return { available: pipeline.available, pipeline, activeProviderInvocations: providers.size,
+        activeFolderSyncTransfers: activeFolderSyncTransfers(profile),
+        activeWebRtcSessions: container.resolve(RemoteDesktopWebRtcService).listActiveSessions()
+          .filter(value => value.hasAnswer !== false).length,
+        inputOwnershipObservation: 'existing-webrtc-session-owners' as const };
+    } catch { return { available: false, reason: 'native-activity-unavailable' }; }
+  }
+
+  async function status(includeRepairActivity = false) {
     const config = await settings.getSettings();
     const access = await remote.getUserRemoteAccessInfo({ repairManagedTunnel: false });
-    let email: string | null = null;
-    try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
+    let email: string | null = null, userId: string | null = null, accountOrigin: string | null = null;
+    try { const current = await account(); email = current.email; userId = current.userId; accountOrigin = current.origin; } catch { /* Signed out is a real status. */ }
+    const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
+    const teamId = (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null;
+    const requireTwoFactor = await settings.isAnywhereAccessTwoFactorRequired();
+    const setupRepair = await (async () => {
+      if (!userId || !accountOrigin) return { preservationAvailable: false, reason: 'model-owner-unavailable' };
+      const model = await storage.modelConnections<{ preferred_connection_id: string | null }>('read', { ownerId: userId });
+      const server = readAccountServerSelection();
+      const modelIdentity = (value: { chatProvider?: string; chatModel?: string; chatEndpointId?: string | null; useModelProxy?: boolean } | undefined, connectionId: string | null) => ({
+        provider: value?.chatProvider ?? null, model: value?.chatModel ?? null,
+        connectionId, endpointId: value?.chatEndpointId ?? null, useModelProxy: value?.useModelProxy ?? null,
+      });
+      return { preservationAvailable: true, configuration: {
+        accountUserId: userId, accountEmail: email,
+        accountServer: { selectedOrigin: server.origin, revision: server.revision, effectiveOrigin: accountOrigin },
+        deviceId: config.remoteAccessDeviceId || null, employeeId: employee.id, name: employee.name, teamId,
+        anywhereAccessEnabled: config.enableAnywhereAccess === true, requireTwoFactor,
+        systemModel: modelIdentity(config.providerSettings, model.preferred_connection_id ?? null),
+        employeeModel: modelIdentity(employee.providerSettings, employee.providerSettings?.chatEndpointId ?? null),
+      } };
+    })().catch(() => ({ preservationAvailable: false, reason: 'configuration-unavailable' }));
+
     return {
-      product: 'Aglit Computer Use', setupVersion: 2, permissionStepsVersion: 1, teamRegistrationVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
+      product: 'Aglit Computer Use', setupVersion: 2, setupRepairVersion: 1, setupRepairRuntimeId,
+      setupRepair: { ...setupRepair, ...(includeRepairActivity ? { activity: await readRepairActivity() } : {}) }, permissionStepsVersion: 1, teamRegistrationVersion: 1, version: app.getVersion(), running: true, pid: process.pid,
       applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
-      email, name: (await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee()).name, deviceId: config.remoteAccessDeviceId || null,
-      teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
+      email, name: employee.name, deviceId: config.remoteAccessDeviceId || null,
+      teamId,
       sharing: 'owner-account',
       ssh: await sshTunnels(storage).status().catch(() => ({ enabled: false, available: false })),
       enabled: config.enableAnywhereAccess === true,
-      requireTwoFactor: await settings.isAnywhereAccessTwoFactorRequired(),
+      requireTwoFactor,
       connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
       nativeComputerUseHelperAvailable, permissions: await setup.permissions(), provider: config.providerSettings?.chatProvider || null,
       consoleUrl: getAppBaseUrl() + '/',
@@ -313,7 +359,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
           sessions: container.resolve(RemoteSessionService), open: url => shell.openExternal(url),
         }, { employeeId: input.employee_id, deviceId: input.device_id });
       }
-      case 'status': return status();
+      case 'status': return status(input.repair_activity === 'true');
       case 'window': {
         const previous = headed;
         headed = input.mode === 'headed';
@@ -391,6 +437,14 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         return { jpeg: frame.toString('base64') };
       }
       case 'permissions': {
+        if (input.permission === 'chrome-profile-access') {
+          const browser = await getComputerUseBrowserStatus();
+          if (process.platform !== 'darwin' || browser.permissionRequired !== 'chrome-profile-access')
+            return { browser, openedSettings: false };
+          permissionSignal?.throwIfAborted();
+          await shell.openExternal(chromeProfileAccessSettingsUrl);
+          return { browser, openedSettings: true };
+        }
         if (input.permission !== undefined && !['screen-recording', 'accessibility'].includes(input.permission))
           throw Error('Unknown permission setup step');
         return setup.requestPermissions({ permission: input.permission as 'screen-recording' | 'accessibility' | undefined, signal: permissionSignal });
@@ -557,7 +611,7 @@ export function initializeComputerUse(setup: NativeSetup, interruptedChats: Retu
         const pending = await storage.get<{ signature: string; requestId: string }>('computer-use', 'pending-team-setup');
         const requestId = pending?.signature === signature ? pending.requestId : randomUUID();
         await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
-        const team = await createAccountTeam(storage, settings, { name: input.name, workspaceId: input.workspaceId,
+        const team = await createAccountTeam(storage, settings, { name: input.name,
           teamId: input.teamId, requestId }, body => publicRequest('/team/setup', body, 'POST')) as { teamId: string };
         await storage.put('computer-use', 'team', { teamId: team.teamId });
         await storage.delete('computer-use', 'pending-team-setup');

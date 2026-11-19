@@ -16,3 +16,10 @@ When Allen asks to merge, carry the requested changes through the normal PR path
 Merge through the authorized normal path when required protections pass, then verify the remote result. Registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge) handle normal production delivery of relevant master changes under existing gates; do not start a parallel manual deploy. When reporting release status, check the live run's source and actual production/store outcome. Keep implementation, validation, merge, deployment and actual product acceptance distinct when relevant. Missing access or check evidence remains an explicit gap; it grants no permission to bypass a gate. A merge does not authorize a separate manual deployment, gate changes or external messages. Preserve user pauses and release holds.
 
 Use [PR evidence](../aglit-pr-template/SKILL.md) for a concise description and [deployment guidance](../aglit-deploy-device-identity/SKILL.md) only for an authorized release. Link original accessible evidence rather than copying transcripts or creating report tasks. Follow general Aglit conventions and regularly improve skills from verified lessons. Keep independent work moving when a dependency is blocked.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

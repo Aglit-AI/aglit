@@ -130,3 +130,10 @@ unrun or blocked rows explicitly. Keep screenshots and Responses/harness results
 separate from guest acceptance. Stop exact owned temporary processes and leave
 unrelated apps, profiles, guests, and credentials intact. Keep a required OAuth
 handoff bounded and identify its live callback process while waiting.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

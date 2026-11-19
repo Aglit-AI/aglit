@@ -18,7 +18,7 @@ function run(script, args) {
 
 async function main(platform, channel = 'all') {
   if (process.platform !== 'darwin' || !['ios', 'android'].includes(platform) ||
-      !['all', 'staging'].includes(channel)) {
+      !['all', 'staging', 'production'].includes(channel)) {
     throw Error('Use the original macOS Pipeline runner for iOS or Android');
   }
   const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', timeout: 20000}).trim();
@@ -30,7 +30,7 @@ async function main(platform, channel = 'all') {
 
   const pool = 'staging-' + platform;
   if (!process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) {
-    require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire(pool);
+    if (channel !== 'production') require('./mobile-preparation-lifecycle.cjs').createLifecycle().retire(pool);
     run(path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), [
       '--label', 'mobile-pipeline-' + platform, '--', process.execPath, __filename, platform, channel,
     ]);
@@ -39,12 +39,14 @@ async function main(platform, channel = 'all') {
 
   // The staging builder may change its process environment. Keep the two
   // signing identities and their release commands in separate processes.
-  if (platform === 'ios') {
-    run(path.join(__dirname, 'mobile-staging-pipeline.cjs'), ['build']);
-  } else {
-    await require('./mobile-staging-android-pipeline.cjs').build(context);
+  if (channel !== 'production') {
+    if (platform === 'ios') {
+      run(path.join(__dirname, 'mobile-staging-pipeline.cjs'), ['build']);
+    } else {
+      await require('./mobile-staging-android-pipeline.cjs').build(context);
+    }
   }
-  if (channel === 'all') {
+  if (channel !== 'staging') {
     run(path.join(__dirname, 'package-commands.cjs'), ['build', '--' + platform]);
   }
 }

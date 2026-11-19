@@ -60,6 +60,8 @@ function resolveStaticFile(artifact,pathname,req,origin='http://localhost'){
   if(state?.startsWith('aglit-native.')||String(req.headers.cookie||'').includes('aglit_native_google='))return null;
  }
  if(['/','/index.html','/oauth/callback','/auth/apple/callback'].includes(pathname)&&!nativeClient&&artifact.files['website/index.html'])return 'website/index.html';
+ // Public website SPA routes must resolve before the authenticated API proxy.
+ if((pathname==='/docs'||pathname==='/docs/')&&artifact.files['website/index.html'])return 'website/index.html';
  const websiteFile='website/'+pathname.slice(1);
  if(!pathname.startsWith('/remote-access/')&&artifact.files[websiteFile]&&websiteFile!=='website/index.html')return websiteFile;
  if(artifact.files[file]&&file!=='assets/index.html')return file;

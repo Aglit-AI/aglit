@@ -70,3 +70,10 @@ Observed failure, October 28, 2026: Macho’s source listing already contained t
 Observed failure, October 28, 2026: Aglit iOS 1.3.15618 (403) was rejected after its submission included only the app version. Its description lacked EULA/subscription disclosures and its unpaid gate had no exit; Persona's shared gate also hid Close until payment. Use this case to check the actual flow, not to infer the current status of every sibling app.
 
 References: [Apple IAP submission](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/), [IAP metadata](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-information/), [versioned subscription submission API](https://developer.apple.com/documentation/appstoreconnectapi/submitting-subscriptions-and-subscription-groups-for-app-review).
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

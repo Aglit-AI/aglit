@@ -103,6 +103,8 @@ export interface ToolExecutionMetaOptions {
   sessionId?: string;
   /** Explicit remote device scope for cross-employee hosted surfaces */
   deviceId?: string;
+  /** Cancels a runtime HTTP read when its UI scope or deadline changes. */
+  signal?: AbortSignal;
   /** Whether this was initiated by user action (defaults to true for UI calls) */
   userInitiated?: boolean;
   /** Source of the tool execution (e.g., 'user', 'agent') */
@@ -220,6 +222,7 @@ export async function executeTool<
     userHidden = true,
     sessionId,
     deviceId,
+    signal,
     x_aglit_ai_tool_reason,
     userInitiated = true, // Default to true for UI-initiated calls
     source = 'user', // Default to 'user' for UI-initiated calls
@@ -314,6 +317,8 @@ export async function executeTool<
   };
 
   try {
+    signal?.throwIfAborted();
+    const requestOptions = signal ? { signal } : undefined;
     if (isPrivateNativeRuntimeView() && !employeeId) throw new Error('Native employee identity unavailable');
     if (isPrivateNativeRuntimeView() && toolName === 'p1_chat' && (args as Record<string, unknown> | undefined)?.action === 'get_config') {
       const input = args as Record<string, unknown>;
@@ -337,7 +342,7 @@ export async function executeTool<
       // Hosted native surfaces keep UI tool reads on their original runtime.
       // The UI hostname must not redirect a phone's todos to the public tool route.
       response = (await getRuntimeAPI().executeTool(
-        request, employeeId, deviceId
+        request, employeeId, deviceId, requestOptions
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (shouldUseRemoteRuntimeApi) {
       const runtimeApi = isRemoteChatMode
@@ -346,7 +351,8 @@ export async function executeTool<
       response = (await runtimeApi.executeTool(
         request,
         normalizedProvidedEmployeeId ?? undefined,
-        deviceId
+        deviceId,
+        requestOptions
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
       if (!employeeId) throw new Error('Installed employee identity unavailable');
@@ -360,10 +366,12 @@ export async function executeTool<
       response = (await getRuntimeAPI().executeTool(
         request,
         employeeId,
-        deviceId
+        deviceId,
+        requestOptions
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     }
 
+    signal?.throwIfAborted();
     if (response.error) {
       console.error(`❌ [executeTool] JSON-RPC error for ${toolName}:`, response.error);
       return {

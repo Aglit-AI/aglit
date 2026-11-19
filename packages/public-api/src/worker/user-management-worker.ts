@@ -5028,6 +5028,37 @@ app.post('/refresh-token', async c => {
       if (!verified || verified.email.toLowerCase() !== user.email.toLowerCase())
         return c.json({ error: 'Sign in again to verify your passkey.', code: 'passkey_required' }, 401);
     }
+    // Sliding account-session renewal for native Google sign-ins. Hosted sessions are
+    // 24h signed envelopes; a native client renews by presenting its still-valid
+    // session together with a Google refresh that proves the same verified identity.
+    // An expired, revoked or mismatched session is never renewed, and logout's Google
+    // refresh-token revocation ends renewal. gatePasskeyLogin carries passkey state.
+    let renewedSession: { sessionId: string; csrfToken: string; sessionExpiresAt: string } | null = null;
+    const priorSessionToken = c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER);
+    if (authProvider === 'google' && user && priorSessionToken) {
+      try {
+        const email = user.email.toLowerCase();
+        const prior = await authService.validateSession(priorSessionToken, { throwOnUnavailable: true });
+        const identity = prior && prior.userId === user.id && prior.email.toLowerCase() === email
+          ? await authService.verifyGoogleApiAccessToken(result.accessToken)
+          : null;
+        if (identity?.verified_email && identity.email.toLowerCase() === email) {
+          const session = await authService.createSession(user);
+          await authService.storeSessionTokens(session.sessionId, {
+            accessToken: result.accessToken,
+            refreshToken: result.refreshToken || refreshToken,
+            expiresInSeconds: result.expiresIn,
+          });
+          renewedSession = {
+            sessionId: authService.toSessionCookieValue(session),
+            csrfToken: session.csrfToken,
+            sessionExpiresAt: session.expiresAt,
+          };
+        }
+      } catch (renewalError) {
+        console.warn('[Hono] Account session renewal skipped during token refresh:', renewalError);
+      }
+    }
     return c.json({
       accessToken: result.accessToken,
       refreshToken: result.refreshToken, // Return new refresh token if provided
@@ -5035,6 +5066,7 @@ app.post('/refresh-token', async c => {
       scopes: result.scopes,
       success: true,
       user: user ? withoutAccountTrialPolicy(user) : user, // Retain public userId migration without internal trial policy.
+      ...(renewedSession ?? {}),
     });
   } catch (error) {
     console.error('Token refresh error:', error);

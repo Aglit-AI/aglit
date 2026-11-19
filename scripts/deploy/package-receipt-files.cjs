@@ -59,7 +59,14 @@ function collectPrivateAssertion(token, file, previous) {
 function read(file, token) {
   return readOriginal(file, token === undefined ? undefined : assertionBatch(token, 'verify'));
 }
-function readOriginal(file, batch) {
+// Fixed operator configurations may have their own protected DACL beneath
+// an existing application directory. Ordinary receipts still require a held
+// private parent in addition to the file's native identity.
+function readProtectedWindowsConfiguration(file) {
+  need(process.platform === 'win32', 'Original protected Windows configuration required');
+  return readOriginal(file, undefined, true);
+}
+function readOriginal(file, batch, protectedConfiguration = false) {
   if (batch?.phase === 'verify') need(typeof file === 'string' && batch.rows.has(file.toLowerCase()), 'Private package assertion evidence missing');
   canonical(file); let s;
   try { s = fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
@@ -69,7 +76,9 @@ function readOriginal(file, batch) {
   let retained = false;
   try {
     need(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s), 'Package evidence changed');
-    const bytes = process.platform === 'win32' && !batch ? windows().heldPrivateBytes(file, 65536) : fs.readFileSync(fd);
+    const bytes = protectedConfiguration
+      ? require('./customer-controller-windows-custody.cjs').heldProtectedWindowsFileBytes(file, 65536)
+      : process.platform === 'win32' && !batch ? windows().heldPrivateBytes(file, 65536) : fs.readFileSync(fd);
     need(BigInt(bytes.length) === s.size && stamp(fs.fstatSync(fd, { bigint: true })) === stamp(s) && stamp(fs.lstatSync(file, { bigint: true })) === stamp(s), 'Package evidence changed');
     if (batch) {
       const key = file.toLowerCase(), existing = batch.rows.get(key);
@@ -148,4 +157,4 @@ async function holdAssets(directoryPath, names, maximumBytes) {
     return { assets: rows, assertUnchanged, close };
   } catch (error) { close(); throw error; }
 }
-module.exports = { need, hash, canonical, directory, read, unchanged, syncDirectory, exclusive, replace, privateDirectory, exclusiveDirectory, holdAssets, withPrivateAssertionBatch, collectPrivateAssertion };
+module.exports = { need, hash, canonical, directory, read, readProtectedWindowsConfiguration, unchanged, syncDirectory, exclusive, replace, privateDirectory, exclusiveDirectory, holdAssets, withPrivateAssertionBatch, collectPrivateAssertion };
