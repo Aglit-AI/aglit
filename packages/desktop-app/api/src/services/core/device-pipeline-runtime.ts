@@ -222,6 +222,76 @@ export function startDevicePipelineRuntime(): void {
   }
 }
 
+
+/** Passive metadata only: never start/drain a controller or transfer custody. */
+export async function readDevicePipelineRepairActivity(): Promise<
+  { available: true; activeLocalReferences: number; activeExternalReceipts: number } |
+  { available: false; reason: string }
+> {
+  const service = runtime, owner = controller;
+  if (!service || !owner || closing || stopped || !owner.inspect().ready)
+    return { available: false, reason: 'pipeline-runtime-unavailable' };
+  try {
+    const external = path.join(path.dirname(owner.selectionFile), 'external');
+    const readExternal = () => {
+      const file = path.join(external, 'index.json');
+      let st: fs.Stats;
+      try { st = fs.lstatSync(file); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        try { fs.lstatSync(external); } catch (missing) {
+          if ((missing as NodeJS.ErrnoException).code === 'ENOENT') return { count: 0, bytes: '' };
+          throw missing;
+        }
+        throw new Error('External activity index unavailable');
+      }
+      if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > 2 * 1024 ** 2 ||
+          process.platform !== 'win32' && (st.uid !== process.getuid?.() || (st.mode & 0o077)) ||
+          (process.platform === 'win32' ? fs.realpathSync(file).toLowerCase() !== path.resolve(file).toLowerCase() : fs.realpathSync(file) !== path.resolve(file)))
+        throw new Error('Original external activity index required');
+      const bytes = fs.readFileSync(file, 'utf8'), index = JSON.parse(bytes);
+      if (index.version !== 1 || !Array.isArray(index.active) || index.active.length > 256 ||
+          index.active.some((id: unknown) => typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)))
+        throw new Error('External activity index incomplete');
+      return { count: index.active.length, bytes };
+    };
+    const revision = await service.getControllerStateRevision(), externalBefore = readExternal();
+    const { pipelines } = await service.listPipelines();
+    if (pipelines.length > 64) throw new Error('Pipeline activity bound exceeded');
+    let activeLocalReferences = 0, runCount = 0, attemptCount = 0;
+    for (const entry of pipelines) {
+      const pipeline = entry as typeof entry & { retainedRunIds?: string[]; preparationHold?: unknown };
+      if (pipeline.preparationHold) activeLocalReferences++;
+      if (pipeline.retainedRunIds !== undefined && !Array.isArray(pipeline.retainedRunIds))
+        throw new Error('Retained activity unavailable');
+      for (const id of new Set([...(pipeline.retainedRunIds ?? []), ...(pipeline.activeRunId ? [pipeline.activeRunId] : [])])) {
+        if (++runCount > 64) throw new Error('Pipeline activity bound exceeded');
+        const run = await service.getRun(pipeline.id, id);
+        if (!Array.isArray(run.commands) || run.commands.length > 128) throw new Error('Pipeline activity incomplete');
+        for (const item of run.commands) {
+          const command = item as typeof item & { repair?: { phase?: string } };
+          if (command.repair && !['admitting','running','interrupted','blocked','failed','repaired','source-change'].includes(command.repair.phase ?? ''))
+            throw new Error('Pipeline repair activity unknown');
+          if (command.repair && ['admitting','running','interrupted'].includes(command.repair.phase ?? ''))
+            activeLocalReferences++;
+          if (command.resourceBlockage && ['admitting','running','interrupted'].includes(command.resourceBlockage.phase))
+            activeLocalReferences++;
+          if (!Array.isArray(command.attempts)) throw new Error('Pipeline attempt activity incomplete');
+          for (const attempt of command.attempts) {
+            if (++attemptCount > 4096) throw new Error('Pipeline activity bound exceeded');
+            if (attempt.closureConfirmed !== true && ['running','interrupted'].includes(attempt.status))
+              activeLocalReferences++;
+          }
+        }
+      }
+    }
+    if (runtime !== service || controller !== owner || closing || stopped || !owner.inspect().ready ||
+        (await service.getControllerStateRevision()).stateSha256 !== revision.stateSha256 ||
+        readExternal().bytes !== externalBefore.bytes) throw new Error('Pipeline activity changed during observation');
+    return { available: true, activeLocalReferences, activeExternalReceipts: externalBefore.count };
+  } catch { return { available: false, reason: 'pipeline-activity-unavailable' }; }
+}
+
 /** Reads may arrive on the same request that lazily starts the controller.
  * Other lifecycle phases remain subject to the original facade's custody guards. */
 export async function waitForDevicePipelineStartup(): Promise<void> {

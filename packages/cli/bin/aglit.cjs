@@ -17,7 +17,7 @@ function parseCommandLine() {
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, 'request-id':{type:'string'},
     employee:{type:'string'}, task:{type:'string'}, chat:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     capacity:{type:'boolean'}, search:{type:'string'}, status:{type:'string'}, limit:{type:'string'}, cursor:{type:'string'},
-    'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
+    repair:{type:'boolean'}, 'anywhere-access':{type:'boolean'}, server:{type:'string'}, 'auth-provider':{type:'string'},
     'codes-file': { type: 'string' }, 'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'smb-port': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, 'migrate-existing-profile': {type:'boolean'}, application: {type: 'string'}, build: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
@@ -76,7 +76,7 @@ async function main() {
     'account-server':['server','auth-provider','json'],
     'projects-list': ['team','json'], 'projects-register': ['team','name','json'], 'projects-rename': ['team','name','json'], 'projects-remove': ['team','json'],
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
+    install: ['json', 'channel', 'accept-unsigned-windows', 'migrate-existing-profile', 'build'], init: ['repair', 'name', 'provider', 'account', 'server', 'auth-provider', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh', 'anywhere-access'],
     ssh: ['command', 'smb-port', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application', 'build'], updates: ['json'], rename: ['name', 'json'], console: ['device', 'employee', 'json'], teams: ['json'], 'team-enroll': ['team','codes-file','json'], team: ['name', 'team', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => key !== 'environment' && !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['pipelines-promote','tasks-get','tasks-send', 'invite', 'updates', 'browser', 'ssh', 'projects-register', 'projects-rename', 'projects-remove', 'devices-attach', 'devices-detach'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
@@ -112,6 +112,30 @@ async function main() {
   if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
   const ui = await createUi(interactive && !management && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
+  if (command === 'init' && values.repair) {
+    if (Object.keys(values).some(key => !['repair','json','environment'].includes(key)))
+      throw Error('Use aglit init --repair [--json] without configuration-changing options.');
+    const { repairSetup, unavailableRepair } = require('../src/setup-repair.cjs');
+    let result;
+    try { installation.readInstallation(); }
+    catch { result = unavailableRepair('installation-unavailable', 'The existing installation could not be verified. Repair will not install or start it.'); }
+    if (!result) {
+      const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
+      const repairControl = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
+      const confirm = interactive ? async message => {
+        const prompt = createInterface({ input: process.stdin, output: process.stderr });
+        try { return /^(y|yes)$/i.test((await prompt.question(message + ' [y/N] ')).trim()); }
+        finally { prompt.close(); }
+      } : undefined;
+      result = await repairSetup(repairControl, ui, {
+        interactive, confirm, environment: installation.development ? 'dev' : installation.environment.name,
+      });
+    }
+    ui.result(result);
+    if (!result.repair.complete) process.exitCode = 1;
+    ui.finish(result.repair.complete ? 'Desktop and browser prerequisites ready; actual control and inference not checked' : 'Control repair needs attention');
+    return;
+  }
   if (command === 'update') {
     if (values.application !== undefined) {
       if (values.check || values.channel !== undefined || values.build !== undefined) throw Error('--application requires an explicit archive and cannot be combined with --check, --channel or --build');
