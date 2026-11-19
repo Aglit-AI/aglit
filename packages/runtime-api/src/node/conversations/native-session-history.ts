@@ -898,6 +898,9 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
         } };
         const metadata = await readConfigAsync(path.join(scope.sessionPath, 'session-config.json'), options.signal) ?? {};
+        // The importer's native index can see the rollout before conversion is verified.
+        // Only the importer may establish the first binding for an external source.
+        if (metadata.externalProviderImport && !metadata.nativeCodexHistory) continue;
         const moved = typeof metadata.taskId === 'string' && bindings.isReassignedSourceChat?.(
           storage, metadata.taskId, { sessionId: scope.sourceSessionId,
             employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
