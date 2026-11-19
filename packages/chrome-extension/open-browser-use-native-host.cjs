@@ -70,7 +70,8 @@ function isMacChrome(executable) {
   // Chrome supports both system-wide and per-user installation. A pathname
   // alone must not let a replacement executable become the original browser.
   if(fs.realpathSync(executable)!==executable)return false;
-  execFileSync('/usr/bin/codesign',['--verify','--strict','-R',
+  // Finder metadata is outside the signature. Keep seal, symlink and signer checks.
+  execFileSync('/usr/bin/codesign',['--verify','--strict=symlinks','-R',
     '=anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
     executable],{stdio:'pipe',timeout:3000});
   return true;
