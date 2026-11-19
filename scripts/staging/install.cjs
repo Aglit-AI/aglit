@@ -20,6 +20,17 @@ function agentIsLoaded(domain, label) {
  }
 }
 
+async function unloadAgent(domain,label) {
+ run(['bootout',domain+'/'+label]);
+ // bootout can return while launchd is still waiting for the old process.
+ // The label remains reserved until launchd removes the original job.
+ const deadline=Date.now()+12000;
+ while (agentIsLoaded(domain,label)) {
+  if (Date.now() >= deadline) throw Error('Staging service removal not confirmed: '+label);
+  await new Promise(resolve=>setTimeout(resolve,200));
+ }
+}
+
 function atomicAgentPlist(file, contents) {
  const temporary=file+'.'+process.pid+'.next';
  const fd=fs.openSync(temporary,'wx',0o600);
@@ -72,15 +83,15 @@ function ingressRelease({domain, cli, configFile, lock, install, environment}) {
 </dict></plist>`;
  let changed=false;
  return {
-  activate() {
+  async activate() {
    changed=true;
-   if (wasLoaded) run(['bootout', domain+'/'+ingressLabel]);
+   if (wasLoaded) await unloadAgent(domain,ingressLabel);
    atomicAgentPlist(plist,contents);
    run(['bootstrap',domain,plist]);
   },
-  rollback() {
+  async rollback() {
    if (!changed) return;
-   if (agentIsLoaded(domain, ingressLabel)) run(['bootout', domain+'/'+ingressLabel]);
+   if (agentIsLoaded(domain,ingressLabel)) await unloadAgent(domain,ingressLabel);
    if (previous) atomicAgentPlist(plist,previous);
    else if (fs.existsSync(plist)) fs.unlinkSync(plist);
    if (wasLoaded) run(['bootstrap',domain,plist]);
@@ -210,7 +221,7 @@ async function install(){
   if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
   else run(['bootstrap',domain,plist]);
   const ready=await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{
-   ingress.activate();
+   await ingress.activate();
    await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256,serverRuntime);
    custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256);
   },serverRuntime);
@@ -227,7 +238,7 @@ async function install(){
     if (fs.realpathSync(current)===next) fs.unlinkSync(current);
    }
   } catch {failures.push('renderer/API');}
-  try {ingress.rollback();} catch {failures.push('TLS ingress');}
+  try {await ingress.rollback();} catch {failures.push('TLS ingress');}
   if (failures.length)
    throw Error(error.message+'; could not restore '+failures.join(' and ')+'; preserved the candidate lease for inspection');
   throw Error(error.message+'; preserved the candidate lease for inspection'+(previous?' and restored the prior release':''));
