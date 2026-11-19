@@ -3464,11 +3464,6 @@ app.post('/auth/email/verify-code', async c => {
     let user = await userService.getUserByEmail(normalizedEmail);
     if (user?.provider === 'oidc') return c.json({error:'explicit_account_link_required'},409);
     if (!user) {
-      // The local Dev API has an isolated account store. A verified email can
-      // create its first account there without a team invitation.
-      const localDev = c.env.ENVIRONMENT === 'development' && c.env.AGLIT_DEV_WITH_PUBLIC_API === '1';
-      if (!localDev && !await accountLoginAllowed(c.env, normalizedEmail))
-        return c.json({ error: 'Invitation required', message: 'Your email was verified. You need an invitation to create an Aglit account.' }, 403);
       const names = deriveEmailLoginNames(normalizedEmail);
       const createResult = await userService.createUser(
         {
