@@ -1,4 +1,5 @@
 import { MessageCircle, Users } from 'lucide-react';
+import { EmployeeCapacityPreview } from './EmployeeCapacityPreview';
 import { readLatestChatMessage } from './ChatResultPreview';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
 import { readableToolMessage, readableToolSummary } from './readable-tool-summary';
@@ -188,20 +189,12 @@ export function EmployeeActionPreview({
       detail: shortText(approval.toolReason ?? approval.reason),
     });
   const capacities: RecordValue[] = [
-    ...records(data?.employees),
+    ...people.filter(person => !!record(person.capacity)),
     ...(record(data?.capacity)
       ? [{ name: record(data?.employee)?.name ?? data?.employee_name, capacity: data?.capacity }]
       : []),
     ...(data?.status === 'available' && record(data?.device) ? [{ capacity: data }] : []),
   ];
-  for (const employee of capacities.slice(0, 8)) {
-    const capacity = record(employee.capacity);
-    if (!capacity) continue;
-    rows.push({
-      title: text(employee.name) ?? text(employee.employee_name) ?? 'Employee load',
-      detail: readEmployeeLoadSummary({ capacity }),
-    });
-  }
   const summary = chats.length ? null : readableToolSummary(data) ?? readableToolSummary(result);
   const paged = data?.has_more === true || data?.hasMore === true;
   const partial = data?.partial === true;
@@ -217,6 +210,14 @@ export function EmployeeActionPreview({
         : null;
   return (
     <section aria-label="Employee result" className="min-w-0 space-y-1 text-[10px] leading-[14px]">
+      {capacities.slice(0, 8).map((employee, index) => (
+        <article key={`capacity-${index}`} className="min-w-0 rounded border border-border/70 bg-muted/25 px-2 py-2">
+          <h4 className="mb-2 break-words text-[11px] font-semibold">
+            {text(employee.name) ?? text(employee.employee_name) ?? 'Computer resources'}
+          </h4>
+          <EmployeeCapacityPreview capacity={employee.capacity} />
+        </article>
+      ))}
       {rows.map((row, index) => (
         <TaskActivityCard key={index} icon={row.chat ? MessageCircle : Users} navigation={null}>
           <p className="break-words text-[11px] font-semibold text-foreground">{row.title}</p>
@@ -224,7 +225,7 @@ export function EmployeeActionPreview({
         </TaskActivityCard>
       ))}
       {summary ? <p className="break-words text-muted-foreground">{summary}</p> : null}
-      {!rows.length && !summary ? (
+      {!rows.length && !capacities.length && !summary ? (
         <p className="text-muted-foreground">
           {empty ??
             (data?.success === true

@@ -43,6 +43,7 @@ import {
 import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
 import { ChatResultPreview } from './tool-previews/ChatResultPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
+import { ToolSchemaPreview } from './tool-previews/ToolSchemaPreview';
 import { readTerminalCloseResult } from './tool-previews/terminal-action-preview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
@@ -1313,6 +1314,10 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_system': {
       const systemAction = (args as { action?: string }).action;
       switch (systemAction) {
+        case 'view_action_input_schema':
+          return showResponse
+            ? execution.isError ? fallbackResponse : <ToolSchemaPreview result={result} />
+            : <p className="break-words text-[10px] leading-[14px]">Read supported inputs for <span className="font-mono">{String(argsRecord.tool_name ?? 'the selected tool')} · {String(argsRecord.tool_action ?? 'the selected action')}</span>.</p>;
         case 'execute_tools':
           if (showResponse) {
             if (executeToolsChildExecutions.length > 0) {
