@@ -3735,33 +3735,6 @@ export class RuntimeAPI {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', basePath);
   }
-  async listApprovalOversightTargets(
-    deviceId: string,
-    offset: number,
-    employeeId?: string | null
-  ): Promise<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>> {
-    if (
-      this.context !== 'remote' ||
-      !deviceId.trim() ||
-      !Number.isSafeInteger(offset) ||
-      offset < 0
-    )
-      throw new Error('Authorized remote chat page required');
-    const query: RuntimeApiInput<typeof RuntimeApiEndpoint.LIST_CHATS> = {
-      limit: 50,
-      offset,
-      includeHidden: true,
-      ...(employeeId ? { employeeId } : {}),
-    };
-    const params = new URLSearchParams({ deviceId });
-    for (const [key, value] of Object.entries(query)) params.set(key, String(value));
-    return makeRequest<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>>(
-      this.context,
-      'GET',
-      `${this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS)}?${params}`
-    );
-  }
-
   /**
    * Search chats.
    */
@@ -5146,9 +5119,6 @@ export const runtimeAPI = {
   },
 
   // Convenience methods that delegate to the singleton
-  listApprovalOversightTargets(deviceId: string, offset: number, employeeId?: string | null) {
-    return getRuntimeAPI().listApprovalOversightTargets(deviceId, offset, employeeId);
-  },
 
   getActiveSessionsStreamUrl(employeeId?: string | null): string {
     return getRuntimeAPI().getActiveSessionsStreamUrl(employeeId ?? null);
