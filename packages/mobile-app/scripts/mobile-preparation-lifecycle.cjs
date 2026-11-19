@@ -317,7 +317,19 @@ function createLifecycle(options={}) {
   reconcileConsumers(dir,kind);
   const result=[];
   if(kind==='staging-android')for(const {file,r}of records(dir,kind)){
-   try{if(retireTrimmedAndroidSlot(dir,file,r))result.push(r.output);}
+   try{
+    if(retireTrimmedAndroidSlot(dir,file,r)){result.push(r.output);continue;}
+    // A failed preparation can close before creating its reserved slot at all.
+    if(r.status!=='preparation-failed'||r.snapshot!==null||!closedPid(r.ownerPid)||
+       path.dirname(r.output)!==path.join(pipeline,'mobile-staging-android')||!slotName.test(path.basename(r.output))||
+       fs.lstatSync(r.output,{throwIfNoEntry:false}))continue;
+    const record=privateEvidence(file),consumer=consumerIds(r),evidence=consumer&&failedExternalPipelineEvidence(r,...consumer);
+    if(!evidence)continue;
+    record.assertCurrent();evidence.assertCurrent();
+    if(fs.lstatSync(r.output,{throwIfNoEntry:false}))continue;
+    write(file,{...r,status:'retired',retiredAt:Date.now(),consumerFailure:evidence.summary});
+    result.push(r.output);
+   }
    catch{/* Closed metadata remains protected if custody cannot be proven. */}
   }
   const all=records(dir,kind);
