@@ -60,22 +60,27 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
-  console.log('Store-only Host: build (Mac App Store or native Windows AppX), mac-app-store-build, mac-app-store (upload), mac-app-store-review (submit exact upload; existing review/release holds remain). GitHub Host publication is retired.');
+  console.log('Store-only Host: build (Mac App Store or native Windows AppX), mac-app-store-build, deploy (Mac: upload then submit the exact upload for review), mac-app-store (upload only), mac-app-store-review (submit exact upload; existing review/release holds remain). GitHub Host publication is retired.');
   return;
  }
- if(args.length!==1||!['build','mac-app-store-build','mac-app-store','mac-app-store-review','mac-app-store-verify'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
+ if(args.length!==1||!['build','deploy','mac-app-store-build','mac-app-store','mac-app-store-review'].includes(args[0]))throw Error('Host GitHub publication retired; use the app store build and upload commands.');
  if(!platform)throw Error('Original Mac arm64 or Windows x64 store runner required');
  const macStore=platform==='mac';
+ if(!macStore&&args[0]==='deploy')throw Error('Windows Store deploy is not scripted yet; the Pipeline Windows Store workflows submit it');
  if(!macStore&&args[0]!=='build')throw Error('Mac App Store command requires the original Mac runner');
  const source=git('rev-parse','HEAD');
- if(macStore&&['mac-app-store-review','mac-app-store-verify'].includes(args[0])){await require('./mac-store-review.cjs').main({source,verifyOnly:args[0]==='mac-app-store-verify'});return;}
+ if(macStore&&args[0]==='mac-app-store-review'){await require('./mac-store-review.cjs').main({source});return;}
+ // Native input preparation rewrites this process environment; review runs with the original one.
+ const originalEnvironment={...process.env};
  if(macStore){
   const nativeAdmission=await prepareNativeBuild(source,true);
   try{
    if(!nativeAdmission)throw Error('Original Mac App Store native inputs required');
    const store=require('./package-mac-store.cjs');
-   await store[args[0]==='mac-app-store'?'publishMacAppStore':'buildMacAppStore']({source,nativeAdmission});
+   await store[['mac-app-store','deploy'].includes(args[0])?'publishMacAppStore':'buildMacAppStore']({source,nativeAdmission});
   }finally{await nativeAdmission?.close();}
+  // deploy submits the exact upload for review in the same Pipeline stage.
+  if(args[0]==='deploy')execFileSync(process.execPath,[__filename,'mac-app-store-review'],{cwd:path.dirname(__dirname),env:originalEnvironment,stdio:'inherit'});
   return;
  }
  if(args[0]==='build'){

@@ -7,12 +7,15 @@ stages:
           name: Build Mac App Store package
           command: pnpm run build:mac-app-store
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
-        - id: upload
-          name: Mac App Store Upload
-          command: pnpm run deploy:mac-app-store
+        - id: production
+          manualApproval: false
+          name: Production (Mac App Store)
+          command: pnpm run deploy
           metadata:
             - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6754395814/distribution
+            - label: App Store Connect review and automatic publication
+              url: https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions
           # Agent QA workflows temporarily disabled (2026-11-19) so builds and deploys are not gated on them.
           # workflows:
             # - id: store-screenshots
@@ -310,22 +313,6 @@ stages:
                   # provider: codex
                   # model: gpt-6-luna
                   # reasoningEffort: low
-          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
-        - id: review
-          manualApproval: false
-          name: Submit Mac app for review
-          command: pnpm run review:mac-app-store
-          metadata:
-            - label: App Store Connect review and automatic publication
-              url: https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions
-          employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
-        - id: verify-publication
-          name: Wait for Mac App Store publication
-          command: pnpm run deploy:verify-mac-app-store
-          retry: automatic
-          metadata:
-            - label: Mac App Store
-              url: https://apps.apple.com/app/id6754395814
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       windows:
         - id: build
