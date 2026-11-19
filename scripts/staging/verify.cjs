@@ -74,7 +74,7 @@ async function verify(){
  const readOrigin=verificationFetch();
  const response=await readOrigin(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const revision=await response.json();
- if(!response.ok||revision.version!==2||revision.engine!=='@aglit-ai/server'||revision.serverRuntime!=='open-orange'||revision.qualificationOnly!==true||revision.licenseMode!=='unlicensed-local-login-ledger'||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
+ if(!response.ok||revision.version!==2||revision.engine!=='@aglit-ai/server'||!['miniflare','open-orange'].includes(revision.serverRuntime)||revision.qualificationOnly!==true||revision.licenseMode!=='unlicensed-local-login-ledger'||revision.origin!==ORIGIN||revision.sourceSha!==expected.sourceSha||revision.artifactSha256!==artifactSha256||JSON.stringify(revision.services)!==JSON.stringify(['public-api','notification-capabilities']))throw Error('Reachable staging candidate differs from this source-bound run');
  if((revision.sourceMode||'integrated-master')!==(expected.sourceMode||'integrated-master')||(revision.sourceRef||'refs/heads/master')!==(expected.sourceRef||'refs/heads/master'))throw Error('Staging source admission provenance differs');
  const health=await readOrigin(ORIGIN+'/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const status=await health.json();

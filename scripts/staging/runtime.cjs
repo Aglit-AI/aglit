@@ -6,12 +6,12 @@ const net=require('node:net');
 const {spawn,execFileSync}=require('node:child_process');
 const ORIGIN='https://staging.aglit.ai';
 const OPEN_ORANGE_VERSION='1.0.3';
-function hasLegacyServerState(state){
+function stagingServerRuntime(state){
  const directory=path.join(state,'server');
- return ['kv','r2','do'].some(name=>fs.existsSync(path.join(directory,name)));
-}
-function requireOpenOrangeState(state){
- if(hasLegacyServerState(state))throw Error('Staging needs its Miniflare state migrated to OpenOrange before deployment');
+ const hasMiniflare=['kv','r2','do'].some(name=>fs.existsSync(path.join(directory,name)));
+ const hasOpenOrange=fs.existsSync(path.join(directory,'open-orange'));
+ if(hasMiniflare&&hasOpenOrange)throw Error('Staging has two storage engines; verify the offline migration before deploying');
+ return hasMiniflare?'miniflare':'open-orange';
 }
 function installedOpenOrange(install){
  const root=path.join(install,'node_modules/open-orange');
@@ -164,7 +164,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  directory=fs.realpathSync(directory);state=path.resolve(state);
  const s=fs.lstatSync(state);
  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(state)!==state)throw Error('Owner-only staging state required');
- requireOpenOrangeState(state);
+ const serverRuntime=stagingServerRuntime(state);
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:10000}).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]+)"/)?.[1];
  if(host.version!==1||host.hardwareUuid!==uuid||host.port!==58987)throw Error('Original staging host and front loopback port required');
@@ -196,11 +196,13 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  if(config.publicOrigin!==ORIGIN||config.port!==58988||config.loginReporting!==undefined)throw Error('Private staging server origin/port and local-only unlicensed reporting required');
  const authFile=path.join(state,'auth.env'),authStat=fs.lstatSync(authFile);
  if(!authStat.isFile()||authStat.isSymbolicLink()||authStat.nlink!==1||authStat.uid!==process.getuid()||authStat.mode&0o077||fs.realpathSync(authFile)!==authFile)throw Error('Private installed server secrets required');
- const orange=installedOpenOrange(install);
+ if(receipt.serverRuntime!==serverRuntime)throw Error('Installed Staging runtime differs from its persistent store');
+ const runtimeArgs=serverRuntime==='open-orange'?['--open-orange']:[];
+ const binPath=serverRuntime==='open-orange'?path.dirname(installedOpenOrange(install))+':':'';
  await freePort(58988); // Refuse adoption of an unrelated existing listener.
  function spawnServer(){
-  return spawn(process.execPath,[cli,'start','--open-orange','--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
-   cwd:install,env:{PATH:path.dirname(orange)+':'+path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
+  return spawn(process.execPath,[cli,'start',...runtimeArgs,'--api-only','--config',configFile,'--state-dir',path.join(state,'server'),'--secrets-file',authFile],{
+   cwd:install,env:{PATH:binPath+path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',TZ:'UTC',NO_COLOR:'1',
      AGLIT_DEVICE_TRANSPORT_PROVIDER:process.env.AGLIT_DEVICE_TRANSPORT_PROVIDER??'tailscale',
      ...(process.env.AGLIT_TAILSCALE_DOMAIN ? {AGLIT_TAILSCALE_DOMAIN:process.env.AGLIT_TAILSCALE_DOMAIN} : {})},stdio:['ignore','inherit','inherit'],windowsHide:true,
   });
@@ -297,7 +299,7 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
   try{
    const pathname=requestPath(req);
    if(pathname==='/__aglit_staging_revision'&&['GET','HEAD'].includes(req.method)){
-    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime:'open-orange',qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
+    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:JSON.stringify({version:2,origin:ORIGIN,sourceSha:artifact.sourceSha,sourceMode:artifact.sourceMode||'integrated-master',sourceRef:artifact.sourceRef||'refs/heads/master',artifactSha256,engine:artifact.engine,serverRuntime,qualificationOnly:true,licenseMode:artifact.licenseMode,services:artifact.services}));return;
    }
    if(pathname==='/__aglit_staging_host'&&['GET','HEAD'].includes(req.method)){
     const host=refreshCensus(false)||{status:'unknown',reasons:['census-unavailable']};
@@ -343,5 +345,5 @@ async function start(directory,state=path.join(os.homedir(),'.aglit-ai/staging')
  refreshCensus(true);
  return {server,get child(){return child;},stop,shutdown,recycle};
 }
-module.exports={start,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,hasLegacyServerState,requireOpenOrangeState,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
+module.exports={start,hostCensus,descendants,treeRssMb,manifestAt,privateJson,digest,createAssetResponder,createRetainedAssetResponder,resolveStaticFile,proxyStagingRequest,stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION,ORIGIN};
 if(require.main===module)start(process.argv[2]||path.join(os.homedir(),'.aglit-ai/staging/current')).catch(error=>{console.error(error.message);process.exitCode=1;});
