@@ -217,9 +217,9 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           throw Error('Use the credential_id from a saved credential lookup.');
         const reference = resolveCredentialReference(args.credential_id, context);
         if (!reference) return credentialFillResult('credential_reference_unavailable');
-        if (reference.website === 'system') throw Error('Use respond_system_prompt with an inspected challenge for a system password.');
         this.scopes.add(key);
         if (name === 'p1_browser_use') {
+          if (reference.website === 'system') throw Error('Use Desktop to enter a system password.');
           if (typeof args.tab_id !== 'string' || !/^[1-9][0-9]{0,15}$/.test(args.tab_id) ||
               typeof args.selector !== 'string' || !args.selector.trim() || args.selector.length > 512)
             throw Error('Choose the exact browser tab and a password field selector.');
@@ -240,8 +240,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (args.allow_visible_input !== undefined && typeof args.allow_visible_input !== 'boolean')
           throw Error('allow_visible_input must be a boolean.');
         const appId = args.app_id.toLowerCase();
-        if (['com.apple.passwords', 'com.apple.securityagent'].includes(appId))
-          throw Error('Use respond_system_prompt with an inspected challenge for a protected macOS prompt.');
+        const securityAgent = appId === 'com.apple.securityagent';
+        const systemPrompt = securityAgent || appId === 'com.apple.passwords';
         const desktop = this.desktop ??= container.resolve(DesktopService);
         let attempted = false;
         try {
@@ -256,7 +256,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           const pid = original?.ownerProcessId;
           if (!original || typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0)
             return credentialFillResult('target_changed');
-          const visible = args.allow_visible_input === true;
+          const visible = args.allow_visible_input === true && !systemPrompt;
           if (visible && !original.isFrontmost) return credentialFillResult('focused_text_field_unavailable');
           const secret = await reference.consume().catch(() => null);
           if (!secret?.password || secret.password.length > 8192) return credentialFillResult('credential_unavailable');
@@ -272,13 +272,14 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
             context.abortSignal?.throwIfAborted();
             return credentialFillResult(typed.success ? 'filled' : 'fill_unconfirmed');
           }
-          if (!live.isFrontmost && !await desktop.focusWindow(live.appId, windowId, live.ownerName, pid))
+          // SecurityAgent presents a system dialog without activating as an app.
+          if (!securityAgent && !live.isFrontmost && !await desktop.focusWindow(live.appId, windowId, live.ownerName, pid))
             return credentialFillResult('secure_field_unavailable');
           await this.authorize(name, context);
           context.abortSignal?.throwIfAborted();
           const accessibility = await desktop.getAccessibilityTree({
             appId: live.appId, processName: live.ownerName, processId: pid, windowId,
-            windowBounds: live.bounds, maxDepth: 7, includeAttributes: false,
+            windowBounds: live.bounds, maxDepth: 7, includeAttributes: false, systemPrompt,
           });
           if (!accessibility?.success || accessibility.windowId !== windowId || !accessibility.tree)
             return credentialFillResult('secure_field_unavailable');
