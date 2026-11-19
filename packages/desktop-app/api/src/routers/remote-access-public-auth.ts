@@ -993,7 +993,8 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         deviceFingerprint: service.computeDeviceFingerprint(trustedOAuthEmail, req.get('user-agent'), certificate.clientInstanceId),
         deviceLabel: getRemoteDeviceLabel(req, body), userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req),
         signingPublicKey: certificate.signingPublicKey, signingKeyAlgorithm: certificate.signingKeyAlgorithm,
-        encryptionPublicKey: certificate.encryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' }, certificate.issuedAt);
+        encryptionPublicKey: certificate.encryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' },
+        certificate.issuedAt, certificate.issuerDeviceId === deviceId);
       unavailableOnError = false;
       if (!result.success || !result.session || !result.sessionToken) throw new Error('Enrollment session unavailable');
 

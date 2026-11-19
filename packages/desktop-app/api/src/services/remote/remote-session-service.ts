@@ -1,4 +1,4 @@
-import { markRemoteClientLeaseRevoked } from './remote-client-revocation-lease';
+import { isRemoteClientLeaseRevoked, markRemoteClientLeaseRevoked } from './remote-client-revocation-lease';
 import { devicePairingContext, startDevicePairingServer, type DevicePairingBinding } from '@aglit-ai/crypto/remote-device-pairing';
 import { signRemoteDeviceBootstrap } from './remote-device-identity';
 import * as path from 'node:path';
@@ -1096,10 +1096,16 @@ export class RemoteSessionService {
   }
 
   private async mintLocallyApprovedSession(context: SilentSessionCreationContext, challengeCreatedAt: string) {
+    const key = this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? '');
+    const challengePredatesRevocation = async () => {
+      const revocation = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB, key);
+      return revocation && Date.parse(challengeCreatedAt) <= (revocation.receivedAt ?? revocation.revokedAt);
+    };
+    if (await challengePredatesRevocation()) {
+      throw new Error('Device was revoked; request a new local pairing code');
+    }
     const result = await this.mintSession(context);
-    const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB,
-      this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
-    if (revoked && Date.parse(challengeCreatedAt) <= (revoked.receivedAt ?? revoked.revokedAt)) {
+    if (await challengePredatesRevocation()) {
       if (result.session) await this.revokeMintedSession(result.session.sessionId);
       throw new Error('Device was revoked; request a new local pairing code');
     }
@@ -1214,22 +1220,63 @@ export class RemoteSessionService {
     }, challenge.createdAt);
   }
 
-  /** A carried certificate cannot undo an explicit local revocation. Fresh PAKE is required. */
-  async createSessionForEnrolledDevice(context: SilentSessionCreationContext, enrollmentIssuedAt: number) {
+  /** A carried certificate cannot mint a new session for a revoked key. */
+  async createSessionForEnrolledDevice(
+    context: SilentSessionCreationContext,
+    enrollmentIssuedAt: number,
+    locallyIssued = false
+  ): Promise<RemoteChallengeVerificationResult> {
     await this.ensureInitialized();
-    const revoked = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
-      this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
     if (!Number.isSafeInteger(enrollmentIssuedAt)) throw new Error('Invalid enrollment time');
-    if (revoked) throw new RemoteClientEnrollmentRevokedError();
+    const key = this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? '');
+    const revoked = await this.storageManager.get<{ revokedAt: number; receivedAt?: number }>(STORAGE_DB, key);
+    if (revoked) {
+      if (!locallyIssued) throw new RemoteClientEnrollmentRevokedError();
+      return this.resumeLocallyReapprovedSession(context, enrollmentIssuedAt, revoked.receivedAt ?? revoked.revokedAt);
+    }
     await this.cleanupExpiredEntries();
     const result = await this.mintSession(context);
-    const latest = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
-      this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
-    if (latest) {
+    if (await this.storageManager.get(STORAGE_DB, key)) {
       if (result.session) await this.revokeMintedSession(result.session.sessionId);
       throw new RemoteClientEnrollmentRevokedError();
     }
     return result;
+  }
+
+  private async resumeLocallyReapprovedSession(
+    context: SilentSessionCreationContext, enrollmentIssuedAt: number, revokedAt: number
+  ): Promise<RemoteChallengeVerificationResult> {
+    // Fresh local pairing can create an active session after a revocation. The
+    // certificate must come from this device and cover that exact approved session.
+    // Keep the tombstone to reject earlier grants and all peer-issued grants.
+    await this.refreshSessionsFromStorage();
+    const account = this.normalizeEmail(context.userEmail);
+    const session = [...this.sessions.values()].find(candidate => {
+      const createdAt = Date.parse(candidate.createdAt);
+      return candidate.status === 'active' && Date.parse(candidate.expiresAt) > Date.now() &&
+        createdAt > revokedAt && enrollmentIssuedAt >= createdAt &&
+        candidate.userEmail === account && candidate.deviceFingerprint === context.deviceFingerprint &&
+        candidate.signingPublicKey === context.signingPublicKey &&
+        candidate.signingKeyAlgorithm === context.signingKeyAlgorithm &&
+        candidate.encryptionPublicKey === context.encryptionPublicKey &&
+        candidate.encryptionServerPublicKey && candidate.encryptionServerPrivateKey;
+    });
+    const leaseRevoked = (sessionId: string) =>
+      isRemoteClientLeaseRevoked(this.storageManager.userDataPath, sessionId);
+    if (!session || leaseRevoked(session.sessionId)) throw new RemoteClientEnrollmentRevokedError();
+    const token = await this.rotateSessionToken(session.sessionId);
+    if (!token || this.sessions.get(session.sessionId)?.status !== 'active' ||
+        await this.isKeyRevoked(session) || leaseRevoked(session.sessionId)) {
+      throw new RemoteClientEnrollmentRevokedError();
+    }
+    return {
+      success: true,
+      sessionToken: token,
+      session: this.toClientSession(session),
+      signingKeyRegistered: true,
+      encryptionKeyRegistered: true,
+      serverEncryptionPublicKey: session.encryptionServerPublicKey ?? undefined,
+    };
   }
 
   private enrollmentRevocationKey(email: string, signingPublicKey: string): string {
