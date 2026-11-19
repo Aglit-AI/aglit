@@ -51,12 +51,12 @@ function readiness(fetch,setTimeout){
 }
 test('healthy revision does not swallow custody completion failure or retry health',async()=>{
  let fetches=0,completions=0,retries=0;const failure=Error('Injected custody completion EIO');
- const check=readiness(async()=>{fetches++;return {ok:true,json:async()=>({sourceSha:'source',artifactSha256:'artifact'})};},()=>{retries++;assert.fail('Custody failure must escape immediately');});
+ const check=readiness(async()=>{fetches++;return {ok:true,json:async()=>({serverRuntime:'open-orange',sourceSha:'source',artifactSha256:'artifact'})};},()=>{retries++;assert.fail('Custody failure must escape immediately');});
  await assert.rejects(check(58987,'source','artifact',()=>{completions++;throw failure;}),e=>e===failure);
  assert.equal(fetches,1);assert.equal(completions,1);assert.equal(retries,0);
 });
 test('health transport failure remains retryable and completion runs once after matching revision',async()=>{
  let fetches=0,completions=0,retries=0;
- const check=readiness(async()=>{fetches++;if(fetches===1)throw Error('Transient transport');return {ok:true,json:async()=>({sourceSha:'source',artifactSha256:'artifact'})};},fn=>{retries++;fn();});
+ const check=readiness(async()=>{fetches++;if(fetches===1)throw Error('Transient transport');return {ok:true,json:async()=>({serverRuntime:'open-orange',sourceSha:'source',artifactSha256:'artifact'})};},fn=>{retries++;fn();});
  assert.equal(await check(58987,'source','artifact',()=>completions++),true);assert.equal(fetches,2);assert.equal(completions,1);assert.equal(retries,1);
 });
