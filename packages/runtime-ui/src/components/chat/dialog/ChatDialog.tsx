@@ -3542,7 +3542,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval,
     setShowAvatarApprovalDialog,
     dismissApproval,
-    clearDismissedApproval,
     clearStickyApproval,
     approvalLoadingState,
     shouldShowApprovalDialog,
@@ -3557,6 +3556,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     rejectingToolId,
     isVoiceMode,
     autoApproveTools,
+    autoOpenApprovalDialog: !isMiniChatDialog,
 
     liveStreams,
     sessionIdForStreams,
@@ -6857,10 +6857,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionProp={sessionForTimeline}
         pendingToolApproval={effectivePendingApproval}
         approvingToolId={approvingToolId}
-        onReviewPendingApproval={() => {
-          clearDismissedApproval();
-          setShowAvatarApprovalDialog(true);
-        }}
+        onReviewPendingApproval={handleAvatarViewApprovalDetails}
         todos={queuedMessages}
         agentOverride={agent ?? undefined}
         conversationOnly={props.conversationOnly}
@@ -7972,7 +7969,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             ticketId={persistedTaskMetadata?.ticketLabel || embeddedTaskMetadata.ticketLabel}
             taskTitle={persistedTaskTitle || embeddedTaskMetadata.title || (linkedTaskId ? baseSessionTitle : undefined)}
             pendingApproval={effectivePendingApproval}
-            shouldShow={isOpen && shouldShowApprovalDialog && !isMiniChatDialog}
+            shouldShow={isOpen && shouldShowApprovalDialog}
             approvalExecution={approvalMockExecution}
             approvalRequestText={approvalRequestText}
             approvalPreview={approvalPreview}

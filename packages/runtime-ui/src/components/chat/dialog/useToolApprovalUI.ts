@@ -35,6 +35,7 @@ interface UseToolApprovalUIOptions {
   rejectingToolId: string | null;
   isVoiceMode: boolean;
   autoApproveTools: boolean;
+  autoOpenApprovalDialog: boolean;
 
   liveStreams: LiveStream[];
   sessionIdForStreams: string | null;
@@ -169,6 +170,7 @@ export function useToolApprovalUI({
   pendingToolApproval,
   approvingToolId,
   rejectingToolId,
+  autoOpenApprovalDialog,
 
   liveStreams,
   sessionIdForStreams,
@@ -210,7 +212,7 @@ export function useToolApprovalUI({
   }, [dismissedApprovalId, effectivePendingApprovalId, showAvatarApprovalDialog]);
 
   useEffect(() => {
-    if (!effectivePendingApproval || effectivePendingApproval.status !== 'pending') {
+    if (!autoOpenApprovalDialog || !effectivePendingApproval) {
       return;
     }
     const approvalId = effectivePendingApproval.id;
@@ -231,7 +233,7 @@ export function useToolApprovalUI({
     }
     lastAutoOpenedApprovalIdRef.current = approvalId;
     setShowAvatarApprovalDialog(true);
-  }, [effectivePendingApproval, normalizedApprovalOwnerSessionId]);
+  }, [autoOpenApprovalDialog, effectivePendingApproval, normalizedApprovalOwnerSessionId]);
 
   const dismissApproval = useCallback(() => {
     if (effectivePendingApprovalId) {
