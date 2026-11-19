@@ -17,8 +17,8 @@ export function getChatCardBubbleClass(kind: ChatCardKind, interactive = false):
   if (kind === 'user' || kind === 'agent-input')
     return 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   return interactive && kind === 'thought'
-    ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
-    : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow';
+    ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full px-1 py-3 break-words relative overflow-hidden'
+    : 'chat-message-assistant-plain chat-message-font w-full px-1 py-3 break-words relative overflow-hidden transition-shadow';
 }
 
 const ChatCardFrame = ({ onOpenReasoning, kind = 'thought', children, ...props }:
