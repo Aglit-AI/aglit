@@ -2483,9 +2483,10 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   }
 }
 
-.aglit-new-chat-stream-stage.is-chat-open {
-  /* Preserve the stream surface while the chat divider moves. The player keeps
-     its fullscreen state and reflows inside the remaining stage width. */
+.aglit-new-chat-stream-stage.is-chat-open,
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage.is-chat-open {
+  /* Outrank the desktop stage's inset: 0 rule so the stream fits the width left
+     beside the chat panel. Keep the same player mounted while the divider moves. */
   position: absolute;
   inset: 0;
   right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
