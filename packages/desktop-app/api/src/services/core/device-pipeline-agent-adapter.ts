@@ -275,7 +275,23 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       let result: { message: string; truncated: boolean } | undefined;
       let qaError: string | undefined;
       if(['succeeded','failed','cancelled'].includes(run.state)){
-        const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
+        let detail = await tasks.getTaskRunDetail(reference.taskId, reference.runId);
+        if (run.state === 'failed' && run.finishedAt && run.sessionId && reference.employeeId &&
+            detail?.run.id === run.id && detail.run.taskId === run.taskId &&
+            detail.run.chatSessionId === run.sessionId && !detail.run.finishedAt &&
+            (detail.run.status === 'running' || detail.run.status === 'pending')) {
+          const closure = await readTaskRunActivity({
+            taskId: run.taskId, employeeId: reference.employeeId, sessionId: run.sessionId,
+            startedAt: detail.run.startedAt, finishedAt: new Date(run.finishedAt).toISOString(),
+            history, hasProviderOwner: hasProviderInvocationOwnerForSession,
+          });
+          if (closure.status === 'available' && closure.provider_owner_present === false &&
+              await storage.taskRuntime<boolean>('run.project-pipeline-execution-failure', {
+                runId: run.id, taskId: run.taskId, sessionId: run.sessionId, finishedAt: run.finishedAt,
+              })) {
+            detail = await tasks.getTaskRunDetail(reference.taskId, reference.runId);
+          }
+        }
         if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.employeeId||!detail.run.finishedAt){status='running';}
         else{
           const activity=await readTaskRunActivity({taskId:reference.taskId,employeeId:reference.employeeId,

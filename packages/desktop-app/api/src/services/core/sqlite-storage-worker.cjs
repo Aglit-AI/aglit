@@ -1506,6 +1506,65 @@ function executeTaskRuntime(action, payload) {
       now
     );
   }
+  if (action === 'run.project-pipeline-execution-failure') {
+    const { runId, taskId, sessionId, finishedAt } = payload;
+    if (![runId, taskId, sessionId].every(value => typeof value === 'string' && value.trim()) ||
+        !Number.isSafeInteger(finishedAt) || finishedAt <= 0) return false;
+    return runTransaction(() => {
+      // The executor recorded a failure but exited before writing its paired history.
+      // Bind the repair to that exact finish and refuse an active replacement.
+      const run = database.prepare(`
+        SELECT payload FROM task_runtime_runs
+        WHERE id = ? AND task_id = ? AND session_id = ? AND finished_at = ?
+          AND state = 'failed' AND owner_id IS NULL AND provider_pid IS NULL
+          AND trigger_key = ?
+          AND NOT EXISTS (SELECT 1 FROM task_runtime_leases WHERE run_id = ?)
+      `).get(runId, taskId, sessionId, finishedAt, taskId + ':pipeline:' + runId, runId);
+      if (!run || !database.prepare(`
+        SELECT 1 FROM task_runtime_events
+        WHERE run_id = ? AND type = 'run.failed' AND idempotency_key = ? AND created_at = ?
+          AND json_extract(payload, '$.taskId') = ? AND json_extract(payload, '$.sessionId') = ?
+      `).get(runId, runId + ':provider-failed', finishedAt, taskId, sessionId)) return false;
+      const workflow = JSON.parse(run.payload ?? '{}');
+      if (!workflow?.pipelineId || !workflow.pipelineRunId || !workflow.commandId) return false;
+      if (database.prepare(`
+        SELECT 1 FROM task_runtime_runs
+        WHERE id != ? AND session_id = ? AND state IN ('starting', 'running', 'paused') LIMIT 1
+      `).get(runId, sessionId)) return false;
+
+      const namespace = 'task-runs/' + taskId;
+      const key = 'run:' + runId;
+      const history = selectEntry.get(namespace, key);
+      const prior = history && !history.deleted ? JSON.parse(history.value) : null;
+      if (!prior || prior.id !== runId || prior.taskId !== taskId ||
+          prior.chatSessionId !== sessionId || prior.finishedAt ||
+          !['pending', 'running'].includes(prior.status) ||
+          !Number.isFinite(Date.parse(prior.startedAt)) || Date.parse(prior.startedAt) > finishedAt) return false;
+      const finished = new Date(finishedAt).toISOString();
+      const failure = 'The Pipeline execution failed before its task history was finalized.';
+      putEntry.run(namespace, key, JSON.stringify({
+        ...prior, status: 'failed', finishedAt: finished, summary: failure, errorDetails: failure,
+      }), now);
+
+      const taskKey = 'task:' + taskId;
+      const entry = selectEntry.get('tasks', taskKey);
+      const task = entry && !entry.deleted ? JSON.parse(entry.value) : null;
+      if (task?.latestRunStartedAt === prior.startedAt &&
+          (task.latestRunChatSessionId ?? task.chatSessionId) === sessionId &&
+          !task.latestRunFinishedAt && ['pending', 'running'].includes(task.latestRunStatus) &&
+          !database.prepare(`
+            SELECT 1 FROM storage_entries
+            WHERE namespace = ? AND deleted = 0 AND substr(key, 1, 4) = 'run:' AND key != ?
+              AND json_extract(value, '$.startedAt') >= ? LIMIT 1
+          `).get(namespace, key, prior.startedAt)) {
+        putEntry.run('tasks', taskKey, JSON.stringify({
+          ...task, latestRunStatus: 'failed', latestRunFinishedAt: finished,
+          updatedAt: new Date(now).toISOString(),
+        }), now);
+      }
+      return true;
+    })();
+  }
   if (action === 'run.converge-success') {
     // A successful persisted TaskRun is the terminal source of truth. Older scheduler builds
     // could classify the paired durable row as cancelled after accepting the legacy run status
