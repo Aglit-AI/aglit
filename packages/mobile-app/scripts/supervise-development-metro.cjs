@@ -1,32 +1,5 @@
 'use strict';
 
-const {execFile} = require('node:child_process');
-const {promisify} = require('node:util');
-const run = promisify(execFile);
-// Metro's resolver/transform caches and its jest-worker transform processes grow
-// for as long as it runs (compressed pages stay hidden from RSS). Footprint of the
-// owned child tree is the honest measure; above the budget the child is recycled.
-const MAX_FOOTPRINT_MB = Number.parseInt(process.env.AGLIT_METRO_MAX_FOOTPRINT_MB || '', 10) || 3072;
-const MEMORY_CHECK_MS = 5 * 60 * 1000;
-
-async function descendantPids(root) {
-  const pids = [root];
-  for (let i = 0; i < pids.length; i++) {
-    const {stdout} = await run('pgrep', ['-P', String(pids[i])]).catch(() => ({stdout: ''}));
-    for (const pid of stdout.split('\n').map(Number).filter(Boolean)) pids.push(pid);
-  }
-  return pids;
-}
-async function treeFootprintMb(root) {
-  let total = 0;
-  for (const pid of await descendantPids(root)) {
-    const {stdout} = await run('footprint', ['-p', String(pid)]).catch(() => ({stdout: ''}));
-    const match = /Footprint:\s+([\d.]+)\s+(KB|MB|GB)/.exec(stdout);
-    if (match) total += Number(match[1]) * ({KB: 1 / 1024, MB: 1, GB: 1024})[match[2]];
-  }
-  return total;
-}
-
 // Supervise only the Metro child owned by the isolated Dev launcher.
 function superviseDevelopmentMetro(child, metroOrigin) {
   const shutdown = new AbortController();
@@ -34,15 +7,7 @@ function superviseDevelopmentMetro(child, metroOrigin) {
   const origin = new URL(metroOrigin);
   let checking = false, failures = 0, restarting = false;
   let warming = false, warmed = false, nextWarmAt = 0;
-  let forceStop, nextMemoryCheckAt = Date.now() + MEMORY_CHECK_MS;
-  const recycle = reason => {
-    restarting = true;
-    console.error(reason);
-    shutdown.abort();
-    child.kill('SIGTERM');
-    forceStop = setTimeout(() => child.kill('SIGKILL'), 5000);
-    forceStop.unref();
-  };
+  let forceStop;
   const signal = timeout => AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeout)]);
 
   async function warmBundle() {
@@ -81,17 +46,16 @@ function superviseDevelopmentMetro(child, metroOrigin) {
       if (!response.ok || (await response.text()).trim() !== 'packager-status:running') throw Error('Metro not ready');
       failures = 0;
       void warmBundle();
-      if (process.platform === 'darwin' && child.pid && Date.now() >= nextMemoryCheckAt) {
-        nextMemoryCheckAt = Date.now() + MEMORY_CHECK_MS;
-        const used = await treeFootprintMb(child.pid);
-        if (used > MAX_FOOTPRINT_MB && !restarting && !shutdown.signal.aborted)
-          recycle(`Dev Metro tree footprint ${Math.round(used)} MB exceeds ${MAX_FOOTPRINT_MB} MB; recycling its owned child`);
-      }
     } catch {
       // Cold startup may take minutes. Slow bundle generation alone must never
       // trigger a restart; only a repeatedly unresponsive HTTP server does.
       if (!shutdown.signal.aborted && Date.now() - startedAt >= 300000 && ++failures >= 4) {
-        recycle('Dev Metro HTTP server unresponsive; restarting its owned child');
+        restarting = true;
+        console.error('Dev Metro HTTP server unresponsive; restarting its owned child');
+        shutdown.abort();
+        child.kill('SIGTERM');
+        forceStop = setTimeout(() => child.kill('SIGKILL'), 5000);
+        forceStop.unref();
       }
     } finally { checking = false; }
   }

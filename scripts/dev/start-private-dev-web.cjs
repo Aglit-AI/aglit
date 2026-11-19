@@ -139,12 +139,7 @@ async function start() {
       ['website', 'vite.config.private-dev.cts', 58889, origins.webHost],
       ['desktop', '../desktop-app/vite.config.ts', 58884, origins.appHost],
     ]) {
-      const listener = await listenLazyVite({port, onGenerationBudgetExceeded: generations => {
-        // Closed Vite generations stay pinned by native plugin callbacks. A graceful
-        // process recycle under launchd KeepAlive is the only release; clients reconnect.
-        console.error('Recycling private development web after', generations, 'Vite generations:', surface);
-        void stop();
-      }, onColdStartStalled: () => {
+      const listener = await listenLazyVite({port, onColdStartStalled: () => {
         console.error('Private development cold start stalled:', surface);
         void stop();
       }, create: async () => {
