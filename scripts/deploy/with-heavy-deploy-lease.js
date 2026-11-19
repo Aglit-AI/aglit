@@ -124,6 +124,7 @@ let shutdownMonitor;
 let killTimer;
 let windowsTreeStopped = false;
 let dispatchExitMonitor;
+let androidCompilerCustody;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -366,6 +367,10 @@ function terminate(signal, exitCode = 128 + (os.constants.signals[signal] || 15)
     if (childGroupAlive(pid)) return;
     clearInterval(shutdownMonitor);
     clearTimeout(killTimer);
+    if (androidCompilerCustody && pid) {
+      try { androidCompilerCustody.closed(pid); }
+      catch { console.error('[HeavyDeployLease] Android compiler closure receipt unavailable.'); }
+    }
     child = undefined;
     release();
     process.exit(exitCode);
@@ -496,6 +501,10 @@ async function main() {
     `[HeavyDeployLease] Starting without a machine admission queue; build worker cap ${buildMaxProcs}.`
   );
   child = diskAdmission.start(diskPolicy, sharedLeaseRoot, () => {
+    if (label === 'android-package-build' && process.env.AGLIT_ANDROID_PIPELINE_BUILD_CUSTODY) {
+      androidCompilerCustody = require('./android-pipeline-intermediates.cjs')
+        .admitCompiler(label, command, commandArgs, path.resolve(__dirname, '../..'));
+    }
     const owned = process.platform === 'darwin' && process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined
       ? require('./package-output-lifecycle.cjs').groupCommand(command, commandArgs, 'heavy')
       : { command, args: commandArgs };
@@ -522,6 +531,10 @@ async function main() {
     shell: process.platform === 'win32' && !/\.exe$/i.test(command),
     });
   });
+  if (androidCompilerCustody && child.pid) {
+    try { androidCompilerCustody.spawned(child.pid); }
+    catch { console.error('[HeavyDeployLease] Android compiler launch receipt unavailable.'); }
+  }
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
     if (stopping) return;

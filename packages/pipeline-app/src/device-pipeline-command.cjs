@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {nativePackageManager} = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('../scripts/package-cd-storage.cjs');
+const androidIntermediates = require('../../../scripts/deploy/android-pipeline-intermediates.cjs');
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
 const {readCommandState}=require('./device-pipeline-result.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
@@ -42,6 +43,7 @@ async function supervise(file) {
       if(!(['deploy','deploy:verify-production'].includes(plan.script)&&path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')==='packages/cli'||['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(plan.script)&&['packages/desktop-app','packages/cli'].includes(path.relative(plan.buildDirectory,plan.cwd).split(path.sep).join('/')))||typeof plan.cliAcceptanceControlPath!=='string'||!path.isAbsolute(plan.cliAcceptanceControlPath)||path.basename(plan.cliAcceptanceControlPath)!=='sdk-ipc.json'||path.basename(path.dirname(plan.cliAcceptanceControlPath))!=='ipc')throw Error('Invalid original CLI acceptance SDK context');
       environment.AGLIT_SDK_IPC_CONFIG_PATH=plan.cliAcceptanceControlPath;
     }
+    const androidCustody = androidIntermediates.begin(plan, environment);
     let flush,progress;
     const logger=commandLog({environment,onChange:()=>{
       if(!flush){flush=setTimeout(()=>{flush=undefined;atomic(plan.logPath,logger.snapshot());},250);flush.unref();}
@@ -82,7 +84,14 @@ async function supervise(file) {
         });
       finish('succeeded',{exitCode:outcome.exitCode});
     } catch(error) {
-      const status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+      let status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+      if (androidCustody && error.capacityReason === 'guest-reserve' &&
+          error.packageCommandStarted === true && error.packageCommandClosed === true) {
+        let disposition = 'unconfirmed';
+        try { disposition = androidCustody.reclaimAfterReserve(); } catch { /* Unknown custody retains the lane. */ }
+        if (disposition === 'unconfirmed') status = 'interrupted';
+        logger.feed('stderr', Buffer.from('Android compiler intermediates after guest-reserve: ' + disposition + '\n'));
+      }
       const exitCode=Number.isInteger(error.packageCommandExitCode)?error.packageCommandExitCode:undefined;
       finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(exitCode===undefined?{}:{exitCode}),
         ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
