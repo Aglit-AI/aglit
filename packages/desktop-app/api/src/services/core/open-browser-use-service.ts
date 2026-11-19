@@ -321,7 +321,7 @@ export class OpenBrowserUseService {
     return this.native(session, invocation, method, params);
   }
 
-  async fillSavedPassword(employeeId: string, sessionId: string, exactTabId: string, origin: string,
+  async fillSavedPassword(employeeId: string, sessionId: string, exactTabId: string, expectedOrigin: string | undefined,
     selector: string, consume: () => Promise<{password: string} | null>, signal: AbortSignal | undefined,
     authorize: () => Promise<void>): Promise<RecordValue> {
     const id = tabId(exactTabId);
@@ -342,7 +342,12 @@ export class OpenBrowserUseService {
           await client.request('attach', {tabId:id});
           const tree = await cdp('Page.getFrameTree');
           const frame = record(record(tree.frameTree).frame);
-          if (typeof frame.id !== 'string' || new URL(frame.url).origin !== origin) return result('target_changed');
+          if (typeof frame.id !== 'string' || typeof frame.url !== 'string' || !URL.canParse(frame.url))
+            return result('target_changed');
+          const url = new URL(frame.url);
+          if (url.protocol !== 'https:' ||
+              (expectedOrigin !== undefined && url.origin !== expectedOrigin)) return result('target_changed');
+          const origin = url.origin;
           const world = await cdp('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'aglit-saved-credential' });
           if (!Number.isSafeInteger(world.executionContextId)) return result('secure_field_unavailable');
           const expression = '(' + String(function (expectedOrigin: string, selector: string) {
