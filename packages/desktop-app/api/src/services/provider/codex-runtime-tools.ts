@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { currentModelOwner } from './user-model-connections';
 import { codexMemoryAccountOrigin } from './codex-global-memory-sharing';
 import { resolveCodexMemoryHarness } from './codex-memory-harness';
@@ -11,13 +12,33 @@ import { objectToolParameters } from '@aglit-ai/runtime-api/provider/response-to
 import { listSchemaActionNames } from '../../utils/tool-action-allowlist';
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { BaseRouter } from '../../utils/base-router';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 
+type NativeTaskRunContext = Readonly<{
+  employeeId:string;sessionId:string;taskId:string;taskRunId:string;taskRunOwnerId:string;
+}>;
+// Private, in-process execution provenance. Request metadata cannot install it.
+const nativeTaskExecutions = new AsyncLocalStorage<NativeTaskRunContext | undefined>();
+export const getNativeTaskRunContext = () => nativeTaskExecutions.getStore();
+
 /** Platform tools stay in the owning runtime. Codex calls never leave this process. */
-export async function createCodexRuntimeTools(employeeId: string, sessionId: string) {
+export async function createCodexRuntimeTools(employeeId: string, sessionId: string, taskRunIdentity?: Readonly<{taskId:string;runId:string;ownerId:string}>) {
   const sessionPath = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { employeeId, sessionId });
+  // This identity comes only from the provider route's validated durable launch,
+  // never the mutable session projection or a model-supplied tool argument.
+  const runtime = new DurableTaskRuntimeStore(container.resolve<FileStorageManager>('StorageManager'));
+  const admitted = taskRunIdentity ? await runtime.get(taskRunIdentity.runId) : null;
+  if (taskRunIdentity && (!admitted || admitted.taskId !== taskRunIdentity.taskId ||
+      admitted.ownerId !== taskRunIdentity.ownerId || admitted.sessionId !== sessionId || !admitted.ownerId ||
+      !['starting','running'].includes(admitted.state)))
+    throw Error('Current native task invocation required');
+  const taskBinding = admitted?.ownerId ? Object.freeze({taskId:admitted.taskId,
+    taskRunId:admitted.id,taskRunOwnerId:admitted.ownerId}) : undefined;
+  const nativeTaskContext = taskBinding ? Object.freeze({employeeId,sessionId,...taskBinding}) : undefined;
+
   const agent = await container.resolve(EmployeeManagementService).getAgent(employeeId);
   if (!agent) throw new Error('Configured runtime agent required');
   const visible = new Set<string>(agent.toolIds);
@@ -52,17 +73,23 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
       codexMemoryAccountOrigin(), owner.ownerId, owner.sessionId ?? null])).digest('hex');
   }
 
-  return { definitions, nativeMemoryOwnerBinding, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
+  return { definitions, nativeTaskBinding:taskBinding, nativeMemoryOwnerBinding, ...(nativeMemoryBackend ? { nativeMemoryBackend } : {}), ...(nativeMemoryHarness ? { nativeMemoryHarness } : {}),
     async execute(name: string, args: Record<string, unknown>, callId: string, signal?: AbortSignal): Promise<CallToolResult> {
       return dispatchToolCall(definitions, 'aglit', name, args, signal ?? new AbortController().signal, async (args, signal) => {
         // This is the same in-process controller as Desktop IPC. It retains generated
         // input validation, approvals, timeline projection and native execution.
-        const response = await BaseRouter.handleApiRequest({
+        if (taskBinding) {
+          const current = await runtime.get(taskBinding.taskRunId);
+          if (!current || current.taskId !== taskBinding.taskId || current.sessionId !== sessionId ||
+              current.ownerId !== taskBinding.taskRunOwnerId || !['starting','running'].includes(current.state))
+            throw Error('Current native task invocation required');
+        }
+        const response = await nativeTaskExecutions.run(nativeTaskContext, () => BaseRouter.handleApiRequest({
           method: 'POST', path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
           body: { jsonrpc: '2.0', id: callId, method: 'tools/call', params: { name, arguments: args },
-            _meta: { sessionId, conversationSessionId: sessionId, sessionPath,
+            _meta: { sessionId, conversationSessionId: sessionId, sessionPath, ...taskBinding,
               requestedToolExecutionId: callId, stream: false } },
-        }, { isIpc: true, signal });
+        }, { isIpc: true, signal }));
         if (response?.error) {
           if (response.error.code === -32602) {
             // Keep the executor's schema recovery contract in the model observation.
