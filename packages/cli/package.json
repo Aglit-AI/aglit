@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/cli",
-  "version": "1.0.0",
+  "version": "1.0.20",
   "description": "Install and manage Aglit Computer Use",
   "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
