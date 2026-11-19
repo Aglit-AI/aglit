@@ -208,6 +208,8 @@ type ActiveWebRtcHostConnection = {
   employeeId: string;
   lastHostEventAt: number;
   disconnectedAt: number | null;
+  desktopPointerDown: boolean;
+  desktopPointerBoundarySeq: number;
   pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string; receivedAt: number } | null;
   moveDispatchTimer: number | null;
   moveInputInFlight: boolean;
@@ -2128,9 +2130,11 @@ export function RemoteDesktopWebRtcHostProvider({
       const queuedAt = Date.now();
       const heldKeyReceivedAt = receivedAt ?? queuedAt;
       const initialAgeMs = getInputAgeMs(message, queuedAt);
+      const nativeDesktopRelease = message.type === 'mouseUp' &&
+        message.target.streamType === 'desktop' && !message.target.registeredDeviceId;
       if (
         connection.inputQueueClosed ||
-        (initialAgeMs != null && initialAgeMs > getRemoteDesktopInputMaxAgeMs(message.type))
+        (!nativeDesktopRelease && initialAgeMs != null && initialAgeMs > getRemoteDesktopInputMaxAgeMs(message.type))
       ) {
         return Promise.resolve();
       }
@@ -2162,7 +2166,7 @@ export function RemoteDesktopWebRtcHostProvider({
             throw new Error('App held-key input expired in the host queue');
           }
           const inputAgeMs = getInputAgeMs(message, dispatchStartedAt);
-          if (inputAgeMs != null && inputAgeMs > getRemoteDesktopInputMaxAgeMs(message.type)) {
+          if (!nativeDesktopRelease && inputAgeMs != null && inputAgeMs > getRemoteDesktopInputMaxAgeMs(message.type)) {
             return;
           }
           let slowDispatchTimer: number | null = null;
@@ -2350,17 +2354,34 @@ export function RemoteDesktopWebRtcHostProvider({
     [flushPendingScrollInput]
   );
 
-  const flushPendingMoveInput = useCallback((connection: ActiveWebRtcHostConnection) => {
+  const flushPendingMoveInput = useCallback((connection: ActiveWebRtcHostConnection, finishDesktopDrag = false) => {
     if (connection.moveDispatchTimer != null) {
       window.clearTimeout(connection.moveDispatchTimer);
       connection.moveDispatchTimer = null;
     }
     const pending = connection.pendingMoveMessage;
-    if (connection.moveInputInFlight) {
+    if (connection.moveInputInFlight && !finishDesktopDrag) {
       return;
     }
     connection.pendingMoveMessage = null;
     if (!pending || !collaborationRoomsRef.current.get(collaborationTargetKey(connection.request))?.hasControl(connection.request.webrtcSessionId)) {
+      return;
+    }
+    const nativeDesktop = pending.message.target.streamType === 'desktop' &&
+      !pending.message.target.registeredDeviceId;
+    if (nativeDesktop) {
+      const dispatch = enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt);
+      if (finishDesktopDrag) {
+        void dispatch.catch(error => console.warn('[RemoteDesktopWebRtcHost] Final drag sample failed', error));
+        return;
+      }
+      connection.moveInputInFlight = true;
+      void dispatch.catch(error => {
+        console.warn('[RemoteDesktopWebRtcHost] Desktop pointer motion failed', error);
+      }).finally(() => {
+        connection.moveInputInFlight = false;
+        if (connection.pendingMoveMessage) flushPendingMoveInput(connection);
+      });
       return;
     }
     const dispatchStartedAt = Date.now();
@@ -2404,7 +2425,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }, 0);
         }
       });
-  }, []);
+  }, [enqueueReliableInput]);
 
   const scheduleMoveDispatch = useCallback(
     (connection: ActiveWebRtcHostConnection) => {
@@ -3193,6 +3214,8 @@ export function RemoteDesktopWebRtcHostProvider({
           employeeId: activeEmployeeId,
           lastHostEventAt: 0,
           disconnectedAt: null,
+          desktopPointerDown: false,
+          desktopPointerBoundarySeq: 0,
           pendingMoveMessage: null,
           moveDispatchTimer: null,
           moveInputInFlight: false,
@@ -3778,13 +3801,49 @@ export function RemoteDesktopWebRtcHostProvider({
             // Re-enable only behind a debug flag for diagnostics.
             const receivedAt = Date.now();
             connection.lastInputReceivedAt = receivedAt;
+            const nativeDesktop = parsed.target.streamType === 'desktop' &&
+              !parsed.target.registeredDeviceId;
+            if (nativeDesktop) {
+              const isPointerMotion = parsed.type === 'move' || parsed.type === 'mouseDrag';
+              if (isPointerMotion) {
+                // An unordered hover sent before button-down can arrive during
+                // or after the drag. It must never release or reposition it.
+                if ((parsed.seq != null && parsed.seq <= connection.desktopPointerBoundarySeq) ||
+                    (parsed.type === 'move' && connection.desktopPointerDown) ||
+                    (parsed.type === 'mouseDrag' && !connection.desktopPointerDown)) {
+                  return;
+                }
+                const pending = connection.pendingMoveMessage?.message;
+                if (pending?.seq != null && parsed.seq != null && pending.seq >= parsed.seq) return;
+              }
+              if (parsed.type === 'mouseDown' || parsed.type === 'mouseUp' ||
+                  parsed.type === 'click' || parsed.type === 'drag') {
+                if (parsed.type === 'mouseUp' && connection.desktopPointerDown &&
+                    connection.pendingMoveMessage?.message.type === 'mouseDrag') {
+                  flushPendingMoveInput(connection, true);
+                } else {
+                  connection.pendingMoveMessage = null;
+                }
+                connection.desktopPointerDown = parsed.type === 'mouseDown';
+                connection.desktopPointerBoundarySeq = Math.max(
+                  connection.desktopPointerBoundarySeq,
+                  parsed.seq ?? 0
+                );
+              }
+            }
             if (parsed.type === 'move' || parsed.type === 'mouseDrag') {
               connection.pendingMoveMessage = {
                 message: parsed,
                 sessionId: currentSessionId,
                 receivedAt,
               };
-              scheduleMoveDispatch(connection);
+              if (nativeDesktop && parsed.type === 'mouseDrag') {
+                // Send the first available position immediately. While native
+                // dispatch is busy, later positions replace the pending one.
+                flushPendingMoveInput(connection);
+              } else {
+                scheduleMoveDispatch(connection);
+              }
               return;
             }
             if (parsed.type === 'type') {
@@ -3852,7 +3911,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             // Preserve the final pointer position before ordered button/key boundaries while
             // still allowing intermediate move/drag samples to be coalesced and dropped.
-            flushPendingMoveInput(connection);
+            if (!nativeDesktop) flushPendingMoveInput(connection);
             flushPendingBufferedInput(connection);
             void enqueueReliableInput(connection, parsed, currentSessionId, receivedAt)
               .then(() => {

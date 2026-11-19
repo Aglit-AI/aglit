@@ -2505,7 +2505,14 @@ const proxyEmployeeRequest = async (
   }
 };
 
+const compactChatTimingStart = new WeakMap<Request, number>();
+const compactChatTimingPath = /^\/remote-access\/api\/chats\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/?$/i;
+
 const handleChatRequest = async (c: HonoRequestContext) => {
+  const admissionStartedAt = compactChatTimingStart.get(c.req.raw);
+  const admittedAt = admissionStartedAt === undefined ? undefined : Date.now();
+  let deviceStartedAt: number | undefined;
+  let deviceHeadersAt: number | undefined;
   const context = getAuthorizedRemoteContext(c);
   let requestNonce: string | null = null;
   const nonceForResponse = (): string => requestNonce ??= generateNonce();
@@ -3261,8 +3268,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               signal: abortController.signal,
             };
         const fetchStartedAt = Date.now();
+        if (admittedAt !== undefined) deviceStartedAt = fetchStartedAt;
         try {
           const response = await fetchDeviceRequest(env, requestedDeviceId ?? '', request, fetchOptions);
+          if (admittedAt !== undefined) deviceHeadersAt = Date.now();
           if (!localDevRemoteProxyBaseUrl)
             infoLog('[RemoteChatProxy] Upstream fetch timing', {
               method,
@@ -3591,6 +3600,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           hasDevOrigins(allowedOriginsForCookie)
         );
       }
+      if (response.status === 200 && admissionStartedAt !== undefined && admittedAt !== undefined &&
+          deviceStartedAt !== undefined && deviceHeadersAt !== undefined) {
+        mutableHeaders.append('Server-Timing', [
+          `worker_scope;dur=${admittedAt - admissionStartedAt}`,
+          `worker_route;dur=${deviceStartedAt - admittedAt}`,
+          `worker_device_headers;dur=${deviceHeadersAt - deviceStartedAt}`,
+          `worker_response;dur=${Date.now() - deviceHeadersAt}`,
+        ].join(', '));
+      }
       return new Response(responseBody, {
         status: response.status,
         statusText: response.statusText,
@@ -3663,13 +3681,22 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
 ) {
   const standalone = options.standalone ?? false;
   const scopedServiceMiddleware = createScopedServiceMiddleware();
+  const scopedMiddlewareWithTiming: MiddlewareHandler = (c, next) => {
+    if (c.req.method === 'GET' && compactChatTimingPath.test(c.req.path) &&
+        c.req.query('compactHistory') === 'true' && c.req.query('includeMessages') !== 'false' &&
+        c.req.query('includeFullToolData') !== 'true' && getRemoteEnv(c).ENVIRONMENT === 'development' &&
+        !compactChatTimingStart.has(c.req.raw)) {
+      compactChatTimingStart.set(c.req.raw, Date.now());
+    }
+    return scopedServiceMiddleware(c, next);
+  };
   // Hono's route-builder type is invariant in the parent app environment. The
   // registrar only uses the common routing surface; request bindings are read
   // by the handlers from their validated RemoteChatEnv contract.
   const routeApp = targetApp as unknown as Hono;
 
   const registerScopedMiddleware = (pattern: string) => {
-    routeApp.use(pattern, scopedServiceMiddleware);
+    routeApp.use(pattern, scopedMiddlewareWithTiming);
   };
 
   const retireSessionSyncRoute = (c: HonoRequestContext) => {
@@ -3682,7 +3709,7 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
   }
 
   if (standalone) {
-    routeApp.use('*', scopedServiceMiddleware);
+    routeApp.use('*', scopedMiddlewareWithTiming);
   } else {
     const scopedPatterns = [...REMOTE_ACCESS_PROXY_ROUTE_PATTERNS];
     scopedPatterns.push(SESSION_SYNC_CANONICAL_PATH);

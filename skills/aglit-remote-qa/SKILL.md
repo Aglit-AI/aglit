@@ -223,3 +223,10 @@ Exercise the actual global Recent Chats request without an `employeeId` query. E
 authenticated device endpoint must resolve its installed primary employee from
 backend configuration; a successful explicitly filtered SDK request does not
 prove the browser's default all-employee path works.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

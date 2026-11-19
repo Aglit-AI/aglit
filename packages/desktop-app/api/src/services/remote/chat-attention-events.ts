@@ -3,6 +3,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { ParticipantViewedUpdates } from '../chat/participant-viewed-updates';
 import type { ChatAttentionData, PushNotificationPayload } from '@aglit-ai/types';
 import { randomUUID } from 'node:crypto';
+import { notificationProofAssetUri } from './notification-presentation-journal';
 
 const readString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
@@ -65,15 +66,8 @@ export async function publishChatAttention(
     readString(sensitivePayload?.proofImageUrl) ||
     readString(sensitivePayload?.imageUrl) ||
     readString(payload.imageUrl);
-  if (image) {
-    try {
-      const url = new URL(image, 'https://session.invalid');
-      const prefix = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/`;
-      if (url.pathname.startsWith(prefix)) data.imageAssetUri = url.pathname;
-    } catch {
-      /* Non-URL proof is not exposed on the remote stream. */
-    }
-  }
+  const imageAssetUri = notificationProofAssetUri(image, { employeeId, sessionId });
+  if (imageAssetUri) data.imageAssetUri = imageAssetUri;
 
   // On reopen, the authorized chat reads its viewed receipt from the device.
   await new ParticipantViewedUpdates(container.resolve(FileStorageManager)).recordUpdate(

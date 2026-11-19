@@ -67,3 +67,40 @@ test('an account replica discovers and edits another replica while the original 
   const settled=JSON.parse(await fs.readFile(engines.get('agle').locations('agle','folder').receipt,'utf8'));
   assert.ok(settled.retry_at>Date.now(),'an offline original cannot create a tight retry loop');
 });
+
+test('outbound setup reserves capacity before writing its receipt',async()=>{
+  const engine=new FolderSyncCore({profile:'capacity',authorize:async()=>{},now:()=>120001});
+  const scope={ownerId:'owner',employeeId:'employee',deviceId:'source'};
+  const peer={device_id:'peer',employee_id:'peer',folder_id:'folder',identity_fingerprint:'a'.repeat(64)};
+  const record=id=>({scope,employeeId:scope.employeeId,folder:{id,source:peer}});
+  for(let i=0;i<3;i++)engine.outbound.set(String(i),{expires:600001});
+  let releaseSetup;const setup=new Promise(resolve=>{releaseSetup=resolve;});
+  engine.locked=async()=>{
+    await setup;
+    throw Error('fixture setup stopped');
+  };
+
+  const first=engine.synchronize(record('first'),peer);
+  const second=engine.synchronize(record('second'),peer);
+  const settled=Promise.allSettled([first,second]);
+  releaseSetup();
+  const [accepted,rejected]=await settled;
+  assert.equal(accepted.reason?.message,'fixture setup stopped');
+  assert.equal(rejected.reason?.message,'Four partial peer transfers are already active');
+  assert.equal(engine.openingOutbound,0);
+});
+
+test('a new transfer reclaims the oldest stalled paused slot only',async()=>{
+  const engine=new FolderSyncCore({profile:'paused',authorize:async()=>{},now:()=>120005});
+  const scope={ownerId:'owner',employeeId:'employee',deviceId:'source'};
+  const peer={device_id:'peer',employee_id:'peer',folder_id:'folder',identity_fingerprint:'a'.repeat(64)};
+  const record={scope,employeeId:scope.employeeId,folder:{id:'new',source:peer}};
+  engine.outbound.set('active',{expires:600000});
+  engine.outbound.set('recently-paused',{pausedAt:120000,expires:720000});
+  engine.outbound.set('paused-earlier',{pausedAt:4,expires:600004});
+  engine.outbound.set('oldest-paused',{pausedAt:1,expires:600001});
+  engine.locked=async()=>{throw Error('fixture setup stopped');};
+  await assert.rejects(engine.synchronize(record,peer),/fixture setup stopped/);
+  assert.deepEqual([...engine.outbound.keys()],['active','recently-paused','paused-earlier']);
+  assert.equal(engine.openingOutbound,0);
+});

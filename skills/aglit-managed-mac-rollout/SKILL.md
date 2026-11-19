@@ -455,3 +455,10 @@ release validator for a temporary native app, never a fabricated v1 receipt.
 Service provenance records each original source, archive checksum and native
 admission. Temporary validation payloads close after success or failure; the
 original ZIPs and admissions remain unchanged.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

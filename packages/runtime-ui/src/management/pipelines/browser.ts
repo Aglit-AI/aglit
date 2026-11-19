@@ -23,7 +23,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     listeners.push(() => window.removeEventListener(name, listener));
   };
   const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
-  type ReadModel = components['schemas']['PipelineReadModel'] & { runnerActivity?: PipelineRunnerActivityView[] };
+  type ReadModel = components['schemas']['PipelineReadModel'] & {
+    runnerActivity?: PipelineRunnerActivityView[];
+    refreshIncomplete?: boolean;
+  };
   type Run = components['schemas']['PipelineRun'];
   type Attempt = components['schemas']['PipelineStepAttempt'];
   type RunList = components['schemas']['PipelineRunList'];
@@ -43,7 +46,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const refreshButton = scope.querySelector<HTMLButtonElement>('#refresh')!;
   let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
   let runnerActivity: PipelineRunnerActivityView[] = [];
-  let accessRevision = 0, refreshAfterConnection = false;
+  let accessRevision = 0, refreshAfterConnection = false, refreshIncomplete = false;
+  let lastRefreshFinishedAt = 0;
   const reads = new Set<AbortController>();
   const proofUrls = new Set<string>();
   function clearProofUrls() { for (const url of proofUrls) URL.revokeObjectURL(url); proofUrls.clear(); }
@@ -311,13 +315,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const settings = element('details'); append(settings, element('summary', 'Progression settings'));
     for (const step of view.definition.steps) {
       const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
-      const approval = step.manualApproval === true && !enabled, label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
+      if (step.manualApproval === true && !enabled) continue;
+      const label = enabled ? 'Pause' : 'Enable';
       const toggle = actionButton(label, () => changeDevicePipeline(view, 'deviceGate',
         { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
-      toggle.disabled = disabled || approval && !management.activeRunId; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
+      toggle.disabled = disabled; toggle.setAttribute('aria-label', label + ' ' + stepName(step));
       append(row, element('span', stepName(step)), toggle); append(settings, row);
     }
-    append(controls, settings); return controls;
+    if (settings.children.length > 1) append(controls, settings);
+    return controls;
   }
   function renderRunner(step: Step, attempt?: Attempt) {
     const runner = attempt?.runner;
@@ -346,13 +352,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const runner = renderRunner(step, attempt);
     if (runner) append(card, runner);
     append(card, renderTargetMetadata(view, step.id));
-    if (awaitingApproval && view.management?.canManage) {
-      append(card, element('p', 'Candidate ' + short(view.run?.sourceCommit) + ' requires your approval.'));
-      const approve = actionButton('Approve ' + stepName(step), () => changeDevicePipeline(view, 'deviceGate',
-        { enabled: true, expectedRevision: view.management!.revision }, { commandId: step.id }));
-      approve.disabled = !current || needsSignIn || nativeRequests.has(view.definition.id);
-      append(card, approve);
-    }
     if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
       const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
@@ -429,27 +428,29 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function appendProgression(flow: HTMLElement, next: HTMLElement, view?: Queue, step?: Step) {
     const previous = flow.lastElementChild;
-    if (previous) {
-      const states = Array.from(previous.querySelectorAll<HTMLElement>('[data-step-status]'), card => card.dataset.stepStatus);
+    const management = view?.management;
+    const enabled = !step || management?.gates[step.id] !== false;
+    const approval = step?.manualApproval === true && !enabled;
+    if (previous || approval) {
+      const states = Array.from(previous?.querySelectorAll<HTMLElement>('[data-step-status]') ?? [], card => card.dataset.stepStatus);
       if (previous instanceof HTMLElement && previous.dataset.stepStatus) states.unshift(previous.dataset.stepStatus);
       const tone = states.length && states.every(status => status === 'Success') ? ' completed'
         : states.some(status => ['Failed', 'Cancelled', 'Skipped'].includes(status ?? '')) ? ' stopped' : '';
-      const management = view?.management;
-      const enabled = step ? management?.gates[step.id] !== false : true;
-      const approval = step?.manualApproval === true && !enabled;
-      const label = enabled ? 'Pause' : approval ? 'Approve' : 'Enable';
       const arrow = view && step && management
         ? actionButton('↓', () => changeDevicePipeline(view, 'deviceGate',
             { enabled: !enabled, expectedRevision: management.revision }, { commandId: step.id }))
         : element('span', '↓');
       arrow.className = 'step-connector' + (!enabled ? ' paused' : tone);
       if (view && step && management) {
-        append(arrow, element('small', enabled ? 'Auto' : approval ? 'Approval' : 'Paused', 'connector-label'));
-        arrow.setAttribute('aria-label', label + ' progression to ' + stepName(step));
-        arrow.setAttribute('aria-pressed', String(!enabled));
-        arrow.title = label + ' progression to ' + stepName(step);
+        const label = (approval ? 'Promote to ' : (enabled ? 'Pause' : 'Enable') + ' progression to ') + stepName(step);
+        append(arrow, element('small', approval ? 'Promote' : enabled ? 'Auto' : 'Paused', 'connector-label'));
+        arrow.setAttribute('aria-label', label);
+        if (!approval) arrow.setAttribute('aria-pressed', String(!enabled));
+        arrow.title = label;
         (arrow as HTMLButtonElement).disabled = !management.canManage || !fresh(view) || needsSignIn ||
-          nativeRequests.has(view.definition.id) || approval && !management.activeRunId;
+          nativeRequests.has(view.definition.id) || approval && (!view.run || view.run.id !== management.activeRunId ||
+            view.run.historicalOnly === true || Boolean(view.run.cancelRequestedAt) ||
+            step.cancellationRequested === true || step.commandState === 'skipped');
       } else arrow.setAttribute('aria-hidden', 'true');
       append(flow, arrow);
     }
@@ -466,8 +467,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         for (const [name, children] of Object.entries(entry.parallel)) {
           const lane = element('section', undefined, 'platform-lane branch-lane');
           lane.setAttribute('aria-label', name);
-          const direction = element('span', '↓', 'branch-direction'); direction.setAttribute('aria-hidden', 'true');
-          append(lane, element('h2', name, 'platform-name'), direction, renderLayout(view, children, scope ? scope + '/' + name : name));
+          const branch = renderLayout(view, children, scope ? scope + '/' + name : name);
+          append(lane, element('h2', name, 'platform-name'));
+          if (!branch.firstElementChild?.classList.contains('step-connector')) {
+            const direction = element('span', '↓', 'branch-direction'); direction.setAttribute('aria-hidden', 'true');
+            append(lane, direction);
+          }
+          append(lane, branch);
           append(branches, lane);
         }
         append(group, branches);
@@ -594,7 +600,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; separator.hidden = !selected;
     description.textContent = selected?.description || ''; description.hidden = !selected?.description;
-    refreshButton.hidden = readAvailable || pending; refreshButton.textContent = 'Retry connection'; badge.hidden = !selected;
+    refreshButton.hidden = readAvailable && !refreshIncomplete; refreshButton.textContent = 'Retry connection'; badge.hidden = !selected;
     const newPipeline = scope.querySelector<HTMLButtonElement>('#new-pipeline');
     if (newPipeline) newPipeline.hidden = Boolean(selected);
     list.replaceChildren(); detail.replaceChildren();
@@ -676,10 +682,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         onProgress: value => applyReadModel(value as ReadModel),
       }) as ReadModel;
       if (!active || controller.signal.aborted) return;
+      refreshIncomplete = value.refreshIncomplete === true;
       applyReadModel(value);
-      sync.textContent = '';
+      sync.textContent = refreshIncomplete ? 'Some pipeline statuses are unavailable' : '';
     } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; runnerActivity = []; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
-    finally { reads.delete(controller); pending = false; refreshButton.disabled = false;
+    finally {
+      reads.delete(controller); pending = false; refreshButton.disabled = false;
+      lastRefreshFinishedAt = Date.now();
       if (refreshAfterConnection) { refreshAfterConnection = false; void refresh(); }
     }
   }
@@ -710,7 +719,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if ((event as PageTransitionEvent).persisted) render();
   }); navigate(); void refresh();
   const refreshTimer = window.setInterval(() => {
-    if (document.visibilityState !== 'hidden') void refresh();
+    if (document.visibilityState !== 'hidden' && Date.now() - lastRefreshFinishedAt >= 15000) void refresh();
   }, 15000);
   listen('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') void refresh();

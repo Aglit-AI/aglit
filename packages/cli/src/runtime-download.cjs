@@ -79,10 +79,104 @@ module.exports = {packageFile, archiveParts, downloadArchive};
 const archiveLimit = 2 * 1024 ** 2;
 const dependencyNames = /^(?:@[a-z0-9-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 
+
+const registryCacheBytes = 4 * 1024 ** 3;
+const registryCacheEntries = 128;
+
+function registryCacheDirectory() {
+  const configured = process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE ||
+    (process.platform === 'win32'
+      ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local'), 'npm-cache')
+      : path.join(os.homedir(), '.npm'));
+  need(path.isAbsolute(configured), 'Absolute npm cache directory required');
+  const directory = path.join(configured, '_aglit-runtime');
+  fs.mkdirSync(directory, {recursive: true, mode: 0o700});
+  const stat = fs.lstatSync(directory);
+  need(stat.isDirectory() && !stat.isSymbolicLink() &&
+    (process.platform === 'win32' || stat.uid === process.getuid() && !(stat.mode & 0o077)),
+  'Private npm archive cache required');
+  return fs.realpathSync(directory);
+}
+
+function readRegistryCache(file, integrity, maximum) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+  try {
+    const before = fs.fstatSync(fd);
+    need(before.isFile() && before.nlink === 1 && before.size > 0 && before.size <= maximum &&
+      (process.getuid === undefined || before.uid === process.getuid()), 'Invalid cached npm archive');
+    const bytes = Buffer.alloc(before.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const length = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      need(length > 0, 'Incomplete cached npm archive');
+      offset += length;
+    }
+    const after = fs.fstatSync(fd);
+    need(['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].every(key => before[key] === after[key]) &&
+      'sha512-' + crypto.createHash('sha512').update(bytes).digest('base64') === integrity,
+    'Cached npm archive integrity differs');
+    return bytes;
+  } finally { fs.closeSync(fd); }
+}
+
+function pruneRegistryCache(directory, incomingBytes = 0) {
+  let total = 0, count = 0;
+  const archives = [];
+  for (const name of fs.readdirSync(directory)) {
+    if (!/^[a-f0-9]{128}\.tgz$/.test(name) && !/^[a-f0-9]{128}\.[a-f0-9-]{36}\.pending$/.test(name)) continue;
+    const file = path.join(directory, name);
+    let stat;
+    try { stat = fs.lstatSync(file); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+        process.getuid !== undefined && stat.uid !== process.getuid()) continue;
+    total += stat.size; count++;
+    // Partial writers count against the budget and retain their own custody.
+    if (name.endsWith('.tgz')) archives.push({file, stat});
+  }
+  archives.sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
+  for (const archive of archives) {
+    if (total + incomingBytes <= registryCacheBytes && count + (incomingBytes ? 1 : 0) <= registryCacheEntries) break;
+    try { fs.unlinkSync(archive.file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    total -= archive.stat.size; count--;
+  }
+  return total + incomingBytes <= registryCacheBytes && count + (incomingBytes ? 1 : 0) <= registryCacheEntries;
+}
+
+function writeRegistryCache(directory, file, bytes) {
+  if (!pruneRegistryCache(directory, bytes.length)) return;
+  const temporary = file.slice(0, -4) + '.' + crypto.randomUUID() + '.pending';
+  try {
+    const fd = fs.openSync(temporary, 'wx', 0o600);
+    try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(temporary, file);
+    if (process.platform !== 'win32') {
+      const fd = fs.openSync(directory, 'r');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    }
+    pruneRegistryCache(directory);
+  } finally {
+    try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+}
+
 async function registryArchive(dist, maximum, signal = AbortSignal.timeout(120000)) {
   const url = new URL(dist.tarball);
   need(url.origin === 'https://registry.npmjs.org' && !url.username && !url.password &&
     /^sha512-[A-Za-z0-9+/]{86}==$/.test(dist.integrity), 'Untrusted npm archive');
+  signal.throwIfAborted();
+  let cache, cachedFile;
+  try {
+    cache = registryCacheDirectory();
+    cachedFile = path.join(cache, Buffer.from(dist.integrity.slice(7), 'base64').toString('hex') + '.tgz');
+    const bytes = readRegistryCache(cachedFile, dist.integrity, maximum);
+    signal.throwIfAborted();
+    fs.utimesSync(cachedFile, new Date(), new Date());
+    return bytes;
+  } catch {
+    // A missing, damaged or unavailable cache does not authorize its bytes.
+    // Fetch the original registry package and verify its published integrity.
+    signal.throwIfAborted();
+  }
   const response = await fetch(url, {redirect: 'error', signal});
   need(response.ok && response.body, 'Aglit package download unavailable');
   const digest = crypto.createHash('sha512'), chunks = [];
@@ -94,7 +188,12 @@ async function registryArchive(dist, maximum, signal = AbortSignal.timeout(12000
     chunks.push(bytes);
   }
   need('sha512-' + digest.digest('base64') === dist.integrity, 'npm archive integrity differs');
-  return Buffer.concat(chunks, total);
+  const bytes = Buffer.concat(chunks, total);
+  if (cache && cachedFile) {
+    try { writeRegistryCache(cache, cachedFile, bytes); }
+    catch { /* Cache storage never invalidates a verified registry download. */ }
+  }
+  return bytes;
 }
 
 // npm packs these releases and reviewed dependencies as regular USTAR files.

@@ -1,58 +1,33 @@
-import type { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
+import type { SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
 import { runtimeAPI } from '../api/runtime-api';
 import type { OversightItem } from './approvalOversightModel';
 import { NativeUserInputCard } from './chat/NativeUserInputCard';
 import { clearAnsweredNativeInput, getChatReplyQuestion } from './chat/nativeUserInputReply';
 
-export function OversightClarification({ row, onAnswered }: {
+export function OversightClarification({ row, action, onBusyChange, onAnswered }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
+  action: SessionPausedAction;
+  onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
 }) {
-  const [action, setAction] = useState<SessionPausedAction>();
-  const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState('');
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
   const inFlight = useRef(false);
-  const load = async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      const response = await runtimeAPI.instance.getChat(row.sessionId, row.employeeId,
-        { includeMessages: false, includeToolExecutions: false }, row.deviceId,
-        { revalidateAuthorization: true });
-      const chat = (response.conversation ?? response.chat) as SessionConversation | undefined;
-      if (response.success === false || !chat || chat.id !== row.sessionId ||
-          chat.employeeId !== row.employeeId || chat.sessionContext?.deviceId !== row.deviceId)
-        throw new Error('The original chat could not be verified.');
-      const pending = (chat.pendingApprovals ?? (chat.pausedAction ? [chat.pausedAction] : []))
-        .find(item => item.id === row.id && item.type === 'manual' && item.status === 'pending' &&
-          item.employeeId === row.employeeId && item.sessionId === row.sessionId);
-      if (!pending?.userInputRequest) throw new Error('Open the original chat to answer this request.');
-      setAction(pending);
-      setOpened(true);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to load the question. Try again.');
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  };
   const submit = async (answers: import('@aglit-ai/types').NativeUserInputAnswers) => {
     if (!action || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
+    onBusyChange(true);
     setError('');
     try {
       const result = await runtimeAPI.instance.approvePendingTool(action.id, {
         employeeId: row.employeeId, sessionId: row.sessionId, userInputAnswers: answers,
         ownerScope: { deviceId: row.deviceId, employeeId: row.employeeId },
       });
-      if (!result.success) throw new Error('The question is no longer waiting for an answer.');
+      if (!result.success || result.result?.success === false || result.result?.alreadyResolved) throw new Error('The question is no longer waiting for an answer.');
       clearAnsweredNativeInput(action, row.deviceId);
       setSent(true);
       onAnswered();
@@ -62,18 +37,17 @@ export function OversightClarification({ row, onAnswered }: {
     } finally {
       inFlight.current = false;
       setBusy(false);
+      onBusyChange(false);
     }
   };
   const question = getChatReplyQuestion(action?.userInputRequest);
   if (sent) return <p role="status" className="text-sm text-emerald-700">Answer sent to the original chat.</p>;
   return <div className="space-y-3">
-    {!opened ? <button type="button" disabled={busy} onClick={() => void load()}
-      className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-50">
-      {busy ? 'Loading question…' : 'Reply'}
-    </button> : question ? <form className="space-y-2" onSubmit={event => {
+    {question ? <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
       if (answer.trim()) void submit({ [question.id]: { answers: [answer.trim()] } }).catch(() => {});
     }}>
+      <p className="whitespace-pre-wrap break-words text-sm leading-6">{question.question}</p>
       {question.options?.length ? <div className="flex flex-wrap gap-2">{question.options.map(option =>
         <button key={option.label} type="button" disabled={busy} title={option.description}
           onClick={() => setAnswer(option.label)}

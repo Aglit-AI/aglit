@@ -5,8 +5,6 @@ import { memo, useCallback } from 'react';
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 
-import type { ApprovalOwnerScope } from '../../../api/sessionRequestScope';
-import { PendingToolApprovalsDialog } from '../PendingToolApprovalsDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { rememberApprovalDialogDismissals } from './useToolApprovalUI';
 
@@ -25,14 +23,6 @@ type ToolApprovalPreview = {
   terminalSessionId: string | null;
 };
 
-type RequestToolRejection = (
-  toolExecutionId: string,
-  options?: {
-    initialReason?: string;
-    pendingApproval?: SessionPausedAction | null;
-  }
-) => Promise<void>;
-
 type ApproveTool = (
   toolExecutionId: string,
   options?: {
@@ -42,8 +32,6 @@ type ApproveTool = (
 ) => Promise<void>;
 
 type ChatToolApprovalDialogProps = {
-  pendingApprovals?: SessionPausedAction[];
-  ownerScope?: ApprovalOwnerScope;
   taskTitle?: string;
   ticketId?: string;
   taskId?: string;
@@ -58,13 +46,10 @@ type ChatToolApprovalDialogProps = {
   trackChatInteraction: TrackChatInteraction;
   onDismiss: () => void;
   onApproveTool: ApproveTool;
-  onApproveAllTools: () => Promise<void>;
-  onRequestToolRejection: RequestToolRejection;
+  onRejectTool: (toolExecutionId: string, reason: string, pendingApproval?: SessionPausedAction) => Promise<boolean>;
 };
 
 export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
-  pendingApprovals = [],
-  ownerScope,
   taskTitle,
   ticketId,
   taskId,
@@ -79,16 +64,11 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
   trackChatInteraction,
   onDismiss,
   onApproveTool,
-  onApproveAllTools,
-  onRequestToolRejection,
+  onRejectTool,
 }: ChatToolApprovalDialogProps) {
   const handleClose = useCallback(() => {
-    if (sessionId)
-      rememberApprovalDialogDismissals(
-        sessionId,
-        pendingApprovals.map(approval => approval.id)
-      );
     if (pendingApproval) {
+      if (sessionId) rememberApprovalDialogDismissals(sessionId, [pendingApproval.id]);
       trackChatInteraction('chat_tool_approval_dismissed', {
         approval_id: pendingApproval.id,
         tool_name:
@@ -98,7 +78,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       });
     }
     onDismiss();
-  }, [onDismiss, pendingApproval, pendingApprovals, sessionId, trackChatInteraction]);
+  }, [onDismiss, pendingApproval, sessionId, trackChatInteraction]);
 
   const handleApprove = useCallback(() => {
     if (!isNativeApprovalPausedAction(pendingApproval)) {
@@ -112,81 +92,23 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
         pendingApproval.tool?.presentation?.resolvedToolId ??
         undefined,
     });
-    onDismiss();
     void onApproveTool(approvalId, { pendingApproval });
-  }, [onApproveTool, onDismiss, pendingApproval, trackChatInteraction]);
+  }, [onApproveTool, pendingApproval, trackChatInteraction]);
 
-  const handleApproveAll = useCallback(() => {
-    if (!isNativeApprovalPausedAction(pendingApproval)) {
-      return;
-    }
-    trackChatInteraction('chat_tools_approved_all', { approval_id: pendingApproval.id });
-    if (sessionId) {
-      rememberApprovalDialogDismissals(sessionId, [
-        ...new Set([...pendingApprovals.map(approval => approval.id), pendingApproval.id]),
-      ]);
-    }
-    onDismiss();
-    void onApproveAllTools();
-  }, [
-    onApproveAllTools,
-    onDismiss,
-    pendingApproval,
-    pendingApprovals,
-    sessionId,
-    trackChatInteraction,
-  ]);
-
-  const handleReject = useCallback(() => {
-    if (!pendingApproval) {
-      return;
-    }
-    trackChatInteraction('chat_tool_rejected', {
-      approval_id: pendingApproval.id,
-      tool_name:
-        pendingApproval.tool?.name ??
-        pendingApproval.tool?.presentation?.resolvedToolId ??
-        undefined,
-    });
-    onDismiss();
-    void onRequestToolRejection(pendingApproval.id, {
-      pendingApproval,
-    });
-  }, [onDismiss, onRequestToolRejection, pendingApproval, trackChatInteraction]);
+  const handleReject = useCallback((reason: string) => {
+    if (!isNativeApprovalPausedAction(pendingApproval)) return;
+    trackChatInteraction('chat_tool_rejected', { approval_id: pendingApproval.id });
+    void onRejectTool(pendingApproval.id, reason, pendingApproval);
+  }, [onRejectTool, pendingApproval, trackChatInteraction]);
 
   if (!pendingApproval || !shouldShow || !approvalExecution) {
     return null;
   }
 
-  const grouped = [
-    ...new Map(
-      [...pendingApprovals, pendingApproval]
-        .filter(approval => isNativeApprovalPausedAction(approval) && approval.status === 'pending')
-        .map(approval => [approval.id, approval])
-    ).values(),
-  ];
-  if (grouped.length > 1 && sessionId) {
-    return (
-      <PendingToolApprovalsDialog
-        identity={JSON.stringify([ownerScope, sessionId])}
-        items={grouped.map(approval => ({
-          approval,
-          sessionId,
-          employeeId: ownerScope?.employeeId ?? approval.employeeId,
-          deviceId: ownerScope?.deviceId,
-          title: taskTitle,
-          ticketId,
-          taskId,
-        }))}
-        onClose={handleClose}
-        onApproveAll={handleApproveAll}
-      />
-    );
-  }
-
   return (
     <ToolDetailDialog
-      approvalContext={[ticketId, taskTitle].filter(Boolean).join(' · ')}
+      key={pendingApproval.id}
+      approvalContext={[ticketId || taskId, taskTitle].filter(Boolean).join(' · ')}
       execution={approvalExecution}
       pendingApproval={pendingApproval}
       onClose={handleClose}
@@ -206,7 +128,6 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       }
       sessionId={sessionId}
       onApprove={handleApprove}
-      onApproveAll={handleApproveAll}
       onReject={handleReject}
       isApproving={isApproving}
       isRejecting={isRejecting}

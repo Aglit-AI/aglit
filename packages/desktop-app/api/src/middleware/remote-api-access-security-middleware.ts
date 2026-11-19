@@ -1644,7 +1644,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || /^\/chats\/[^/]+\/voice\/(?:offer|stop)\/?$/.test(normalizedSecurityPath) || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest || isPasswordSettingsRequest)
+            (viewedUpdateMatch || /^\/chats\/[^/]+\/notification-presentation\//.test(normalizedSecurityPath) || /^\/chats\/[^/]+\/voice\/(?:offer|stop)\/?$/.test(normalizedSecurityPath) || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest || isPasswordSettingsRequest)
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,

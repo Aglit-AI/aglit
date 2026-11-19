@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { objectToolParameters } from '@aglit-ai/runtime-api/provider/response-tools';
+import { objectToolParameters } from '../../../provider/response-tools.cjs';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { LocalModelConnection } from './model-connection-service';
 

@@ -1,16 +1,16 @@
-# iPhone tool live stream
+# Registered phone tool live streams
 
-An iPhone action publishes the exact assigned phone as a chat stream. The shared web/mobile stream rail retains that phone beside the laptop, and opening it selects the phone's existing native video transport. Discovery actions do not create a stream.
+An iPhone or Android action publishes the exact assigned phone as a chat stream. The shared web and mobile rail uses one target per registered device ID. Selecting it opens the phone through the existing authenticated native viewer. An action screenshot can supply the thumbnail image. Discovery and protected verification input do not publish device footage.
 
 ```mermaid
 sequenceDiagram
-  participant Tool as Authenticated iPhone tool
+  participant Tool as Authenticated phone tool
   participant Registry as Session workspace assignment
   participant Chat as Chat stream state
   participant Viewer as Shared web/mobile viewer
   participant Native as Existing native video route
   Tool->>Registry: Match host, bridge and resolved UDID
-  Registry-->>Tool: Exact assigned iOS screen
+  Registry-->>Tool: Exact assigned phone screen
   Tool->>Chat: Publish stable device stream identity
   Tool->>Tool: Execute native action once
   Tool->>Chat: Attach existing scoped screenshot proof if present

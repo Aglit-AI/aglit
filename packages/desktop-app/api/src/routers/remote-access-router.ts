@@ -1,3 +1,4 @@
+import { resolveAuthenticatedMessageAuthor } from '../services/chat/authenticated-message-author';
 import { createSshTunnelRouter } from './ssh-tunnel-router';
 import { createRemoteSystemSettingsRouter } from './remote-system-settings-router';
 import { matchRoute } from '@aglit-ai/types';
@@ -53,6 +54,7 @@ import {
   handleCreatePublicRouteAuthSession,
   handleGetEstablishedRemoteAuthSession,
   handleGetPublicRouteAuthState,
+  handleRevokeEstablishedRemoteAuthSession,
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { parsePublicBundledAssetPath } from '../utils/public-bundled-asset-path';
@@ -685,13 +687,16 @@ const handleToolApproval = async (
       );
       const resolution = await resolvePendingApprovalIdempotently({
         toolExecutionId: pendingEntry.id,
-        resolve: () =>
+        resolve: async () =>
           employeeManagementService
             .approvePendingTool(
               pendingEntry.employeeId,
               pendingEntry.id,
               normalizeRequestString(body.manualActionId), undefined, undefined,
-              body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
+              body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined,
+              (await resolveAuthenticatedMessageAuthor(
+                container.resolve(FileStorageManager), (req as RemoteAccessRequest).remoteUser?.email
+              )) ?? undefined
             )
             .then(() => undefined),
         hadPendingApproval: hadAuthoritativePendingApproval,
@@ -951,6 +956,8 @@ const createSurfaceApiRouter = (): Router => {
   router.use(requireAuthenticatedRemoteChannel);
   router.get('/auth/session', (req, res) =>
     handleGetEstablishedRemoteAuthSession(req as RemoteAccessRequest, res));
+  router.delete('/auth/session', (req, res) =>
+    handleRevokeEstablishedRemoteAuthSession(req as RemoteAccessRequest, res));
   // Custom remote tool/voice/approval routes also need the native-thread binding;
   // canonical BaseRouter routes alone do not cover this authenticated surface.
   const admitNativeHistoryRoute: RequestHandler = async (req, res, next) => {

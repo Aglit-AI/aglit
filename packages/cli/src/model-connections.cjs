@@ -74,11 +74,17 @@ async function chooseModelConnection(control, { provider, question, selectChoice
     }
   }
   let selection = view.selection;
-  if (provider && provider !== 'auto' && provider !== 'aglit') {
+  if (provider && provider !== 'auto' && provider !== 'aglit' && selection.status !== 'preferred-unavailable') {
     const candidates = view.connections.filter(value => value.available && value.models.some(model => model.provider === provider));
-    if (allowDeferred && candidates.length === 1) return { view, connectionId: candidates[0].id };
-    if (allowDeferred && !candidates.length) return deferred();
-    if (candidates.length === 1) {
+    const preferred = candidates.find(value => value.id === view.preferred_connection_id ||
+      value.connection_ids?.includes(view.preferred_connection_id));
+    const defaultPool = !view.preferred_connection_id && candidates.find(value =>
+      (value.source_connection_id ?? value.id).startsWith('local:team-pool:'));
+    if (preferred || defaultPool) {
+      selection = { status: 'selected', connection_id: (preferred || defaultPool).id };
+    } else if (allowDeferred && candidates.length === 1) return { view, connectionId: candidates[0].id };
+    else if (allowDeferred && !candidates.length) return deferred();
+    else if (candidates.length === 1) {
       view = await control('models-prefer', { connection_id: candidates[0].id }); selection = view.selection;
     } else if (!candidates.length) throw Error('No connected account supplies that provider');
     else { view = { ...view, connections: candidates }; selection = { status: 'choice-required', connection_id: null }; }

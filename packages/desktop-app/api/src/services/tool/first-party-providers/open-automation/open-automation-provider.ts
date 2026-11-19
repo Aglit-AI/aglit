@@ -51,14 +51,15 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
     captureWindowPreview: async (target, processId, assertCurrent) => {
       if (!['darwin', 'win32'].includes(process.platform)) return;
       const desktop = this.desktop ??= container.resolve(DesktopService);
-      // Do not select one of several windows by title or foreground state.
-      // Capture a fresh frame of the sole window owned by the observed process.
-      const candidates = (await desktop.getWindows()).filter(window =>
-        window.ownerProcessId === processId && Number.isSafeInteger(window.id) && window.id > 0 &&
+      // Match the window the native action observed within the same process.
+      // Ambiguous titles cannot bind a window ID. Never use foreground order.
+      const matchingWindows = async () => (await desktop.getWindows()).filter(window =>
+        window.ownerProcessId === processId && window.title === target.windowName &&
+        Number.isSafeInteger(window.id) && window.id > 0 &&
         window.bounds.width > 0 && window.bounds.height > 0);
+      const candidates = await matchingWindows();
       if (candidates.length !== 1) return;
       const window = candidates[0];
-      if (window.title !== target.windowName) return;
       if (process.platform === 'win32') {
         const app = await resolveNativeWindowsApp(window.id, target.appId);
         if (!app || app.pid !== processId) return;
@@ -69,8 +70,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         appId: window.appId, appName: window.ownerName, bounds: window.bounds,
       }, {format:'png', allowFocus:false, allowRetry:false, allowBoundsFallback:false});
       await assertCurrent();
-      const current = (await desktop.getWindows()).filter(item => item.ownerProcessId === processId &&
-        item.bounds.width > 0 && item.bounds.height > 0);
+      const current = await matchingWindows();
       if (current.length !== 1 || current[0].id !== window.id || current[0].appId !== window.appId ||
           current[0].title !== window.title || JSON.stringify(current[0].bounds) !== JSON.stringify(window.bounds)) return;
       const bound = {...target, appId:window.appId, appName:window.ownerName, windowId:String(window.id)};

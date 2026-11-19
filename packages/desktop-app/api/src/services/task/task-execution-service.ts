@@ -1721,7 +1721,7 @@ export class TaskExecutionService {
     const hasConfiguredSupervisor =
       Number.isFinite(configuredSupervisorPort) && configuredSupervisorPort > 0;
     const ownsInstalledComputerUsePrimary = !currentGenerationId && !hasConfiguredSupervisor &&
-      !activeGenerationId && computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath());
+      !activeGenerationId && await computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath());
     const ownsIsolatedLocalDevState =
       process.env.NODE_ENV !== 'production' &&
       path.basename(PathManager.getUserDataPath()) === 'Aglit AI (Dev)';
@@ -1797,7 +1797,7 @@ export class TaskExecutionService {
       this.leaseStaleMs
     );
     if (acquired && ownsInstalledComputerUsePrimary &&
-        !computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath())) {
+        !(await computerUseSchedulerOwner.qualifies(PathManager.getUserDataPath()))) {
       await this.durableRuntime.releaseLease(this.leaseKey, this.leaseOwnerId);
       return false;
     }
@@ -2835,6 +2835,22 @@ export class TaskExecutionService {
         if (run.state === 'failed' && run.sessionId) {
           task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
           const latestRun = task ? await this.getLatestTaskRun(run.taskId) : null;
+          if (run.triggerKey === `${run.taskId}:pipeline:${run.id}` && run.payload?.pipelineRunId) {
+            // Pipeline owns retries. Project the original terminal failure only
+            // after its exact native provider has stopped, even across restart.
+            if (run.finishedAt && !run.providerPid && latestRun?.id === run.id &&
+                latestRun.chatSessionId === run.sessionId && ['pending', 'running'].includes(latestRun.status) &&
+                !this.hasActiveRun(run.taskId) && !await this.isTaskRunProviderActive(latestRun)) {
+              const current = await this.durableRuntime.get(run.id);
+              if (current?.state === 'failed' && current.finishedAt === run.finishedAt) {
+                await this.taskService.recordTaskRun(run.taskId, {
+                  ...latestRun, status: 'failed', finishedAt: new Date(run.finishedAt).toISOString(),
+                  errorDetails: 'The original Pipeline workflow provider failed.',
+                });
+              }
+            }
+            continue;
+          }
           if (
             task?.status === 'active' &&
             latestRun?.id === run.id &&
@@ -4704,7 +4720,10 @@ export class TaskExecutionService {
     return { cancelRequested, providerTerminated, runReconciled: true };
   }
 
-  public async reconcileOrphanedRunningRunCancellation(task: Task): Promise<boolean> {
+  public async reconcileOrphanedRunningRunCancellation(
+    task: Task,
+    options: { expectedRunId?: string } = {}
+  ): Promise<boolean> {
     const singleFlightKey = this.getTaskSingleFlightKey(task.id);
     const hasActiveRun = this.hasActiveRun(task.id);
     const hasActiveKey = this.hasActiveRunForKey(singleFlightKey);
@@ -4720,6 +4739,7 @@ export class TaskExecutionService {
     const latestRun = (await this.taskService.listTaskRuns(task.id))[0] as
       | TaskRunDetail
       | undefined;
+    if (options.expectedRunId && latestRun?.id !== options.expectedRunId) return false;
     if (!latestRun || !['running', 'cancelled'].includes(latestRun.status)) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,

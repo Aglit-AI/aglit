@@ -12,6 +12,7 @@ import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { APP_ORIGIN, HOME_ORIGIN, isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
+import { buildHomeStructuredData, downloadMarketing, homeMarketing } from './content/marketingSeo';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
 import AppWelcomePage from './pages/AppWelcomePage';
@@ -51,7 +52,7 @@ const DownloadPage = lazy(() =>
 );
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
-const HOME_DESCRIPTION = productIntro.marketingDescription;
+const HOME_DESCRIPTION = homeMarketing.description;
 const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
 const HOME_OG_IMAGE = `${HOME_ORIGIN}/logo.png`;
 const APP_CANONICAL_BASE_URL = APP_ORIGIN;
@@ -60,63 +61,7 @@ const INDEX_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, ma
 const APP_NOINDEX_ROBOTS =
   'noindex, nofollow, noarchive, nosnippet, noimageindex, max-image-preview:none, max-snippet:0, max-video-preview:0';
 
-const HOME_STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'Organization',
-      name: 'Aglit AI Inc.',
-      url: `${HOME_ORIGIN}`,
-      logo: `${HOME_ORIGIN}/logo.png`,
-      sameAs: ['https://github.com/Aglit-AI', 'https://x.com/aglitai'],
-    },
-    {
-      '@type': 'WebSite',
-      name: 'Aglit AI',
-      url: `${HOME_ORIGIN}/`,
-      description: HOME_DESCRIPTION,
-    },
-    {
-      '@type': 'SoftwareApplication',
-      name: 'Aglit AI',
-      applicationCategory: 'BusinessApplication',
-      operatingSystem: 'macOS, Windows, Linux',
-      description: HOME_DESCRIPTION,
-      url: `${HOME_ORIGIN}/`,
-      downloadUrl: `${HOME_ORIGIN}/download`,
-      publisher: {
-        '@type': 'Organization',
-        name: 'Aglit AI Inc.',
-      },
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'USD',
-      },
-    },
-    {
-      '@type': 'FAQPage',
-      mainEntity: [
-        {
-          '@type': 'Question',
-          name: 'What is Aglit AI?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Aglit AI is a secure computer agent that can operate your browser, apps, and terminal with explicit approvals.',
-          },
-        },
-        {
-          '@type': 'Question',
-          name: 'How does Aglit AI keep agent actions secure?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Aglit AI uses approval gates for sensitive actions, scoped access boundaries, and local-first controls so users stay in command.',
-          },
-        },
-      ],
-    },
-  ],
-};
+const HOME_STRUCTURED_DATA = buildHomeStructuredData(HOME_ORIGIN);
 
 const resolveAppCanonicalUrl = (pathname: string): string => {
   const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
@@ -269,14 +214,16 @@ function SeoListener() {
     );
   }
 
-  if (path === '/download') {
+  if (path === '/download' || path === downloadMarketing.path) {
     return (
       <LocalizedSeoHead
-        title="Download Aglit"
-        description="Download the Aglit customer app for your Mac."
-        canonicalUrl={`${HOME_ORIGIN}/download/`}
+        title={downloadMarketing.title}
+        description={downloadMarketing.description}
+        canonicalUrl={`${HOME_ORIGIN}${downloadMarketing.path}`}
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
+        ogImageAlt="Aglit AI logo"
+        twitterCard="summary"
       />
     );
   }
@@ -488,13 +435,13 @@ function SeoListener() {
 
   return (
     <LocalizedSeoHead
-      title={`Aglit AI | ${productIntro.marketingHeadline}`}
+      title={homeMarketing.title}
       description={HOME_DESCRIPTION}
       canonicalUrl={HOME_CANONICAL_URL}
-      keywords={t('webApp.seo.home.keywords')}
       robots={INDEX_ROBOTS}
       ogImage={HOME_OG_IMAGE}
-      ogImageAlt={t('webApp.seo.home.ogImageAlt')}
+      ogImageAlt="Aglit AI logo"
+      twitterCard="summary"
       structuredData={HOME_STRUCTURED_DATA}
     />
   );

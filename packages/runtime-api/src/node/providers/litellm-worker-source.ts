@@ -1,6 +1,14 @@
 /** Embedded in the native bundle. Credentials enter through the private stdin
- * pipe, never argv, environment, a token file, a listening port or logging. Each
- * invocation has its own interpreter, so provider globals cannot cross accounts. */
+ * pipe, never argv, environment, a token file, a listening port or logging.
+ *
+ * Modes:
+ * - default: one request per interpreter (stdin envelope, raw head line + body on stdout).
+ * - serve: one long-lived interpreter imports LiteLLM once and serves many
+ *   concurrent requests. Each stdin line is {"id":n,"envelope":{...}} or
+ *   {"id":n,"cancel":true}; each stdout line is {"id":n,"body":"..."} or
+ *   {"id":n,"end":0|1}. The concatenated bodies equal the single-request stream.
+ *   Credentials stay per request; only process-global SDK switches are refused
+ *   here (the caller keeps those requests on a dedicated interpreter). */
 import { MODEL_WORKER_ENVELOPE_MAX_BYTES } from './model-request-limits';
 
 export const LITELLM_VERSION = '1.106.6';
@@ -13,25 +21,44 @@ logging.disable(logging.CRITICAL)
 os.environ['LITELLM_LOCAL_MODEL_COST_MAP'] = 'True'
 os.environ['DO_NOT_TRACK'] = '1'
 os.environ['PYTHON_DOTENV_DISABLED'] = '1'
-started = False
-def begin(status, streaming=False, retry_after=None):
-    global started
-    headers = {'content-type': 'text/event-stream' if streaming else 'application/json'}
-    if retry_after is not None:
-        headers['retry-after'] = retry_after
-    wire.write(json.dumps({'status': status, 'headers': headers}) + '\n')
-    wire.flush()
-    started = True
-def data(value):
-    wire.write('data: ' + json.dumps(value, separators=(',', ':')) + '\n\n')
-    wire.flush()
-async def run():
+SERVE = len(sys.argv) > 1 and sys.argv[1] == 'serve'
+class Reply:
+    def __init__(self, rid=None):
+        self.rid = rid
+        self.started = False
+    def write(self, text):
+        if self.rid is None: wire.write(text)
+        else: wire.write(json.dumps({'id': self.rid, 'body': text}, separators=(',', ':')) + '\n')
+    def flush(self):
+        wire.flush()
+    def begin(self, status, streaming=False, retry_after=None):
+        headers = {'content-type': 'text/event-stream' if streaming else 'application/json'}
+        if retry_after is not None:
+            headers['retry-after'] = retry_after
+        self.write(json.dumps({'status': status, 'headers': headers}) + '\n')
+        self.flush()
+        self.started = True
+    def data(self, value):
+        self.write('data: ' + json.dumps(value, separators=(',', ':')) + '\n\n')
+        self.flush()
+    def end(self, code):
+        if getattr(self, 'ended', False): return
+        self.ended = True
+        if self.rid is not None:
+            wire.write(json.dumps({'id': self.rid, 'end': code}) + '\n')
+            wire.flush()
+litellm = None
+def load():
+    global litellm
+    if litellm is not None: return
     if importlib.metadata.version('litellm') != '1.106.6' or importlib.metadata.version('mcp') != '2.3.0':
         raise RuntimeError()
-    import litellm
-    litellm.suppress_debug_info = True
-    litellm.telemetry = False
-    envelope = json.loads(sys.stdin.buffer.read(${MODEL_WORKER_ENVELOPE_MAX_BYTES + 1}))
+    import litellm as sdk
+    sdk.suppress_debug_info = True
+    sdk.telemetry = False
+    litellm = sdk
+async def handle(envelope, reply):
+    load()
     binding, request = envelope['binding'], envelope['request']
     protocol = envelope.get('protocol', 'responses')
     provider = binding['provider']
@@ -88,7 +115,8 @@ async def run():
         if provider == 'openai' and binding['model'].startswith('chat_completions/'):
             kwargs['model'] = 'openai/' + binding['model'][len('chat_completions/'):]
         if provider == 'codex':
-            # Per-invocation interpreter: this SDK flag cannot affect another account.
+            # Process-global SDK switch: only ever set on a dedicated interpreter.
+            if SERVE: raise RuntimeError()
             litellm.route_all_chat_openai_to_responses = True
             request['stream'] = True
             leading = []
@@ -104,19 +132,19 @@ async def run():
             async for event in result:
                 value = event.model_dump(mode='json', exclude_none=True)
                 if streaming:
-                    if not started: begin(200, True)
-                    data(value)
+                    if not reply.started: reply.begin(200, True)
+                    reply.data(value)
                 else: chunks.append(event)
                 if any(choice.get('finish_reason') for choice in value.get('choices', [])): completed = True
             if not completed: raise RuntimeError()
-            if streaming: wire.write('data: [DONE]\n\n')
+            if streaming: reply.write('data: [DONE]\n\n')
             else:
-                begin(200)
-                wire.write(litellm.stream_chunk_builder(chunks, messages=request.get('messages')).model_dump_json(exclude_none=True))
+                reply.begin(200)
+                reply.write(litellm.stream_chunk_builder(chunks, messages=request.get('messages')).model_dump_json(exclude_none=True))
         else:
-            begin(200)
-            wire.write(result.model_dump_json(exclude_none=True))
-        wire.flush()
+            reply.begin(200)
+            reply.write(result.model_dump_json(exclude_none=True))
+        reply.flush()
         return
     if provider == 'codex':
         request['stream'] = True
@@ -127,26 +155,24 @@ async def run():
         async for event in result:
             value = event.model_dump(mode='json', exclude_none=True) if hasattr(event, 'model_dump') else dict(event)
             if streaming:
-                if not started: begin(200, True)
-                data(value)
+                if not reply.started: reply.begin(200, True)
+                reply.data(value)
             if value.get('type') == 'response.completed':
                 final = value.get('response')
         if final is None:
             raise RuntimeError()
         if streaming:
-            if not started: raise RuntimeError()
-            wire.write('data: [DONE]\n\n')
+            if not reply.started: raise RuntimeError()
+            reply.write('data: [DONE]\n\n')
         else:
-            begin(200)
-            wire.write(json.dumps(final, separators=(',', ':')))
+            reply.begin(200)
+            reply.write(json.dumps(final, separators=(',', ':')))
     else:
-        begin(200)
-        wire.write(result.model_dump_json(exclude_none=True))
-    wire.flush()
-try:
-    asyncio.run(run())
-except BaseException as error:
-    if started:
+        reply.begin(200)
+        reply.write(result.model_dump_json(exclude_none=True))
+    reply.flush()
+def fail(reply, error):
+    if reply.started:
         # A nonzero exit becomes a stream error in the native transport. Never
         # manufacture a completed response or retry after publishing events.
         pass
@@ -156,7 +182,7 @@ except BaseException as error:
         headers = getattr(getattr(error, 'response', None), 'headers', {}) or {}
         retry = headers.get('retry-after')
         if not isinstance(retry, str) or len(retry) > 128 or '\n' in retry or '\r' in retry: retry = None
-        begin(status, retry_after=retry)
+        reply.begin(status, retry_after=retry)
         # Fixed classifications only: provider messages may echo credentials or
         # request content and must never enter diagnostics or model responses.
         kinds = {'UnsupportedParamsError', 'BadRequestError', 'AuthenticationError',
@@ -186,7 +212,53 @@ except BaseException as error:
                 details['schema_keywords'] = [name for name in
                     ('allOf', 'anyOf', 'oneOf', 'strict', 'required', 'additionalProperties',
                      '$ref', 'properties', 'prefixItems', 'items', 'type') if name.lower() in message]
-        wire.write(json.dumps({'error': details}))
-        wire.flush()
-    sys.exit(1)
+        reply.write(json.dumps({'error': details}))
+        reply.flush()
+async def single():
+    envelope = json.loads(sys.stdin.buffer.read(${MODEL_WORKER_ENVELOPE_MAX_BYTES + 1}))
+    await handle(envelope, single_reply)
+async def serve():
+    load()
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader(limit=${MODEL_WORKER_ENVELOPE_MAX_BYTES + 65536})
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    tasks = {}
+    async def one(envelope, reply):
+        try:
+            await handle(envelope, reply)
+        except asyncio.CancelledError:
+            raise
+        except BaseException as error:
+            with contextlib.suppress(BaseException): fail(reply, error)
+            raise
+    def finished(rid, reply, task):
+        # Runs even when a task is cancelled before its coroutine starts.
+        tasks.pop(rid, None)
+        reply.end(0 if not task.cancelled() and task.exception() is None else 1)
+    while True:
+        line = await reader.readline()
+        if not line: break
+        message = json.loads(line)
+        rid = message.get('id')
+        if not isinstance(rid, int) or isinstance(rid, bool): continue
+        if message.get('cancel') is True:
+            task = tasks.get(rid)
+            if task: task.cancel()
+            continue
+        if rid in tasks: continue
+        reply = Reply(rid)
+        task = asyncio.ensure_future(one(message['envelope'], reply))
+        tasks[rid] = task
+        task.add_done_callback(lambda done, rid=rid, reply=reply: finished(rid, reply, done))
+    for task in list(tasks.values()): task.cancel()
+    if tasks: await asyncio.gather(*tasks.values(), return_exceptions=True)
+if SERVE:
+    asyncio.run(serve())
+else:
+    single_reply = Reply()
+    try:
+        asyncio.run(single())
+    except BaseException as error:
+        fail(single_reply, error)
+        sys.exit(1)
 `;

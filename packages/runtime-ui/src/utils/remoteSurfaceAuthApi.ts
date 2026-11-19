@@ -36,6 +36,10 @@ export type RemoteSurfaceAuthResult = {
   payload: RemoteSurfaceAuthPayload | null;
 };
 
+export const REMOTE_ENROLLMENT_UNAVAILABLE = 'enrollment_unavailable';
+export const REMOTE_ENROLLMENT_RETRY_MESSAGE =
+  'Secure device enrollment is temporarily unavailable. Retry the connection.';
+
 type RemoteSurfaceAuthRequestOptions = {
   deviceId?: string | null;
   timeoutMs?: number;
@@ -237,5 +241,11 @@ export async function authenticateRemoteSurfaceSession({
       return isCurrent() && response.ok ? response.payload : null;
     },
   });
+  // A protected request can own the shared repair while this view is mounting.
+  // Its network callback knows whether the device explicitly reported an outage.
+  if (isCurrent() && !session && !response &&
+      await runtimeAPI.getSharedSecurityRepairFailureReason() === REMOTE_ENROLLMENT_UNAVAILABLE) {
+    response = { ok: false, status: 503, payload: { reason: REMOTE_ENROLLMENT_UNAVAILABLE } };
+  }
   return isCurrent() ? { authenticatedEmail, session: session?.payload.authenticated === true ? session : null, response } : null;
 }

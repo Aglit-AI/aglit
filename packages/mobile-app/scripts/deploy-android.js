@@ -719,7 +719,22 @@ function buildAAB(signer = {}) {
   }
 
   success(`AAB built: ${aabPath}`);
+  reclaimPipelineIntermediates();
   return aabPath;
+}
+
+// Pipeline builds keep only signed outputs. Gradle intermediates for the native
+// Codex/proxy libraries are ~9 GB per build and were never reclaimed, filling
+// release runners until heavy-build admission failed. Local builds keep them.
+function reclaimPipelineIntermediates() {
+  if (!process.env.AGLIT_PIPELINE_RUN_ID) return;
+  const intermediates = path.join(ANDROID_PROJECT_PATH, 'app', 'build', 'intermediates');
+  try {
+    fs.rmSync(intermediates, { recursive: true, force: true });
+    success(`Reclaimed Gradle intermediates: ${intermediates}`);
+  } catch (cause) {
+    log(`Gradle intermediates were not reclaimed: ${cause.message}`);
+  }
 }
 
 function validateQaBuildArgs(args) {
@@ -780,6 +795,7 @@ function buildAPK({ qaDebugSigning = false, signer = {} } = {}) {
   }
 
   success(`APK built: ${apkPath}`);
+  reclaimPipelineIntermediates();
   return apkPath;
 }
 

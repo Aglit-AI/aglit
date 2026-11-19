@@ -13,32 +13,32 @@ function fixture(scope){
  const select=value=>fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});select(selection);
  return {temporary,root,profile,file,selection,select,close:()=>fs.rmSync(temporary,{recursive:true,force:true})};
 }
-test('real private native occurrence and selection change; Node/env claims cannot mint capability',()=>{
+test('real private native occurrence and selection change; Node/env claims cannot mint capability',async()=>{
  const f=fixture();try{
-  const before=owner.inspect(f.profile,process.execPath);assert.equal(before.pid,process.pid);assert(before.birth);
+  const before=await owner.inspect(f.profile,process.execPath);assert.equal(before.pid,process.pid);assert(before.birth);
   globalThis.__aglitComputerUseSchedulerOwnerV1={profile:f.profile,pid:process.pid,role:'primary'};
-  assert.equal(owner.qualifies(f.profile),false);assert.throws(()=>owner.mount(f.profile,{isPackaged:true,hasSingleInstanceLock:()=>true}));
+  assert.equal(await owner.qualifies(f.profile),false);await assert.rejects(()=>owner.mount(f.profile,{isPackaged:true,hasSingleInstanceLock:()=>true}));
   delete globalThis.__aglitComputerUseSchedulerOwnerV1;
-  f.select({...f.selection,version:'changed'});assert.notDeepEqual(owner.inspect(f.profile,process.execPath),before);
-  assert.throws(()=>owner.inspect(f.profile,process.execPath+'-foreign'));
-  assert.throws(()=>owner.inspect(path.join(f.root,'foreign-profile'),process.execPath));
-  fs.writeFileSync(path.join(f.root,'uninstalling.json'),'{}');assert.throws(()=>owner.inspect(f.profile,process.execPath));
+  f.select({...f.selection,version:'changed'});assert.notDeepEqual(await owner.inspect(f.profile,process.execPath),before);
+  await assert.rejects(()=>owner.inspect(f.profile,process.execPath+'-foreign'));
+  await assert.rejects(()=>owner.inspect(path.join(f.root,'foreign-profile'),process.execPath));
+  fs.writeFileSync(path.join(f.root,'uninstalling.json'),'{}');await assert.rejects(()=>owner.inspect(f.profile,process.execPath));
  }finally{f.close();}
 });
-test('scoped scheduler matches the packaged staging profile and private receipt',t=>{
+test('scoped scheduler matches the packaged staging profile and private receipt',async t=>{
  const scope=desktopEnvironment.descriptor('staging'),staging=fixture(scope),production=fixture();
  try{
-  assert.throws(()=>owner.inspect(staging.profile,process.execPath),/Dedicated installed profile required/);
+  await assert.rejects(()=>owner.inspect(staging.profile,process.execPath),/Dedicated installed profile required/);
   t.mock.method(desktopEnvironment,'packagedDescriptor',()=>scope);
-  assert.equal(owner.inspect(staging.profile,process.execPath).profile,staging.profile);
-  assert.throws(()=>owner.inspect(production.profile,process.execPath),/Dedicated installed profile required/);
+  assert.equal((await owner.inspect(staging.profile,process.execPath)).profile,staging.profile);
+  await assert.rejects(()=>owner.inspect(production.profile,process.execPath),/Dedicated installed profile required/);
   staging.select({...staging.selection,environment:'dev'});
-  assert.throws(()=>owner.inspect(staging.profile,process.execPath),/Current installed scheduler executable required/);
+  await assert.rejects(()=>owner.inspect(staging.profile,process.execPath),/Current installed scheduler executable required/);
  }finally{staging.close();production.close();}
 });
 test('closed real child occurrence cannot qualify from retained PID',async()=>{
  const f=fixture(),child=spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore'});
- try{await once(child,'spawn');const before=owner.inspect(f.profile,process.execPath,child.pid);assert.equal(before.pid,child.pid);child.kill();await once(child,'exit');assert.throws(()=>owner.inspect(f.profile,process.execPath,before.pid));}finally{if(child.exitCode===null&&child.signalCode===null)child.kill();f.close();}
+ try{await once(child,'spawn');const before=await owner.inspect(f.profile,process.execPath,child.pid);assert.equal(before.pid,child.pid);child.kill();await once(child,'exit');await assert.rejects(()=>owner.inspect(f.profile,process.execPath,before.pid));}finally{if(child.exitCode===null&&child.signalCode===null)child.kill();f.close();}
 });
 async function store(file){
  const child=fork(path.join(__dirname,'durable-task-runtime-store.process-harness.cjs'),[file],{silent:true});let id=0;const pending=new Map();
@@ -55,7 +55,7 @@ function scheduler(context){
 }
 test('actual scheduler claim methods use real SQLite lease/resource/paused guards and revoke only own lease',async()=>{
  const f=fixture(),db=path.join(f.temporary,'task.sqlite'),a=await store(db),b=await store(db);let capability=true;
- const stamp=owner.inspect(f.profile,process.execPath),qualifies=profile=>{try{return profile===f.profile&&capability&&JSON.stringify(owner.inspect(f.profile,process.execPath))===JSON.stringify(stamp);}catch{return false;}};
+ const stamp=await owner.inspect(f.profile,process.execPath),qualifies=async profile=>{try{return profile===f.profile&&capability&&JSON.stringify(await owner.inspect(f.profile,process.execPath))===JSON.stringify(stamp);}catch{return false;}};
  const context={process:{env:{NODE_ENV:'production',AGLIT_RUNTIME_MODE:'bundled'},pid:process.pid},path,PathManager:{getUserDataPath:()=>f.profile},computerUseSchedulerOwner:{qualifies},DEFAULT_TASK_SCHEDULER_SKIP_LOG_INTERVAL_MS:60000,appendTaskSchedulerDebugLog(){}};
  const Scheduler=scheduler(context),current=new Scheduler();let revokeAfterAcquire=false;
  const runtime={acquireLease:async(key,id,ms)=>{const value=await a.send('lease.acquire',{resourceKey:key,ownerId:id,now:Date.now(),expiresAt:Date.now()+ms});if(revokeAfterAcquire)capability=false;return value!==null;},releaseLease:(key,id)=>a.send('lease.release',{resourceKey:key,ownerId:id}),claim:(runId,id,ms)=>a.send('run.claim-id',{runId,ownerId:id,now:Date.now(),expiresAt:Date.now()+ms})};

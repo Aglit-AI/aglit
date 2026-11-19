@@ -1027,19 +1027,23 @@ export const useWebRtcLiveStreamViewer = ({
         cleanupEmployeeId
       ) {
         viewerReleaseRef.current.add(() =>
-          getRuntimeAPI().requestEndpoint(
-            RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION,
-            {
-              input: {
-                sessionId: cleanupChatSessionId,
-                webrtcSessionId: nextSessionId,
-                employeeId: cleanupEmployeeId,
-              },
-              query: {
-                employeeId: cleanupEmployeeId,
-                ...(deviceId ? { deviceId } : {}),
-              },
-            }
+          withWebRtcTimeout(
+            signal => getRuntimeAPI().requestEndpoint(
+              RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION,
+              {
+                input: {
+                  sessionId: cleanupChatSessionId,
+                  webrtcSessionId: nextSessionId,
+                  employeeId: cleanupEmployeeId,
+                },
+                query: {
+                  employeeId: cleanupEmployeeId,
+                  ...(deviceId ? { deviceId } : {}),
+                },
+                signal,
+              }
+            ),
+            WEBRTC_AUTH_TIMEOUT_MS
           )
         );
       }
@@ -3274,11 +3278,6 @@ export const useWebRtcLiveStreamViewer = ({
       });
       return;
     }
-    setWebRtcUnavailableMessage(
-      transientStartupFailureCountRef.current >= WEBRTC_STARTUP_FAILURE_NOTICE_THRESHOLD
-        ? WEBRTC_STARTUP_FAILURE_NOTICE
-        : null
-    );
     const attemptTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       webAuthnGeneration,

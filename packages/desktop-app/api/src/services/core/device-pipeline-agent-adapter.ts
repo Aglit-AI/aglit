@@ -128,6 +128,28 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         employeeId:owner.employeeId,deviceId,ownerEmail:owner.ownerEmail };
       } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAdmissionNotStarted:true});throw error;}
     },
+    async cancelAdmittedWorkflow(input: PipelineAgentAdmissionIdentity & { task: PipelineAgentTask }) {
+      const original = await this.recoverAdmission(input);
+      if (!original || original.runId !== input.task.runId || original.taskId !== input.task.taskId ||
+          original.sessionId !== input.task.sessionId) throw Error('Original Pipeline workflow task differs');
+      const run = await runtime.get(original.runId);
+      if (!run || ['succeeded', 'failed', 'cancelled'].includes(run.state)) return;
+      const task = await tasks.getTaskForExecution(original.taskId);
+      const latest = task && (await tasks.listTaskRuns(task.id))[0];
+      const active = task && await runtime.getActiveByTaskId(task.id);
+      if (!task || latest?.id !== run.id || latest.chatSessionId !== run.sessionId ||
+          active && active.id !== run.id) throw Error('Original Pipeline workflow is no longer the selected task run');
+
+      const { TaskExecutionService } = await import('../task/task-execution-service');
+      const scheduler = dependencies.resolve(TaskExecutionService);
+      if (task.status !== 'paused' || run.state !== 'paused') {
+        await tasks.updateTask(task.id, { status: 'paused', nextRunAt: null });
+        await scheduler.stopTaskForTerminalStatus({ ...task, status: 'paused' });
+      }
+      // The normal stop can leave a paused durable row. Close it only using
+      // the canonical provider/lease checks for this exact workflow attempt.
+      await scheduler.reconcileOrphanedRunningRunCancellation(task, { expectedRunId: run.id });
+    },
     async cancelUnstartedAdmission(input: PipelineAgentAdmissionIdentity) {
       const { runId, binding } = await admissionFenceSelector(input);
       const fence = await runtime.fenceUnstartedAdmission({ runId, binding });

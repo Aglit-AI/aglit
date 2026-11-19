@@ -742,10 +742,21 @@ components:
               }
             requestedAt: { type: string, format: date-time }
 
+    ApprovalOversightReply:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalOversightContext'
+        - type: object
+          required: [kind, id, requestedAt]
+          properties:
+            kind: { type: string, const: reply }
+            id: { type: string, minLength: 1 }
+            requestedAt: { type: string, format: date-time }
+
     ApprovalOversightItem:
       oneOf:
         - $ref: '#/components/schemas/ApprovalOversightApproval'
         - $ref: '#/components/schemas/ApprovalOversightClarification'
+        - $ref: '#/components/schemas/ApprovalOversightReply'
 
     ApprovalOversightDecisionResult:
       type: object
@@ -3104,6 +3115,40 @@ paths:
           description: Gemini CLI enrollment is retired
         '503':
           description: Protected login or account storage unavailable
+  /chats/{sessionId}/notification-presentation/{eventId}:
+    get:
+      operationId: getChatNotificationPresentation
+      summary: Read the original presentation of a delivered chat notification
+      description: The original device authorizes the viewer against the chat and the saved recipient audience. This read does not acknowledge the notification.
+      tags: [Session]
+      security:
+        - oauth: []
+          twoFactor: []
+          requestSigning: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - { name: eventId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' } }
+        - { name: employeeId, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - { name: deviceId, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        '200':
+          description: Original recipient-visible text and optional scoped image
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [title, body]
+                properties:
+                  title: { type: string }
+                  body: { type: string }
+                  imageAssetUri: { type: string }
+        '400':
+          description: Invalid scope or event selector
+        '403':
+          description: Authenticated viewer scope required
+        '404':
+          description: No authorized presentation is available for this event
   /chats/{sessionId}/viewed-update:
     get:
       operationId: getChatViewedUpdate
@@ -3417,6 +3462,7 @@ paths:
               properties:
                 id: { type: string, minLength: 1 }
                 action: { type: string, enum: [approve, reject] }
+                reason: { type: string, maxLength: 2000, description: Optional reason supplied only when rejecting }
       responses:
         '200':
           description: Individual native decision outcome

@@ -6,6 +6,7 @@ import { rememberNativeMemoryClientEnrollment, recordNativeMemoryEnrollmentRefre
 import { issueClientEnrollment, refreshClientEnrollmentRoster, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { broadcastClientEnrollment } from '../services/remote/team-enrollment-broadcast';
+import { broadcastClientKeyRevocation } from '../services/remote/device-trust-revocation';
 import { Response } from 'express';
 import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { container } from 'tsyringe';
@@ -18,6 +19,7 @@ import type {
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import {
   RemoteSessionService,
+  RemoteClientEnrollmentRevokedError,
   REMOTE_SESSION_COOKIE,
 } from '../services/remote/remote-session-service';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
@@ -939,36 +941,64 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   }
 
   if (body?.enrollment !== undefined) {
+    let stage = 'request';
+    let unavailableOnError = false;
     try {
       if (Object.keys(body).some(key => !['enrollment', 'teamEnrollment', 'teamApprovals', 'deviceId', 'clientInstanceId', 'deviceLabel',
         'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
         req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
-        !(await getSystemSettingsService().isAnywhereAccessEnabled())) throw new Error('Enrollment scope denied');
+        (!body.teamEnrollment && body.teamApprovals !== undefined)) throw new Error('Enrollment scope denied');
+
+      stage = 'settings';
+      unavailableOnError = true;
+      const enabled = await getSystemSettingsService().isAnywhereAccessEnabled();
+      unavailableOnError = false;
+      if (!enabled) throw new Error('Enrollment scope denied');
+
+      stage = 'destination';
+      unavailableOnError = true;
       const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
+      unavailableOnError = false;
       if (!deviceId || extractExpectedDeviceId(req, body) !== deviceId) throw new Error('Enrollment destination mismatch');
+
+      stage = body.teamEnrollment ? 'team_activation' : 'team_roster';
+      unavailableOnError = !body.teamEnrollment;
       const team = body.teamEnrollment ? await verifyTeamActivation(getStorageManager(), deviceId,
         body.teamEnrollment, body.teamApprovals!, body.enrollment.certificate) :
-        await currentEnrollmentTeam(getStorageManager(), deviceId, true);
-      if (!body.teamEnrollment && body.teamApprovals !== undefined) throw Error('Team proposal required');
+        await currentEnrollmentTeam(getStorageManager(), deviceId, 'required');
+      unavailableOnError = false;
+
+      stage = 'certificate';
       const certificate = await verifyEnrollmentRequest({ profile: getStorageManager().userDataPath,
         deviceId, account: trustedOAuthEmail, team, request: body.enrollment });
+      stage = 'client_binding';
       if (body.signingPublicKey !== certificate.signingPublicKey ||
         body.encryptionPublicKey !== certificate.encryptionPublicKey ||
         body.signingKeyAlgorithm !== certificate.signingKeyAlgorithm ||
         getClientInstanceId(req, body) !== certificate.clientInstanceId ||
         body.encryptionKeyAlgorithm !== undefined && body.encryptionKeyAlgorithm !== 'ECDH-P256')
         throw new Error('Enrollment client keys changed');
-      
-      if ((team && 'account' in team ? team.account : undefined) !== trustedOAuthEmail && !(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
-        allowedEmailPatterns: [],
-      })))) throw new Error('Enrollment account denied');
+
+      stage = 'account_access';
+      unavailableOnError = true;
+      const accountAllowed = team?.account === trustedOAuthEmail || await isCurrentEmailAllowed(req, trustedOAuthEmail,
+        normalizeAllowedEmailPatterns({ allowedEmailPatterns: [] }));
+      unavailableOnError = false;
+      if (!accountAllowed) throw new Error('Enrollment account denied');
+
+      stage = 'session_mint';
+      unavailableOnError = true;
       const service = getRemoteSessionService();
       const result = await service.createSessionForEnrolledDevice({ userEmail: trustedOAuthEmail,
         deviceFingerprint: service.computeDeviceFingerprint(trustedOAuthEmail, req.get('user-agent'), certificate.clientInstanceId),
         deviceLabel: getRemoteDeviceLabel(req, body), userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req),
         signingPublicKey: certificate.signingPublicKey, signingKeyAlgorithm: certificate.signingKeyAlgorithm,
         encryptionPublicKey: certificate.encryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' }, certificate.issuedAt);
+      unavailableOnError = false;
       if (!result.success || !result.session || !result.sessionToken) throw new Error('Enrollment session unavailable');
+
+      stage = 'response';
+      unavailableOnError = true;
       if (body.teamEnrollment) await activateEnrollmentTeam(getStorageManager(), deviceId,
         body.teamEnrollment, body.teamApprovals!, certificate);
       const storage = getStorageManager();
@@ -979,9 +1009,20 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
         await resolveScopedOwnerSessionPayload(req)),
         ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
           resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })), serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: currentEnrollment });
-    } catch {
-      res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
-        message: 'Pair this computer using its local code.' });
+    } catch (error) {
+      // Only closed stage names are retained. Transient authorization/data failures
+      // deny this request without invalidating an otherwise enrolled browser.
+      const revoked = error instanceof RemoteClientEnrollmentRevokedError;
+      const unavailable = unavailableOnError && !revoked;
+      console.warn('[RemoteAccessAuth] enrollment_restore_' +
+        (unavailable ? 'unavailable:' : 'denied:') + (revoked ? 'revoked' : stage));
+      if (unavailable) {
+        res.status(503).json({ authenticated: false, requiresTwoFactor: false, reason: 'enrollment_unavailable',
+          message: 'The existing device enrollment could not be checked. Retry the connection.' });
+      } else {
+        res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
+          message: 'Pair this computer using its local code.' });
+      }
     }
     return true;
   }
@@ -2312,6 +2353,41 @@ export const handleGetEstablishedRemoteAuthSession = async (
   } catch (error) {
     console.error('[RemoteAccessAuth] Failed to read encrypted established session:', error);
     res.status(503).json({ authenticated: false, reason: 'session_validation_failed' });
+  }
+};
+
+export const handleRevokeEstablishedRemoteAuthSession = async (
+  req: RemoteAccessRequest,
+  res: Response
+): Promise<void> => {
+  const session = req.remoteSession;
+  const account = req.remoteUser?.email?.trim().toLowerCase();
+  if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !req.encryptionKey ||
+      !session || session.status !== 'active' || !session.encryptionPublicKey ||
+      !session.signingPublicKey || !account || session.userEmail.trim().toLowerCase() !== account) {
+    res.status(401).json({ error: 'encrypted_session_required' });
+    return;
+  }
+  const deviceId = extractExpectedDeviceId(req, null);
+  if (!deviceId || !req.body || typeof req.body !== 'object' ||
+      Array.isArray(req.body) || Object.keys(req.body).length !== 0) {
+    res.status(400).json({ error: 'invalid_revocation_request' });
+    return;
+  }
+  try {
+    if ((await getRemoteAccessService().getRegisteredDeviceId()) !== deviceId) {
+      res.status(403).json({ error: 'device_scope_denied' });
+      return;
+    }
+    const pending = await broadcastClientKeyRevocation(getStorageManager(), deviceId, {
+      type: 'client_revocation',
+      account,
+      signingPublicKey: session.signingPublicKey,
+      revokedAt: Date.now(),
+    }, getRemoteSessionService());
+    res.json({ revoked: true, teamDeliveryPending: pending > 0 });
+  } catch {
+    res.status(503).json({ error: 'client_revocation_unavailable' });
   }
 };
 

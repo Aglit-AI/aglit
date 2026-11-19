@@ -1,10 +1,9 @@
-import productCopy from '../../types/src/product-copy.json' with { type: 'json' };
-import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json' with { type: 'json' };
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { outputDirectory } from './web-output-paths.cjs';
 
 import { BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
+import { buildHomeStructuredData, downloadMarketing, homeMarketing } from '../src/content/marketingSeo.ts';
 
 type JsonLdValue = Record<string, unknown> | Array<Record<string, unknown>>;
 
@@ -27,7 +26,7 @@ type SeoRoute = {
 
 type SitemapEntry = {
   loc: string;
-  lastmod: string;
+  lastmod?: string;
   changefreq: 'daily' | 'weekly' | 'monthly' | 'yearly';
   priority: string;
 };
@@ -35,12 +34,9 @@ type SitemapEntry = {
 const distDir = outputDirectory('website');
 const indexHtmlPath = path.resolve(distDir, 'index.html');
 
-const HOME_TITLE = `Aglit AI | ${productIntro.marketingHeadline}`;
-const HOME_DESCRIPTION =
-  `${productCopy.headline} with Aglit AI. Run agents across enrolled devices and take control with scoped permissions.`;
-const HOME_KEYWORDS =
-  'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent';
-const HOME_CANONICAL_URL = 'https://aglit.ai/';
+const HOME_ORIGIN = 'https://aglit.ai';
+const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
+const DOWNLOAD_CANONICAL_URL = `${HOME_ORIGIN}${downloadMarketing.path}`;
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
 const BLOG_CANONICAL_BASE_URL = 'https://aglit.ai/blog';
 const DEFAULT_ROBOTS =
@@ -109,7 +105,7 @@ const replaceOrInsert = (
   fallbackInsert: (currentHtml: string) => string
 ): string => {
   if (pattern.test(html)) {
-    return html.replace(pattern, nextValue);
+    return html.replace(pattern, () => nextValue);
   }
   return fallbackInsert(html);
 };
@@ -229,13 +225,15 @@ const upsertOgAlternateLocales = (html: string, locales: string[]): string => {
   return nextHtml;
 };
 
-const upsertJsonLd = (html: string, structuredData: JsonLdValue): string => {
-  const script = `<script type="application/ld+json">\n${JSON.stringify(structuredData, null, 2)}\n    </script>`;
-  return replaceOrInsert(
-    html,
-    /<script type="application\/ld\+json">[\s\S]*?<\/script>/i,
-    script,
-    currentHtml => currentHtml.replace('</head>', `    ${script}\n  </head>`)
+const renderJsonLd = (html: string, structuredData?: JsonLdValue): string => {
+  const pattern = /<script\b[^>]*\bid="aglit-seo-structured-data"[^>]*>[\s\S]*?<\/script>/i;
+  if (!structuredData) {
+    return html.replace(pattern, '');
+  }
+  const json = JSON.stringify(structuredData, null, 2).replaceAll('<', '\\u003c');
+  const script = `<script type="application/ld+json" id="aglit-seo-structured-data">\n${json}\n    </script>`;
+  return replaceOrInsert(html, pattern, script, currentHtml =>
+    currentHtml.replace('</head>', () => `    ${script}\n  </head>`)
   );
 };
 
@@ -302,11 +300,7 @@ const renderSeoHtml = (templateHtml: string, route: SeoRoute): string => {
   html = upsertAlternateLinks(html, buildAlternateLanguageLinks(route.canonicalUrl));
   html = upsertRssLink(html);
 
-  if (route.structuredData) {
-    html = upsertJsonLd(html, route.structuredData);
-  }
-
-  return html;
+  return renderJsonLd(html, route.structuredData);
 };
 
 const getLatestBlogDate = (): string => {
@@ -315,65 +309,6 @@ const getLatestBlogDate = (): string => {
 };
 
 const blogLastModified = getLatestBlogDate();
-
-const homeStructuredData: JsonLdValue = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'Organization',
-      name: 'Aglit AI Inc.',
-      url: 'https://aglit.ai',
-      logo: HOME_OG_IMAGE,
-      sameAs: ['https://github.com/Aglit-AI', 'https://x.com/aglitai'],
-    },
-    {
-      '@type': 'WebSite',
-      name: 'Aglit AI',
-      url: HOME_CANONICAL_URL,
-      description: HOME_DESCRIPTION,
-      inLanguage: 'en-US',
-    },
-    {
-      '@type': 'SoftwareApplication',
-      name: 'Aglit AI',
-      applicationCategory: 'BusinessApplication',
-      operatingSystem: 'macOS, Windows, Linux',
-      description: HOME_DESCRIPTION,
-      url: HOME_CANONICAL_URL,
-      downloadUrl: HOME_CANONICAL_URL,
-      publisher: {
-        '@type': 'Organization',
-        name: 'Aglit AI Inc.',
-      },
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'USD',
-      },
-    },
-    {
-      '@type': 'FAQPage',
-      mainEntity: [
-        {
-          '@type': 'Question',
-          name: 'What is Aglit AI?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Aglit AI is a secure computer agent that can operate your browser, apps, and terminal with explicit approvals.',
-          },
-        },
-        {
-          '@type': 'Question',
-          name: 'How does Aglit AI keep agent actions secure?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Aglit AI uses approval gates for sensitive actions, scoped access boundaries, and local-first controls so users stay in command.',
-          },
-        },
-      ],
-    },
-  ],
-};
 
 const securityStructuredData: JsonLdValue = {
   '@context': 'https://schema.org',
@@ -446,14 +381,24 @@ const blogIndexStructuredData: JsonLdValue = {
 const staticRoutes: SeoRoute[] = [
   {
     routePath: '/',
-    title: HOME_TITLE,
-    description: HOME_DESCRIPTION,
+    title: homeMarketing.title,
+    description: homeMarketing.description,
     canonicalUrl: HOME_CANONICAL_URL,
-    keywords: HOME_KEYWORDS,
     robots: DEFAULT_ROBOTS,
     ogImage: HOME_OG_IMAGE,
-    ogImageAlt: 'Aglit AI secure computer agent platform',
-    structuredData: homeStructuredData,
+    ogImageAlt: 'Aglit AI logo',
+    twitterCard: 'summary',
+    structuredData: buildHomeStructuredData(HOME_ORIGIN),
+  },
+  {
+    routePath: downloadMarketing.path,
+    title: downloadMarketing.title,
+    description: downloadMarketing.description,
+    canonicalUrl: DOWNLOAD_CANONICAL_URL,
+    robots: DEFAULT_ROBOTS,
+    ogImage: HOME_OG_IMAGE,
+    ogImageAlt: 'Aglit AI logo',
+    twitterCard: 'summary',
   },
   {
     routePath: '/security',
@@ -681,7 +626,8 @@ const writeRouteHtml = async (templateHtml: string, route: SeoRoute): Promise<vo
 
 const buildSitemap = (): string => {
   const entries: SitemapEntry[] = [
-    { loc: 'https://aglit.ai/', lastmod: blogLastModified, changefreq: 'weekly', priority: '1.0' },
+    { loc: HOME_CANONICAL_URL, changefreq: 'weekly', priority: '1.0' },
+    { loc: DOWNLOAD_CANONICAL_URL, changefreq: 'monthly', priority: '0.8' },
     {
       loc: 'https://aglit.ai/security',
       lastmod: blogLastModified,
@@ -729,8 +675,7 @@ const buildSitemap = (): string => {
   const xmlEntries = entries
     .map(
       entry => `  <url>
-    <loc>${escapeXml(entry.loc)}</loc>
-    <lastmod>${escapeXml(entry.lastmod)}</lastmod>
+    <loc>${escapeXml(entry.loc)}</loc>${entry.lastmod ? `\n    <lastmod>${escapeXml(entry.lastmod)}</lastmod>` : ''}
     <changefreq>${entry.changefreq}</changefreq>
     <priority>${entry.priority}</priority>
   </url>`

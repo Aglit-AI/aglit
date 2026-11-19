@@ -36,6 +36,7 @@ import { HomeHeroTerrain } from './HomeHeroTerrain';
 import './HomeLandingHero.css';
 import aglitWordmark from '../../../runtime-ui/src/components/aglit/aglit-wordmark.svg?inline';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
+import { homeMarketing } from '../content/marketingSeo';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeTeamPreview } from './HomeTeamPreviews';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
@@ -1912,9 +1913,9 @@ function MarketingHomePage() {
               </a>
             </div>
             <div className="home-hero-copy">
-              <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
+              <h1 className="home-hero-title" id="home-hero-title">{homeMarketing.headline}</h1>
               <p className="home-hero-description">
-                Create virtual employees and connect your devices so agentic swarms can build, test, and run work where it belongs.
+                {homeMarketing.description}
               </p>
               <HomeHeroInstallCommand />
             </div>

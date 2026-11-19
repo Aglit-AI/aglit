@@ -49,7 +49,7 @@ async function hide(file) {
 }
 // This conflict belongs to one retained replica, not every project in its profile.
 class AglitDriveReplicaSourceConflict extends Error {
-  constructor() { super('Replica has two different sources; preserve both copies'); this.name='AglitDriveReplicaSourceConflict'; }
+  constructor(message='Replica has two different sources; preserve both copies') { super(message); this.name='AglitDriveReplicaSourceConflict'; }
 }
 class AglitProjectDrive {
   constructor(home=os.homedir()) {
@@ -418,7 +418,7 @@ class AglitProjectDrive {
       if(saved?.owner!==claim.owner||saved.group!==group) {
         const selected=folder.path&&await fs.realpath(folder.path);
         const existing=await fs.realpath(visible).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-        if(!selected||selected!==existing)throw Error('Another project already uses the drive folder '+name);
+        if(!selected||selected!==existing)throw new AglitDriveReplicaSourceConflict('Another project already uses the drive folder '+name);
       }
     }
 

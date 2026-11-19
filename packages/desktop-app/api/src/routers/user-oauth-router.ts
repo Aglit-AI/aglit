@@ -5,13 +5,15 @@ import {requireLocalSdkHttpAuthorization} from '../middleware/local-sdk-http-aut
  * User OAuth Router - OAuth authentication for user management.
  */
 
-import { getAppBaseUrl } from '../config/remote-config';
+import { getAppBaseUrl, getPublicApiBaseUrl } from '../config/remote-config';
 import { SuccessTemplates } from '@aglit-ai/types';
 import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
 import type { components as PublicApiComponents } from '@aglit-ai/types/generated/public-api-types';
 type PublicOAuthResponse = PublicApiComponents['schemas']['PublicApiCreateUserWithOAuthResponse'];
-type PublicRefreshResponse = PublicApiComponents['schemas']['PublicApiRefreshTokenResponse'] & { access_token?: string; expires_in?: number };
+type PublicRefreshResponse = PublicApiComponents['schemas']['PublicApiRefreshTokenResponse'] & { access_token?: string; expires_in?: number; sessionExpiresAt?: string };
+/** Renew the 24h hosted account session once less than this remains (sliding expiry). */
+const PUBLIC_API_SESSION_RENEWAL_WINDOW_MS = 12 * 60 * 60 * 1000;
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import { Request, Response } from 'express';
@@ -807,6 +809,20 @@ export class UserOAuthRouter {
     if (!this.unifiedStorage) return;
 
     try {
+      // Static refresh paths write storage directly. Never roll a renewed account session
+      // back to this instance's older cached copy.
+      const stored = await this.storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+      for (const [id, cached] of Object.entries(this.unifiedStorage.userSessions ?? {})) {
+        const latest = stored?.userSessions?.[id];
+        if (latest?.publicApiSession && cached.publicApiSession &&
+            Date.parse(latest.session.expiresAt) > Date.parse(cached.session.expiresAt)) {
+          cached.publicApiSession = latest.publicApiSession;
+          cached.session = { ...cached.session, expiresAt: latest.session.expiresAt };
+        }
+      }
       await this.storageManager.put(
         OAuthStorageHelper.STORAGE_KEY,
         'sessions',
@@ -1066,6 +1082,7 @@ export class UserOAuthRouter {
           },
           {
             signal: controller.signal,
+            headers: UserOAuthRouter.publicApiSessionRenewalHeaders(session),
           }
         );
 
@@ -1105,6 +1122,7 @@ export class UserOAuthRouter {
               lastActivity: now.toISOString(),
             },
           };
+          Object.assign(updatedSession, UserOAuthRouter.publicApiSessionRenewal(updatedSession, tokenData));
 
           // Update in unified storage
           if (this.unifiedStorage) {
@@ -3563,11 +3581,14 @@ export class UserOAuthRouter {
           },
           {
             signal: createAbortTimeoutSignal(10000), // 10 second timeout
+            headers: UserOAuthRouter.publicApiSessionRenewalHeaders(sessionToRefresh),
           }
         );
 
+        let renewal: PublicRefreshResponse | null = null;
         if (refreshResponse.ok) {
           const tokenData = (await refreshResponse.json()) as PublicRefreshResponse;
+          renewal = tokenData;
           newAccessToken = tokenData.accessToken || tokenData.access_token;
           nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
           expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
@@ -3603,6 +3624,7 @@ export class UserOAuthRouter {
             lastActivity: new Date().toISOString(),
           },
         };
+        if (renewal) Object.assign(updatedSession, UserOAuthRouter.publicApiSessionRenewal(updatedSession, renewal));
 
         const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
         await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
@@ -3648,11 +3670,14 @@ export class UserOAuthRouter {
       },
       {
         signal: createAbortTimeoutSignal(10000),
+        headers: UserOAuthRouter.publicApiSessionRenewalHeaders(sessionToRefresh),
       }
     );
 
+    let renewal: PublicRefreshResponse | null = null;
     if (refreshResponse.ok) {
       const tokenData = (await refreshResponse.json()) as PublicRefreshResponse;
+      renewal = tokenData;
       newAccessToken = tokenData.accessToken || tokenData.access_token;
       nextRefreshToken = tokenData.refreshToken || sessionToRefresh.tokens.refreshToken;
       expiresIn = tokenData.expires_in || tokenData.expiresIn || 3600;
@@ -3688,10 +3713,89 @@ export class UserOAuthRouter {
         lastActivity: new Date().toISOString(),
       },
     };
+    if (renewal) Object.assign(updatedSession, UserOAuthRouter.publicApiSessionRenewal(updatedSession, renewal));
 
     const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
     await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
     return updatedSession;
+  }
+
+  /**
+   * Hosted Google sign-ins hold a 24h signed account session. While it is still valid and
+   * within the renewal window, present it on the Google token refresh so the public API can
+   * rotate it (identity-bound, sliding expiry). An expired session is never presented.
+   */
+  private static publicApiSessionRenewalHeaders(
+    session: UserOAuthSession
+  ): Record<string, string> | undefined {
+    const sessionId = session.publicApiSession?.sessionId?.trim();
+    const expiresAt = Date.parse(session.session.expiresAt);
+    const remaining = expiresAt - Date.now();
+    if (
+      !sessionId ||
+      session.user.provider !== 'google' ||
+      !session.session.isActive ||
+      session.tokens.accessToken.startsWith('aglit-session-v1.') ||
+      !Number.isFinite(expiresAt) ||
+      remaining <= 0 ||
+      remaining > PUBLIC_API_SESSION_RENEWAL_WINDOW_MS ||
+      (session.publicApiSession?.origin &&
+        session.publicApiSession.origin !== new URL(getPublicApiBaseUrl()).origin)
+    ) {
+      return undefined;
+    }
+    return { 'x-aglit-public-chat-session': sessionId };
+  }
+
+  private static publicApiSessionRenewal(
+    session: UserOAuthSession,
+    tokenData: PublicRefreshResponse
+  ): Partial<UserOAuthSession> {
+    const { sessionId, csrfToken, sessionExpiresAt } = tokenData;
+    if (
+      !session.publicApiSession ||
+      typeof sessionId !== 'string' || !sessionId.trim() ||
+      typeof csrfToken !== 'string' || !csrfToken.trim() ||
+      typeof sessionExpiresAt !== 'string' || !(Date.parse(sessionExpiresAt) > Date.now())
+    ) {
+      return {};
+    }
+    return {
+      publicApiSession: { ...session.publicApiSession, sessionId, csrfToken },
+      session: { ...session.session, expiresAt: new Date(Date.parse(sessionExpiresAt)).toISOString() },
+    };
+  }
+
+  private static renewals = new Map<string, { running?: Promise<void>; attemptedAt: number }>();
+
+  /** Renew the explicit current Google account session when it enters the renewal window. */
+  static async renewPublicApiSessionIfDue(storageManager: FileStorageManager): Promise<void> {
+    const key = storageManager.userDataPath;
+    const state = UserOAuthRouter.renewals.get(key) ?? { attemptedAt: 0 };
+    UserOAuthRouter.renewals.set(key, state);
+    if (state.running || Date.now() - state.attemptedAt < 30 * 60 * 1000) return state.running;
+    state.running = (async () => {
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+      const session = unifiedStorage && OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage);
+      if (!unifiedStorage || !session?.tokens.refreshToken ||
+          !UserOAuthRouter.publicApiSessionRenewalHeaders(session)) return;
+      state.attemptedAt = Date.now();
+      const renewed = await UserOAuthRouter.refreshSpecificSessionAccessToken(
+        storageManager, unifiedStorage, session
+      );
+      console.log('[UserOAuth] Account session renewal', {
+        renewed: Boolean(renewed && renewed.session.expiresAt !== session.session.expiresAt),
+        expiresAt: renewed?.session.expiresAt ?? session.session.expiresAt,
+      });
+    })().catch(error => {
+      console.warn('[UserOAuth] Account session renewal failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }).finally(() => { state.running = undefined; });
+    return state.running;
   }
 }
 

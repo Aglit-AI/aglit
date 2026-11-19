@@ -22,8 +22,12 @@ export async function requestCodexUserInput(options: {
   await approvals.ensureStorageLoaded();
   const storage = container.resolve<FileStorageManager>('StorageManager');
   const sessionPath = resolveSessionPath(storage, { employeeId: options.employeeId, sessionId: options.sessionId });
-  const recordHistory = (answers?: CodexUserInputResponse['answers']) => {
-    const history = codexUserInputHistory(options.request, answers);
+  const recordHistory = (answers?: CodexUserInputResponse['answers'], author?: import('@aglit-ai/types/generated/runtime-api-types').MessageAuthor) => {
+    const nativeHistory = codexUserInputHistory(options.request, answers);
+    const history = {
+      ...nativeHistory,
+      metadata: { ...nativeHistory.metadata, ...(answers && author ? { author } : {}) },
+    };
     const entry = appendSessionTimelineEntry(sessionPath, { ...history, timestamp: new Date().toISOString() });
     // Deliver the persisted question/answer to mounted timelines immediately. A
     // history refresh alone can leave the resolved input card without its reply.
@@ -79,7 +83,7 @@ export async function requestCodexUserInput(options: {
     const resolution = await approvals.waitForApprovalResolution(entry.id, { abortSignal: options.signal });
     if (resolution.status !== 'approved' || !resolution.entry?.userInputAnswers)
       throw new Error('Native question cancelled');
-    recordHistory(resolution.entry.userInputAnswers);
+    recordHistory(resolution.entry.userInputAnswers, resolution.entry.userInputAuthor);
     return { answers: resolution.entry.userInputAnswers };
   } finally {
     if (!registered) {

@@ -1,6 +1,6 @@
 import { buildPresentationToolReason } from '../../tool/tool-reason';
 import { createHash } from 'crypto';
-import type { OpenAutomationNativeCall } from '../../core/open-automation-evidence';
+import { bindOpenAutomationTarget, type OpenAutomationNativeCall } from '../../core/open-automation-evidence';
 import { openAutomationInventoryPreview } from '../../core/open-automation-inventory-preview';
 import { openAutomationErrorPreview } from '../../core/open-automation-error-preview';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
@@ -127,10 +127,16 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
   const failure = isError ? openAutomationErrorPreview(call) : undefined;
   const title = buildPresentationToolReason(call.toolReason, 'execute', { toolId: call.backend === 'open-browser-use' ? 'p1_browser_use' : 'p1_computer_use' });
   const controller = getCodexNativeControlService();
+  // The host populated this target only after a native action succeeded. Publish
+  // its identity even if the bounded screenshot capture is deferred or fails.
+  const browserTarget = call.backend === 'open-browser-use' && call.target?.tabId && !isError &&
+    !['attach', 'detach', 'closeTab'].includes(call.tool)
+    ? bindOpenAutomationTarget(call.backend, call.target)
+    : undefined;
   const evidence = { ...controller.describeRegistryTarget(scoped, call.target), ...await controller.projectRegistryResult(scoped, {
     type: 'mcp_tool_call', server: call.backend, tool: call.tool, id: call.callId,
     status: isError ? 'failed' : 'completed', arguments: { title }, result: call.result,
-  }) };
+  }, browserTarget) };
   const { EmployeeManagementService } = await import('../../agent/employee-management-service');
   await container.resolve(EmployeeManagementService).recordProviderNativeToolResult({
     ...context, executionId: `${call.invocationId}:${call.callId}`,

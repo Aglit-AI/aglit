@@ -309,9 +309,18 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
         await openApp(current);
         return;
       }
-      const pendingDevices = prompt.team.pendingDevices.filter(id => !saved.enrolledDeviceIds.has(id));
+      // Only computers that issued a challenge can still need a code in this round.
+      // The signed enrollment may already cover other computers in the team.
+      const pendingDevices = [...new Set(prompt.challenges.map(challenge => challenge.deviceId))]
+        .filter(id => !saved.enrolledDeviceIds.has(id));
       if (pendingDevices.length) remaining.current[0] = { ...prompt.team, pendingDevices };
-      else remaining.current.shift();
+      else {
+        remaining.current.shift();
+        if (destination && prompt.team.deviceIds.includes(destination)) {
+          remaining.current = [];
+          throw Error('The selected computer could not be verified. Bring it online and try again.');
+        }
+      }
       const next = remaining.current[0];
       if (next) await requestTeam(email, next, current);
       else await openApp(current);

@@ -28,7 +28,8 @@ type Incoming = { version: 1; requestId: string; taskId: string; sourceDeviceId:
   originalStatus: string; reason: string; project?: ReassignmentProject; activationRunId?: string };
 const flights = new Map<string, Promise<unknown>>();
 const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-const fail = (message: string) => Object.assign(Error(message), { status: 409 });
+const fail = (message: string, reason: 'state' | 'capacity' | 'task_identity' = 'state') =>
+  Object.assign(Error(message), { status: 409, code: 'TASK_REASSIGNMENT_CONFLICT', reason });
 const forkId = (id: string) => {
   const hex = createHash('sha256').update('task-reassignment-native:' + id).digest('hex');
   return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16) + '-8' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
@@ -71,11 +72,11 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       throw fail('Reassignment project changed');
     const tasks = container.resolve(TaskService);
     if (body.operation === 'preflight') {
-      if (await tasks.getTaskForExecution(body.task_id)) throw fail('Destination task identity already exists');
+      if (await tasks.getTaskForExecution(body.task_id)) throw fail('Destination task identity already exists', 'task_identity');
       const capacity = await readLocalEmployeeCapacity(employee.id);
       if (capacity.incomplete || capacity.device.load_status !== 'nominal' ||
           capacity.device.disk_free_bytes === null || capacity.device.disk_free_bytes < 1024 * 1024 * 1024)
-        throw fail('Destination computer resource readiness is unavailable');
+        throw fail('Destination computer resource readiness is unavailable', 'capacity');
       await resolveProject();
       // Provider admission remains canonical at activation; a full provider pool
       // queues this task rather than starting a duplicate provider.
@@ -107,7 +108,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
       if (JSON.stringify(parseReassignmentProject(snapshot.project)) !== JSON.stringify(project))
         throw fail('Task snapshot project differs from the reassignment request');
       const workingDirectory = await resolveProject();
-      if (!saved && await tasks.getTaskForExecution(body.task_id)) throw fail('Unrelated destination task identity already exists');
+      if (!saved && await tasks.getTaskForExecution(body.task_id)) throw fail('Unrelated destination task identity already exists', 'task_identity');
       saved ??= { version: 1, requestId: body.request_id, taskId: body.task_id, sourceDeviceId: principal.deviceId,
         employeeId: employee.id, status: 'staging', sha256: body.sha256,
         originalStatus: snapshot.task.status, reason: snapshot.reason, ...(project ? { project } : {}) };
@@ -193,7 +194,7 @@ export async function receiveTaskReassignment(storage: FileStorageManager, body:
             employeeId: snapshot.sourceEmployeeId, taskId: sourceTask.id, sessionId: snapshot.sourceSessionId } });
       }
       if (getTaskDefinitionEmployeeId(task) !== employee.id || task.chatSessionId !== body.request_id)
-        throw fail('Destination task owner changed');
+        throw fail('Destination task owner changed', 'task_identity');
       await principal.assertCurrent();
       await replaceJsonFileDurably(file, JSON.stringify({ ...saved, status: 'staged' }));
       return reply('staged');

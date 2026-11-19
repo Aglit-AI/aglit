@@ -7,7 +7,8 @@ import { personalDeviceEnrollmentTeam } from './personal-device-enrollment';
 
 /** Only a reconciled approved team or the current account's enrolled Personal
  * devices introduce peer keys. Package manifests never enroll a team. */
-export async function currentEnrollmentTeam(storage: FileStorageManager, deviceId: string, fresh = false): Promise<EnrollmentTeam | null> {
+export async function currentEnrollmentTeam(storage: FileStorageManager, deviceId: string,
+  fresh: boolean | 'required' = false): Promise<EnrollmentTeam | null> {
   const local = await approvedEnrollmentTeam(storage);
   const approved = local ? await reconcileTeamMembership(storage, deviceId, local, fresh) : undefined;
   if (local && !approved) return null;

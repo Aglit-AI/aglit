@@ -15,3 +15,10 @@ Use for explicitly scoped existing records; changing a seed, source commit or sk
 6. Version the approved template/patch and skill through the existing review lane. Keep the private original outside Git. Rollback only the fields this backfill changed, with a fresh conflict check, then verify readback/consumer behavior. Preserve newer user edits and prior valid configuration.
 
 Return original/desired/saved hashes, no-op or changed IDs, consumer evidence, owner/next action and exact remaining blocker. Do not create duplicate tasks, schedulers or execution runs to manufacture success.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

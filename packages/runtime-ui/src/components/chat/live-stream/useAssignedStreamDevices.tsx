@@ -46,8 +46,9 @@ export function useAssignedStreamDevices(scope: {
   employeeId?: string | null;
   deviceId?: string | null;
   initialDeviceId?: string | null;
+  refreshIntervalMs?: number;
 }) {
-  const { enabled, sessionId, deviceId, initialDeviceId } = scope;
+  const { enabled, sessionId, deviceId, initialDeviceId, refreshIntervalMs = 15_000 } = scope;
   const desktopOwner = useDeviceDesktopEmployeeId({ deviceId });
   // Device-only sessions follow the registered desktop owner. A chat may
   // still carry the previous employee while the selected device is changing.
@@ -174,7 +175,7 @@ export function useAssignedStreamDevices(scope: {
         if (!controller.signal.aborted) setError('Assigned devices are unavailable');
       } finally {
         // Refresh metadata only, with one request in flight and no native probes.
-        if (!controller.signal.aborted) refreshTimer = setTimeout(refresh, 15_000);
+        if (!controller.signal.aborted) refreshTimer = setTimeout(refresh, refreshIntervalMs);
       }
     };
     void refresh();
@@ -182,7 +183,7 @@ export function useAssignedStreamDevices(scope: {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
-  }, [isVisible, enabled, sessionId, employeeId, deviceId, initialDeviceId, scopeKey]);
+  }, [isVisible, enabled, sessionId, employeeId, deviceId, initialDeviceId, scopeKey, refreshIntervalMs]);
 
   const primaryLaptopDeviceId = enabled && inventory.scopeKey === scopeKey ? inventory.primaryLaptopDeviceId : undefined;
   const defaultDeviceId = devices.find(device => device.deviceId === deviceId)?.deviceId ??

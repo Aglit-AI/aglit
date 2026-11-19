@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { AsyncLocalStorage } from 'async_hooks';
@@ -194,13 +195,52 @@ async function snapshotAsync(file: string, agent: string) {
     return { identity: fileIdentity(stat), digest: sha(bytes), state: approvalState(bytes, agent, path.basename(path.dirname(path.dirname(file)))), bytes: bytes.length };
   } finally { await handle.close(); }
 }
+const BOOT_SLACK_MS = 60_000;
+const bootTimeMs = () => Date.now() - os.uptime() * 1000;
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+// A fence is held by one live process; it cannot outlive that process. Reclaim
+// it only when the owner is provably gone: the fence predates this boot, or it
+// names a different process from this boot that no longer exists. Age alone,
+// same-process fences (HMR) and unreadable owners stay unknown.
+function reclaimDeadFence(lock: string): boolean {
+  let before: fs.Stats;
+  try { before = fs.lstatSync(lock); } catch { return false; }
+  if (!before.isDirectory() || before.isSymbolicLink()) return false;
+  let owner: { pid?: unknown; bootTime?: unknown } | null = null;
+  try { owner = JSON.parse(fs.readFileSync(path.join(lock, 'owner.json'), 'utf8')); } catch { owner = null; }
+  const boot = bootTimeMs();
+  const ownerBoot = typeof owner?.bootTime === 'number' ? owner.bootTime : null;
+  const previousBoot = before.mtimeMs < boot - BOOT_SLACK_MS && (ownerBoot === null || ownerBoot < boot - BOOT_SLACK_MS);
+  const ownerPid = typeof owner?.pid === 'number' && Number.isInteger(owner.pid) ? owner.pid : null;
+  const deadOwner = ownerPid !== null && ownerPid > 0 && ownerPid !== process.pid && ownerBoot !== null &&
+    Math.abs(ownerBoot - boot) < BOOT_SLACK_MS && !processAlive(ownerPid);
+  if (!previousBoot && !deadOwner) return false;
+  const tomb = `${lock}.reclaimed-${randomUUID()}`;
+  try { fs.renameSync(lock, tomb); } catch { return false; }
+  // Another reclaimer may have replaced the fence between the check and rename.
+  if (fs.lstatSync(tomb).ino !== before.ino) {
+    try { fs.renameSync(tomb, lock); } catch { /* keep the tombstone for inspection */ }
+    return false;
+  }
+  fs.rmSync(tomb, { recursive: true, force: true });
+  console.warn(`[ApprovalFence] Reclaimed fence left by a ${previousBoot ? 'previous boot' : `dead process ${ownerPid}`}: ${lock}`);
+  return true;
+}
 function acquire(sessionPath: string): () => void {
   const key = scope(sessionPath);
   if (held.has(key)) throw new Error('Approval fence already owned');
   const lock = path.join(key, LOCK);
-  fs.mkdirSync(lock, { mode: 0o700 }); // EEXIST is unknown; never expire or infer a dead owner.
+  try { fs.mkdirSync(lock, { mode: 0o700 }); }
+  catch (error) {
+    // EEXIST stays unknown unless its owner is provably dead (never by age).
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !reclaimDeadFence(lock)) throw error;
+    fs.mkdirSync(lock, { mode: 0o700 });
+  }
   held.add(key);
-  try { fs.writeFileSync(path.join(lock,'owner.json'), JSON.stringify({ protocol: PROTOCOL, token: randomUUID() }), { flag:'wx', mode:0o600 }); }
+  try { fs.writeFileSync(path.join(lock,'owner.json'), JSON.stringify({ protocol: PROTOCOL, token: randomUUID(), pid: process.pid, bootTime: Math.round(bootTimeMs()) }), { flag:'wx', mode:0o600 }); }
   catch (error) { held.delete(key); throw error; } // Failed/partial locks remain unknown.
   return () => {
     held.delete(key);

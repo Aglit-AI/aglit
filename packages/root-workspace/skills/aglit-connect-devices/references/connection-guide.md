@@ -1,5 +1,7 @@
 # Aglit device connection guide
 
+Start with [setup readiness](setup-readiness.md) for first-time setup or missing desktop/browser control. Preserve existing enrollment and model choices during repair.
+
 
 ## Self-hosted account server and private networking
 
@@ -139,11 +141,7 @@ authorized SSH connection, discover the installed Aglit SDK and employee identit
 then invoke the same canonical tool actions used by MCP. The plugin supplies
 instructions; it does not add an SDK, MCP connection, device trust or permissions.
 
-Check the installed `--help` and compatible native runtime. Dev acceptance for
-this implementation covered signed-out Windows browser login, Eglit live viewing,
-switching to Agle without another pairing code, and Mac-to-Mac SSH. Package or
-plugin inclusion alone does not establish that an older installed runtime supports
-these commands. Offline targets still need their existing service restored.
+Check the installed `--help` and compatible native runtime. Package or plugin inclusion alone does not establish that an older installed runtime supports these commands. Verify the selected original computer and preserve its active work. Offline targets still need their existing service restored.
 
 ## Git on a newly enrolled device
 
@@ -247,7 +245,7 @@ output. This reduces repeated context; token savings still require measurement.
 | Enabled but no connected tunnel | Inspect target runtime, network, and account status; do not call it a working session. |
 | Runtime stopped | Open it with `aglit ui`, then recheck status. |
 | Command missing from the runtime | Inspect `aglit update --check`; update when appropriate, then retry. CLI and native runtime releases are distinct. |
-| Browser extension missing | Run `aglit browser status --json`, then `aglit browser setup` if browser control is needed. Enrollment can succeed without extension setup. |
+| Browser extension missing | Run `aglit browser status --json`, then `aglit browser setup` if browser control is needed. Check Computer Use readiness as well; require an actual connected browser before claiming browser control works. |
 | Browser setup succeeds but control does not | Extension installation is separate from browser-control connectivity; verify an actual session. |
 | SSH unavailable or unknown command | Check compatible macOS runtime support; use Console desktop access where available. |
 | SSH fingerprint mismatch | Stop and verify the target's identity locally or through a trusted channel. |

@@ -29,3 +29,10 @@ Keep the single standup chat starred through supported controls in the verified 
 Reviews, implementation, repairs and deployment acceptance remain in existing employee tasks. Keep unmet requirements open there with the owner and next concrete action. Do not create parent standup todos that block the next occurrence on unfinished child work, or relax native stop/approval guards to produce a report.
 
 For experiments that change standup decisions or prompts, use the existing [versioned standup skill](../aglit-standup-progress/SKILL.md) and its candidate catalog. When a completed task exposes a recurring proof or workflow problem, help agents evolve the relevant skill. Follow the [small skill-experiment protocol](../../packages/root-workspace/skills/completion-proof/references/skill-experiments.md): preserve named versions, link actual task evidence, and route one bounded improvement to the existing authorized owner when useful. For mobile completion evidence, use [phone-focused proof guidance](../../packages/root-workspace/skills/completion-proof/references/proof-guidance-v2-phone.md). Surface meaningful results or a changed next action in the existing standup checkpoint/update; do not require a skill change every cycle or turn the standup into an experiment wait loop.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

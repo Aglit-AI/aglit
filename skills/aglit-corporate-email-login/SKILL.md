@@ -44,3 +44,10 @@ For actual email delivery, inspect only the requested account's newest message w
 Use an existing paired-device ingress and its exact peer/origin restrictions. Verify saved proxy fields and actual ingress traffic after changing settings; switching proxy Off can clear saved Manual fields. A development-signed iOS app may need normal internet access for Apple's first-launch verification. Restore the authorized local ingress after verification and restore original network settings when QA ends. Never disable TLS verification or loosen application auth to recover connectivity.
 
 For app/account/workspace failures, use the repository's `aglit-remote-auth-debug` runbook. For installation and product proof, use `aglit-remote-qa` and `aglit-deploy-device-identity` as needed. Report email-code login success separately from voice, notifications, or deployment acceptance.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

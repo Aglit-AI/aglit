@@ -6,7 +6,11 @@ import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@a
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
-import { authenticateRemoteSurfaceSession } from '../utils/remoteSurfaceAuthApi';
+import {
+  authenticateRemoteSurfaceSession,
+  REMOTE_ENROLLMENT_RETRY_MESSAGE,
+  REMOTE_ENROLLMENT_UNAVAILABLE,
+} from '../utils/remoteSurfaceAuthApi';
 import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -61,7 +65,6 @@ import {
   clearPublicRuntimeApiKey,
   clearRemoteSessionToken,
   getDesktopLocalApiBaseUrl,
-  getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteDeviceId,
@@ -147,7 +150,7 @@ import {
   beginOptimisticRemoteSessionTurn,
   markOptimisticRemoteSessionActive,
 } from '../utils/sessionStreaming';
-import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
+import { hasCryptoKey } from '../utils/symmetricCrypto';
 import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
 
 // Use LiveStream directly - unified type with required identity fields
@@ -397,8 +400,9 @@ const RECONNECTABLE_AUTH_REASONS = new Set([
   'invalid_timestamp',
   'nonce_reused',
 ]);
-const SCOPED_WORKSPACE_IGNORED_E2E_REASONS = new Set([
+const REMOTE_ENCRYPTION_REPAIR_REASONS = new Set([
   'no_encryption_key',
+  'encryption_required',
   'client_key_mismatch',
   'e2e_decrypt_failed',
 ]);
@@ -3105,6 +3109,21 @@ function ResolvedRemoteChatPage({
         return true;
       };
 
+      const retryEncryptionBinding = (reason: string) => {
+        if (!encryptionRepairAttemptedRef.current) {
+          encryptionRepairAttemptedRef.current = true;
+          void runtimeAPI.repairSecurityBinding(reason).catch(() => {});
+        }
+        setIsAuthenticated(false);
+        setShowLoginDialog(false);
+        setRequiresTwoFactor(false);
+        setTwoFactorChallenge(null);
+        setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+        if (!scheduleValidationRetry({ reason })) {
+          setError('Could not establish encryption with this computer. Retry the connection.');
+        }
+      };
+
       const keepSessionAndRetry = ({
         reason,
         responseStatus,
@@ -3521,11 +3540,31 @@ function ResolvedRemoteChatPage({
           return;
         }
 
+        const showEnrollmentUnavailable = () => {
+          if (keepSessionAndRetry({
+            reason: REMOTE_ENROLLMENT_UNAVAILABLE,
+            notice: REMOTE_ENROLLMENT_RETRY_MESSAGE,
+          })) return;
+          setError(null);
+          setIsAuthenticated(false);
+          setRequiresTwoFactor(false);
+          setTwoFactorChallenge(null);
+          setShowLoginDialog(false);
+          setConnectionNotice(REMOTE_ENROLLMENT_RETRY_MESSAGE);
+          if (!scheduleValidationRetry({ reason: REMOTE_ENROLLMENT_UNAVAILABLE })) {
+            setError(REMOTE_ENROLLMENT_RETRY_MESSAGE);
+          }
+        };
+
         if (response.ok && payload?.requiresTwoFactor === true && !isPublicChat && !isMobileEmbed &&
             identityDeviceId && !options?.forceChallengeReset) {
           const restored = await authenticateRemoteSurfaceSession({
             deviceId: identityDeviceId, isCurrent: () => getRemoteDeviceId() === identityDeviceId, teamApprovalOnly: true,
           });
+          if (restored?.response?.payload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE) {
+            showEnrollmentUnavailable();
+            return;
+          }
           payload = restored?.session?.payload ?? payload;
         }
 
@@ -3585,6 +3624,10 @@ function ResolvedRemoteChatPage({
             if (enrolled) payload = enrolled.payload;
             if (payload?.authenticated === true && !enrolled) {
               throw new Error('Device identity verification did not complete');
+            }
+            if (!enrolled && payload?.reason === REMOTE_ENROLLMENT_UNAVAILABLE) {
+              showEnrollmentUnavailable();
+              return;
             }
             if (!enrolled && pendingPairingPayload?.challenge) {
               payload = pendingPairingPayload;
@@ -3765,7 +3808,6 @@ function ResolvedRemoteChatPage({
                   errorMessage.includes('Encryption key not found') ||
                   errorMessage.includes('complete 2FA setup')
                 ) {
-                  clearRetryState();
                   const isEmbeddedMobileRepair =
                     isMobileEmbed ||
                     detectMobileEmbed() ||
@@ -3794,14 +3836,7 @@ function ResolvedRemoteChatPage({
                     }
                     return;
                   }
-                  console.log('[RemoteChat] Encryption keys missing, redirecting to 2FA');
-                  clearRemoteSessionToken();
-                  setRemoteSessionId(null);
-                  setRequiresTwoFactor(true);
-                  setIsAuthenticated(false);
-                  setShowLoginDialog(false);
-                  setTwoFactorError('Session encryption expired. Approve the device again.');
-                  setTwoFactorChallenge(null);
+                  retryEncryptionBinding('no_encryption_key');
                   return;
                 }
               }
@@ -3816,7 +3851,6 @@ function ResolvedRemoteChatPage({
               console.warn('[RemoteChat] Failed to check encryption keys:', keyError);
             }
             if (!hasKeys) {
-              clearRetryState();
               const isEmbeddedMobileRepair =
                 isMobileEmbed || detectMobileEmbed() || Boolean((window as any).ReactNativeWebView);
               if (isEmbeddedMobileRepair) {
@@ -3843,14 +3877,7 @@ function ResolvedRemoteChatPage({
                 }
                 return;
               }
-              console.log('[RemoteChat] Server authenticated but no encryption keys, need 2FA');
-              clearRemoteSessionToken();
-              setRemoteSessionId(null);
-              setRequiresTwoFactor(true);
-              setIsAuthenticated(false);
-              setShowLoginDialog(false);
-              setTwoFactorError('Session encryption expired. Approve the device again.');
-              setTwoFactorChallenge(null);
+              retryEncryptionBinding('no_encryption_key');
               return;
             }
 
@@ -3874,19 +3901,7 @@ function ResolvedRemoteChatPage({
                 try {
                   const keyInfo = await runtimeAPI.getSecurityEncryptionKeyInfo();
                   if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
-                    clearRetryState();
-                    console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
-                      localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
-                      serverKeyPrefix: serverStoredClientKey.slice(0, 20),
-                    });
-                    clearRemoteSessionToken();
-                    setRemoteSessionId(null);
-                    await runtimeAPI.clearSecurityEncryptionKey();
-                    setRequiresTwoFactor(true);
-                    setIsAuthenticated(false);
-                    setShowLoginDialog(false);
-                    setTwoFactorError('Session encryption mismatch. Approve the device again.');
-                    setTwoFactorChallenge(null);
+                    retryEncryptionBinding('client_key_mismatch');
                     return;
                   }
                 } catch (keyError) {
@@ -4372,30 +4387,10 @@ function ResolvedRemoteChatPage({
       const detail = (event as CustomEvent)?.detail || {};
       const reason = detail.reason as string | undefined;
 
-      if (
-        reason &&
-        SCOPED_WORKSPACE_IGNORED_E2E_REASONS.has(reason) &&
-        hasRemoteWorkspaceContext(getRemoteRuntime())
-      ) {
-        console.log(
-          '[RemoteChatPage] Ignoring E2E auth event for scoped workspace chat (suppressing UI/dialogs)',
-          {
-            reason,
-          }
-        );
-        // Still trigger silent validation/repair for the E2E/remote session binding.
-        // Scoped desktop/remote views (e.g. device workspace desktop stream pages) rely on
-        // a valid remote E2E binding for their /remote-access/... calls including /chats/init.
-        // The ignore above prevents unwanted login/2FA UI, but we must still recover the
-        // binding so that the scoped chat's remote requests (and thus the desktop stream UI)
-        // can succeed without looping on 401 + decrypt tag mismatches.
-        if (!hasCompletedInitialAuthValidation) {
-          void runSessionValidation({ silent: true, bypassInFlightGuard: true });
-        } else {
-          // Even after initial, an E2E key/session loss (e.g. after deploy churn, process
-          // restart, or key rotation) requires re-validation to re-establish the binding
-          // for this scoped context and retry its /chats/init.
-          void runSessionValidation({ silent: true, bypassInFlightGuard: true });
+      if (reason && REMOTE_ENCRYPTION_REPAIR_REASONS.has(reason)) {
+        if (!requiresTwoFactorRef.current) {
+          // Join normal validation while any verified binding is committing.
+          void runSessionValidation({ silent: true });
         }
         return;
       }
@@ -4426,14 +4421,8 @@ function ResolvedRemoteChatPage({
           );
           return;
         }
-        const authSessionId = getPublicChatAuthSessionId();
         clearPublicChatAuthSessionId();
         clearPublicRuntimeApiKey();
-        if (authSessionId) {
-          void deleteApiKey(authSessionId).catch((error: unknown) => {
-            console.warn('[RemoteChatPage] Failed to clear public chat crypto keys:', error);
-          });
-        }
         publicCryptoUpgradeAttemptedRef.current = false;
         setIsAuthenticated(false);
         setRequiresTwoFactor(false);
@@ -4451,44 +4440,8 @@ function ResolvedRemoteChatPage({
         return;
       }
 
-      // For transient errors, try validating the session first before clearing keys
-      // Only clear keys if the session is truly invalid or we've already tried repair
-      if (reason === 'e2e_decrypt_failed' || reason === 'client_key_mismatch') {
-        clearRemoteSessionToken();
-        setRemoteSessionId(null);
-        void runtimeAPI.clearSecurityEncryptionKey().catch((err: unknown) => {
-          console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
-        });
-        encryptionRepairAttemptedRef.current = false;
-        setRequiresTwoFactor(true);
-        setIsAuthenticated(false);
-        setShowLoginDialog(false);
-        setTwoFactorError('Session encryption mismatch. Approve the device again.');
-        setTwoFactorChallenge(null);
-        return;
-      }
-
-      if (!encryptionRepairAttemptedRef.current && reason === 'no_encryption_key') {
-        console.log('[RemoteChatPage] Attempting session repair before clearing keys');
-        encryptionRepairAttemptedRef.current = true;
-        // Try silent revalidation - this may succeed if keys are just stale in memory
-        void runSessionValidation({ silent: true }).catch(() => {
-          // If validation fails, then clear keys and show 2FA
-          console.warn('[RemoteChatPage] Session repair failed, clearing keys');
-          clearRemoteSessionToken();
-          setRemoteSessionId(null);
-          void runtimeAPI.clearSecurityEncryptionKey().catch((err: unknown) => {
-            console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
-          });
-          setRequiresTwoFactor(true);
-          setIsAuthenticated(false);
-          setShowLoginDialog(false);
-          setTwoFactorError('Session expired. Approve the device to continue.');
-          setTwoFactorChallenge(null);
-        });
-        return;
-      }
-
+      // Transport and crypto errors are repair signals. Only a confirmed
+      // challenge from validation can reopen device approval.
       // Unknown/auth-adjacent reasons are frequently transient stream or tunnel hiccups.
       // Validate first and let runSessionValidation decide whether 2FA is actually needed.
       setError(null);

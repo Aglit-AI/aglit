@@ -70,3 +70,10 @@ Use [visual proof](../aglit-visual-proof/SKILL.md) for actual product acceptance
 ## Original physical hosts
 
 Milly belongs on physical `milly.tailnet.ts.net`; Miki belongs on physical `miki.tailnet.ts.net`. The October 8 incident explicitly authorized returning Milly to its original host; it grants no other reassignment. Never substitute another host in registries, aliases, tunnels, rollout targets or recovery paths. Preserve original device identity, data, accounts and profiles.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.
