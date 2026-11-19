@@ -17,7 +17,10 @@ const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
 const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\\]+)*\/?$/i;
 const devicePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\\]+)*)?\/?$/i;
 const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
-const limits = {finite: 48, assets: 16, events: 24, health: 4, upgrades: 16};
+const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 16};
+const eventsPerSession = 32;
+const maxBufferedResponseBytes = 512 * 1024;
+const maxBufferedIngressBytes = 8 * 1024 * 1024;
 const retryHeaders = {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '2'};
 const hopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
@@ -81,14 +84,19 @@ function isRetired(pathname) {
     pathname.includes('__vite_hmr');
 }
 
-function createAdmission() {
+function createAdmission(metrics) {
   const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
+  const eventsBySession = new WeakMap();
   const waitingAssets = new Set();
-  function admit(kind) {
-    if (active[kind] >= limits[kind]) return null;
+  function admit(kind, session) {
+    const sessionEvents = session ? eventsBySession.get(session) ?? 0 : 0;
+    if (active[kind] >= limits[kind] || sessionEvents >= eventsPerSession) return null;
     active[kind]++;
+    if (kind === 'events') metrics.peakEvents = Math.max(metrics.peakEvents, active.events);
+    if (session) eventsBySession.set(session, sessionEvents + 1);
     return () => {
       active[kind]--;
+      if (session) eventsBySession.set(session, eventsBySession.get(session) - 1);
       if (kind === 'assets') waitingAssets.values().next().value?.(admit('assets'));
     };
   }
@@ -112,15 +120,55 @@ function createAdmission() {
     stream?.once('close', cancel);
     return true;
   }
-  return {admit, queueAsset};
+  return {admit, queueAsset, active};
 }
 
-function sendBody(body, response, cancel) {
+function createBufferMonitor(metrics) {
+  const paused = new Set();
+  const timer = setInterval(() => {
+    let bufferedBytes = 0;
+    const samples = [];
+    for (const response of paused) {
+      const bytes = response.bufferedBytes();
+      metrics.peakResponseBytes = Math.max(metrics.peakResponseBytes, bytes);
+      bufferedBytes += bytes;
+      samples.push({response, bytes});
+    }
+    metrics.peakBufferedBytes = Math.max(metrics.peakBufferedBytes, bufferedBytes);
+    if (bufferedBytes > maxBufferedIngressBytes) samples.sort((a, b) => b.bytes - a.bytes);
+    for (const {response, bytes} of samples) {
+      if (bytes > maxBufferedResponseBytes || bufferedBytes > maxBufferedIngressBytes) {
+        bufferedBytes -= bytes;
+        response.cancel('bufferLimit');
+      }
+    }
+  }, 250);
+  timer.unref();
+  return {paused, close: () => clearInterval(timer)};
+}
+
+function sendBody(source, body, response, monitor, metrics, cancel) {
   let timer;
-  const clear = () => { clearTimeout(timer); timer = undefined; };
+  const pending = {
+    // Node exposes these queues, while the kernel's TCP queues remain separate.
+    bufferedBytes: () => source.readableLength
+      + (body === source ? 0 : body.writableLength + body.readableLength)
+      + (response.stream?.writableLength ?? response.writableLength ?? 0),
+    cancel(reason) {
+      clear();
+      metrics[reason]++;
+      cancel();
+    },
+  };
+  const clear = () => {
+    monitor.paused.delete(pending);
+    clearTimeout(timer);
+    timer = undefined;
+  };
   body.on('pause', () => {
     if (!timer && !body.readableEnded && !response.destroyed) {
-      timer = setTimeout(cancel, 30_000);
+      monitor.paused.add(pending);
+      timer = setTimeout(() => pending.cancel('stalledWrites'), 30_000);
       timer.unref();
     }
   });
@@ -221,8 +269,19 @@ function createDrain(file) {
 
 function startIngress(config) {
   const {stagingTls, consoleTls, stagingPort} = config;
-  const {admit, queueAsset} = createAdmission();
   const drain = createDrain(config.drainFile);
+  const metrics = {peakEvents: 0, peakResponseBytes: 0, peakBufferedBytes: 0, eventRejections: 0,
+    eventCloses: 0, bufferLimit: 0, stalledWrites: 0};
+  const {admit, queueAsset, active} = createAdmission(metrics);
+  const monitor = createBufferMonitor(metrics);
+  const report = setInterval(() => {
+    if (Object.values(metrics).some(Boolean)) {
+      console.log('Staging ingress metrics ' + JSON.stringify({activeEvents: active.events, ...metrics}));
+      for (const key of Object.keys(metrics)) metrics[key] = 0;
+      metrics.peakEvents = active.events;
+    }
+  }, 60_000);
+  report.unref();
   const sockets = new Set(), sessions = new Set();
   const tlsFor = hostname => hostname === consoleHost ? consoleTls : stagingTls;
   function routeRequest(request) {
@@ -268,6 +327,7 @@ function startIngress(config) {
     function connect(release) {
       if (request.aborted || response.destroyed) { release?.(); return; }
       if (!release) {
+        if (kind === 'events') metrics.eventRejections++;
         request.resume();
         response.writeHead(503, retryHeaders).end('Staging service busy. Retry shortly.');
         return;
@@ -309,7 +369,7 @@ function startIngress(config) {
             body = result.pipe(gzip);
           }
           response.writeHead(result.statusCode, headers);
-          sendBody(body, response, () => {
+          sendBody(result, body, response, monitor, metrics, () => {
             upstream.destroy();
             close();
           });
@@ -319,7 +379,10 @@ function startIngress(config) {
         response.writeHead(502, {'cache-control': 'no-store'}).end('Staging service unavailable.');
         return;
       }
-      upstream.once('close', release);
+      upstream.once('close', () => {
+        release();
+        if (kind === 'events') metrics.eventCloses++;
+      });
       upstream.once('error', fail);
       const cancel = () => upstream.destroy();
       request.once('aborted', cancel);
@@ -327,7 +390,7 @@ function startIngress(config) {
       response.stream?.once('close', cancel);
       request.pipe(upstream);
     }
-    const slot = admit(kind);
+    const slot = admit(kind, kind === 'events' ? request.stream?.session : undefined);
     // Only immutable renderer reads may wait. Protected POSTs are never retried.
     if (slot || kind !== 'assets' || !queueAsset(request, response, connect)) connect(slot);
   });
@@ -390,13 +453,19 @@ function startIngress(config) {
   }
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  function stopMonitoring() {
+    monitor.close();
+    clearInterval(report);
+  }
   server.once('close', () => {
     drain.stop();
+    stopMonitoring();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   });
   server.once('error', () => {
     drain.stop();
+    stopMonitoring();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     console.error('staging_ingress_listen_failed');

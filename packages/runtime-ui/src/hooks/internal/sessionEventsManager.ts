@@ -72,6 +72,7 @@ const MIN_RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 30000;
 const MAX_RETRY_ATTEMPTS = 10;
 const REMOTE_MAX_RETRY_ATTEMPTS = 120;
+const HIDDEN_BROWSER_STREAM_GRACE_MS = 30000;
 // The server sends a comment every 30 seconds; allow two missed keepalives.
 const STREAM_INACTIVITY_MS = 90000;
 const STREAM_WATCHDOG_INTERVAL_MS = 5000;
@@ -250,6 +251,8 @@ class SessionEventsManager {
   private isElectron = false;
   private notifyTimers: Map<string, number> = new Map();
   private retryTimers: Map<string, number> = new Map();
+  private browserStreamsPaused = false;
+  private pausedBrowserStreams = new Map<string, string>();
   private blockedHttpSessions = new Set<string>();
   private streamWatchdogTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 50; // Throttle notifications to max 20/sec per session (reduced from 100ms)
@@ -260,6 +263,38 @@ class SessionEventsManager {
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+    if (typeof document !== 'undefined' && !this.isElectron) {
+      let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+      const onVisibilityChange = () => {
+        clearTimeout(hiddenTimer);
+        if (document.visibilityState === 'hidden') {
+          hiddenTimer = setTimeout(() => this.pauseHiddenBrowserStreams(), HIDDEN_BROWSER_STREAM_GRACE_MS);
+          return;
+        }
+
+        this.browserStreamsPaused = false;
+        for (const [sessionId, employeeId] of this.pausedBrowserStreams) {
+          this.scheduleReconnect(sessionId, employeeId);
+        }
+        this.pausedBrowserStreams.clear();
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      onVisibilityChange();
+    }
+  }
+
+  private pauseHiddenBrowserStreams(): void {
+    // Native clients have their own lifecycle and can have a different visibility state.
+    if (document.visibilityState !== 'hidden' || mobileNativeRuntimeBridge()
+      || !isRemoteSessionEventsContext()) return;
+    this.browserStreamsPaused = true;
+    for (const sessionId of this.subscriptions.keys()) {
+      const employeeId = this.sessions.get(sessionId)?.employeeId;
+      if (!employeeId) continue;
+      this.pausedBrowserStreams.set(sessionId, employeeId);
+      this.unsubscribeFromStream(sessionId);
+      this.updateConnectionState(sessionId, 'disconnected');
+    }
   }
 
   /**
@@ -484,7 +519,8 @@ class SessionEventsManager {
     // Retaining another view cannot retry rejected credentials or a missing chat.
     // Auth/scope recovery and explicit Retry use forceReconnect to release this guard.
     if (this.blockedHttpSessions.has(sessionId)) return;
-    if (this.isSubscribed(sessionId)) {
+    if (this.isSubscribed(sessionId) || this.retryTimers.has(sessionId)
+      || this.pausedBrowserStreams.has(sessionId)) {
       sessionEventsDebugLog(
         `📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`
       );
@@ -509,6 +545,7 @@ class SessionEventsManager {
         retryAttempt: 0,
       });
     } else {
+      existingStore.employeeId ||= employeeId;
       // Check if the session was previously ended (has session_stop/ended event)
       const lastEvent = existingStore.events[existingStore.events.length - 1];
       const wasEnded =
@@ -663,7 +700,7 @@ class SessionEventsManager {
   /**
    * Schedule reconnection with exponential backoff
    */
-  private scheduleReconnect(sessionId: string, employeeId: string): void {
+  private scheduleReconnect(sessionId: string, employeeId: string, retryAfterMs = 0): void {
     // Clear any existing retry timer
     const existingTimer = this.retryTimers.get(sessionId);
     if (existingTimer) {
@@ -718,10 +755,12 @@ class SessionEventsManager {
       return;
     }
 
-    const delay = Math.min(
+    const backoff = Math.min(
       MAX_RETRY_DELAY_MS,
       MIN_RETRY_DELAY_MS * Math.pow(2, store.retryAttempt)
     );
+    const delay = Math.max(retryAfterMs, backoff)
+      + Math.floor(Math.random() * (backoff / 4));
     store.reconnectAfterTerminalEvent = false;
     store.retryAttempt++;
     this.updateConnectionState(sessionId, 'reconnecting');
@@ -751,6 +790,11 @@ class SessionEventsManager {
    * Subscribe via HTTP SSE
    */
   private subscribeHTTP(sessionId: string, employeeId: string): void {
+    if (this.browserStreamsPaused) {
+      this.pausedBrowserStreams.set(sessionId, employeeId);
+      this.updateConnectionState(sessionId, 'disconnected');
+      return;
+    }
     const controller = new AbortController();
     this.subscriptions.set(sessionId, controller);
 
@@ -842,9 +886,15 @@ class SessionEventsManager {
         }
 
         if (!response.ok || !response.body) {
+          void response.body?.cancel().catch(() => {});
+          const retryAfter = response.headers.get('retry-after');
+          const retryAfterMs = retryAfter && (response.status === 429 || response.status === 503)
+            ? (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now())
+            : 0;
           throw Object.assign(
             new Error(`Failed to connect to session events stream: ${response.status}`),
-            { status: response.status }
+            { status: response.status, retryAfterMs: Number.isFinite(retryAfterMs)
+              ? Math.min(Math.max(0, retryAfterMs), 2_147_483_647 - MAX_RETRY_DELAY_MS) : 0 }
           );
         }
 
@@ -854,6 +904,7 @@ class SessionEventsManager {
           isEncryptedStream && !publicAuthSessionId
             ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
             : null;
+        if (controller.signal.aborted || this.subscriptions.get(sessionId) !== controller) return;
 
         // Successfully connected - reset retry state
         if (store) {
@@ -922,6 +973,7 @@ class SessionEventsManager {
                   remoteSessionAesKeyBase64
                 );
               }
+              if (controller.signal.aborted || this.subscriptions.get(sessionId) !== controller) return;
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
                 sessionEventsDebugLog(
@@ -971,7 +1023,8 @@ class SessionEventsManager {
           console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
         }
         // Schedule reconnect on error
-        this.scheduleReconnect(sessionId, employeeId);
+        const retryAfterMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+        this.scheduleReconnect(sessionId, employeeId, typeof retryAfterMs === 'number' ? retryAfterMs : 0);
       }
     };
 
@@ -1639,6 +1692,7 @@ class SessionEventsManager {
 
     // Cancel async auth/setup work before it can install a late subscription.
     this.pendingSubscriptions.cancel(sessionId);
+    this.pausedBrowserStreams.delete(sessionId);
 
     // Clear any pending retry timer
     const retryTimer = this.retryTimers.get(sessionId);
