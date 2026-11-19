@@ -2,6 +2,15 @@ import { useToastStore } from '../hooks/useToast';
 
 type SupportedMacOSPermission = 'accessibility' | 'screen-recording';
 
+type MacOSPermissionBridge = {
+  requestMacOSPermission?: (permission: SupportedMacOSPermission) => Promise<{
+    supported: boolean;
+    granted?: boolean;
+    openedSettings?: boolean;
+    error?: string;
+  }>;
+};
+
 type PermissionRecoveryMatch = {
   permission: SupportedMacOSPermission;
   toastMessage: string;
@@ -23,11 +32,6 @@ const SCREEN_RECORDING_PATTERNS = [
 
 const REQUEST_COOLDOWN_MS = 15000;
 const lastRequestAtByPermission = new Map<SupportedMacOSPermission, number>();
-
-const isMacDesktopEnvironment = (): boolean =>
-  typeof window !== 'undefined' &&
-  Boolean(window.electronAPI?.requestMacOSPermission) &&
-  /Mac/i.test(navigator.platform || '');
 
 const normalizeErrorText = (value: string): string => value.trim().toLowerCase();
 
@@ -84,7 +88,12 @@ export const maybeRecoverMacOSPermissionFromToolError = async (
   toolName: string,
   errorText: string
 ): Promise<boolean> => {
-  if (!isMacDesktopEnvironment()) {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const bridge = (window as Window & { electronAPI?: MacOSPermissionBridge }).electronAPI;
+  if (!bridge?.requestMacOSPermission || !/Mac/i.test(navigator.platform || '')) {
     return false;
   }
 
@@ -96,7 +105,7 @@ export const maybeRecoverMacOSPermissionFromToolError = async (
   const addToast = useToastStore.getState().addToast;
 
   try {
-    const response = await window.electronAPI?.requestMacOSPermission?.(recovery.permission);
+    const response = await bridge.requestMacOSPermission(recovery.permission);
     if (!response?.supported) {
       return false;
     }
