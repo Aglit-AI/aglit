@@ -13,7 +13,7 @@ import { createNativePipelineExecutionAdapter } from './native-pipeline-executio
 import { NativePipelineOwnerInventoryUnavailable } from './native-pipeline-owner-scope';
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
-import { readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
+import { ensureLocalPipelineExecution, readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
 import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
 import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
 import { getInstalledControllerCandidate, holdControllerGenerationFiles, getDevelopmentControllerCandidate, holdDevelopmentControllerGenerationFiles } from './pipeline-controller-installed';
@@ -161,6 +161,13 @@ export function getDevicePipelineRuntime(): Service {
     ? path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device')
     : path.join(storage.userDataPath, 'pipelines');
   const onError = () => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.');
+  // The Staging profile runs Aglit's Pipelines, so it owns this device's execution
+  // configuration and writes it when missing. Other profiles only read it.
+  const ownsExecutionConfiguration = scoped?.environment === 'staging';
+  const localExecution = async (input: Parameters<typeof readLocalPipelineExecution>[0]) => {
+    if (ownsExecutionConfiguration) await ensureLocalPipelineExecution({ repositoryUrl: input.repositoryUrl, stateDirectory: stateRoot });
+    return readLocalPipelineExecution(input);
+  };
   controller = createControllerSupervisor({
     stateRoot,
     workerExecPath: PathManager.getNodeExecutablePath(),
@@ -171,10 +178,10 @@ export function getDevicePipelineRuntime(): Service {
     localSdkControlPath: path.join(PathManager.getUserDataPath(), 'ipc/sdk-ipc.json'),
     hostProtocol,
     admissionPolicy: qualifyNewAdmission,
-    commandContext: ({ pipeline, run, node }) => readLocalPipelineExecution({
+    commandContext: async ({ pipeline, run, node }) => (await localExecution({
       repositoryUrl: pipeline.repositoryUrl, packagePath: node.packageSource ?? run.packagePath,
       branch: node.branch, sourceCommit: run.sourceCommit,
-    })?.commandContext ?? null,
+    }))?.commandContext ?? null,
     executionAdapter: createNativePipelineExecutionAdapter(),
     externalAdmissionPolicy: async context => {
       const before = await qualifyNewAdmission();
@@ -191,15 +198,22 @@ export function getDevicePipelineRuntime(): Service {
       }
       const qualification = await qualifyNewAdmission();
       if (!qualification.allowed) return qualification;
-      const local = readLocalPipelineExecution({ repositoryUrl: context.authorization.repositoryUrl,
-        packagePath: context.packagePath, branch: context.node.branch, sourceCommit: context.request.sourceCommit });
+      let local: Awaited<ReturnType<typeof localExecution>>;
+      try {
+        local = await localExecution({ repositoryUrl: context.authorization.repositoryUrl,
+          packagePath: context.packagePath, branch: context.node.branch, sourceCommit: context.request.sourceCommit });
+      } catch (error) {
+        // Say why this runner cannot take the step instead of failing inside the package build.
+        return { allowed: false, reason: 'This runner cannot set up Pipeline execution: ' + (error instanceof Error ? error.message : String(error)) };
+      }
       return { allowed: true, ...local, close: () => {}, revalidate: async () => {
         const grant = await runtime!.getNativeAuthorization(context.authorization.id);
         await revalidateNativePipelineAuthorization(grant);
         return (await qualifyNewAdmission()).allowed;
       }};
     },
-    nodeEnvironment: localNodeEnvironment,
+    nodeEnvironment: async ({ pipeline, run, node }) => (await localExecution({ repositoryUrl: pipeline.repositoryUrl,
+      packagePath: node.packageSource ?? run.packagePath, branch: node.branch, sourceCommit: run.sourceCommit }))?.nativeEnvironment ?? {},
     getLocalDeviceId: getLocalSessionDeviceId,
     agentAdapter: {
       tracksSubmission: true,

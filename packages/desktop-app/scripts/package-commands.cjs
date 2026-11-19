@@ -50,7 +50,7 @@ async function runStaging(verifyOnly) {
   if (platform === 'win') {
     const native = require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
     const admission = await native.admit({sourceRoot: root, source, packageName: 'desktop-app'});
-    if (admission.policy !== 'unsigned-build-only') throw Error('Unsigned Windows staging build inputs required');
+    if (admission.policy !== 'unsigned-build-only') throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
     await admission.verify();
   }
   const defaultEnvironment = {...process.env};
@@ -161,7 +161,7 @@ async function main() {
       Object.assign(process.env,environment);
     }
     if (platform === 'win' && scopedStagingBuild && nativeAdmission?.policy !== 'unsigned-build-only')
-      throw Error('Unsigned Windows staging build inputs required');
+      throw Error('Windows Staging build needs the Desktop native input of this runner at ~/.aglit-ai/pipelines/native-inputs/desktop-app/windows.json; the Staging runner writes it with its execution configuration');
     if (platform === 'win') {
       require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
       process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT = root;

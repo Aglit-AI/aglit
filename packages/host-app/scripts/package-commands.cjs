@@ -14,7 +14,7 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
  if(platform==='win'&&(selector!==undefined||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)){
   if(typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)
-   throw Error('Closed unsigned native Windows Store build inputs required');
+   throw Error('Windows Store build needs the Host native input of this runner at ~/.aglit-ai/pipelines/native-inputs/host-app/windows.json (guest image, OpenVMM assets and Codex MSIX); the Staging runner lists it in its execution configuration');
   // The OpenVMM input contract uses the Host workspace's pinned schema validator.
   require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root,'packages/host-app'));
   const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
@@ -86,7 +86,7 @@ async function main(){
  if(args[0]==='build'){
   const nativeAdmission=await prepareNativeBuild(source);
   let operation;
-  if(nativeAdmission?.policy!=='unsigned-build-only')throw Error('Closed unsigned native Windows Store build inputs required');
+  if(nativeAdmission?.policy!=='unsigned-build-only')throw Error('Windows Store build needs the Host native input of this runner at ~/.aglit-ai/pipelines/native-inputs/host-app/windows.json (guest image, OpenVMM assets and Codex MSIX); the Staging runner lists it in its execution configuration');
   const policy='unsigned-build-only';
   const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,version=packageVersion(root,'host-app',source,continuous);
   operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});

@@ -4,6 +4,7 @@
 // overrides. No legacy process, queue, gate or history is part of admission.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
@@ -106,5 +107,67 @@ function assertPipelineRunLaunch(resolved,launch){
  }
  files.canonical(launch.stateDirectory);
 }
+// A runner derives its own execution configuration when it has none. The
+// controller supplies only the repository URL; every host path comes from this
+// device's fixed layout, never from repository registration:
+//   ~/.aglit-ai/pipelines/operator                                operator files (.env.*, keys)
+//   ~/.aglit-ai/pipelines/native-inputs/<package>/<branch>.json   native build inputs
+// An existing execution.json is owner-authored and stays authoritative.
+const pipelinesRoot=()=>path.join(os.homedir(),'.aglit-ai/pipelines');
+const nativeInputsRoot=()=>path.join(pipelinesRoot(),'native-inputs');
+// Inputs a runner can state for itself: Staging Windows Desktop builds are always unsigned.
+const builtInNativeInputs=Object.freeze({win32:{'desktop-app':{windows:{kind:'aglit-package-cd-windows-native-input-v1',package:'desktop-app',windowsSigningPolicy:'unsigned-build-only',inputs:{}}}}});
+const SUPPORTED_NODE_MAJOR=22;
+function probeNode(executable,env){
+ try{
+  const actual=JSON.parse(execFileSync(executable,['-p','JSON.stringify({executable:process.execPath,node:process.versions.node,electron:Boolean(process.versions.electron)})'],
+   {env,stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:4096,windowsHide:true}));
+  if(actual.electron||!/^\d+\.\d+\.\d+$/.test(actual.node||'')||Number(actual.node.split('.')[0])<SUPPORTED_NODE_MAJOR)return null;
+  return {executable:fs.realpathSync(actual.executable),version:actual.node.split('.').map(Number)};
+ }catch{return null;}
+}
+function standaloneNode(){
+ const env=sessionCommandEnvironment({environment:process.env}),runtimes=path.join(os.homedir(),'.local/runtime');
+ const installed=fs.existsSync(runtimes)?fs.readdirSync(runtimes).filter(name=>name.startsWith('node-v'))
+  .map(name=>path.join(runtimes,name,process.platform==='win32'?'node.exe':'bin/node')).filter(file=>fs.existsSync(file)):[];
+ const found=[...installed,process.platform==='win32'?'node.exe':'node'].map(file=>probeNode(file,env)).filter(Boolean)
+  .sort((a,b)=>b.version[0]-a.version[0]||b.version[1]-a.version[1]||b.version[2]-a.version[2]);
+ need(found.length,'This runner has no standalone Node '+SUPPORTED_NODE_MAJOR+'+ on PATH or in ~/.local/runtime; install one so it can run Pipeline commands');
+ return found[0].executable;
+}
+async function discoveredNativeInputs(){
+ const root=nativeInputsRoot();await files.privateDirectory(root,true);
+ for(const [packageName,branches] of Object.entries(builtInNativeInputs[process.platform]||{})){
+  await files.privateDirectory(path.join(root,packageName));
+  for(const [branch,value] of Object.entries(branches)){const file=path.join(root,packageName,branch+'.json');if(!fs.existsSync(file))files.exclusive(file,JSON.stringify(value)+'\n');}
+ }
+ const inputs=[];
+ for(const packageName of fs.readdirSync(root).sort()){
+  const directory=path.join(root,packageName);if(!relative(packageName)||!fs.lstatSync(directory).isDirectory())continue;
+  for(const name of fs.readdirSync(directory).sort()){
+   if(!name.endsWith('.json'))continue;const branch=name.slice(0,-'.json'.length);if(!relative(branch))continue;
+   inputs.push({packagePath:'packages/'+packageName,branch,platform:process.platform,file:path.join(directory,name)});
+  }
+ }
+ return inputs;
+}
+/** Write this runner's execution configuration if it has none. Returns true when it wrote one. */
+async function ensureLocalPipelineExecution({repositoryUrl,stateDirectory}){
+ if(fs.existsSync(configPath()))return false;
+ repositoryIdentity(repositoryUrl);need(absolute(stateDirectory),'Absolute Pipeline state directory required');
+ const operatorConfigRoot=path.join(pipelinesRoot(),'operator');await files.privateDirectory(operatorConfigRoot,true);
+ const value={version:1,repositoryUrl,nodeExecutable:standaloneNode(),operatorConfigRoot,stateDirectory,nativeInputs:await discoveredNativeInputs()};
+ // The pipelines folder need not be private (Windows profiles inherit
+ // Administrators), but the file must be: write it privately beside the operator
+ // files, then link it into place. Linking also refuses to replace a config that appeared meanwhile.
+ const temporary=path.join(operatorConfigRoot,'.execution-'+process.pid+'-'+randomUUID()+'.json');
+ files.exclusive(temporary,JSON.stringify(value,null,1)+'\n');
+ try{fs.linkSync(temporary,configPath());}
+ catch(error){if(error.code==='EEXIST')return false;throw error;}
+ finally{fs.unlinkSync(temporary);}
+ need(configuration(),'Derived Pipeline execution configuration was not readable');
+ console.log('[Pipelines] Wrote this runner execution configuration at '+configPath()+' with '+value.nativeInputs.length+' native input(s)');
+ return true;
+}
 function assertLocalPipelineExecutionConfigured(){if(!configuration())throw Error('Set up device-local Pipeline execution before using native maintenance');}
-module.exports={assertLocalPipelineExecutionConfigured,readLocalPipelineExecution,resolveLocalPipelineContext,resolvePipelineRunState,assertPipelineRunLaunch};
+module.exports={ensureLocalPipelineExecution,assertLocalPipelineExecutionConfigured,readLocalPipelineExecution,resolveLocalPipelineContext,resolvePipelineRunState,assertPipelineRunLaunch};
