@@ -4,6 +4,7 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {createRequire} = require('node:module');
+const {createHash} = require('node:crypto');
 const root = path.resolve(__dirname, '../..');
 const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs', 'src/software-retention.cjs'];
 files.push('src/staging-host-recovery.cjs');
@@ -318,6 +319,29 @@ function candidateResult(manifest, receipt, sourceCommit, environment = process.
   }
   return value;
 }
+async function registryArchiveAvailable(version, artifact, receipt) {
+  const url = new URL(version.dist.tarball);
+  need(url.origin === registry.slice(0, -1) && !url.username && !url.password &&
+    url.pathname === '/@aglit-ai/cli/-/cli-' + version.version + '.tgz' && !url.search && !url.hash,
+    'RELEASE_REGISTRY_ARCHIVE_URL');
+  const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30000)});
+  if (response.status === 404 || response.status === 429 || response.status >= 500) {
+    await response.body?.cancel();
+    return false;
+  }
+  need(response.ok && response.body, 'RELEASE_REGISTRY_ARCHIVE_READBACK');
+  const size = fs.statSync(artifact).size;
+  const hash = createHash('sha512');
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.length;
+    need(bytes <= size, 'RELEASE_REGISTRY_ARCHIVE_SIZE');
+    hash.update(chunk);
+  }
+  need(bytes === size && 'sha512-' + hash.digest('base64') === receipt.integrity,
+    'RELEASE_REGISTRY_ARCHIVE_INTEGRITY');
+  return true;
+}
 async function promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent) {
   const staged=manifest.version.includes('-staging.');
   registryMetadata(value, manifest, receipt, staged?null:'cli-candidate');
@@ -406,9 +430,9 @@ async function main() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
   const config = path.join(directory, 'npmrc');
   let protectedTags, assertPreviousStaging;
-  const verifyMetadata = value => {
+  const verifyMetadata = (value, expectedTag = tag) => {
     stagingSourceSelection?.assertUnchanged();
-    registryMetadata(value, manifestForReadback, receiptForReadback, tag);
+    registryMetadata(value, manifestForReadback, receiptForReadback, expectedTag);
     if (staging) need(Object.entries(protectedTags).every(([name, version]) => value['dist-tags']?.[name] === version), 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
   };
   let manifestForReadback, receiptForReadback;
@@ -482,37 +506,78 @@ async function main() {
       const after = await afterResponse.json();
       need(after['dist-tags']?.canary === manifest.version && after['dist-tags']?.latest === before['dist-tags']?.latest, 'RELEASE_CANARY_TAG_READBACK');
     }
+    // Upload under a separate tag until the anonymous updater can download and
+    // verify the package. npm can expose the manifest before the archive.
+    const uploadTag = staging ? tag + '-upload' : tag;
+    let registryConfigured = false;
+    function authorizePublication() {
+      if (registryConfigured) return;
+      const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+      need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+      fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
+      registryConfigured = true;
+    }
+    let previousStagingVersion;
+    let registryHasVersion = false;
+    let stagingTagRequested = false;
+    async function finishStaging(value) {
+      verifyMetadata(value, null);
+      if (!await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt)) return false;
+      if (value['dist-tags']?.[tag] !== manifest.version) {
+        need(!verify && value['dist-tags']?.[tag] === previousStagingVersion &&
+          value['dist-tags']?.[uploadTag] === manifest.version, 'RELEASE_STAGING_TAG_CHANGED');
+        if (stagingTagRequested) return false;
+        const current = value['dist-tags']?.[tag];
+        const {compareVersions} = require('../../packages/cli/src/updates.cjs');
+        need(!current || compareVersions(manifest.version, current) > 0, 'RELEASE_STAGING_TAG_ADVANCED');
+        if (assertPreviousStaging) assertPreviousStaging(await require('./npm-runtime-readiness.cjs').manifest('staging'));
+        authorizePublication();
+        stagingSourceSelection?.assertUnchanged();
+        run('npm', ['dist-tag', 'add', manifest.name + '@' + manifest.version, tag, '--registry', registry, '--logs-max=0', '--json'], options);
+        stagingTagRequested = true;
+        return false;
+      }
+      verifyMetadata(value);
+      if (supervised && !stagingPlatform) candidateResult(manifest, receipt, revision);
+      console.log(JSON.stringify({...receipt, sourceCommit: revision, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true}));
+      return true;
+    }
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
       if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, ...(stagingPlatform ? {staging: value['dist-tags']?.staging} : {})};
-      if (value.versions?.[manifest.version]) {
-        if (!candidate && !staging && !verify && value['dist-tags']?.latest !== manifest.version) {
+      previousStagingVersion = value['dist-tags']?.[tag];
+      registryHasVersion = Boolean(value.versions?.[manifest.version]);
+      if (registryHasVersion && staging) {
+        if (verify) verifyMetadata(value);
+        if (await finishStaging(value)) return;
+      }
+      if (registryHasVersion && !staging) {
+        registryMetadata(value, manifest, receipt, null);
+        need(await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt), 'RELEASE_REGISTRY_ARCHIVE_READBACK');
+        if (!candidate && !verify && value['dist-tags']?.latest !== manifest.version) {
           await promoteCandidate(value, manifest, receipt, revision, config, options, checked, parent);
           const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
           need(readback.ok, 'RELEASE_REGISTRY_READBACK'); registryMetadata(await readback.json(), manifest, receipt);
         } else verifyMetadata(value);
         if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
-        if(supervised&&staging&&!stagingPlatform)candidateResult(manifest,receipt,revision);
         console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true, reused: true})); return;
       }
     } else need(!staging && existing.status === 404, 'RELEASE_REGISTRY_READBACK');
-    need(!verify, 'RELEASE_REGISTRY_VERSION_UNAVAILABLE');
+    need(!verify || registryHasVersion, 'RELEASE_REGISTRY_VERSION_UNAVAILABLE');
     need(candidate || staging, 'RELEASE_PAIRED_CANDIDATE_REQUIRED');
     const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
-    if (fs.existsSync(intentFile)) {
+    if (!registryHasVersion && fs.existsSync(intentFile)) {
       const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
       need(previous.receipt?.integrity === receipt.integrity, 'RELEASE_RETAINED_PUBLICATION_DIFFERS');
       need(previous.accepted === true, 'RELEASE_RETAINED_PUBLICATION_UNCERTAIN');
-    } else {
+    } else if (!registryHasVersion) {
       if (staging) await require('./npm-desktop-runtime-release.cjs').publisherReady();
       if (assertPreviousStaging) assertPreviousStaging(await require('./npm-runtime-readiness.cjs').manifest('staging'));
-      const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
-      need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+      authorizePublication();
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
-      fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
       stagingSourceSelection?.assertUnchanged();
-      run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--tag', tag, '--logs-max=0', '--json'], options);
+      run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--tag', uploadTag, '--logs-max=0', '--json'], options);
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
     }
     console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: false, availability: 'registry scan pending'}));
@@ -524,15 +589,21 @@ async function main() {
       if (response.ok) {
         const value = await response.json();
         if (value.versions?.[manifest.version]) {
-          verifyMetadata(value);
-          if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
-        if(supervised&&staging&&!stagingPlatform)candidateResult(manifest,receipt,revision);
-          console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true})); return;
+          registryHasVersion = true;
+          if (staging) {
+            if (await finishStaging(value)) return;
+          } else if (await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt)) {
+            verifyMetadata(value);
+            if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
+            console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: true}));
+            return;
+          }
         }
       } else need(response.status === 404, 'RELEASE_REGISTRY_READBACK');
       await new Promise(resolve => setTimeout(resolve, 15000));
     }
-    throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
+    const pending = registryHasVersion ? 'RELEASE_REGISTRY_ARCHIVE_PENDING' : 'RELEASE_REGISTRY_SCAN_PENDING';
+    throw Object.assign(Error(pending), {code: pending});
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
 module.exports = {stagingVersion, sourceFiles, prepare, registryMetadata, pairRuntime, candidateResult, promoteCandidate, stagingRuntimePending};
