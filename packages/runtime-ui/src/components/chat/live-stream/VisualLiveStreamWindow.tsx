@@ -472,10 +472,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Get visual frames
   const visualFrames = useMemo(() => getRenderableVisualFrames(frames), [frames]);
-  const rawVisualFrameCount = useMemo(
-    () => (Array.isArray(frames) ? frames.filter(frame => frame.type === 'visual').length : 0),
-    [frames]
-  );
 
   // Debug: Log when we have no visual frames but have a stream
   useEffect(() => {
@@ -836,7 +832,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const isRunning = status === 'running';
   const hasContent = frameSrc != null && !displayedFrameFailed;
   const hasAnnotations = annotations && annotations.length > 0;
-  const hasOnlyEmptyVisualFrames = rawVisualFrameCount > 0 && visualFrames.length === 0;
   const renderSurfaceWidth =
     currentFrame?.captureWidth ??
     (frameImageNaturalSize.width > 0 ? frameImageNaturalSize.width : null);
@@ -1914,12 +1909,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               <Loader2 className="stream-window-muted-text mt-4 h-6 w-6 animate-spin" />
             )}
           </div>
-        ) : hasOnlyEmptyVisualFrames || isPreview ? (
+        ) : isPreview ? (
           <div className="h-full w-full bg-black" />
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">
-            <div className="stream-window-muted-text flex items-center gap-2">
+            <div className="stream-window-muted-text flex flex-col items-center gap-3 px-4 text-center text-sm" role="status">
               <Loader2 className="h-8 w-8 animate-spin" />
+              <span>{t('liveStream.visualWindow.waitingForVisualContent')}</span>
             </div>
           </div>
         ) : (
