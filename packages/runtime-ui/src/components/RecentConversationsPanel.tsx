@@ -1051,12 +1051,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         account: remoteAccountLabel,
         devices: accountDevices.map(device => device.deviceId).sort(),
         employeeScope,
+        employeeFilter: filters.employee,
+        filteredEmployeeId: filters.employee === 'selected' ? normalizedEmployeeId : null,
       });
     }
 
     return JSON.stringify({
       remote: false,
       employeeId: normalizedEmployeeId,
+      employeeFilter: filters.employee,
     });
   }, [
     employeeId,
@@ -1064,6 +1067,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     remoteAccountLabel,
     accountDevices,
     employeeScope,
+    filters.employee,
   ]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const historyFetchInFlightRef = React.useRef(false);
@@ -2364,7 +2368,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   if (compact) {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1 pb-2">
-        <div ref={conversationListRef} className="min-h-0 flex-1 overflow-y-auto scrollbar-hide">
+        <div ref={conversationListRef} tabIndex={0} aria-label="Recent chat history" className="min-h-0 flex-1 overflow-y-auto">
           {isRemoteWorkspaceContext ? (
             <section aria-label="Starred chats" className="mb-2 border-b border-white/10 pb-2">
               {starredSummaries.map(summary => {
@@ -3129,7 +3133,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && (
         <div
           ref={conversationListRef}
-          className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
+          tabIndex={0}
+          aria-label="Recent chat history"
+          className={`min-h-0 overflow-y-auto px-1 pb-2 ${
             hideHeader ? 'flex-1' : 'flex-1 pb-3'
           }`}
         >
