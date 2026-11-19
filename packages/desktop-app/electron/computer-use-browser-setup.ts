@@ -81,10 +81,26 @@ export async function getComputerUseBrowserStatus(): Promise<ComputerUseBrowserS
   }
 }
 
+// Native messaging outlives the main app. Use its independent bundled Node so
+// an existing Chrome port does not keep the main executable alive during updates.
+function browserHostNodeExecutable(): string {
+  if (PathManager.isDevMode()) return PathManager.getNodeExecutablePath();
+  const resources = PathManager.getCanonicalDesktopResourceRoot();
+  if (!resources || !process.resourcesPath ||
+      fs.realpathSync(resources) !== fs.realpathSync(process.resourcesPath))
+    throw new Error('Original native browser runtime resources are unavailable.');
+  const node = path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime',
+    process.platform === 'win32' ? 'node.exe' : 'node');
+  const stat = fs.lstatSync(node);
+  if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(node) !== node)
+    throw new Error('Original bundled browser Node runtime is unavailable.');
+  return node;
+}
+
 /** Keep an existing host on the current generation without changing browser setup. */
 export function refreshComputerUseBrowserRegistration() {
   const { host } = browserExtensionRuntime();
-  return host.refreshExistingRegistration(PathManager.getUserDataPath());
+  return host.refreshExistingRegistration(PathManager.getUserDataPath(), browserHostNodeExecutable());
 }
 
 export async function setupComputerUseBrowser() {
@@ -94,7 +110,7 @@ export async function setupComputerUseBrowser() {
   const chromeBundle = process.platform === 'darwin' ? host.resolveMacChromeBundle() : undefined;
   const userData = PathManager.getUserDataPath();
   const prepared = prepare(resources, userData, scoped);
-  host.register(userData);
+  host.register(userData, undefined, browserHostNodeExecutable());
   if (chromeBundle) {
     await execute('/usr/bin/open', ['-a', chromeBundle, 'chrome://extensions'], { timeout: 10000 });
   }

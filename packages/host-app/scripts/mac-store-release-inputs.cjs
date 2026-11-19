@@ -21,7 +21,7 @@ function readProfile(pin){
  return {bytes,stamp:profileStamp(before)};
 }
 function unchangedProfile(pin,original){const current=readProfile(pin);need(current.stamp===original.stamp&&current.bytes.equals(original.bytes));}
-function readMacStoreRelease(sourceRoot){
+function readMacStoreRelease(sourceRoot,{baseOnly=false}={}){
  const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
  const {operatorPackageRoot}=operatorConfigurationRoots({sourceRoot,packagePath:'packages/host-app'});
  const file=path.join(operatorPackageRoot,'mac-store-release.json');
@@ -29,6 +29,7 @@ function readMacStoreRelease(sourceRoot){
  const original=files.read(file);
  if(!original?.bytes.equals(bytes))throw Error('Mac App Store operator release configuration changed');
  const value=parseRelease(JSON.parse(bytes));
- return {pin:{path:file,sha256:original.sha256},original,value};
+ const base={pin:{path:file,sha256:original.sha256},original,value};
+ return baseOnly?base:require('./mac-store-release-allocation.cjs').readSaved(sourceRoot,base)??base;
 }
 module.exports={parseRelease,readMacStoreRelease,readProfile,unchangedProfile};
