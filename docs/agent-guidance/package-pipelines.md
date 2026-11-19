@@ -92,8 +92,13 @@ start. Use **Cancel task** to request interruption of a specific agent workflow.
 
 ## Staging and explicit production approval
 
-Staging deployment, TestFlight, internal testing and their QA workflows run
-automatically after merges. Existing operator pauses remain authoritative.
+Staging deployment, TestFlight and internal testing run automatically after merges.
+As of 2026-11-19 Pipelines are plain build and deploy commands: Host and Mobile agent
+QA workflows are commented out, and post-deploy verify workflows (Public API
+`staging-readiness`, Mobile and SDK `verify-production`, Mac App Store publication
+wait) are removed. The Mac App Store branch is `build` → `production`
+(`pnpm run deploy`: upload, then submit for review). Checks will return as a
+separate test command rather than deploy gates. Existing operator pauses remain authoritative.
 
 Production boundaries declare `manualApproval: true`. In Account → Pipelines,
 inspect the candidate source and staging results, then select **Approve** on the
