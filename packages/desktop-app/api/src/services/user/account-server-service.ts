@@ -10,6 +10,16 @@ function applicationSessionCredential(origin: string, value: {sessionId: string;
  return 'aglit-session-v1.'+Buffer.from(JSON.stringify({origin,session:value.sessionId,csrf:value.csrfToken,expiresAt:value.expiresAt})).toString('base64url');
 }
 
+const renewalTimers=new Map<string,ReturnType<typeof setInterval>>();
+/** Hosted Google account sessions last 24h; keep the current one renewed (sliding) while it is valid. */
+function keepApplicationSessionRenewed(storage: FileStorageManager, session: UserOAuthSession) {
+ if(session.user.provider!=='google'||!session.tokens.refreshToken||session.tokens.accessToken.startsWith('aglit-session-v1.'))return;
+ const renew=()=>void import('../../routers/user-oauth-router')
+  .then(({UserOAuthRouter})=>UserOAuthRouter.renewPublicApiSessionIfDue(storage)).catch(()=>undefined);
+ if(!renewalTimers.has(storage.userDataPath)){const timer=setInterval(renew,15*60*1000);timer.unref?.();renewalTimers.set(storage.userDataPath,timer);}
+ if(Date.parse(session.session.expiresAt)-Date.now()<12*60*60*1000)renew();
+}
+
 /** Account API authorization is independent of Google/provider integration tokens.
  * Keep legacy hosted sessions on the original default server; selected account
  * servers always require their explicit persisted origin binding. */
@@ -21,6 +31,7 @@ export async function currentApplicationAuthorization(storage: FileStorageManage
  const origin=new URL(getPublicApiBaseUrl()).origin;
  if(selected&&account?.origin!==selected || account?.origin&&account.origin!==origin)return null;
  if(!account?.sessionId?.trim() || !account.csrfToken?.trim())return null;
+ keepApplicationSessionRenewed(storage,session);
  if(!account.origin){
   const host=new URL(origin).hostname;
   const originalSource=process.env.NODE_ENV==='development'&&['console.aglit.app','console.aglit.test','app.localhost','localhost','127.0.0.1'].includes(host)&&
