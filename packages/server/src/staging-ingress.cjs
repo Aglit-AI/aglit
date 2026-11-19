@@ -1,0 +1,353 @@
+'use strict';
+
+const http = require('node:http');
+const http2 = require('node:http2');
+const net = require('node:net');
+const tls = require('node:tls');
+const {X509Certificate} = require('node:crypto');
+const {parseArgs} = require('node:util');
+const {createGzip} = require('node:zlib');
+const {readPrivate} = require('./private-files.cjs');
+
+const stagingHost = 'staging.aglit.ai';
+const consoleHost = 'console.staging.aglit.ai';
+const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
+const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\\]+)*\/?$/i;
+const devicePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\\]+)*)?\/?$/i;
+const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
+const limits = {finite: 48, assets: 16, events: 24, health: 4, upgrades: 16};
+const retryHeaders = {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '2'};
+const hopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+
+function loadIngress(filename) {
+  const config = JSON.parse(readPrivate(filename, 32 * 1024));
+  const fields = ['consoleCertFile', 'consoleKeyFile', 'stagingCertFile', 'stagingKeyFile', 'stagingPort', 'tlsPort', 'version'];
+  if (!config || config.version !== 4 || Object.keys(config).sort().join() !== fields.join()) {
+    throw Error('invalid_ingress_config');
+  }
+  if (config.tlsPort === config.stagingPort ||
+      ![config.tlsPort, config.stagingPort].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)) {
+    throw Error('invalid_ingress_ports');
+  }
+  function loadTls(certFile, keyFile, hostname) {
+    const cert = readPrivate(certFile);
+    const key = readPrivate(keyFile);
+    const leaf = new X509Certificate(cert);
+    const now = Date.now();
+    if (!leaf.checkHost(hostname) || Date.parse(leaf.validFrom) > now || Date.parse(leaf.validTo) <= now) {
+      throw Error('invalid_ingress_certificate');
+    }
+    return {cert, key, leaf, context: tls.createSecureContext({cert, key, minVersion: 'TLSv1.2'})};
+  }
+  return {
+    tlsPort: config.tlsPort,
+    stagingPort: config.stagingPort,
+    stagingTls: loadTls(config.stagingCertFile, config.stagingKeyFile, stagingHost),
+    consoleTls: loadTls(config.consoleCertFile, config.consoleKeyFile, consoleHost),
+  };
+}
+
+function withoutHopHeaders(headers) {
+  const named = String(headers.connection || '').toLowerCase().split(',').map(x => x.trim());
+  return Object.fromEntries(Object.entries(headers).filter(([name]) =>
+    !name.startsWith(':') && !hopHeaders.includes(name) && !named.includes(name)));
+}
+
+function browserRoute(request, hostname, url) {
+  const destination = request.headers['sec-fetch-dest'];
+  const accept = request.headers.accept;
+  if (!['GET', 'HEAD'].includes(request.method) || request.headers.upgrade ||
+      request.headers['x-aglit-mobile-client'] === '1' || url.searchParams.get('client') === 'mobile' ||
+      /Aglit-Mobile/i.test(String(request.headers['user-agent'] || '')) ||
+      destination && !['document', 'iframe'].includes(destination) ||
+      accept && !/(?:text\/html|application\/xhtml\+xml|\*\/\*)/i.test(accept)) return null;
+  const pathname = url.pathname;
+  if (hostname === consoleHost && ['/', '/index.html'].includes(pathname)) {
+    return {path: '/remote-access/' + url.search};
+  }
+  if (hostname !== stagingHost) return null;
+  const route = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
+  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) || accountPage.test(route) || devicePage.test(route)) {
+    url.hostname = consoleHost;
+    return {redirect: url.href};
+  }
+  return null;
+}
+
+function isRetired(pathname) {
+  return /^\/(?:__vite|@|src\/|node_modules\/|hot(?:\/|$)|status$|__aglit-prod(?:\/|$))/.test(pathname) ||
+    pathname.includes('__vite_hmr');
+}
+
+function createAdmission() {
+  const active = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
+  const waitingAssets = new Set();
+  function admit(kind) {
+    if (active[kind] >= limits[kind]) return null;
+    active[kind]++;
+    return () => {
+      active[kind]--;
+      if (kind === 'assets') waitingAssets.values().next().value?.(admit('assets'));
+    };
+  }
+  function queueAsset(request, response, connect) {
+    if (waitingAssets.size >= 32) return false;
+    const stream = response.stream;
+    const cancel = () => finish(null);
+    const timer = setTimeout(cancel, 10_000);
+    timer.unref();
+    function finish(release) {
+      waitingAssets.delete(finish);
+      clearTimeout(timer);
+      request.off('aborted', cancel);
+      response.off('close', cancel);
+      stream?.off('close', cancel);
+      connect(release);
+    }
+    waitingAssets.add(finish);
+    request.once('aborted', cancel);
+    response.once('close', cancel);
+    stream?.once('close', cancel);
+    return true;
+  }
+  return {admit, queueAsset};
+}
+
+function sendBody(body, response, cancel) {
+  let timer;
+  const clear = () => { clearTimeout(timer); timer = undefined; };
+  body.on('pause', () => {
+    if (!timer && !body.readableEnded && !response.destroyed) {
+      timer = setTimeout(cancel, 30_000);
+      timer.unref();
+    }
+  });
+  body.on('resume', clear);
+  body.once('end', clear);
+  response.once('close', clear);
+  response.once('finish', clear);
+  body.pipe(response);
+}
+
+function incomingHeaders(request, route) {
+  const headers = withoutHopHeaders(request.headers);
+  if (route.alias && headers.origin === 'https://' + route.authority) {
+    headers.origin = 'https://' + route.upstream;
+  }
+  return {...headers, host: route.upstream, 'x-forwarded-proto': 'https', 'x-forwarded-host': route.upstream};
+}
+
+function outgoingHeaders(result, request, route, stagingPort) {
+  const headers = withoutHopHeaders(result.headers);
+  const origin = request.headers.origin;
+  if ((origin === 'https://' + route.upstream || route.alias && origin === 'https://' + route.authority) &&
+      ['http://' + route.upstream, 'https://' + route.upstream].includes(headers['access-control-allow-origin'])) {
+    headers['access-control-allow-origin'] = origin;
+  }
+  if (typeof headers['content-security-policy'] === 'string') {
+    const ws = 'wss://' + route.authority;
+    headers['content-security-policy'] = headers['content-security-policy'].replace(/connect-src ([^;]*)/, (directive, sources) =>
+      sources.split(/\s+/).includes(ws) ? directive : directive + ' ' + ws);
+  }
+  if (headers.location) {
+    let redirect;
+    try { redirect = new URL(headers.location); } catch {}
+    if (redirect) {
+      const loopback = ['127.0.0.1', 'localhost'].includes(redirect.hostname) && Number(redirect.port) === stagingPort;
+      const canonicalAlias = route.alias && redirect.origin === 'https://' + route.upstream;
+      const sameHostHttp = redirect.protocol === 'http:' && !redirect.port && redirect.hostname === route.hostname;
+      if (loopback || canonicalAlias || sameHostHttp) {
+        redirect.protocol = 'https:';
+        redirect.host = route.authority;
+        redirect.port = '';
+        headers.location = redirect.toString();
+      } else if (['https:', 'http:'].includes(redirect.protocol) &&
+          (redirect.hostname === 'aglit.ai' || redirect.hostname.endsWith('.aglit.ai')) &&
+          !stagingAuthority.test(redirect.host)) return null;
+    }
+  }
+  headers.vary = headers.vary ? headers.vary + ', Accept-Encoding' : 'Accept-Encoding';
+  return headers;
+}
+
+function acceptsGzip(value) {
+  return String(value || '').split(',').some(entry => {
+    const [name, ...params] = entry.trim().split(';');
+    const quality = params.find(p => p.trim().startsWith('q='));
+    return name === 'gzip' && (!quality || Number(quality.trim().slice(2)) > 0);
+  });
+}
+
+function startIngress(config) {
+  const {stagingTls, consoleTls, stagingPort} = config;
+  const {admit, queueAsset} = createAdmission();
+  const sockets = new Set(), sessions = new Set();
+  const tlsFor = hostname => hostname === consoleHost ? consoleTls : stagingTls;
+  function routeRequest(request) {
+    const authority = request.headers.host || request.headers[':authority'];
+    if (typeof authority !== 'string' || !stagingAuthority.test(authority) ||
+        !/^\/(?![/\\])/.test(request.url)) return null;
+    const hostname = authority.replace(/:443$/, '');
+    if (!tlsFor(hostname).leaf.checkHost(hostname)) return null;
+    const url = new URL(request.url, 'https://' + authority);
+    if (url.hostname !== hostname || isRetired(url.pathname)) return null;
+    const browser = browserRoute(request, hostname, url);
+    const alias = hostname === consoleHost;
+    return {authority, hostname, alias, upstream: alias ? authority.replace(/^console\./, '') : authority,
+      path: browser?.path || request.url, redirect: browser?.redirect, pathname: url.pathname};
+  }
+  const server = http2.createSecureServer({
+    cert: stagingTls.cert, key: stagingTls.key, minVersion: 'TLSv1.2', allowHTTP1: true,
+    SNICallback: (hostname, callback) => callback(null, tlsFor(hostname).context),
+    settings: {maxConcurrentStreams: 128},
+  }, (request, response) => {
+    const route = routeRequest(request);
+    if (!route) { response.writeHead(421).end(); return; }
+    if (route.redirect) {
+      response.writeHead(307, {location: route.redirect, 'cache-control': 'no-store'}).end();
+      return;
+    }
+    const health = ['GET', 'HEAD'].includes(request.method) && route.pathname === '/health';
+    const asset = request.method === 'GET' && immutableAsset.test(route.pathname);
+    const events = /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
+    const kind = health ? 'health' : asset ? 'assets' : events ? 'events' : 'finite';
+    function connect(release) {
+      if (request.aborted || response.destroyed) { release?.(); return; }
+      if (!release) {
+        request.resume();
+        response.writeHead(503, retryHeaders).end('Staging service busy. Retry shortly.');
+        return;
+      }
+      let upstream;
+      function fail() {
+        if (request.aborted || response.destroyed) return;
+        if (response.headersSent) response.destroy();
+        else response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
+      }
+      try {
+        upstream = http.request({
+          host: '127.0.0.1', port: stagingPort, agent: false, method: request.method,
+          path: route.path, headers: incomingHeaders(request, route),
+        }, result => {
+          result.once('error', fail);
+          const headers = outgoingHeaders(result, request, route, stagingPort);
+          if (!headers) {
+            result.resume();
+            response.writeHead(502, {'cache-control': 'no-store'}).end('Staging redirect refused.');
+            return;
+          }
+          const compress = request.method !== 'HEAD' && result.statusCode === 200 &&
+            !headers['content-encoding'] && /(?:text\/(?!event-stream)|javascript|json|svg)/i.test(String(headers['content-type'] || '')) &&
+            acceptsGzip(request.headers['accept-encoding']);
+          let body = result;
+          if (compress) {
+            delete headers['content-length'];
+            if (headers.etag && !headers.etag.startsWith('W/')) headers.etag = 'W/' + headers.etag;
+            headers['content-encoding'] = 'gzip';
+            const gzip = createGzip();
+            gzip.once('error', fail);
+            response.once('close', () => gzip.destroy());
+            body = result.pipe(gzip);
+          }
+          response.writeHead(result.statusCode, headers);
+          sendBody(body, response, () => {
+            upstream.destroy();
+            if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
+            else response.destroy();
+          });
+        });
+      } catch {
+        release();
+        response.writeHead(502, {'cache-control': 'no-store'}).end('Staging service unavailable.');
+        return;
+      }
+      upstream.once('close', release);
+      upstream.once('error', fail);
+      const cancel = () => upstream.destroy();
+      request.once('aborted', cancel);
+      response.once('close', cancel);
+      response.stream?.once('close', cancel);
+      request.pipe(upstream);
+    }
+    const slot = admit(kind);
+    // Only immutable renderer reads may wait. Protected POSTs are never retried.
+    if (slot || kind !== 'assets' || !queueAsset(request, response, connect)) connect(slot);
+  });
+
+  server.on('upgrade', (request, socket, head) => {
+    const route = routeRequest(request);
+    const release = route ? admit('upgrades') : null;
+    socket.on('error', () => socket.destroy());
+    if (!route) { socket.destroy(); return; }
+    if (!release) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    const upstream = net.connect({host: '127.0.0.1', port: stagingPort}, () => {
+      const headers = request.rawHeaders;
+      const forwarded = [];
+      for (let i = 0; i < headers.length; i += 2) {
+        const name = headers[i], lower = name.toLowerCase();
+        if (['host', 'x-forwarded-proto', 'x-forwarded-host'].includes(lower)) continue;
+        const value = route.alias && lower === 'origin' && headers[i + 1] === 'https://' + route.authority
+          ? 'https://' + route.upstream : headers[i + 1];
+        forwarded.push(name + ': ' + value);
+      }
+      forwarded.push('Host: ' + route.upstream, 'X-Forwarded-Proto: https', 'X-Forwarded-Host: ' + route.upstream);
+      upstream.write(request.method + ' ' + route.path + ' HTTP/' + request.httpVersion + '\r\n' + forwarded.join('\r\n') + '\r\n\r\n');
+      if (head.length) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+    upstream.once('close', release);
+    upstream.on('error', () => { upstream.destroy(); socket.destroy(); });
+    socket.once('close', () => upstream.destroy());
+  });
+
+  server.headersTimeout = 15_000;
+  server.on('session', session => {
+    sessions.add(session);
+    session.once('close', () => sessions.delete(session));
+  });
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  function stop() {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    const timer = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, 15_000);
+    timer.unref();
+    server.close(() => clearTimeout(timer));
+    server.closeIdleConnections?.();
+    for (const session of sessions) session.close();
+  }
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  server.once('close', () => {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  });
+  server.once('error', () => {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    console.error('staging_ingress_listen_failed');
+    process.exitCode = 1;
+  });
+  server.listen(config.tlsPort, '127.0.0.1', () => console.log('Staging HTTPS ingress ready'));
+  return server;
+}
+
+function runIngress(args) {
+  try {
+    const {values} = parseArgs({args, options: {config: {type: 'string'}, check: {type: 'boolean'}}});
+    const config = loadIngress(values.config);
+    if (values.check) console.log('Staging HTTPS ingress configuration valid');
+    else startIngress(config);
+  } catch {
+    console.error('staging_ingress_config_invalid');
+    process.exitCode = 1;
+  }
+}
+
+module.exports = {runIngress};
