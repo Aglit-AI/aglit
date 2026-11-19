@@ -40,9 +40,9 @@ export function ExpandableText({ text, title, className = '', children, image }:
         {image ? <SecureImage src={image.src} alt={image.alt} loading="lazy" className="h-10 w-14 shrink-0 rounded border border-neutral-200 object-cover" /> : null}
       </div>
       {isOpen ? (
-        <Dialog isOpen onClose={() => setIsOpen(false)} title={title} showHeaderIcon={false} maxWidth="lg">
+        <Dialog isOpen onClose={() => setIsOpen(false)} title={title} showHeaderIcon={false} maxWidth={image ? "4xl" : "lg"}>
           <div className="whitespace-pre-wrap break-words text-sm leading-6 text-neutral-800 [overflow-wrap:anywhere]">{text}</div>
-          {image && !image.previewOnly ? <SecureImage src={image.src} alt={image.alt} className="mt-4 max-h-[65vh] max-w-full rounded-lg object-contain" /> : null}
+          {image && !image.previewOnly ? <SecureImage src={image.src} alt={image.alt} className="mt-4 h-auto w-full rounded-lg object-contain" /> : null}
           {children}
         </Dialog>
       ) : null}
