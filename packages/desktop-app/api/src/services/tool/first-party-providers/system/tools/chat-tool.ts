@@ -1805,9 +1805,6 @@ export class ChatTool extends ChatInvocationTool {
       context
     );
     const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
-    const useDurableMailbox =
-      passiveCoordination || context?.metadata?.completionProofVerifier !== true;
-    const prompt = useDurableMailbox ? NATIVE_MAILBOX_CONTINUATION_PROMPT : nativeMessage;
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
     let imageAttachment: { path: string; mimeType: string } | undefined =
@@ -1859,11 +1856,29 @@ export class ChatTool extends ChatInvocationTool {
     }
     const focusResult = await this.maybeFocusSession(employeeId, sessionId, focusRequested, focusMode);
     const activeProviderOwnsSession = hasProviderInvocationOwnerForSession(sessionId);
+    const pendingMessages = container.resolve(PendingUserMessageService);
+    const scheduledOrigin = getScheduledTaskOrigin(context);
+    // A pre-seeded task chat can have timeline entries before its first native
+    // turn. Codex has no rollout cursor yet, so start that turn with the actual
+    // task instruction instead of waking a mailbox the provider must steer later.
+    const startsScheduledCodexThread =
+      provider === 'codex' &&
+      !codexResumeSessionId &&
+      !activeProviderOwnsSession &&
+      args.create_session_id?.trim() === sessionId &&
+      scheduledOrigin?.sessionId === sessionId &&
+      scheduledOrigin.employeeId === employeeId &&
+      scheduledOrigin.taskId === taskRunIdentity?.taskId &&
+      pendingMessages.peekNativeUserEntries(sessionId).length === 0;
+    const useDurableMailbox =
+      passiveCoordination ||
+      (!startsScheduledCodexThread && context?.metadata?.completionProofVerifier !== true);
+    const prompt = useDurableMailbox ? NATIVE_MAILBOX_CONTINUATION_PROMPT : nativeMessage;
     if (activeProviderOwnsSession || useDurableMailbox) {
       const clientMessageId = (
         args as SendMessageTextInput & { client_message_id?: string }
       ).client_message_id?.trim();
-      container.resolve(PendingUserMessageService).queue(sessionId, nativeMessage, {
+      pendingMessages.queue(sessionId, nativeMessage, {
         displayMessage: message,
         source: passiveCoordination ? 'agent_coordination' : 'send_message_follow_up',
         idempotencyKey: clientMessageId || `${sessionId}:timeline:${persistedMessage.sequence}`,
