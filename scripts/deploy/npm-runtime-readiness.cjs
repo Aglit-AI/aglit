@@ -33,7 +33,18 @@ async function manifest(selector) {
   need(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org' && !url.username && !url.password && !url.port, 'NPM_RUNTIME_PUBLIC_TARBALL');
   return value;
 }
-async function qualifiedVersion(platform, selector) {
+async function archiveAvailable(manifest) {
+  // npm can expose immutable metadata before the actual tarball is downloadable.
+  const response = await request(manifest.dist.tarball, {headers: {Range: 'bytes=0-0'}});
+  try {
+    if (response.status === 404) return false;
+    need(response.status === 200 || response.status === 206, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
+    return true;
+  } finally {
+    await response.body?.cancel();
+  }
+}
+async function qualifiedVersion(platform, selector, {requireArchives = false} = {}) {
   const selected = await manifest(selector);
   need(selected, 'NPM_RUNTIME_CHANNEL_UNAVAILABLE');
   const attestation = await manifest(selected.version + '.qualification');
@@ -51,6 +62,10 @@ async function qualifiedVersion(platform, selector) {
     need(result.status === 'fulfilled' && result.value && result.value.version === proof.packages[index].version && result.value.dist.integrity === proof.packages[index].integrity && !Object.keys(result.value.dependencies || {}).length, 'NPM_RUNTIME_PART_UNAVAILABLE');
     need(result.value.os?.length === 1 && result.value.os[0] === selected.os[0] && result.value.cpu?.length === 1 && result.value.cpu[0] === selected.cpu[0], 'NPM_RUNTIME_PART_PLATFORM');
     need(selected.dependencies[name + '-part-' + String(index).padStart(2, '0')] === 'npm:@aglit-ai/cli@' + result.value.version, 'NPM_RUNTIME_PART_ALIAS');
+  }
+  if (requireArchives) {
+    const availability = await Promise.all([selected, attestation, ...parts.map(result => result.value)].map(archiveAvailable));
+    need(availability.every(Boolean), 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');
   }
   return {platform, ...(proof.aglitDesktopEnvironment ? {aglitDesktopEnvironment:proof.aglitDesktopEnvironment} : {}), version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity,
     ...(contract.isStagingBuildCustody(proof.inspection.kind) ? {stagingBuildCustody: true} : {})};
@@ -98,4 +113,4 @@ async function waitForReady(read, {timeoutMs = 0, intervalMs = 15000, onWaiting}
     }
   }
 }
-module.exports = {request, manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady, waitForReady};
+module.exports = {request, manifest, archiveAvailable, qualifiedVersion, ready, publishedInspection, assertLatestReady, waitForReady};

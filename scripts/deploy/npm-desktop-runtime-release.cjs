@@ -520,7 +520,10 @@ async function waitPublishedPackages(packages, context, manifests) {
         if (!value) waiting.push(batch[index]);
         else {
           need(value.dist.integrity === item.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
-          if (context.staging) require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifest, {integrity: item.integrity}, null);
+          if (context.staging) {
+            require('./npm-package-release.cjs').registryMetadata({versions: {[value.version]: value}}, manifest, {integrity: item.integrity}, null);
+            if (!await registry.archiveAvailable(value)) waiting.push(batch[index]);
+          }
         }
       }
     }
@@ -648,7 +651,7 @@ function runtimeQualification(plan, packages) {
 async function publishOriginal(context, channel) {
   const version = selectedRuntimeVersion(context);
   let existing;
-  try { existing = await registry.qualifiedVersion(context.built.platform, version); }
+  try { existing = await registry.qualifiedVersion(context.built.platform, version, {requireArchives: context.staging}); }
   catch (error) { need(['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(error.message), error.message); }
   if (existing) {
     need(channel === 'staging' || !existing.stagingBuildCustody, 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
@@ -867,7 +870,7 @@ function cleanup(packages, directory) {
 }
 async function verify(channel) {
   return withOriginal(channel, {}, async context => {
-    const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, selectedRuntimeVersion(context)), channel} : await registry.ready(context.built.platform, channel, context.built.aglitDesktopEnvironment);
+    const result = channel === 'staging' ? {...await registry.qualifiedVersion(context.built.platform, selectedRuntimeVersion(context), {requireArchives: true}), channel} : await registry.ready(context.built.platform, channel, context.built.aglitDesktopEnvironment);
     need(result.sourceCommit === context.built.source && result.version === context.built.version, 'NPM_RUNTIME_PUBLIC_SOURCE_DIFFERS');
     const zip = context.built.assets.find(asset => asset.name.endsWith('.zip')); need(result.archiveSha256 === zip?.sha256, 'NPM_RUNTIME_PUBLIC_ARCHIVE_DIFFERS');
     context.assert(); return result;
