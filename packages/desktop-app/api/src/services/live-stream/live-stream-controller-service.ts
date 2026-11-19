@@ -780,10 +780,11 @@ export class LiveStreamControllerService implements LiveStreamController {
         }
       } else if (
         canBroadcastFrame &&
-        eventStreamType === 'browser' &&
-        finalEvent.captureTransport === 'native-screenshot-frames'
+        (finalEvent.captureTransport === 'native-screenshot-frames' ||
+          (Boolean(finalEvent.registeredDeviceId) && finalEvent.streamId === `device:${finalEvent.registeredDeviceId}`) ||
+          eventStreamType === 'terminal')
       ) {
-        // Scoped Browser Use calls can run while the chat has no active model turn.
+        // Scoped tool actions can publish while the chat has no active model turn.
         emitEventToSession(sessionId, eventPayload, employeeId);
       } else {
         verboseLog(`[LiveStreamControllerService] No session for live_stream_event:`, {

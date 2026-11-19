@@ -10,6 +10,8 @@ import { PathManager } from '../../utils/path-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { customerPhoneScope } from '../devices/customer-phone-scope';
 import { resolveAssignedDeviceConnection } from '../devices/registered-device-service';
+import { admitRegisteredDevice } from '../devices/registered-device-admission';
+import { publishRegisteredDeviceToolStream } from '../devices/registered-device-tool-stream';
 import { rewriteTartGuestBridgeUrl } from '../tool/first-party-providers/common/tart-guest-gateway';
 import { getBridgeToken } from '../tool/first-party-providers/iphone/tools/iphone-bridge-request';
 import { assertCanonicalChatScope } from '@aglit-ai/runtime-api/node/conversations/canonical-chat-scope';
@@ -107,7 +109,14 @@ export class MobileComputerService {
         await fs.writeFile(screenshotPath, Buffer.from(result.image.data, 'base64'), { flag: 'wx', mode: 0o600 });
         imageAssetUri = `/session-assets/${encodeURIComponent(employeeId)}/${encodeURIComponent(sessionId)}/iphone/${name}`;
       }
-      const evidence = { registeredDeviceId: deviceId, imageAssetUri, screenshotPath };
+      let streamId: string | undefined;
+      if (imageAssetUri) {
+        const current = await admitRegisteredDevice(employeeId, { deviceId }, 'screen_view').catch(() => null);
+        if (current && JSON.stringify(current.connection) === binding) {
+          streamId = await publishRegisteredDeviceToolStream(current.device, context, imageAssetUri);
+        }
+      }
+      const evidence = { registeredDeviceId: deviceId, streamId, imageAssetUri, screenshotPath };
       return { content: [{ type: 'text' as const, text: result.output || 'Phone control completed.' }, ...(result.image ? [result.image] : [])],
         structuredContent: { success: true, ...evidence }, _meta: evidence };
     } finally {

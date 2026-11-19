@@ -406,6 +406,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     const dedupedStreams = liveStreams.filter(stream => {
       // Older chats can contain peripheral snapshots from before Console owned device control.
       if (stream.registeredDeviceId && isDesktopStream(stream) &&
+          stream.streamId !== `device:${stream.registeredDeviceId}` &&
+          stream.streamId !== `android:${stream.registeredDeviceId}` &&
           !stream.sessionId?.startsWith('stream-only-')) return false;
       const sessionKey = stream.sessionId ?? 'unknown-session';
       const streamKey = `${sessionKey}:${stream.streamId}`;
@@ -459,7 +461,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       if (isTerminalStream(stream) || isFileStream(stream)) return false;
       return (
         getVisualFrames(stream).length > 0 ||
-        Boolean(stream.registeredDeviceId && isStreamRunning(stream))
+        ((stream.registeredDeviceId || stream.captureTransport === 'native-screenshot-frames') &&
+          isStreamRunning(stream))
       );
     });
   }, [orderedStreams]);

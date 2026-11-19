@@ -15,7 +15,7 @@ import { openAndroidVideoStream } from './android-video-source';
 import { Readable } from 'node:stream';
 import { admitRegisteredDevice } from '../../../../devices/registered-device-admission';
 import { container } from 'tsyringe';
-import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { publishRegisteredDeviceToolStream } from '../../../../devices/registered-device-tool-stream';
 import { androidVerificationEditor, fillRevealedAndroidVerification } from './android-verification-input';
 
 type AdbDevice = {
@@ -275,27 +275,17 @@ export class AndroidTool extends BaseTool {
           if (context.abortSignal?.aborted) throw Error('Android stream cancelled');
           if (JSON.stringify(await admitRegisteredDevice(context.employeeId, { androidSerial: serial }, 'screen_view')) !== binding)
             throw Error('Registered Android ownership or routing changed');
-          const streamId = `android:${admitted.device.deviceId}`;
-          const timestamp = Date.now();
-          await container.resolve(LiveStreamControllerService).publishEvent(context.employeeId, context.sessionId, {
-            streamId,
-            sessionId: context.sessionId,
-            employeeId: context.employeeId,
-            registeredDeviceId: admitted.device.deviceId,
-            appId: 'desktop',
-            appName: admitted.device.displayName,
-            appIcon: admitted.device.icon,
-            windowId: streamId,
-            windowName: admitted.device.displayName,
-            displayName: admitted.device.displayName,
-            desktopPlatform: 'android',
-            status: 'running',
-            timestamp,
-            frames: [{ type: 'visual', path: String(capture.sessionAssetUri), timestamp }],
-          });
-          result = { ...capture, streamId, registeredDeviceId: admitted.device.deviceId, streamType: 'registered-device' };
+          result = capture;
         } else {
           result = await registered.executeControlAction(action, { ...args, serial: connection.serial }, context);
+        }
+        if (action !== 'fill_verification_code') {
+          const current = await admitRegisteredDevice(context.employeeId, { deviceId: admitted.device.deviceId }, 'screen_view').catch(() => null);
+          if (current && JSON.stringify(current.connection) === JSON.stringify(connection)) {
+            const framePath = typeof result.sessionAssetUri === 'string' ? result.sessionAssetUri : undefined;
+            const streamId = await publishRegisteredDeviceToolStream(current.device, context, framePath);
+            if (streamId) result = { ...result, streamId, registeredDeviceId: current.device.deviceId, streamType: 'registered-device' };
+          }
         }
       }
       const payload: Record<string, unknown> = {
