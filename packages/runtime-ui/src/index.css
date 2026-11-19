@@ -2150,28 +2150,6 @@ html.aglit-mobile-webview-embed
   padding-top: 0 !important;
 }
 
-.aglit-stream-edge-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  filter: blur(18px);
-  opacity: 0.8;
-}
-
-.aglit-stream-edge-viewport:has(.aglit-stream-edge-backdrop) [data-testid='webrtc-live-stream-surface'],
-.aglit-stream-edge-viewport:has(.aglit-stream-edge-backdrop) video {
-  /* The focused stream surface otherwise forces a black background. */
-  background: transparent !important;
-}
-
-@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
-  .aglit-stream-edge-backdrop {
-    display: none;
-  }
-}
-
 .aglit-new-chat-stream-stage {
   position: relative;
   inset: auto;
@@ -3728,17 +3706,29 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   padding: 12px 24px 8px;
 }
 
+/* Desktop dropdowns share the glass shell. Mobile keeps the original pill
+   buttons; portalled popovers keep their own surfaces in every layout. */
+@media (min-width: 641px) {
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup],
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-device-selector-slot'] button[aria-label='Assigned device'] {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 10px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup]:hover:not(:disabled),
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-expanded='true'] {
+    background: rgb(255 255 255 / 0.28);
+  }
+}
+
 .aglit-new-chat-composer-surface .aglit-new-chat-composer {
   /* A solid typing area joins the glass header, without another inset card. */
   background: #fff;
   border: 0;
   border-radius: 0 0 31px 31px;
   box-shadow: none;
-}
-
-.aglit-new-chat-composer-surface:focus-within {
-  outline: 2px solid rgb(82 82 82 / 0.45);
-  outline-offset: 3px;
 }
 
 @media (prefers-reduced-transparency: reduce) {
