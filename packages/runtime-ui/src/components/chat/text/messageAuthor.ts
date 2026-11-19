@@ -45,20 +45,6 @@ export const getMessageAuthor = (message: { metadata?: Record<string, unknown> }
 export const getPersistedMessageSpeaker = (message: { metadata?: Record<string, unknown> }) =>
   readPersistedSpeaker(message, new Set(['agent', 'user', 'system', 'unknown']));
 
-/** A generated preview has no sender. A projected message keeps its own provenance. */
-export const resolveFallbackRequestMetadata = (
-  hiddenMessage: { metadata?: Record<string, unknown> } | undefined,
-  isTaskPreview: boolean
-): Record<string, unknown> => {
-  if (!hiddenMessage) return { source: isTaskPreview ? 'task_preview' : 'chat_preview' };
-  const metadata = hiddenMessage.metadata;
-  return {
-    ...(metadata?.author ? { author: metadata.author } : {}),
-    ...(typeof metadata?.source === 'string' ? { source: metadata.source } : {}),
-    ...(typeof metadata?.sourceDetail === 'string' ? { sourceDetail: metadata.sourceDetail } : {}),
-  };
-};
-
 export const resolveMessageSenderLabel = ({
   message,
   isAssistantMessage,
@@ -93,8 +79,6 @@ export const resolveMessageSenderLabel = ({
     const name = agentName?.trim();
     return name || 'Assistant';
   }
-  if (source === 'task_preview') return 'Task preview';
-  if (source === 'chat_preview') return 'Chat preview';
   if (source === 'tool_rejection_reason') return 'Approval decision';
   if (source === 'agent_tool_withdrawal') return 'Agent';
   // The backend marks scheduler dispatches separately from authenticated authors.

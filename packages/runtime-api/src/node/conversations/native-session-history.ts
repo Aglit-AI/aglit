@@ -1,3 +1,4 @@
+import type { SessionConversation } from '@aglit-ai/types';
 import { employeeStoragePath } from '../identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1049,12 +1050,19 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         },
       } : message;
     });
+    // Tool-heavy native item pages may contain replies with no corresponding input.
+    // Keep the original delivery message on the initial page without advancing its cursor.
+    const originalRequest = ownsDelivery && !options.messageCursor && offset === 0 &&
+      options.messageLimit > 0 && !messages.some(message => message.role === 'user')
+      ? conversation.messages?.find((message: SessionConversation['messages'][number]) =>
+          message.role === 'user' && message.hidden !== true)
+      : undefined;
     const creation = options.compactHistory ? null : await readNativeTaskCreationMessage(
       scope.sessionPath, scope.employeeId, conversation.id, !ownsDelivery
     );
     return { ...conversation, ...read.conversation, id: conversation.id,
       agentName: conversation.agentName || read.conversation.agentName,
-      messages: creation ? [creation, ...messages] : messages,
+      messages: [...(creation ? [creation] : []), ...(originalRequest ? [originalRequest] : []), ...messages],
       sessionContext: { ...conversation.sessionContext, ...read.conversation.sessionContext as Record<string, unknown>,
       nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
       totalMessages: read.hasMore ? undefined : options.messageCursor ? offset + messages.length : all.length,

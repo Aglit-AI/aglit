@@ -3360,8 +3360,9 @@ export class ChatHistoryService {
 
     // A bounded newest page can omit the original ask when later follow-ups or a long
     // assistant/tool tail fill the window. Always pin the first visible user turn onto the
-    // initial page so scrolling to the top still shows what the user originally asked.
-    if (!options.compactHistory && options.includeMessages && messageOffset === 0 && loadedMessageCount > 0) {
+    // initial page, including compact history. Keep it outside pagination counts.
+    if (options.includeMessages && messageOffset === 0 && loadedMessageCount > 0 &&
+        (!options.compactHistory || hasOlderMessages || !messages.some(message => message.role === 'user'))) {
       const [originalUserAsk] = await this.loadConversationMessages(sessionPath, [], {
         readLimit: 1,
         onlyUserMessages: true,
@@ -4385,7 +4386,7 @@ ${toolsList}
       ...(options.onlyUserMessages ? { roles: ['user'] as Array<'user'> } : {}),
       predicate: (entry: SessionTimelineLogEntry) =>
         options.onlyUserMessages
-          ? entry.role === 'user' && isVisibleProjectedMessageEntry(entry)
+          ? entry.role === 'user' && entry.hidden !== true && isVisibleProjectedMessageEntry(entry)
           : options.primaryCardsOnly
             ? isPrimaryTimelineLogEntry(entry)
             : isVisibleProjectedMessageEntry(entry),

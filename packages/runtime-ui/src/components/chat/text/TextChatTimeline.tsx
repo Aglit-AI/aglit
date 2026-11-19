@@ -37,10 +37,7 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
-import {
-  isGenericConversationTitle,
-  resolveDisplayUserRequestText,
-} from '../../../utils/conversationDisplayTitle';
+import { resolveDisplayUserRequestText } from '../../../utils/conversationDisplayTitle';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
@@ -84,7 +81,7 @@ import {
   resolveCompletedTodoProofItemFromTodo,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
-import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAuthor';
+import { getMessageAuthor } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { addTaskReassignmentEntries } from './taskReassignmentTimeline';
@@ -353,55 +350,26 @@ export function buildTimelineItems(
   // that predate explicit sequence metadata.
   const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
   const displayMessages: typeof orderedVisibleMessages = [...orderedVisibleMessages];
-  const resolveFallbackUserRequest = (): SessionMessage | null => {
-    const context =
-      session.sessionContext && typeof session.sessionContext === 'object'
-        ? (session.sessionContext as Record<string, unknown>)
-        : null;
-    const hiddenUsers = allMessages.filter(
-      message =>
-        message.role === 'user' &&
-        message.hidden === true &&
-        message.metadata?.source !== 'agent_coordination'
+  // Some older task launches saved their original request as a hidden row.
+  // Keep the saved identity and author when displaying that message.
+  if (!hasOlderMessages && !displayMessages.some(message => message.role === 'user')) {
+    const savedRequest = allMessages.find(message =>
+      message.role === 'user' &&
+      message.hidden === true &&
+      !isCompletionProofNagMessage(message) &&
+      typeof message.content === 'string' &&
+      message.metadata?.source !== 'agent_coordination' &&
+      message.metadata?.source !== 'hidden_queued_user_message' &&
+      message.metadata?.source !== 'task_provider_recovery' &&
+      message.metadata?.source !== 'native_user_input_pending' &&
+      ((message.metadata?.source === 'p1_chat' &&
+        message.metadata.sourceDetail === 'background_task_execution' &&
+        message.metadata.timelineSequence === 1) ||
+        /(?:^|\n)(?:Task title:|User Request:)/i.test(message.content)) &&
+      resolveDisplayUserRequestText(message.content)
     );
-    let hiddenUser: SessionMessage | undefined;
-    let hiddenContent = '';
-    for (const candidate of hiddenUsers) {
-      const displayText = resolveDisplayUserRequestText(candidate.content);
-      if (displayText) {
-        hiddenUser = candidate;
-        hiddenContent = displayText;
-        break;
-      }
-    }
-    const content =
-      hiddenContent ||
-      resolveDisplayUserRequestText(
-        typeof context?.firstUserMessage === 'string' ? context.firstUserMessage : ''
-      ) ||
-      resolveDisplayUserRequestText(
-        typeof context?.recentPreviewFirstMessage === 'string'
-          ? context.recentPreviewFirstMessage
-          : ''
-      ) ||
-      (!isGenericConversationTitle(session.title) ? session.title.trim() : '');
-    if (!content) {
-      return null;
-    }
-    return {
-      id: `${session.id}:display-user-request`,
-      sessionId: session.id,
-      role: 'user',
-      content,
-      timestamp: hiddenUser?.timestamp ?? session.startTime ?? new Date(0),
-      hidden: false,
-      metadata: resolveFallbackRequestMetadata(hiddenUser, Boolean(resolveSessionTaskId(session))),
-    };
-  };
-  if (!displayMessages.some(message => message.role === 'user')) {
-    const fallbackUserRequest = hasOlderMessages ? null : resolveFallbackUserRequest();
-    if (fallbackUserRequest) {
-      displayMessages.unshift(fallbackUserRequest);
+    if (savedRequest) {
+      displayMessages.unshift({ ...savedRequest, hidden: false });
     }
   }
   const sourceMessages = displayMessages;
@@ -906,7 +874,7 @@ export function buildTimelineItems(
       }
       // A reopened page may start mid-turn with the user message on an older page.
       if (displayMessage.role === 'assistant' && !includeHiddenMessages &&
-          !hasSeenDisplayUserMessage && !hasOlderMessages) {
+          hasVisibleUserMessage && !hasSeenDisplayUserMessage && !hasOlderMessages) {
         return;
       }
       let messageText = resolveContentText(displayMessage.content).trim();
@@ -2152,11 +2120,7 @@ type BuiltTimelineCacheEntry = {
   todos: SessionTodoItem[] | undefined;
   includeHiddenMessages: boolean;
   hidePrewarmGreeting: boolean;
-  title: string;
-  startTime: SessionConversation['startTime'] | undefined;
   hiddenUntilUserMessage: boolean;
-  firstUserMessage: unknown;
-  recentPreviewFirstMessage: unknown;
   items: TextChatTimelineItem[];
 };
 
@@ -2185,6 +2149,9 @@ const fingerprintTimelineContent = (
       message.status,
       message.hidden,
       message.metadata?.author,
+      message.metadata?.source,
+      message.metadata?.sourceDetail,
+      message.metadata?.completionProofFollowUp,
       message.metadata?.timelineSequence,
     ])
   );
@@ -2207,17 +2174,6 @@ let collapsedTimelineCache = new WeakMap<
   TextChatTimelineItem[],
   WeakMap<object, CollapsedTimelineCacheEntry>
 >();
-
-const readSessionContextField = (
-  session: SessionConversation | null | undefined,
-  field: string
-): unknown => {
-  const context = session?.sessionContext;
-  if (!context || typeof context !== 'object') {
-    return undefined;
-  }
-  return (context as Record<string, unknown>)[field];
-};
 
 const resolveBuiltTimelineCacheKey = (session: SessionConversation): object | null => {
   if (Array.isArray(session.messages)) {
@@ -2255,12 +2211,7 @@ export function getMemoizedBuiltTimelineItems(
     existing.todos === todos &&
     existing.includeHiddenMessages === includeHiddenMessages &&
     existing.hidePrewarmGreeting === hidePrewarmGreeting &&
-    existing.title === (session.title ?? '') &&
-    existing.startTime === session.startTime &&
-    existing.hiddenUntilUserMessage === (session.sessionContext?.hiddenUntilUserMessage === true) &&
-    existing.firstUserMessage === readSessionContextField(session, 'firstUserMessage') &&
-    existing.recentPreviewFirstMessage ===
-      readSessionContextField(session, 'recentPreviewFirstMessage')
+    existing.hiddenUntilUserMessage === (session.sessionContext?.hiddenUntilUserMessage === true)
   ) {
     return existing.items;
   }
@@ -2273,11 +2224,7 @@ export function getMemoizedBuiltTimelineItems(
       todos,
       includeHiddenMessages,
       hidePrewarmGreeting,
-      title: session.title ?? '',
-      startTime: session.startTime,
       hiddenUntilUserMessage: session.sessionContext?.hiddenUntilUserMessage === true,
-      firstUserMessage: readSessionContextField(session, 'firstUserMessage'),
-      recentPreviewFirstMessage: readSessionContextField(session, 'recentPreviewFirstMessage'),
       items,
     });
   }
