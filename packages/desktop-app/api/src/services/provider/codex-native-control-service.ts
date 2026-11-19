@@ -188,6 +188,32 @@ export class CodexNativeControlService {
     if (target) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
   }
 
+  /** A confirmed native close retires focus while retaining the stream's last frame. */
+  async closeRegistryTarget(context: NativeControlContext, streamId: string): Promise<void> {
+    const state = this.state(context);
+    const operation = state.queue.then(async () => {
+      const target = [...state.targets.values()].find(value => value.streamId === streamId);
+      if (!target) return;
+      await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
+      state.targets.delete(target.key);
+      this.persistTargets(context, state);
+    });
+    state.queue = operation.then(() => {}, () => {});
+    await operation;
+  }
+
+  private persistTargets(context: NativeControlContext, state: SessionState): void {
+    const directory = path.join(context.sessionPath, 'native-control');
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const bindingsPath = path.join(directory, 'targets.json');
+    // Icons belong in snapshots, not the bounded routing receipt.
+    const bindings = JSON.stringify([...state.targets.values()].slice(-128).map(({ appIcon, faviconUrl, ...target }) => target));
+    if (!fs.existsSync(bindingsPath) || fs.readFileSync(bindingsPath, 'utf8') !== bindings) {
+      fs.writeFileSync(`${bindingsPath}.tmp`, bindings, { mode: 0o600 });
+      fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
+    }
+  }
+
   /** Routing bindings come from native observations, not caller ownership claims.
    * Callers must pass through registry authorization before reading them. */
   async listBrowserTargets(context: NativeControlContext): Promise<CodexNativeTarget[]> {
@@ -406,16 +432,7 @@ export class CodexNativeControlService {
           state.targets.delete(target.key);
         }
       }
-      const directory = path.join(context.sessionPath, 'native-control');
-      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const bindingsPath = path.join(directory, 'targets.json');
-      // Icons live in the audited presentation/stream snapshots, not the bounded
-      // routing receipt; embedded app/site images must not inflate that file.
-      const bindings = JSON.stringify([...state.targets.values()].slice(-128).map(({ appIcon, faviconUrl, ...target }) => target));
-      if (!fs.existsSync(bindingsPath) || fs.readFileSync(bindingsPath, 'utf8') !== bindings) {
-        fs.writeFileSync(`${bindingsPath}.tmp`, bindings, { mode: 0o600 });
-        fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
-      }
+      this.persistTargets(context, state);
     }
     const openBackend = nativeRecord(meta['aglit/openAutomationCapture']).backend;
     const browser = openBackend === 'open-browser-use' || !windowsCapture && nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';

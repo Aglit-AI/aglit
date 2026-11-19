@@ -28,6 +28,8 @@ const {runnerWaitReason}=require('./pipeline-controller-protocol.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
+// An agent workflow that never reports would otherwise hold its run for hours.
+const DEFAULT_AGENT_TIMEOUT_MINUTES = 5;
 const digest = input => crypto.createHash('sha256').update(input).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 const scriptKey = node => node.shellCommand ? 'shell:' + node.key : node.packageSource ? node.packageSource + '/' + node.command : node.command;
@@ -158,7 +160,7 @@ function createDevicePipelineService(options = {}) {
     if(reason===null)delete record.admissionHold;else record.admissionHold=reason;
     record.admissionHoldRevision=revision+1;record.updatedAt=now();save();return clone(record);
   }
-  function pipeline(id) { if (!safeId(id) || !state.pipelines[id]) throw Error('Pipeline not found'); return state.pipelines[id]; }
+  function pipeline(id, includeDeleted=false) { if (!safeId(id) || !state.pipelines[id] || state.pipelines[id].deletedAt && !includeDeleted) throw Error('Pipeline not found'); return state.pipelines[id]; }
   function runPath(pipelineId, runId) {
     if (!safeId(pipelineId) || !safeId(runId)) throw Error('Invalid pipeline run identity');
     return path.join(stateRoot,'runs',pipelineId,runId + '.json');
@@ -297,6 +299,7 @@ function createDevicePipelineService(options = {}) {
     const definitions=(await discover(record,commit)).filter(value=>!record.selectedConfigPaths||record.selectedConfigPaths.includes(value.configPath));
     for (const current of definitions) {
       const previous=state.pipelines[current.id];
+      if(previous?.deletedAt)continue;
       const changed=await affected(record,previous,current);
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
       state.pipelines[current.id]={...previous,...current,
@@ -310,7 +313,7 @@ function createDevicePipelineService(options = {}) {
         state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
       delete state.pipelines[current.id].configurationError;
     }
-    record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
+    record.sourceCommit=commit; record.pipelineIds=definitions.filter(value=>!state.pipelines[value.id]?.deletedAt).map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
     save();
   }
   function validateRepositorySelection(input) {
@@ -445,7 +448,7 @@ function createDevicePipelineService(options = {}) {
     if(closed)return;
     // Source refresh coalesces new commits in one pending slot. Only the
     // current run can release its active slot through normal settlement.
-    if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
+    if (value.deletedAt || !value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
     if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
     const owner=repo(value.repositoryId);
@@ -560,6 +563,15 @@ function createDevicePipelineService(options = {}) {
         command.status='pending';
         continue;
       }
+      // Time out unreported agent workflows through the original cancellation
+      // path, without marking the run as user-cancelled.
+      const timeoutNode=run.nodes.find(value=>value.key===command.key);
+      if((attempt.kind==='agent'||attempt.kind==='remote'&&(attempt.execution?.kind==='agent'||Boolean(timeoutNode?.agent)))&&
+          command.status==='running'&&attempt.closureConfirmed!==true&&!attempt.timeoutRequestedAt){
+        const minutes=timeoutNode?.agentTimeoutMinutes??DEFAULT_AGENT_TIMEOUT_MINUTES,started=Date.parse(attempt.startedAt);
+        if(Number.isFinite(started)&&Date.now()-started>=minutes*60_000){attempt.timeoutRequestedAt=now();attempt.timeoutMinutes=minutes;}
+      }
+      const cancellationRequested=Boolean(command.cancelRequestedAt||run.cancelRequestedAt||attempt.timeoutRequestedAt);
       if (attempt.kind==='agent') {
         if(!attempt.task&&options.agentAdapter?.recoverAdmission)try{
           attempt.task=await options.agentAdapter.recoverAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
@@ -567,7 +579,7 @@ function createDevicePipelineService(options = {}) {
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         // A cancellation can close a lost local admission only when the task
         // runtime atomically proves it never queued and fences late enqueue.
-        if(!attempt.task&&(command.cancelRequestedAt||run.cancelRequestedAt)&&options.agentAdapter?.cancelUnstartedAdmission)try{
+        if(!attempt.task&&cancellationRequested&&options.agentAdapter?.cancelUnstartedAdmission)try{
           const receipt=await options.agentAdapter.cancelUnstartedAdmission({admissionKey:attempt.id,pipelineId:run.pipelineId,
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision});
           if(receipt?.status==='cancelled'&&receipt.closureConfirmed===true&&typeof receipt.completedAt==='string'&&Number.isFinite(Date.parse(receipt.completedAt))){
@@ -578,7 +590,7 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
-          if ((command.cancelRequestedAt || run.cancelRequestedAt) && options.agentAdapter.cancelAdmittedWorkflow) {
+          if (cancellationRequested && options.agentAdapter.cancelAdmittedWorkflow) {
             await options.agentAdapter.cancelAdmittedWorkflow({admissionKey:attempt.id,pipelineId:run.pipelineId,
               runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,task:clone(attempt.task)});
           }
@@ -602,6 +614,7 @@ function createDevicePipelineService(options = {}) {
           const cancellationAt = Math.max(
             Date.parse(command.cancelRequestedAt) || 0,
             Date.parse(run.cancelRequestedAt) || 0,
+            Date.parse(attempt.timeoutRequestedAt) || 0,
           );
           const canCancel = attempt.execution ? options.executionAdapter.cancel : options.executionAdapter.recoverAdmission;
           // Older controllers marked agent cancellation sent on mere admission.
@@ -824,10 +837,19 @@ function createDevicePipelineService(options = {}) {
       } catch { /* Shared push failures must not block Pipeline progression. */ }
     }
   }
+  function settleTimedOutAgents(run) {
+    for (const command of run.commands) {
+      const attempt=command.attempts.at(-1);
+      if(!attempt?.timeoutRequestedAt||attempt.closureConfirmed!==true||attempt.status==='succeeded'||attempt.timeoutSettled)continue;
+      command.status=attempt.status='failed';attempt.timeoutSettled=true;
+      attempt.error='Agent workflow timed out after '+attempt.timeoutMinutes+' minutes without reporting an outcome';
+    }
+  }
   async function advance(value) {
     if(!value.activeRunId)return;
     const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
     await reconcile(run);
+    settleTimedOutAgents(run);
     await observeRetainedRepairs(run);
     settleCancelledSteps(run);
     // A later command's preparation failure must not hide an already completed
@@ -1020,6 +1042,7 @@ function createDevicePipelineService(options = {}) {
       }
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
+        if(value.deletedAt)continue;
         try{await recoverInterruptedBuilds(value);}catch{}
         try{await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
@@ -1208,17 +1231,48 @@ function createDevicePipelineService(options = {}) {
     }),
     listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
     listPipelines:scope=>readOnly(()=>({pipelines:Object.values(state.pipelines).filter(value=>{
+      if(value.deletedAt)return false;
       if(value.activeRunId || value.status!=='configuration-error')return true;
       const repository=repo(value.repositoryId);
       return repository.pipelineIds.includes(value.id) ||
         repository.configurationErrors.some(error=>error.configPath===value.configPath);
     }).map(safePublicPipeline),
       ...(scope?{runnerActivity:external().listRunnerActivity(scope)}:{})})),
-    getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
-    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
-    getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
+    getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id,true))),
+    deletePipeline:(id,input)=>exclusive(()=>{
+      if(!input||Object.keys(input).sort().join(',')!=='expectedConfigRevision,expectedRunId'||
+          !/^[a-f0-9]{64}$/.test(input.expectedConfigRevision)||
+          input.expectedRunId!==null&&!safeId(input.expectedRunId))throw Error('Invalid pipeline deletion');
+      const value=pipeline(id,true),conflict=message=>Object.assign(Error(message),{code:'PIPELINE_CONFLICT'});
+      if(value.deletedAt){
+        if(value.deletion.configRevision!==input.expectedConfigRevision||value.deletion.activeRunId!==input.expectedRunId)
+          throw conflict('Pipeline deletion binding changed. Refresh before deleting.');
+        return {pipelineId:id,deleted:true,deletedAt:value.deletedAt,historyPreserved:true};
+      }
+      if(value.configRevision!==input.expectedConfigRevision||(value.activeRunId??null)!==input.expectedRunId)
+        throw conflict('Pipeline changed. Refresh before deleting.');
+      if(value.preparationHold)throw conflict('Pipeline source preparation custody is unconfirmed. Reconcile it before deleting.');
+      const runs=[...new Set([...(value.retainedRunIds||[]),...(value.activeRunId?[value.activeRunId]:[])])].map(runId=>getRunRecord(id,runId));
+      if(runs.some(run=>run.commands.some(command=>command.status==='running'||
+          command.attempts.some(attempt=>attempt.closureConfirmed!==true)||isRepairActive(command.repair)||
+          resourceRepair.active(state.resourceBlockages,command.resourceRepair))))
+        throw conflict('Pipeline still owns admitted work. Cancel it and wait for confirmed closure before deleting.');
+      const deletedAt=now();
+      for(const run of runs){
+        if(run.completedAt)continue;
+        run.cancelRequestedAt ||= deletedAt;
+        skipCancelledCommands(run);run.status='cancelled';run.completedAt=deletedAt;delete run.waitReason;saveRun(run);
+      }
+      value.deletion={configRevision:value.configRevision,activeRunId:value.activeRunId??null};
+      value.deletedAt=deletedAt;value.status='deleted';value.lastRunId=value.activeRunId||value.lastRunId;
+      delete value.activeRunId;delete value.pendingSourceCommit;delete value.waitReason;
+      const repository=repo(value.repositoryId);repository.pipelineIds=repository.pipelineIds.filter(current=>current!==id);
+      save();return {pipelineId:id,deleted:true,deletedAt,historyPreserved:true};
+    }),
+    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id,true);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
+    getRun:(id,runId)=>readOnly(()=>{pipeline(id,true);return publicRun(getRunRecord(id,runId));}),
     getCommandLog:(id,runId,commandId,attemptId)=>readOnly(async()=>{
-      pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
+      pipeline(id,true);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
       if(!command)throw Error('Pipeline command not found');
       const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
       if(attemptId&&!attempt)throw Error('Pipeline attempt not found');

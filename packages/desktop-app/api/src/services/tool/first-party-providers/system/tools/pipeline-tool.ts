@@ -65,6 +65,9 @@ export class PipelineTool extends BaseTool {
           ...await service.listRepositories(),
           deviceId, permissions: { manage: canManage, cancelRun: canManage, cancelStep: canManage } }; break;
         case 'get': result = await service.getPipeline(args.pipelineId); break;
+        case 'delete': result = await service.deletePipeline(args.pipeline_id, {
+          expectedConfigRevision: args.expected_config_revision, expectedRunId: args.expected_run_id,
+        }); break;
         case 'list_runs': result = await service.listRuns(args.pipelineId,
           { limit: 20, ...(args.before !== undefined ? { before: args.before } : {}) }); break;
         case 'get_run': result = await service.getRun(args.pipelineId, args.runId); break;

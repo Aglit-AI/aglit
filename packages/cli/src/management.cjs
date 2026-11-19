@@ -1,6 +1,7 @@
 'use strict';
 
 const options = {
+  'pipelines-delete':['source-session','json'],
   'pipelines-promote':['to','run','source','request-id','source-session','json'],
   'access-status':['json'], 'access-enable':['json'], 'access-disable':['json'],
   'employees-list':['capacity','json'],
@@ -57,6 +58,7 @@ async function readMessage(values, stdinAllowed = false) {
 }
 
 function validate(command, argument, values) {
+  if(command==='pipelines-delete')id(argument,'pipeline');
   if(command==='pipelines-promote'){
     id(argument,'pipeline');
     if(typeof values.to!=='string'||values.to.length>200||!/^[a-zA-Z0-9._:-]+(?:\/[a-zA-Z0-9._:-]+)*$/.test(values.to)||values.to.split('/').some(part=>part==='.'||part==='..'))throw Error('Provide --to STAGE_ID or branch/stage.');
@@ -200,6 +202,15 @@ async function managementCommand(configPath, control, command, argument, values,
       environment:values.to,expected_revision:expectedRevision,request_id:requestId,
       x_aglit_ai_approval_request:'Allow this one-time Pipeline promotion while keeping saved gates unchanged?'},85);
     return {request_id:requestId,pipeline_id:argument,run_id:run.id,source_commit:run.sourceCommit,result};
+  }
+  if(command==='pipelines-delete'){
+    const selected=await call('p1_pipeline',{action:'get',pipelineId:argument});
+    const pipeline=selected.pipeline||selected;
+    await ensureSourceSession('CLI Pipeline deletion');
+    return call('p1_pipeline',{action:'delete',pipeline_id:argument,
+      expected_config_revision:pipeline.deletion?.configRevision??pipeline.configRevision,
+      expected_run_id:pipeline.deletion?.activeRunId??pipeline.activeRunId??null,
+      x_aglit_ai_approval_request:'Delete this Pipeline while preserving its run history?'},85);
   }
   if (command.startsWith('soul-')) {
     const args = {employee_id:values.employee || employee,section:'prompt'};

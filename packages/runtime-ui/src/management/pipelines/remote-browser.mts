@@ -83,7 +83,8 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
     // deviceId selects the remote transport. The exact native owner uses its
     // existing authenticated tool bridge, with the employee selector preserved.
     ...(nativeSelf ? {} : { deviceId: device.deviceId }), employeeId: device.employeeId, persistExecution: false, signal,
-    x_aglit_ai_tool_reason: 'Operate employee pipeline', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
+    x_aglit_ai_tool_reason: 'Operate employee pipeline', x_aglit_ai_risk_score: action === 'delete' ? 85 : 0,
+    ...(action === 'delete' ? { x_aglit_ai_approval_request: 'Delete this Pipeline while preserving its run history?' } : {}) } as Parameters<typeof executeTool>[0]);
   signal?.throwIfAborted(); assertScope(device.deviceId, expectedEpoch);
   if (identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
   if (!result.success || result.isError || result.deferred) throw Error(result.error || 'Pipeline operation could not be confirmed. Inspect saved state.');
@@ -293,6 +294,7 @@ async function aggregate(options?: RefreshOptions) {
               run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
               controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, canCancelRun: result.permissions?.cancelRun === true,
                 canCancelStep: result.permissions?.cancelStep === true, sourceCommit: pipeline.sourceCommit,
+                configRevision: pipeline.configRevision, observedAt: new Date().toISOString(),
                 gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
                 ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
                 ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
@@ -422,10 +424,17 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
       throw Error(result.error || 'Task cancellation has not been confirmed. Check the original task before retrying.');
     return { handled: true, value: result.data };
   }
-  if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun', 'deviceCancelStep'].includes(name)) {
+  if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun', 'deviceCancelStep', 'deviceDelete'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
     if (!owner) throw Error('Pipeline owner is unavailable. Refresh before changing it.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Invalid pipeline operation.');
+    if (name === 'deviceDelete') {
+      if (Object.keys(body).sort().join(',') !== 'expectedConfigRevision,expectedRunId') throw Error('Invalid pipeline deletion.');
+      const value = await pipeline<Json>(owner.device, 'delete', { pipeline_id: owner.pipeline.id,
+        expected_config_revision: body.expectedConfigRevision, expected_run_id: body.expectedRunId });
+      assertScope(owner.device.deviceId, requestEpoch);
+      return { handled: true, value };
+    }
     const action = name === 'deviceRun' ? 'request_run' : name === 'deviceGate' ? 'set_gate'
       : name === 'deviceCancelRun' ? 'cancel_run' : name === 'deviceCancelStep' ? 'cancel_command' : 'retry_command';
     const value = await pipeline<Json>(owner.device, action, { ...body, pipelineId: owner.pipeline.id,

@@ -15,6 +15,18 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["action", "pipeline_id", "expected_config_revision", "expected_run_id"],
+          "properties": {
+            "action": {"type": "string", "const": "delete"},
+            "pipeline_id": {"type": "string", "pattern": "^[a-zA-Z0-9._:-]{1,200}$"},
+            "expected_config_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "expected_run_id": {"type": ["string", "null"], "pattern": "^[a-zA-Z0-9._:-]{1,200}$"}
+          },
+          "description": "Delete the selected pipeline from the active catalog and stop future discovery from restoring it. Preserves history and artifacts. Cancels never-started queued work; refuses deletion while any admitted execution or repair lacks confirmed closure. Supply the current configRevision and activeRunId (or null) from get."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
             "action",
             "attempt_id",

@@ -341,6 +341,13 @@ travels in the frozen configuration to the native task; it does not rewrite
 device or agent defaults. Confirm the actual run's recorded provider settings
 and token usage before judging model cost or reliability.
 
+Agent workflows time out after 5 minutes by default. Set `task.timeoutMinutes`
+(an integer from 1 to 1440) to change it for that workflow. On timeout the controller
+sends the same cancellation as a user cancel to the original task (local or
+remote), waits for closure and then fails the step with "Agent workflow timed out
+after N minutes without reporting an outcome". The run is not marked cancelled,
+so the step can still be retried.
+
 In Console or the standalone Pipelines viewer, open a workflow's acceptance
 proof to inspect its feature status, candidate/installed build, source, task and
 screenshot. Screenshot reads revalidate the saved report and use the original

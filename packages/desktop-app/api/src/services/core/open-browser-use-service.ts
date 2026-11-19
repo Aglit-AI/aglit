@@ -230,6 +230,7 @@ export class OpenBrowserUseService {
       throw error;
     }
     this.inventory(session, method, result);
+    const closedTab = method === 'closeTab' || method === 'executeCdp' && params.method === 'Page.close';
     let id: number | undefined;
     // createTab only gets its exact target ID after the native call succeeds.
     const suppliedId = method === 'createTab' ? record(result).id : params.tabId ?? record(params.target).tabId;
@@ -273,6 +274,13 @@ export class OpenBrowserUseService {
       await this.retire(this.key(invocation.employeeId,invocation.sessionId),session,
         new Error(`Browser ${method} audit failed: ${error instanceof Error ? error.message : String(error)}`));
       throw error;
+    }
+    if (closedTab && id) {
+      session.tabs.delete(id);
+      invocation.previewTabs.delete(id);
+      // The final frame is already audited. Returning it as a live outer preview
+      // would resurrect the stream after the close receipt marks it ended.
+      invocation.previews.delete(id);
     }
     await this.admitted(session, invocation);
     return result;

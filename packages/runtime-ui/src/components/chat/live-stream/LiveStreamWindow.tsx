@@ -8,7 +8,6 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
-import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { MusicLiveStreamWindow } from './MusicLiveStreamWindow';
 import { SessionFileActivityStreamWindow } from './SessionFileActivityStreamWindow';
@@ -102,7 +101,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  *
  * - terminal → TerminalLiveStreamWindow
  * - browser/desktop/app (appId) → VisualLiveStreamWindow
- * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
+ * - file → SessionFileActivityStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
 export const LiveStreamWindow = memo(function LiveStreamWindow(props: LiveStreamWindowProps) {
   const { visible: displayVisible } = useContext(VmDisplayVisibilityContext);
@@ -399,7 +398,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
 
     case WELL_KNOWN_APP_IDS.FILE:
       return (
-        <FileLiveStreamWindow
+        <SessionFileActivityStreamWindow
           event={effectiveLiveEvent}
           deviceId={deviceId}
           fitPreviewToContent={fitPreviewToContent}

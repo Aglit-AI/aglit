@@ -140,6 +140,14 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
     type: 'mcp_tool_call', server: call.backend, tool: call.tool, id: call.callId,
     status: isError ? 'failed' : 'completed', arguments: { title }, result: call.result,
   }, browserTarget) };
+  const closedTab = call.backend === 'open-browser-use' && !isError && call.target?.tabId &&
+    (call.tool === 'closeTab' || call.tool === 'executeCdp' && call.arguments.method === 'Page.close');
+  if (closedTab && typeof evidence.streamId === 'string') {
+    await controller.closeRegistryTarget(scoped, evidence.streamId);
+    evidence.focusSupported = false;
+  }
+  const nativeWords = call.tool.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_./-]+/g, ' ').trim();
+  const nativeActionLabel = nativeWords.charAt(0).toUpperCase() + nativeWords.slice(1);
   const { EmployeeManagementService } = await import('../../agent/employee-management-service');
   await container.resolve(EmployeeManagementService).recordProviderNativeToolResult({
     ...context, executionId: `${call.invocationId}:${call.callId}`,
@@ -152,6 +160,6 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
       } } as any,
     metadata: { provider: call.backend, source: 'open_automation', actionLabel: title, toolReason: title,
       openAutomationInvocationId: call.invocationId,
-      nativeTool: call.tool, nativeCallId: call.callId, ...evidence },
+      nativeTool: call.tool, nativeActionLabel, nativeCallId: call.callId, ...evidence },
   });
 }

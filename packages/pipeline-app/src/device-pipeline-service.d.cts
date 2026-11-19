@@ -5,7 +5,7 @@ export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'fai
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;ownerEmail?:string;employeeId?:string;deviceId?:string};
 export type PipelineAgentAcceptance = {target:'cli'} | {target:'mac'|'windows'|'ios'|'android';feature:'version'|'cold-launch'|'chat'|'follow-up'|'tools'|'approvals'|'clarification'|'stream-input'|'reconnect'|'pipelines'|'google-oauth'|'company-email'|'apple-login'|'two-factor'|'send-message'|'browser-proof'|'terminal-proof'|'agent-settings';candidate:string};
 export type PipelineAgentModel = {provider:'aglit'|'claude'|'codex'|'gemini'|'grok'|'qwen'|'copilot'|'ollama'|'custom';model:string;reasoningEffort:'low'|'medium'|'high'|'xhigh'};
-export type PipelineNode = {key:string;branch:string;stageId:string;packageSource?:string;command?:string;shellCommand?:string;agent?:string;agentModel?:PipelineAgentModel;acceptance?:PipelineAgentAcceptance;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};
+export type PipelineNode = {key:string;branch:string;stageId:string;packageSource?:string;command?:string;shellCommand?:string;agent?:string;agentModel?:PipelineAgentModel;agentTimeoutMinutes?:number;acceptance?:PipelineAgentAcceptance;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};
 export type DevicePipelineRepository = {id:string;repositoryUrl:string;branch:string;name:string;createdAt:string;updatedAt:string;sourceCommit?:string;pipelineIds:string[];selectedConfigPaths?:string[];configurationErrors:{configPath:string;message:string}[];lastError?:string;admissionHold?:string;admissionHoldRevision?:number};
 export type PipelineConfiguration = {version:1;name:string;description?:string;watch?:string[];stages:unknown[]};
 export type PipelineTargetMetadata={stageId:string;label:string;text:string;url?:string};
@@ -88,6 +88,7 @@ export interface DevicePipelineService {
   listRepositories():Promise<{repositories:DevicePipelineRepository[]}>;
   listPipelines(scope?:{deviceId:string;ownerId:string}):Promise<{pipelines:DevicePipeline[];runnerActivity?:PipelineRunnerActivity[]}>;
   getPipeline(id:string):Promise<DevicePipeline>;
+  deletePipeline(id:string,input:{expectedConfigRevision:string;expectedRunId:string|null}):Promise<{pipelineId:string;deleted:true;deletedAt:string;historyPreserved:true}>;
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;

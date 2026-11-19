@@ -189,9 +189,24 @@ async function start() {
   let checkingHealth = false, healthReady = false;
   const {createPrivateDevApiHealthPolicy, PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
   const healthPolicy = createPrivateDevApiHealthPolicy();
+  const {inspectPrivateDevApiSockets} = require('./private-dev-api-socket-budget.cjs');
   const inspectHealth = async () => {
     if (shuttingDown || checkingHealth) return;
     checkingHealth = true;
+    try {
+      const sockets = inspectPrivateDevApiSockets(worker.pid);
+      if (sockets.exceeded) {
+        // Stranded sockets exhaust the Mac's shared ephemeral ports, which also
+        // breaks Staging Pipelines and chats on this host. Restart before that.
+        shuttingDown = true;
+        console.error('[dev-api-health] Worker holds ' + sockets.count + ' TCP sockets (limit ' +
+          sockets.limit + '); stopping it for supervised recovery. Largest groups: ' + sockets.top.join('; '));
+        worker.kill('SIGTERM');
+        return;
+      }
+    } catch (error) {
+      console.error('[dev-api-health] Socket budget unavailable (' + (error?.message || error) + ')');
+    }
     try {
       const response = await fetch('http://127.0.0.1:58887/health', {
         headers: privateDevHealthHeaders(origins.appHost, Boolean(account)), signal: AbortSignal.timeout(PRIVATE_DEV_API_HEALTH_TIMEOUT_MS),
