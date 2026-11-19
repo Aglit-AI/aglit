@@ -182,6 +182,8 @@ function supersededCandidate(stateRoot,previous,next,installedAttemptId,nextAtte
   run.commands.every(command=>['succeeded','failed','skipped','interrupted'].includes(command.status)&&command.attempts.every(attempt=>attempt.closureConfirmed===true)),
   'Original superseded Staging run has no confirmed closure');
  for(const key of ['staging-readiness','staging-acceptance']){
+  // A verification the superseded run never configured has nothing to skip.
+  if(!run.nodes?.some(node=>node.key===key))continue;
   const command=run.commands.find(command=>command.key===key);
   need(command?.status==='skipped'&&command.reason==='Superseded by latest queued source'&&!command.attempts.length,
    'Original Staging verification was not skipped before admission');
