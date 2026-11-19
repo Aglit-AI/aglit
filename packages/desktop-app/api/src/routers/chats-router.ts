@@ -1587,7 +1587,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (task && getTaskDefinitionEmployeeId(task) !== scope.employeeId) throw new Error('Original task owner changed');
       const entries = toolApprovalService.listPendingApprovalsForSession(scope.sessionId)
         .filter(entry => entry.employeeId === scope.employeeId);
+      const lastActivity = new Date(conversation.lastActivity);
+      const hold = wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active');
+      const awaitingReplyAt = !hold && conversation.sessionContext?.awaitingUserMessage === true &&
+        Number.isFinite(lastActivity.getTime()) ? lastActivity.toISOString() : undefined;
       return {
+        awaitingReplyAt,
         context: {
           employeeId: scope.employeeId, sessionId: scope.sessionId, deviceId: scope.deviceId,
           chatPath: buildEmployeeChatPath(scope.employeeId, scope),
@@ -1603,7 +1608,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           tool: { name: entry.toolName, presentation: entry.presentation,
             arguments: { action: entry.arguments.action } },
         })),
-        hold: wasSessionUserCancelled(scope.sessionId) || !!(task && task.status !== 'active'),
+        hold,
         // ChatHistoryService resolves this from canonical session config / remoteAuth.
         // A linked task remains authoritative; an absent identity never grants approval.
         requesterEmail: task ? task.requestedByEmail : conversation.sessionContext?.requestedByEmail,

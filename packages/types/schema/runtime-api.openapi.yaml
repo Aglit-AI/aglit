@@ -742,10 +742,21 @@ components:
               }
             requestedAt: { type: string, format: date-time }
 
+    ApprovalOversightReply:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalOversightContext'
+        - type: object
+          required: [kind, id, requestedAt]
+          properties:
+            kind: { type: string, const: reply }
+            id: { type: string, minLength: 1 }
+            requestedAt: { type: string, format: date-time }
+
     ApprovalOversightItem:
       oneOf:
         - $ref: '#/components/schemas/ApprovalOversightApproval'
         - $ref: '#/components/schemas/ApprovalOversightClarification'
+        - $ref: '#/components/schemas/ApprovalOversightReply'
 
     ApprovalOversightDecisionResult:
       type: object

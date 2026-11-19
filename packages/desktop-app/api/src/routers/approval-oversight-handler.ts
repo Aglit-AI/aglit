@@ -9,6 +9,7 @@ export interface OversightSnapshot {
   actions: SessionPausedAction[];
   hold: boolean;
   requesterEmail?: string;
+  awaitingReplyAt?: string;
 }
 export function createApprovalOversightHandlers(deps: {
   read: (scope: Scope) => Promise<OversightSnapshot>;
@@ -39,33 +40,36 @@ export function createApprovalOversightHandlers(deps: {
       try {
         const snapshot = await checkedRead(scope);
         const canApprove = eligible(scope, snapshot);
-        return res.json({
-          items: projectApprovalOversight(snapshot.context, snapshot.actions, {
-            eligibility: action => ({
-              canApprove,
-              canBatchApprove:
-                canApprove &&
-                typeof action.riskScore === 'number' &&
-                action.riskScore >= 0 &&
-                action.riskScore <= 75 &&
-                action.tool?.name === 'p1_file' &&
-                ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
-              ...(!canApprove
-                ? {
-                    denialReason: snapshot.hold
-                      ? 'Original task or chat is on hold.'
-                      : 'Original requester approval required.',
-                  }
-                : {}),
-            }),
-            sanitizedReason: action =>
-              typeof action.approvalRequest === 'string'
-                ? action.approvalRequest
-                : typeof action.message === 'string'
-                  ? action.message
-                  : '',
+        const items = projectApprovalOversight(snapshot.context, snapshot.actions, {
+          eligibility: action => ({
+            canApprove,
+            canBatchApprove:
+              canApprove &&
+              typeof action.riskScore === 'number' &&
+              action.riskScore >= 0 &&
+              action.riskScore <= 75 &&
+              action.tool?.name === 'p1_file' &&
+              ['view', 'patch', 'update', 'session_write'].includes(action.tool.arguments.action),
+            ...(!canApprove
+              ? {
+                  denialReason: snapshot.hold
+                    ? 'Original task or chat is on hold.'
+                    : 'Original requester approval required.',
+                }
+              : {}),
           }),
+          sanitizedReason: action =>
+            typeof action.approvalRequest === 'string'
+              ? action.approvalRequest
+              : typeof action.message === 'string'
+                ? action.message
+                : '',
         });
+        if (snapshot.awaitingReplyAt && !items.some(item => item.kind === 'clarification')) {
+          const requestedAt = snapshot.awaitingReplyAt;
+          items.push({ ...snapshot.context, kind: 'reply', id: `reply:${requestedAt}`, requestedAt });
+        }
+        return res.json({ items });
       } catch {
         return res.status(403).json({ error: 'Original inventory unavailable' });
       }

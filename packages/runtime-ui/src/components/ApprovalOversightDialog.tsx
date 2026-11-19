@@ -9,6 +9,7 @@ import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
 import { NotificationUpdates } from './NotificationUpdates';
 import { OversightClarification } from './OversightClarification';
+import { OversightReply } from './OversightReply';
 import {
   type OversightApproval,
   type OversightItem,
@@ -67,6 +68,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    if (kind === 'reply') return;
     const controller = new AbortController();
     setError('');
     setPending(undefined);
@@ -96,6 +98,12 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
   });
   const taskContext = [row.ticketId || task?.ticketLabel || row.taskId, row.taskName || task?.title]
     .filter(Boolean).join(' · ');
+  if (row.kind === 'reply') return (
+    <>
+      {taskContext && <p className="text-sm font-semibold">{taskContext}</p>}
+      <OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} />
+    </>
+  );
   if (error) return (
     <div className="space-y-2">
       {taskContext && <p className="text-sm font-medium">{taskContext}</p>}

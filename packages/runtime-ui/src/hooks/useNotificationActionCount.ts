@@ -40,7 +40,7 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
             throw new Error('Request scope changed');
           response.items.forEach(row => keys.add(oversightKey(row)));
           // A chat can await an ordinary reply without a structured question.
-          if (target.awaitingReply && !response.items.some(row => row.kind === 'clarification'))
+          if (target.awaitingReply && !response.items.some(row => row.kind === 'clarification' || row.kind === 'reply'))
             keys.add(JSON.stringify([deviceId, target.employeeId, target.sessionId, 'reply']));
         }
       }));
