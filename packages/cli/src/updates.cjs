@@ -690,7 +690,9 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
         writeJson(transaction, {...before, retirementRequested: true});
         const closing = await control(config, 'update-prepare');
         need(closing?.quitting === true && closing.pid === original.pid, 'The original Desktop did not accept the restart');
-        const deadline = Date.now() + 15_000;
+        // The API and its native controller can continue closing after the
+        // app acknowledges the restart. Keep waiting for the original process.
+        const deadline = Date.now() + 45_000;
         while (!runtimeStopped(installed) && Date.now() < deadline) await delay(250);
       }
       need(runtimeStopped(installed), 'Desktop did not exit after the update restart request');
