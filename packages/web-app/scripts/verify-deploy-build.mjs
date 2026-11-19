@@ -14,6 +14,9 @@ export const pagesTargets = Object.freeze([
 ].map(target => Object.freeze({ ...target, directory: outputDirectory(target.entry) })));
 const maximumFileBytes = 32 * 1024 * 1024;
 const maximumBuildBytes = 64 * 1024 * 1024;
+const publicationVerificationTimeoutMs = 120_000;
+const assetRequestTimeoutMs = 10_000;
+const publicationRetryIntervalMs = 2_000;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export function releaseRevision() {
@@ -97,7 +100,7 @@ async function verifyFile(origin, file, deadline) {
   const response = await fetch(origin + file.pathname, {
     redirect: 'error', credentials: 'omit',
     headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
-    signal: AbortSignal.any([deadline, AbortSignal.timeout(10000)]),
+    signal: AbortSignal.any([deadline, AbortSignal.timeout(assetRequestTimeoutMs)]),
   });
   if (response.status !== 200 || !response.body) { await response.body?.cancel(); throw new Error('content-unavailable'); }
   const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -119,14 +122,22 @@ async function verifyFile(origin, file, deadline) {
 }
 
 export async function verifyPagesPublication(snapshot) {
-  const deadline = AbortSignal.timeout(120000);
+  const deadline = AbortSignal.timeout(publicationVerificationTimeoutMs);
   for (const file of snapshot.files) {
-    let verified = false;
-    for (let attempt = 0; attempt < 4 && !deadline.aborted; attempt++) {
-      try { await verifyFile(snapshot.target.origin, file, deadline); verified = true; break; }
-      catch { if (attempt < 3 && !deadline.aborted) await pause(2000, undefined, { signal: deadline }).catch(() => {}); }
+    let lastError;
+    for (;;) {
+      if (deadline.aborted) {
+        const reason = lastError?.message ?? 'verification deadline elapsed';
+        throw new Error(`Web publication unconfirmed for ${snapshot.target.project}: ${file.pathname} (${reason}). Preserve this deployment and inspect before retry.`);
+      }
+      try {
+        await verifyFile(snapshot.target.origin, file, deadline);
+        break;
+      } catch (error) {
+        lastError = error;
+        await pause(publicationRetryIntervalMs, undefined, { signal: deadline }).catch(() => {});
+      }
     }
-    if (!verified) throw new Error(`Web publication unconfirmed for ${snapshot.target.project}: ${file.pathname}. Preserve this deployment and inspect before retry.`);
   }
   console.log(`[web-publication] Verified ${snapshot.target.project}: ${snapshot.files.length} exact HTTPS content hashes at ${snapshot.revision.slice(0, 12)}.`);
 }
