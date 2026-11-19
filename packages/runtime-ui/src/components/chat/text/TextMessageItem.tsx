@@ -1154,7 +1154,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     return (
       <div className={containerClass}>
         <div
-          className="chat-message-font w-full pl-4 pr-1 py-2"
+          className="chat-message-font w-full px-1 py-2"
           data-chat-card-kind="thought"
           data-compact-reasoning-link
         >
