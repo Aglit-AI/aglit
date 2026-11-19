@@ -12,7 +12,7 @@ import { ROOT_EMPLOYEE_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ChatHistoryService } from '../chat/chat-history-service';
-import { getSessionPauseState, releaseProviderInvocationsForSession, hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
+import { getActiveProviderInvocations, getResidentProviderInvocations, getSessionPauseState, releaseProviderInvocationsForSession, hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../task/task-run-activity';
 import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
@@ -100,6 +100,33 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       throw Error('Invalid original Pipeline workflow result binding');
     return value;
   }
+  async function originalTerminalProviderPresent(run: NonNullable<Awaited<ReturnType<typeof runtime.get>>>, reference: PipelineAgentTask) {
+    if (!run.sessionId || !hasProviderInvocationOwnerForSession(run.sessionId)) return false;
+    if (!['succeeded','failed','cancelled'].includes(run.state) || !run.finishedAt) return true;
+    const admission = await runtime.getEvent(`${run.id}:running`);
+    const originalPid = admission?.payload?.providerPid;
+    if (admission?.runId !== run.id || admission.type !== 'run.running' ||
+        admission.payload?.taskId !== run.taskId || admission.payload.sessionId !== run.sessionId ||
+        typeof originalPid !== 'number' || !Number.isSafeInteger(originalPid) || originalPid <= 0 ||
+        admission.createdAt > run.finishedAt) return true;
+    try { process.kill(originalPid,0); return true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return true; }
+    const residents = getResidentProviderInvocations().filter(item => item.sessionId === run.sessionId);
+    const snapshots = getActiveProviderInvocations(true);
+    if (!residents.length || residents.some(item => {
+      const snapshot = snapshots.find(value => value.streamId === item.streamId && value.sessionId === run.sessionId);
+      return item.pid === originalPid || item.employeeId !== reference.employeeId ||
+        !snapshot || snapshot.employeeId !== reference.employeeId ||
+        !Number.isFinite(snapshot.startTime) || snapshot.startTime <= run.finishedAt!;
+    })) return true;
+    // A later chat epoch cannot acquire a terminal run through a mutable session
+    // alias. Require the original final row still unchanged after native reads.
+    const current = await runtime.get(run.id);
+    return !current || current.taskId !== run.taskId || current.sessionId !== run.sessionId ||
+      current.state !== run.state || current.finishedAt !== run.finishedAt ||
+      current.updatedAt !== run.updatedAt || current.ownerId !== run.ownerId ||
+      current.providerPid !== run.providerPid;
+  }
   async function originalResponse(taskId: string, sessionId: string, employeeId: string, startedAt: string) {
     const conversation = await history.getConversationById(sessionId,employeeId,{
       includeMessages:true,includeToolExecutions:false,messageLimit:30,messageOffset:0,
@@ -181,7 +208,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             config: {
               toolId: 'p1_chat', employeeId: owner.employeeId,
               arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}',
-                provider, chat_model: chatModel, model_connection_source: 'device', ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
+                provider, chat_model: chatModel, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
               metadata: { taskExecution: { autoApproveTools: false } },
             },
           },
@@ -360,14 +387,20 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const freshLifecycle = !!lifecycle && lifecycle.employee_id === owner.employeeId &&
         lifecycle.session_id === run.sessionId && !!detailBefore &&
         lifecycle.updated_at >= Date.parse(detailBefore.run.startedAt);
-      if (isPipelineWorkflow && !reported && !pausedByUser && selectedTask?.status === 'active' && freshLifecycle &&
-          lifecycle?.state === 'awaiting_input' && detailBefore && reference.employeeId) {
+      const unattendedApproval = getActiveProviderInvocations(true).some(item =>
+        item.sessionId === run!.sessionId && item.employeeId === reference.employeeId &&
+        item.taskId === run!.taskId && item.hasPendingApproval === true);
+      if (isPipelineWorkflow && !reported && !pausedByUser && selectedTask?.status === 'active' &&
+          (freshLifecycle && lifecycle?.state === 'awaiting_input' || unattendedApproval) &&
+          detailBefore && reference.employeeId) {
         const activity = await readTaskRunActivity({taskId:run.taskId,employeeId:reference.employeeId,
           sessionId:run.sessionId,startedAt:detailBefore.run.startedAt,history,
           hasProviderOwner:hasProviderInvocationOwnerForSession});
-        // Native manual approvals retain their owner and gate. A user-input wait
-        // in an unattended workflow fails this candidate, never Production.
-        if (activity.status === 'available' && activity.blocker?.kind !== 'approval') {
+        // An unexpected approval blocks this unattended candidate; normal exact-task
+        // cancellation preserves its original history and never grants permission.
+        // Manual Pipeline gates and deliberate user pauses are not task blockers.
+        if (activity.status === 'available' && (activity.blocker?.kind === 'approval' ||
+            activity.blocker?.kind === 'input' || lifecycle?.state === 'awaiting_input')) {
           const response = await originalResponse(run.taskId,run.sessionId!,reference.employeeId,detailBefore.run.startedAt) ||
             activity.messages.filter(item => item.role === 'assistant').at(-1)?.text ||
             'The original native workflow requested user input before acceptance could finish.';
@@ -419,9 +452,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
         if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.employeeId||!detail.run.finishedAt){status='running';}
         else{
+          const originalProviderPresent = await originalTerminalProviderPresent(run,reference);
           const activity=await readTaskRunActivity({taskId:reference.taskId,employeeId:reference.employeeId,
             sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
-            history,hasProviderOwner:hasProviderInvocationOwnerForSession});
+            history,hasProviderOwner:sessionId => sessionId !== run!.sessionId || originalProviderPresent});
           if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
           else if(detail.run.status!==run.state){status='running';}
           else if (typeof detail.run.chatSessionId === 'string') {
