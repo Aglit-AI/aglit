@@ -22,10 +22,11 @@ async function readWaitingChat(row: Pick<Reply, 'deviceId' | 'employeeId' | 'ses
   return chat;
 }
 
-export function OversightReply({ row, onBusyChange, onAnswered }: {
+export function OversightReply({ row, onBusyChange, onAnswered, onSkip }: {
   row: Reply;
   onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
+  onSkip?: () => void;
 }) {
   const [ready, setReady] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -88,10 +89,10 @@ export function OversightReply({ row, onBusyChange, onAnswered }: {
         <textarea rows={3} value={draft} disabled={busy} onChange={event => setDraft(event.target.value)}
           className="mt-1 w-full rounded-lg border border-neutral-300 bg-white p-3 text-base text-neutral-950" />
       </label>
-      <button type="submit" disabled={busy || !draft.trim()}
+      <div className="flex items-center gap-2"><button type="submit" disabled={busy || !draft.trim()}
         className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-50">
         {busy ? 'Sending…' : 'Send reply'}
-      </button>
+      </button>{onSkip && <button type="button" disabled={busy} onClick={onSkip} className="min-h-10 rounded-lg px-3 text-sm text-neutral-600 hover:bg-neutral-100">Skip</button>}</div>
     </form>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;

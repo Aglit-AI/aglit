@@ -218,7 +218,7 @@ export const installEmployeeChatLinkInterceptor = (): (() => void) => {
   const handleClick = (event: MouseEvent): void => {
     const element = event.target instanceof Element ? event.target : null;
     const anchor = element?.closest<HTMLAnchorElement>('a[href]');
-    if (!anchor || anchor.hasAttribute('download')) return;
+    if (!anchor || anchor.hasAttribute('download') || anchor.hasAttribute('data-managed-chat-link')) return;
     if (navigateEmployeeChatLink(anchor.href, event, anchor.target)) {
       event.stopPropagation();
     }

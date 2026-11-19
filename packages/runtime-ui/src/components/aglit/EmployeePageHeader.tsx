@@ -5,8 +5,6 @@ import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { detectMobileEmbed } from '@/utils/mobileEmbed';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
-import { deriveSessionActivityState, useSessionStreamingStore } from '@/stores/sessionStreamingStore';
-import { CountBadge } from '../CountBadge';
 
 import React, { useCallback, useRef } from 'react';
 
@@ -62,9 +60,6 @@ export function EmployeePageHeader({
   chatMode,
 }: EmployeePageHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
-  const activeChatCount = useSessionStreamingStore(state => Object.values(state.activeSessions)
-    .filter(row => (!recentChatDeviceId || !row.deviceId || row.deviceId === recentChatDeviceId) &&
-      deriveSessionActivityState(row).isRunActive).length);
   const openSettings = useSettingsStore(state => state.openSettings);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const connectionWarnings = useEmployeeConnectionWarnings(previewDevices);
@@ -177,13 +172,12 @@ export function EmployeePageHeader({
                 type="button"
                 onClick={onToggleChats}
                 className={`aglit-remote-header-icon-button relative ${chatsOpen ? 'is-active' : ''}`}
-                aria-label={activeChatCount ? `Chat, ${activeChatCount} active` : 'Chat'}
+                aria-label="Recent chats"
                 aria-expanded={chatsOpen}
                 aria-haspopup="dialog"
-                title="Chat"
+                title="Recent chats"
               >
                 <MessageCircle className="h-4 w-4" />
-                <CountBadge count={activeChatCount} className="absolute -right-1 -top-1" />
               </button>
               <AnchoredMenu
                 isOpen={Boolean(chatsOpen && chatsPanel)}

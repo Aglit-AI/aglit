@@ -73,7 +73,6 @@ import { AnchoredMenu } from './AnchoredMenu';
 import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
-import { PendingApprovalsButton } from './chat/PendingApprovalsButton';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
@@ -2940,43 +2939,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           )}
         </div>
         {filterButton}
-          <PendingApprovalsButton
-            onReplyInChat={onConversationClick ? item => {
-              const entry = displaySummaries.find(({ summary }) => {
-                const sourceId = summary.sessionContext?.nativeSelected === true && typeof summary.sessionContext?.nativeSourceSessionId === 'string'
-                  ? summary.sessionContext.nativeSourceSessionId : summary.id;
-                return sourceId === item.sessionId && summary.employeeId === item.employeeId &&
-                  (!item.deviceId || (summary.sessionContext?.deviceId || selectedEmployeeScope.deviceId) === item.deviceId);
-              });
-              if (!entry) return false;
-              handleConversationClick({
-                ...entry.summary,
-                id: item.sessionId,
-                sessionContext: { ...entry.summary.sessionContext, deviceId: item.deviceId || entry.summary.sessionContext?.deviceId },
-              }, entry);
-              return true;
-            } : undefined}
-            identity={JSON.stringify([
-              recentConversationsIdentityKey,
-              filters.participants,
-              employeeScope,
-            ])}
-            targets={displaySummaries
-              .filter(
-                entry =>
-                  matchesRecentChatScope(entry.summary, employeeScope) &&
-                  matchesParticipants(entry.summary)
-              )
-              .map(({ summary }) => ({
-                sessionId: summary.sessionContext?.nativeSelected === true && typeof summary.sessionContext?.nativeSourceSessionId === 'string'
-                  ? summary.sessionContext.nativeSourceSessionId : summary.id,
-                employeeId: summary.employeeId,
-                deviceId: (summary.sessionContext?.deviceId || selectedEmployeeScope.deviceId) as string | undefined,
-                title: summary.title,
-                taskId: resolveSessionTaskId(summary) || undefined,
-                ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
-              }))}
-          />
       </div>
 
       {filterControls}

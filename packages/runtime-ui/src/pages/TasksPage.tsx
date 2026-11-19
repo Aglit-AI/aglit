@@ -34,7 +34,6 @@ import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceS
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
 import { isEmployeeConnectionError } from '../utils/employeeConnectionError';
 import { EmployeePageHeader } from '../components/aglit/EmployeePageHeader';
-import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButton';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
@@ -3497,31 +3496,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               >
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
-              <PendingApprovalsButton
-                variant="toolbar"
-                identity={JSON.stringify([
-                  currentUserEmail,
-                  employeeScopeId,
-                  taskEmployeeScopes,
-                ])}
-                targets={authoritativeTaskChatEntries
-                  .filter(
-                    ({ summary }) =>
-                      summary.hasPendingApproval ||
-                      useSessionStreamingStore.getState().activeSessions[summary.id]
-                        ?.hasPendingApproval
-                  )
-                  .map(({ summary }) => ({
-                    sessionId: summary.id,
-                    employeeId: summary.employeeId,
-                    deviceId: summary.sessionContext?.deviceId as string | undefined,
-                    title: summary.title,
-                    taskId: getSummaryTaskId(summary),
-                  }))}
-                matchesUser={conversation =>
-                  matchesRecentChatParticipants(conversation, 'me', currentUserEmail)
-                }
-              />
               {mobileTaskSearchOpen ? (
                 <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
                   <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
