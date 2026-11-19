@@ -14,7 +14,7 @@ export function toolReminderText(tool: ToolExecutionRecord): string | null {
 export function AgentHintCard({ text }: { text: string }) {
   return <aside aria-label="Hint" className="px-1 sm:px-3" data-agent-hint-card>
     <TaskActivityCard icon={Lightbulb} navigation={null}>
-      <p className="truncate" title={text}><strong className="text-[11px] font-semibold">Hint:</strong>{' '}{text.replace(/^\s*Hint:\s*/i, '')}</p>
+      <p><strong className="text-[11px] font-semibold">Hint:</strong>{' '}{text.replace(/^\s*Hint:\s*/i, '')}</p>
     </TaskActivityCard>
   </aside>;
 }

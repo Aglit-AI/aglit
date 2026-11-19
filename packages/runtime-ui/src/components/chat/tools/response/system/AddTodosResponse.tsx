@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import { ListChecks } from 'lucide-react';
+import { ExpandableText } from '../../../../shared/ExpandableText';
 
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -57,9 +58,7 @@ export const AddTodosResponse = memo(({ args, result, isError, _meta }: ToolResp
           <ul className="list-disc space-y-1 pl-4">
             {addedItems.slice(0, 10).map(item => (
               <li key={item.id} className="break-words text-[10px] text-black">
-                {item.content || (
-                  <span className="italic text-black/55">{t('toolResponse.noContent')}</span>
-                )}
+                <ExpandableText text={item.content || t('toolResponse.noContent')} title="To-do" />
               </li>
             ))}
           </ul>
