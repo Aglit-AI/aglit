@@ -190,4 +190,4 @@ function writeRegistration(userData, file, node, extension, existingOnly = false
   }
   return extension.id;
 }
-module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
+module.exports = { nativeHost: HOST, browserProfileAccessErrorCode, inspect, register, refreshExistingRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection };

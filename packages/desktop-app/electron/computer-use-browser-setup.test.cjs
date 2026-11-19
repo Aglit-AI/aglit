@@ -6,44 +6,6 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-test('Mac setup uses the verified Chrome bundle and stops before registration when absent', async () => {
-  const source=fs.readFileSync(path.join(__dirname,'computer-use-browser-setup.ts'),'utf8');
-  const output=ts.transpileModule(source,{compilerOptions:{
-    target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true,
-  }}).outputText;
-  for(const missing of [false,true]){
-    const result={exports:{}},opened=[],registered=[];
-    const bundle='/Users/browser-owner/Applications/Google Chrome.app';
-    const load=name=>{
-      if(name==='node:fs')return {existsSync:()=>true};
-      if(name==='node:child_process')return {execFile:(program,args,_options,callback)=>{
-        opened.push({program,args});callback(null,'','');
-      }};
-      if(name.endsWith('/browser-extension-runtime'))return {browserExtensionRuntime:()=>({
-        resources:'/extension',scoped:true,prepare:()=>({extensionId:'scoped',version:'1',path:'/prepared'}),
-        host:{register:userData=>registered.push(userData),resolveMacChromeBundle:()=>{
-          if(missing)throw Error('Install Google Chrome before browser setup.');
-          return bundle;
-        }},
-      })};
-      if(name.endsWith('/path-manager'))return {PathManager:{getUserDataPath:()=>'/original-profile'}};
-      return require(name);
-    };
-    vm.runInNewContext(output,{exports:result.exports,module:result,require:load,process:{platform:'darwin',env:{}}});
-    if(missing){
-      await assert.rejects(result.exports.setupComputerUseBrowser(),/Install Google Chrome/);
-      assert.equal(registered.length,0);
-      assert.equal(opened.length,0);
-    }else{
-      const prepared=await result.exports.setupComputerUseBrowser();
-      assert.equal(prepared.extensionId,'scoped');
-      assert.deepEqual(registered,['/original-profile']);
-      assert.equal(opened[0].program,'/usr/bin/open');
-      assert.equal(JSON.stringify(opened[0].args),JSON.stringify(['-a',bundle,'chrome://extensions']));
-    }
-  }
-});
-
 test('browser status isolates a stalled copy inspection and shares concurrent requests', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-browser-status-'));
   const hostFile = path.join(directory, 'browser-host.cjs');

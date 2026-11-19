@@ -107,12 +107,12 @@ export async function setupComputerUseBrowser() {
   const { resources, host, prepare, scoped } = browserExtensionRuntime();
   if (!path.isAbsolute(resources) || !fs.existsSync(path.join(resources, 'manifest.json')))
     throw new Error('The bundled Aglit AI extension is unavailable.');
-  const chromeBundle = process.platform === 'darwin' ? host.resolveMacChromeBundle() : undefined;
   const userData = PathManager.getUserDataPath();
   const prepared = prepare(resources, userData, scoped);
   host.register(userData, undefined, browserHostNodeExecutable());
-  if (chromeBundle) {
-    await execute('/usr/bin/open', ['-a', chromeBundle, 'chrome://extensions'], { timeout: 10000 });
+  if (process.platform === 'darwin') {
+    if (!fs.existsSync('/Applications/Google Chrome.app')) throw new Error('Install Google Chrome before browser setup.');
+    await execute('/usr/bin/open', ['-a', '/Applications/Google Chrome.app', 'chrome://extensions'], { timeout: 10000 });
   }
   return { extensionId: prepared.extensionId, version: prepared.version,
     extensionPath: prepared.path, setupUrl: 'chrome://extensions', storeUrl: process.env.AGLIT_DESKTOP_ENVIRONMENT ? undefined : aglitBrowserExtensionStoreUrl };
