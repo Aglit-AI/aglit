@@ -47,17 +47,17 @@ const getOperationClassName = (operation: SessionFileActivityItem['operation']):
     case 'create':
     case 'insert':
     case 'append':
-      return 'border-black/10 bg-white/55 text-black';
+      return 'border-black/10 bg-white text-black';
     case 'delete':
-      return 'border-black/10 bg-white/55 text-black';
+      return 'border-black/10 bg-white text-black';
     case 'update':
     case 'replace':
-      return 'border-black/10 bg-white/55 text-black';
+      return 'border-black/10 bg-white text-black';
     case 'revert':
-      return 'border-black/10 bg-white/55 text-black';
+      return 'border-black/10 bg-white text-black';
     case 'read':
     default:
-      return 'border-black/10 bg-white/55 text-black';
+      return 'border-black/10 bg-white text-black';
   }
 };
 
@@ -153,13 +153,20 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
     sessionId ? (state.streams[sessionId] ?? null) : null
   );
   const items = useMemo(
-    () =>
-      getSessionFileActivityItems(sessionStreams ? Object.values(sessionStreams) : [], sessionId),
-    [sessionId, sessionStreams]
+    () => getSessionFileActivityItems(
+      sessionStreams ? [...Object.values(sessionStreams).filter(stream => stream.streamId !== event.streamId), event] : [event],
+      sessionId
+    ),
+    [event, sessionId, sessionStreams]
   );
+  const requestedItem = items.find(item => item.stream.streamId === event.streamId);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const selectedItem =
-    items.find(item => item.filePath === selectedFilePath) ?? items[0] ?? null;
+    items.find(item => item.filePath === selectedFilePath) ?? requestedItem ?? items[0] ?? null;
+
+  useEffect(() => {
+    setSelectedFilePath(null);
+  }, [event.streamId]);
 
   useEffect(() => {
     if (items.length === 0) {
@@ -167,16 +174,16 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
       return;
     }
     if (!selectedFilePath || !items.some(item => item.filePath === selectedFilePath)) {
-      setSelectedFilePath(items[0]?.filePath ?? null);
+      setSelectedFilePath(requestedItem?.filePath ?? items[0]?.filePath ?? null);
     }
-  }, [items, selectedFilePath]);
+  }, [items, requestedItem, selectedFilePath]);
 
   return (
     <div
-      className={`stream-window-theme flex h-full min-h-0 flex-col overflow-hidden ${
+      className={`stream-window-theme flex h-full min-h-0 flex-col overflow-hidden !bg-white text-black ${
         hideWindowHeader
           ? ''
-          : 'rounded-xl border border-black/10 bg-white/55 text-black shadow-2xl'
+          : 'rounded-xl border border-black/10 bg-white text-black shadow-2xl'
       } ${className ?? ''}`}
     >
       {!borderless && !hideWindowHeader ? (
@@ -196,7 +203,7 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {items.length > 0 ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-            <aside className="flex max-h-48 min-h-0 w-full shrink-0 flex-col overflow-hidden border-b border-black/10 bg-white/35 md:max-h-none md:h-full md:w-72 md:border-b-0 md:border-r md:border-black/10">
+            <aside className="flex max-h-48 min-h-0 w-full shrink-0 flex-col overflow-hidden border-b border-black/10 bg-neutral-50 md:max-h-none md:h-full md:w-72 md:border-b-0 md:border-r md:border-black/10">
               <div className="shrink-0 px-3 py-2.5">
                 <div className="text-sm font-medium leading-5 text-black">Modified in this session</div>
                 <div className="mt-0.5 text-xs leading-4 text-black/50">
@@ -301,7 +308,7 @@ function SessionFileActivityDiffSection({
   }
 
   return (
-    <article className="overflow-hidden rounded-lg border border-black/10 bg-white/55">
+    <article className="overflow-hidden rounded-lg border border-black/10 bg-white">
       <div className="flex min-w-0 items-center justify-between gap-3 border-b border-black/10 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <FileText className="h-4 w-4 shrink-0 text-black/65" />

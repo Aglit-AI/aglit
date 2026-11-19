@@ -1,7 +1,7 @@
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { memo, useCallback, useMemo, useState } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
+import { type LiveStream, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { Focus, Loader2 } from 'lucide-react';
 
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -46,7 +46,8 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
 }: ActivityStreamDialogProps) {
   const [focusing, setFocusing] = useState(false);
   const [focusError, setFocusError] = useState<string | null>(null);
-  const title =
+  const isFileActivity = stream?.appId === WELL_KNOWN_APP_IDS.FILE;
+  const title = isFileActivity ? 'Files' :
     stream?.displayName?.trim() ||
     stream?.windowName?.trim() ||
     stream?.tabName?.trim() ||
@@ -89,7 +90,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
-      headerExtra={stream.windowId ? (
+      headerExtra={!isFileActivity && stream.windowId ? (
         <button
           type="button"
           onClick={() => void handleFocus()}
@@ -107,7 +108,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       ) : undefined}
     >
       {focusError ? <p role="alert" className="bg-white px-4 py-2 text-sm text-red-700">{focusError}</p> : null}
-      {auditCaption ? <p className="shrink-0 border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-xs text-neutral-600">{auditCaption}</p> : null}
+      {auditCaption ? <p className="shrink-0 border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-xs text-neutral-600">{isFileActivity ? `${auditCaption} · Latest session files` : auditCaption}</p> : null}
       <LiveStreamWindow
         event={stream}
         interactionBlocked={interactionBlocked}
