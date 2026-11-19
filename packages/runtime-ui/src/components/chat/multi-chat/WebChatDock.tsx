@@ -58,6 +58,7 @@ import { ChatDialog } from '../dialog/ChatDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
+import { ChatReconnectBoundary } from './ChatReconnectBoundary';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
 import { selectMiniChatDesktop } from './miniChatNavigation';
@@ -1129,18 +1130,38 @@ export function WebChatDock({
                 )}
               </div>
             ) : (
-              <MiniChat
+              <ChatReconnectBoundary
                 key={JSON.stringify([accountScopeKey, miniChatIdentityKey(chat)])}
-                chat={chat}
-                hydrationQueue={hydrationQueue}
-                viewportRootRef={scrollContainerRef}
-                dockViewport={dockViewport}
-                minimized={chat.minimized === true}
-                onClose={onClose}
-                onExpand={onExpand}
-                onMinimize={handleMinimize}
-                onRestore={handleRestore}
-              />
+                fallback={
+                  <article
+                    aria-label="Reconnecting chat"
+                    aria-busy="true"
+                    style={{ zoom: 0.9 }}
+                    className={`pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
+                      chat.minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(66.666667dvh-112px))] w-[360px]'
+                    }`}
+                  >
+                    <CompactChatHeader
+                      chat={chat}
+                      density="mini"
+                      loadTaskMetadata={false}
+                      onClose={() => onClose(chat)}
+                    />
+                  </article>
+                }
+              >
+                <MiniChat
+                  chat={chat}
+                  hydrationQueue={hydrationQueue}
+                  viewportRootRef={scrollContainerRef}
+                  dockViewport={dockViewport}
+                  minimized={chat.minimized === true}
+                  onClose={onClose}
+                  onExpand={onExpand}
+                  onMinimize={handleMinimize}
+                  onRestore={handleRestore}
+                />
+              </ChatReconnectBoundary>
             )
           )}
       </div>

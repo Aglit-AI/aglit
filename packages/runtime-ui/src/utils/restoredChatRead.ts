@@ -32,8 +32,7 @@ export function chatReadReconnectDelay(error: unknown, attempt: number): number 
   }
   // Keep visible chats recoverable through longer outages, with bounded traffic.
   // Authorization denials and confirmed missing chats never enter this loop.
-  const delays = [5_100, 10_000, 30_000];
-  const delay = delays[Math.min(Math.max(0, attempt), delays.length - 1)];
+  const delay = Math.min(30_000, 5_100 * 2 ** Math.min(Math.max(0, attempt), 3));
   const retryAfter = failure.retryAfterMs;
   return typeof retryAfter === 'number' && Number.isFinite(retryAfter)
     ? Math.max(delay, Math.min(15_000, retryAfter))
