@@ -455,6 +455,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       let qaError: string | undefined;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         let detail = await tasks.getTaskRunDetail(reference.taskId, reference.runId);
+        const originalProviderPresent = await originalTerminalProviderPresent(run,reference);
         if (run.state === 'failed' && run.finishedAt && run.sessionId && reference.employeeId &&
             detail?.run.id === run.id && detail.run.taskId === run.taskId &&
             detail.run.chatSessionId === run.sessionId && !detail.run.finishedAt &&
@@ -462,7 +463,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           const closure = await readTaskRunActivity({
             taskId: run.taskId, employeeId: reference.employeeId, sessionId: run.sessionId,
             startedAt: detail.run.startedAt, finishedAt: new Date(run.finishedAt).toISOString(),
-            history, hasProviderOwner: hasProviderInvocationOwnerForSession,
+            history, hasProviderOwner:sessionId => sessionId !== run!.sessionId || originalProviderPresent,
           });
           if (closure.status === 'available' && closure.provider_owner_present === false &&
               await storage.taskRuntime<boolean>('run.project-pipeline-execution-failure', {
@@ -473,7 +474,6 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         }
         if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.employeeId||!detail.run.finishedAt){status='running';}
         else{
-          const originalProviderPresent = await originalTerminalProviderPresent(run,reference);
           const activity=await readTaskRunActivity({taskId:reference.taskId,employeeId:reference.employeeId,
             sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
             history,hasProviderOwner:sessionId => sessionId !== run!.sessionId || originalProviderPresent});
