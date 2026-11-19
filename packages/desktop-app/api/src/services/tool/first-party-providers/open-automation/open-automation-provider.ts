@@ -5,7 +5,7 @@ import { DesktopService } from '../../../core/desktop-automation-service';
 import { resolveNativeWindowsApp } from '../../../core/window/windows-native-app';
 import { readManagedSystemCredential, resolveCredentialReference } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
-import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, parseNativeWindowId, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
 import { EmployeeManagementService } from '../../../agent/employee-management-service';
@@ -32,13 +32,6 @@ function credentialFillResult(status: string) {
     structuredContent: result, isError: false };
 }
 
-function browserCredentialOrigin(website: string): string | undefined {
-  if (website === 'google') return 'https://accounts.google.com';
-  if (website === 'github' || website === 'vercel') return 'https://' + website + '.com';
-  if (!/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(website) || !website.includes('.')) return;
-  try { return new URL('https://' + website).origin; } catch { return; }
-}
-
 const activeProviders = new Set<OpenAutomationProvider>();
 export async function disposeAllOpenAutomationProviders(): Promise<void> {
   await Promise.all([...activeProviders].map(provider => provider.dispose()));
@@ -51,12 +44,29 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
     captureWindowPreview: async (target, processId, assertCurrent) => {
       if (!['darwin', 'win32'].includes(process.platform)) return;
       const desktop = this.desktop ??= container.resolve(DesktopService);
+      const recording = container.resolve(WindowRecordingService);
       // Match the window the native action observed within the same process.
       // Ambiguous titles cannot bind a window ID. Never use foreground order.
-      const matchingWindows = async () => (await desktop.getWindows()).filter(window =>
-        window.ownerProcessId === processId && window.title === target.windowName &&
-        Number.isSafeInteger(window.id) && window.id > 0 &&
-        window.bounds.width > 0 && window.bounds.height > 0);
+      const matchingWindows = async () => {
+        // The app runtime can lack Screen Recording while its signed capture
+        // helper has it. Read window titles from the same owner as the capture.
+        const windows = process.platform === 'darwin'
+          ? (await recording.listMacCaptureWindows()).flatMap(window =>
+              window.bounds && window.appBundleId ? [{
+                id: window.windowNumber,
+                appId: window.appBundleId,
+                ownerName: window.appName || window.appBundleId,
+                ownerProcessId: window.appPid,
+                title: window.title ?? '',
+                bounds: window.bounds,
+              }] : [])
+          : await desktop.getWindows();
+        return windows.filter(window =>
+          window.ownerProcessId === processId && window.title === target.windowName &&
+          window.title.toLowerCase() !== 'aglit remote desktop host' &&
+          Number.isSafeInteger(window.id) && window.id > 0 &&
+          window.bounds.width > 0 && window.bounds.height > 0);
+      };
       const candidates = await matchingWindows();
       if (candidates.length !== 1) return;
       const window = candidates[0];
@@ -65,10 +75,10 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (!app || app.pid !== processId) return;
       } else if (window.appId !== target.appId) return;
       await assertCurrent();
-      const bytes = await container.resolve(WindowRecordingService).captureWindowScreenshotBuffer({
+      const bytes = await recording.captureWindowScreenshotBuffer({
         id: String(window.id), numericId: window.id, title: window.title,
         appId: window.appId, appName: window.ownerName, bounds: window.bounds,
-      }, {format:'png', allowFocus:false, allowRetry:false, allowBoundsFallback:false});
+      }, {format:'png', allowFocus:false, allowRetry:false, allowBoundsFallback:false, nativeOwnerOnly:true});
       await assertCurrent();
       const current = await matchingWindows();
       if (current.length !== 1 || current[0].id !== window.id || current[0].appId !== window.appId ||
@@ -90,8 +100,9 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (!await desktop.focusWindow(app.executablePath, numericId, app.processName, app.pid)) throw Error('Native window focus failed.');
         return {processId:app.pid};
       } else {
-        const window = (await desktop.getWindows(target.appId)).find(item => item.id === numericId && item.appId === target.appId);
-        if (!window) throw Object.assign(Error('Original native window is unavailable.'), {code:'native_target_unavailable'});
+        const window = await desktop.getWindowById(numericId, target.appId);
+        if (window?.id !== numericId || window.appId !== target.appId)
+          throw Object.assign(Error('Original native window is unavailable.'), {code:'native_target_unavailable'});
         target.appName = window.ownerName;
         target.windowName = window.title;
         await assertCurrent();
@@ -163,7 +174,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const browserFields = name === 'p1_browser_use' ? browserActionFields(args.action) : undefined;
       const fill = args.action === 'fill_saved_password';
       const allowed = fill ? ['action', 'credential_id', 'x_aglit_ai_tool_reason',
-        ...(name === 'p1_browser_use' ? ['tab_id', 'selector'] : ['app_id', 'window_id', 'allow_visible_input'])]
+        ...(name === 'p1_browser_use' ? ['tab_id', 'selector', 'expected_origin'] : ['app_id', 'window_id', 'allow_visible_input'])]
         : browserFields ? ['action', 'tab_id', 'x_aglit_ai_tool_reason', ...browserFields]
         : args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
@@ -226,13 +237,18 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (!reference) return credentialFillResult('credential_reference_unavailable');
         this.scopes.add(key);
         if (name === 'p1_browser_use') {
-          const origin = browserCredentialOrigin(reference.website);
-          if (!origin) return credentialFillResult('credential_target_mismatch');
+          if (reference.website === 'system') throw Error('Use Desktop to enter a system password.');
           if (typeof args.tab_id !== 'string' || !/^[1-9][0-9]{0,15}$/.test(args.tab_id) ||
               typeof args.selector !== 'string' || !args.selector.trim() || args.selector.length > 512)
             throw Error('Choose the exact browser tab and a password field selector.');
+          if (args.expected_origin !== undefined) {
+            const origin = args.expected_origin;
+            if (typeof origin !== 'string' || !origin.startsWith('https://') ||
+                !URL.canParse(origin) || new URL(origin).origin !== origin)
+              throw Error('expected_origin must be an HTTPS origin without a path.');
+          }
           const result = await this.browserService.fillSavedPassword(context.employeeId, context.sessionId,
-            args.tab_id, origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context));
+            args.tab_id, args.expected_origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context));
           return credentialFillResult(result.status);
         }
         if (process.platform !== 'darwin') return credentialFillResult('secure_input_unavailable');
@@ -242,8 +258,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (args.allow_visible_input !== undefined && typeof args.allow_visible_input !== 'boolean')
           throw Error('allow_visible_input must be a boolean.');
         const appId = args.app_id.toLowerCase();
-        if (['com.apple.passwords', 'com.apple.securityagent'].includes(appId) || reference.website !== 'app:' + appId)
-          return credentialFillResult('credential_target_mismatch');
+        const securityAgent = appId === 'com.apple.securityagent';
+        const systemPrompt = securityAgent || appId === 'com.apple.passwords';
         const desktop = this.desktop ??= container.resolve(DesktopService);
         let attempted = false;
         try {
@@ -258,7 +274,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           const pid = original?.ownerProcessId;
           if (!original || typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0)
             return credentialFillResult('target_changed');
-          const visible = args.allow_visible_input === true;
+          const visible = args.allow_visible_input === true && !systemPrompt;
           if (visible && !original.isFrontmost) return credentialFillResult('focused_text_field_unavailable');
           const secret = await reference.consume().catch(() => null);
           if (!secret?.password || secret.password.length > 8192) return credentialFillResult('credential_unavailable');
@@ -274,13 +290,14 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
             context.abortSignal?.throwIfAborted();
             return credentialFillResult(typed.success ? 'filled' : 'fill_unconfirmed');
           }
-          if (!live.isFrontmost && !await desktop.focusWindow(live.appId, windowId, live.ownerName, pid))
+          // SecurityAgent presents a system dialog without activating as an app.
+          if (!securityAgent && !live.isFrontmost && !await desktop.focusWindow(live.appId, windowId, live.ownerName, pid))
             return credentialFillResult('secure_field_unavailable');
           await this.authorize(name, context);
           context.abortSignal?.throwIfAborted();
           const accessibility = await desktop.getAccessibilityTree({
             appId: live.appId, processName: live.ownerName, processId: pid, windowId,
-            windowBounds: live.bounds, maxDepth: 7, includeAttributes: false,
+            windowBounds: live.bounds, maxDepth: 7, includeAttributes: false, systemPrompt,
           });
           if (!accessibility?.success || accessibility.windowId !== windowId || !accessibility.tree)
             return credentialFillResult('secure_field_unavailable');
@@ -367,22 +384,28 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           await native.assertCurrent();
         }:undefined;
         await assertFocusOwner?.();
+        const windowId = typeof args.window_id === 'string' ? parseNativeWindowId(args.window_id) : undefined;
         if (args.action === 'focus_window') {
           if (typeof args.app_id !== 'string' || !args.app_id.trim() || args.app_id.length > 1024 ||
-              /[\x00-\x1f\x7f]/.test(args.app_id) || typeof args.window_id !== 'string' ||
-              !/^[1-9]\d{0,15}$/.test(args.window_id) || !Number.isSafeInteger(Number(args.window_id))) {
+              /[\x00-\x1f\x7f]/.test(args.app_id) || !windowId) {
             throw Error('Exact live native app and window identity required.');
           }
           this.scopes.add(key);
           const target = await this.service.focusWindow(context.employeeId!, context.sessionId!, {
-            appId:args.app_id, appName:args.app_id, windowName:'', windowId:args.window_id,
+            appId:args.app_id, appName:args.app_id, windowName:'', windowId,
           }, context.abortSignal, async () => { await this.authorize(name, context); await assertFocusOwner?.(); }, buildPresentationToolReason(args.x_aglit_ai_tool_reason, args.action, { toolId: name }));
           emitEventToSession(context.sessionId!, { type: 'live_stream_focus' });
           return {content:[{type:'text' as const,text:'Focused the verified native window.'}],
             structuredContent:{success:true,...target},_meta:{action:'focus_window',...target}};
         }
+        if (name === 'p1_computer_use' && !windowId) {
+          throw new Error('Native app focus requires the exact window ID from the saved stream.');
+        }
+        const requested = windowId && name === 'p1_computer_use'
+          ? { kind: 'app' as const, windowId }
+          : { kind: 'browser' as const };
         const focused = await getCodexNativeControlService().focusStream(
-          scoped, args.stream_id, name === 'p1_browser_use',
+          scoped, args.stream_id, requested,
           async target => {
             if (!target.tabId) throw new Error('An exact browser tab is required for focus.');
             this.scopes.add(key);
@@ -441,7 +464,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           marker: browserActionMarker(args, actionFrame),
         } : undefined;
         const actionMetadata = browserActionPreview ? { browserActionPreview } : {};
-        return { ...result, _meta: { ...meta, ...evidence, ...actionMetadata, nativeRoundTripMs: Math.round(performance.now() - started) },
+        return { ...result, _meta: { ...meta, ...evidence, ...actionMetadata, openAutomationInvocationId: invocationId, nativeRoundTripMs: Math.round(performance.now() - started) },
           structuredContent: { ...(result.structuredContent as any), success: !result.isError, ...evidence, ...actionMetadata } } as any;
       };
       if (browserFields) {
@@ -463,7 +486,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const code = `(async () => { const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); })()`;
       const first = await capture(code, 'Native target screenshot', context.abortSignal, args.action === 'start_stream', receiptPrefix);
       if (first.isError) return first;
-      if (!first.structuredContent?.imageAssetUri) {
+      if (!first.structuredContent?.imageAssetUri || !first.structuredContent.streamId ||
+          (name === 'p1_computer_use' && !parseNativeWindowId(first.structuredContent.windowId))) {
         // Retain the native image/error in the failed audit receipt. A blank or
         // unbound frame must not appear as a successful capture or live stream.
         const diagnostics = first._meta?.evidenceDiagnostics;

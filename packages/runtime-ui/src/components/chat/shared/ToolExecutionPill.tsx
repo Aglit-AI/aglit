@@ -7,6 +7,7 @@ import { WaitPillLabel, isWaitPreviewExecution } from '../text/WaitPreviewBadge'
 import { isComposerDeliveryExecution } from '../timelineModel';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ToolPillDisplay, type ToolPillPresentationOverride } from './ToolPillDisplay';
+import { getNativeActionExecutions } from './nativeActionExecutions';
 import { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
 import { useToolPillStoreModel } from './toolPillStoreSelectors';
 
@@ -133,6 +134,8 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
     executeToolsChildren: visibleExecuteToolsChildren,
   });
 
+  const nativeActions = getNativeActionExecutions(tool);
+  const failedNativeActions = nativeActions.filter(action => action.isError === true).length;
   const isExecutionPending = isToolExecutionPendingOrExecuting(tool);
   const showLoadingState = pillModel.isPendingApproval || isApproving || isExecutionPending;
   const pillClass = resolveToolExecutionPillClassName({
@@ -157,6 +160,12 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
           presentationOverride={presentationOverride}
         />
       )}
+      {nativeActions.length > 0 ? (
+        <span className={failedNativeActions ? 'text-red-700' : 'text-neutral-500'}>
+          {nativeActions.length} {nativeActions.length === 1 ? 'action' : 'actions'}
+          {failedNativeActions > 0 ? ` · ${failedNativeActions} failed` : ''}
+        </span>
+      ) : null}
       {visualState?.isError ? (
         <AlertCircle size={12} className="text-red-600" aria-hidden="true" />
       ) : visualState?.timedOut ? (

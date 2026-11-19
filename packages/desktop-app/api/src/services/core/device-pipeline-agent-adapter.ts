@@ -12,12 +12,13 @@ import { ROOT_EMPLOYEE_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ChatHistoryService } from '../chat/chat-history-service';
-import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
+import { getSessionPauseState, releaseProviderInvocationsForSession, hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../task/task-run-activity';
 import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 import { currentModelOwner } from '../provider/user-model-connections';
+import type { TaskSessionLifecycle } from '../task/task-session-lifecycle';
 import type { PipelineStepCompletion } from '@aglit-ai/pipeline-app/device-service';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; employeeId?: string; deviceId?: string; ownerEmail?: string };
@@ -29,6 +30,15 @@ type PipelineAgentAdmission = {
 };
 type PipelineAgentAdmissionIdentity = Pick<PipelineAgentAdmission,
   'admissionKey' | 'pipelineId' | 'runId' | 'commandId' | 'sourceCommit' | 'configRevision'>;
+
+export type PipelineWorkflowReport = {
+  status: 'succeeded' | 'failed' | 'blocked'; response: string; proof: string[];
+};
+type WorkflowResult = PipelineWorkflowReport & {
+  kind: 'aglit-workflow-result-v1'; attemptId: string; pipelineId: string; runId: string;
+  sourceCommit: string; configRevision: string;
+};
+const workflowResultKey = (runId: string) => `pipeline-workflow-result:${runId}`;
 
 /** Agent workflows use the same durable admission and outcomes as local tasks.
  * Creating a task is not a successful pipeline step: only a terminal task run
@@ -54,8 +64,77 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     return { runId: input.admissionKey, binding: JSON.stringify([input.pipelineId, input.runId,
       input.commandId, input.sourceCommit, input.configRevision, owner.deviceId, owner.employeeId, owner.ownerEmail]) };
   }
+  async function workflowBinding(runId: string) {
+    const owner = await localOwner(), run = await runtime.get(runId), payload = run?.payload;
+    const saved = payload?.pipelineOwner as typeof owner | undefined;
+    if (!run || !run.sessionId || !payload || typeof payload.pipelineId !== 'string' ||
+        typeof payload.pipelineRunId !== 'string' || typeof payload.commandId !== 'string' ||
+        typeof payload.sourceCommit !== 'string' || typeof payload.configRevision !== 'string' ||
+        run.triggerKey !== `${run.taskId}:pipeline:${run.id}` ||
+        !['pipeline','pipeline-repair'].some(kind => run.resourceKey === `${kind}:${payload.pipelineId}:${payload.commandId}`) ||
+        saved?.deviceId !== owner.deviceId || saved.employeeId !== owner.employeeId ||
+        saved.ownerEmail !== owner.ownerEmail) throw Error('Invalid original Pipeline workflow admission');
+    return {run, owner, binding: {kind: 'aglit-workflow-result-v1' as const, attemptId: run.id,
+      pipelineId: payload.pipelineId, runId: payload.pipelineRunId,
+      sourceCommit: payload.sourceCommit, configRevision: payload.configRevision}};
+  }
+  async function saveWorkflowResult(runId: string, report: PipelineWorkflowReport) {
+    const {run, binding} = await workflowBinding(runId), value: WorkflowResult = {...binding, ...report};
+    if (!['succeeded','failed','blocked'].includes(report.status) ||
+        typeof report.response !== 'string' || !report.response.trim() || report.response.length > 24000 ||
+        !Array.isArray(report.proof) || report.proof.length < 1 || report.proof.length > 8 ||
+        report.proof.some(item => typeof item !== 'string' || !item.trim() || item.length > 512) ||
+        Buffer.byteLength(JSON.stringify(value)) > 32768) throw Error('Invalid bounded Pipeline workflow result');
+    await runtime.claimEvent({runId, type:'pipeline.workflow_result', idempotencyKey:workflowResultKey(runId), payload:value});
+    const saved = await runtime.getEvent(workflowResultKey(runId));
+    if (saved?.runId !== run.id || JSON.stringify(saved.payload) !== JSON.stringify(value))
+      throw Error('Invalid conflicting Pipeline workflow result; inspect the original report');
+    return value;
+  }
+  async function readWorkflowResult(runId: string): Promise<WorkflowResult | null> {
+    const event = await runtime.getEvent(workflowResultKey(runId));
+    if (!event) return null;
+    const {binding} = await workflowBinding(runId), value = event.payload as WorkflowResult | undefined;
+    if (event.runId !== runId || event.type !== 'pipeline.workflow_result' || !value ||
+        Object.entries(binding).some(([key,item]) => value[key as keyof WorkflowResult] !== item))
+      throw Error('Invalid original Pipeline workflow result binding');
+    return value;
+  }
+  async function originalResponse(taskId: string, sessionId: string, employeeId: string, startedAt: string) {
+    const conversation = await history.getConversationById(sessionId,employeeId,{
+      includeMessages:true,includeToolExecutions:false,messageLimit:30,messageOffset:0,
+    });
+    if (conversation?.id !== sessionId || conversation.employeeId !== employeeId ||
+        conversation.sessionContext.taskId !== taskId) return null;
+    return conversation.messages.filter(message => !message.hidden && message.role === 'assistant' &&
+      (!message.sessionId || message.sessionId === sessionId) && typeof message.content === 'string' &&
+      new Date(message.timestamp).getTime() >= Date.parse(startedAt))
+      .sort((a,b) => new Date(a.timestamp).getTime()-new Date(b.timestamp).getTime()).at(-1)?.content ?? null;
+  }
   return {
     tracksSubmission: true,
+    async reportWorkflowResult(input: PipelineWorkflowReport & {
+      attemptId: string; taskId: string; ownerId: string; sessionId: string; employeeId: string;
+    }) {
+      const {run, owner} = await workflowBinding(input.attemptId);
+      if (run.taskId !== input.taskId || run.ownerId !== input.ownerId || run.sessionId !== input.sessionId ||
+          owner.employeeId !== input.employeeId || !['running','starting'].includes(run.state) ||
+          getSessionPauseState(run.sessionId)?.pausedByUser === true)
+        throw Error('Invalid current Pipeline workflow execution context');
+      const task = await tasks.getTaskForExecution(run.taskId);
+      const active = await runtime.getActiveByTaskId(run.taskId);
+      if (!task || task.status !== 'active' || active?.id !== run.id)
+        throw Error('Invalid current Pipeline workflow task');
+      const value = await saveWorkflowResult(run.id, {status:input.status,response:input.response,proof:input.proof});
+      // Do not kill the MCP call reporting its outcome. Existing releasing custody
+      // suppresses crash recovery while the native turn flushes its tool/final reply.
+      const released = await releaseProviderInvocationsForSession(run.sessionId, {
+        disposition:'completed', reason:'Pipeline workflow result reported',
+      });
+      return {recorded:true, attemptId:run.id, status:value.status,
+        closureConfirmed:false, providerReleaseRequested:released.success,
+        instruction:'The result is saved. Finish this native turn now. Pipeline completion waits for original provider closure.'};
+    },
     async getRepairScope() {
       const owner = await localOwner();
       return {deviceId:owner.deviceId,employeeId:owner.employeeId,ownerEmail:owner.ownerEmail};
@@ -84,6 +163,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         `The selected source commit is ${input.sourceCommit}; configuration revision is ${input.configRevision}.`,
         'Preserve other active work, task identity, credentials, and deployment gates.',
         'Collect actual command or store evidence. Report unavailable evidence precisely; do not invent outcomes.',
+        `Before finishing, call p1_pipeline action report_workflow_result with attempt_id "${input.admissionKey}", status succeeded, failed, or blocked, your original response, and proof references. If required user input or credentials are unavailable, report blocked instead of leaving an unattended workflow waiting. Then finish the native turn. Existing QA and internal repair report requirements and production gates still apply. Preserve their exact structured JSON as your response.`,
         ...(input.node?.acceptance && input.node.acceptance.target !== 'cli' ? [
           'Each passed QA case must cite an original /session-assets/ screenshot returned by a successful device tool in this task session. Prior sessions, arbitrary URLs and prose are not native execution proof.',
         ] : []),
@@ -119,6 +199,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
           sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
           pipelineOwner: owner,
+          pipelineWorkflowResultRequired:true,
           ...(input.node?.acceptance && input.node.acceptance.target !== 'cli' ? { pipelineQa: true } : {}),
         } },
         priority: 'p2', resourceKey: `${input.repair?'pipeline-repair':'pipeline'}:${input.pipelineId}:${input.commandId}`,
@@ -175,7 +256,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const payload = run.payload;
       const savedOwner = payload?.pipelineOwner as typeof owner | undefined;
       if (run.triggerKey !== `${run.taskId}:pipeline:${input.admissionKey}` ||
-          run.resourceKey !== `pipeline:${input.pipelineId}:${input.commandId}` ||
+          !['pipeline','pipeline-repair'].some(kind => run.resourceKey === `${kind}:${input.pipelineId}:${input.commandId}`) ||
           payload?.pipelineId !== input.pipelineId || payload.pipelineRunId !== input.runId ||
           payload.commandId !== input.commandId || payload.sourceCommit !== input.sourceCommit ||
           payload.configRevision !== input.configRevision || savedOwner?.deviceId !== owner.deviceId ||
@@ -268,11 +349,71 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       if (!run || run.taskId !== reference.taskId) {
         return { status: 'interrupted', completedAt: new Date().toISOString(), error: 'Admitted agent task run is unavailable; workflow was not replayed' };
       }
+      const isPipelineWorkflow = [`pipeline:${run.payload?.pipelineId}:${run.payload?.commandId}`,
+        `pipeline-repair:${run.payload?.pipelineId}:${run.payload?.commandId}`].includes(run.resourceKey ?? '');
+      let reported = isPipelineWorkflow ? await readWorkflowResult(run.id) : null;
+      const detailBefore = await tasks.getTaskRunDetail(run.taskId, run.id);
+      const selectedTask = await tasks.getTaskForExecution(run.taskId);
+      const pausedByUser = !!run.sessionId && getSessionPauseState(run.sessionId)?.pausedByUser === true;
+      const lifecycle = run.sessionId ? await storage.taskRuntime<TaskSessionLifecycle | null>(
+        'session.lifecycle.get', {employeeId:owner.employeeId,sessionId:run.sessionId}) : null;
+      const freshLifecycle = !!lifecycle && lifecycle.employee_id === owner.employeeId &&
+        lifecycle.session_id === run.sessionId && !!detailBefore &&
+        lifecycle.updated_at >= Date.parse(detailBefore.run.startedAt);
+      if (isPipelineWorkflow && !reported && !pausedByUser && selectedTask?.status === 'active' && freshLifecycle &&
+          lifecycle?.state === 'awaiting_input' && detailBefore && reference.employeeId) {
+        const activity = await readTaskRunActivity({taskId:run.taskId,employeeId:reference.employeeId,
+          sessionId:run.sessionId,startedAt:detailBefore.run.startedAt,history,
+          hasProviderOwner:hasProviderInvocationOwnerForSession});
+        // Native manual approvals retain their owner and gate. A user-input wait
+        // in an unattended workflow fails this candidate, never Production.
+        if (activity.status === 'available' && activity.blocker?.kind !== 'approval') {
+          const response = await originalResponse(run.taskId,run.sessionId!,reference.employeeId,detailBefore.run.startedAt) ||
+            activity.messages.filter(item => item.role === 'assistant').at(-1)?.text ||
+            'The original native workflow requested user input before acceptance could finish.';
+          reported = await saveWorkflowResult(run.id, {status:'blocked', response:response.slice(0,24000),
+            proof:[(activity.blocker?.message || 'Original native lifecycle is awaiting user input.').slice(0,512)]});
+        }
+      }
+      if (reported?.status === 'blocked' && !pausedByUser && selectedTask?.status === 'active' && !['succeeded','failed','cancelled'].includes(run.state)) {
+        await this.cancelAdmittedWorkflow({admissionKey:run.id,
+          pipelineId:reported.pipelineId,runId:reported.runId,commandId:String(run.payload?.commandId),
+          sourceCommit:reported.sourceCommit,configRevision:reported.configRevision,task:reference});
+        run = await runtime.get(reference.runId) ?? run;
+      }
+      // Reconcile a real final event/report after the original provider has gone.
+      // This repairs missing scheduler callbacks without inventing a native exit.
+      if (isPipelineWorkflow && !pausedByUser && detailBefore && run.sessionId && selectedTask &&
+          (reported || freshLifecycle && ['completed','failed'].includes(lifecycle?.state ?? '')) &&
+          !['succeeded','failed','cancelled'].includes(run.state) &&
+          !hasProviderInvocationOwnerForSession(run.sessionId)) {
+        const activity = await readTaskRunActivity({taskId:run.taskId,employeeId:owner.employeeId,
+          sessionId:run.sessionId,startedAt:detailBefore.run.startedAt,history,
+          hasProviderOwner:hasProviderInvocationOwnerForSession});
+        if (activity.status === 'available' && activity.provider_owner_present === false &&
+            (await runtime.getActiveByTaskId(run.taskId))?.id === run.id) {
+          if (!reported) reported = await saveWorkflowResult(run.id, {status:'failed',
+            response:(await originalResponse(run.taskId,run.sessionId,owner.employeeId,detailBefore.run.startedAt))?.slice(0,24000) ||
+              activity.messages.filter(item => item.role === 'assistant').at(-1)?.text?.slice(0,24000) ||
+              'The native workflow ended without its required workflow result.',
+            proof:['Native terminal lifecycle observed; required report_workflow_result was missing.']});
+          const state = reported.status === 'succeeded' ? 'succeeded' : 'failed';
+          const finished = await runtime.finish({runId:run.id,ownerId:run.ownerId ?? undefined,state,
+            eventType:'pipeline.workflow_closed',eventKey:`pipeline-workflow-closed:${run.id}`,
+            payload:{taskId:run.taskId,sessionId:run.sessionId,status:reported.status}});
+          if (finished) {
+            await tasks.recordTaskRun(run.taskId, {...detailBefore.run,status:state,
+              finishedAt:new Date(finished.run.finishedAt ?? Date.now()).toISOString(),
+              summary:reported.response,...(state === 'failed' ? {errorDetails:`Pipeline workflow ${reported.status}`} : {})});
+            run = finished.run;
+          }
+        }
+      }
       const task:PipelineAgentTask = { taskId: run.taskId, runId: run.id,
         ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,nativeStatus:run.state,
         employeeId:reference.employeeId,deviceId:reference.deviceId,ownerEmail:reference.ownerEmail };
       let status:string=run.state;
-      let result: { message: string; truncated: boolean } | undefined;
+      let result: { message: string; truncated: boolean } | undefined = reported ? {message:JSON.stringify(reported),truncated:false} : undefined;
       let qaError: string | undefined;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
@@ -304,9 +445,14 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
                 }).sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()).at(-1);
                 if (reply && typeof reply.content === 'string') {
                   const message = reply.content;
-                  result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
+                  if (!reported && run.payload?.pipelineWorkflowResultRequired === true) {
+                    reported = await saveWorkflowResult(run.id, {status:'failed',response:message.slice(0,24000),
+                      proof:['The original native turn closed without its required report_workflow_result.']});
+                    result = {message:JSON.stringify(reported),truncated:false};
+                  }
+                  if (!reported) result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
                   if (status === 'succeeded' && run.payload?.pipelineQa === true) {
-                    qaError = verifyPipelineQaEvidence({ message, sessionId: conversation.id,
+                    qaError = verifyPipelineQaEvidence({ message:reported?.response ?? message, sessionId: conversation.id,
                       employeeId: reference.employeeId, startedAt: detail.run.startedAt, finishedAt: detail.run.finishedAt,
                       tools: conversation.toolExecutions }) ?? undefined;
                     if (qaError) status = 'failed';
@@ -316,6 +462,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             } catch { /* Missing history is unavailable output, never a successful invented reply. */ }
           }
         }
+      }
+      if (reported && ['succeeded','failed','cancelled'].includes(status)) {
+        if (reported.status !== 'succeeded') status = 'failed';
+        else if (status !== 'succeeded') qaError = 'Reported success did not match the original native task outcome';
       }
       task.status=status;
       const completedAt = run.finishedAt ? new Date(run.finishedAt).toISOString() : undefined;

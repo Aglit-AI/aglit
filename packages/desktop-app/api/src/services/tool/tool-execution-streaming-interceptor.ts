@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { parseNativeWindowReference, type CallToolResult } from '@aglit-ai/types';
 import { container, singleton } from 'tsyringe';
 
 import { DesktopService } from '../core/desktop-automation-service';
@@ -951,7 +951,7 @@ export class ToolExecutionStreamingInterceptor {
 
     // Use resolved info or fall back to target values
     const appId = windowInfo?.appId ?? target.appId;
-    const windowId = windowInfo?.windowId ?? target.windowId;
+    const windowId = parseNativeWindowReference(windowInfo?.windowId ?? target.windowId);
 
     if (!windowId) {
       console.log(

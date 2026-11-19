@@ -76,10 +76,12 @@ export function getCodexNativeControlService(): CodexNativeControlService {
         if(!await desktop.focusWindow(target.executablePath,numericId,target.processName,target.pid))throw Error('Original native Windows window focus failed.');
         return;
       }
-      const window = (await desktop.getWindows(appId)).find(window => window.id === numericId && window.appId === appId);
-      if (!window) throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
+      const window = await desktop.getWindowById(numericId, appId);
+      if (window?.id !== numericId || window.appId !== appId) {
+        throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
+      }
       await assertCurrent?.();
-      if (!await desktop.focusWindow(appId, numericId, window.ownerName)) {
+      if (!await desktop.focusWindow(appId, numericId, window.ownerName, window.ownerProcessId)) {
         throw new Error('Native app window is no longer available for focus.');
       }
     },
@@ -129,10 +131,11 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
   const controller = getCodexNativeControlService();
   // The host populated this target only after a native action succeeded. Publish
   // its identity even if the bounded screenshot capture is deferred or fails.
-  const browserTarget = call.backend === 'open-browser-use' && call.target?.tabId && !isError &&
+  const observedBrowserTarget = call.backend === 'open-browser-use' && call.target?.tabId && !isError &&
     !['attach', 'detach', 'closeTab'].includes(call.tool)
     ? bindOpenAutomationTarget(call.backend, call.target)
     : undefined;
+  const browserTarget = observedBrowserTarget?.streamType === 'browser' ? observedBrowserTarget : undefined;
   const evidence = { ...controller.describeRegistryTarget(scoped, call.target), ...await controller.projectRegistryResult(scoped, {
     type: 'mcp_tool_call', server: call.backend, tool: call.tool, id: call.callId,
     status: isError ? 'failed' : 'completed', arguments: { title }, result: call.result,
@@ -148,6 +151,7 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
         success: !isError, ...(failure ? { error: failure.message, errorCode: failure.code } : {}), ...evidence,
       } } as any,
     metadata: { provider: call.backend, source: 'open_automation', actionLabel: title, toolReason: title,
+      openAutomationInvocationId: call.invocationId,
       nativeTool: call.tool, nativeCallId: call.callId, ...evidence },
   });
 }

@@ -52,7 +52,17 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const proofUrls = new Set<string>();
   function clearProofUrls() { for (const url of proofUrls) URL.revokeObjectURL(url); proofUrls.clear(); }
   const visible = () => active && document.visibilityState === 'visible';
-  let selectedPage: string | null = null;
+  const readNotifiedTarget = () => {
+    const params = new URLSearchParams(window.location.search);
+    const deviceId = params.get('deviceId'), pipelineId = params.get('pipelineId');
+    const runId = params.get('pipelineRunId'), attemptId = params.get('pipelineAttemptId');
+    const identifier = (value: string | null): value is string =>
+      Boolean(value && /^[A-Za-z0-9._:-]{1,200}$/.test(value));
+    return validDeviceId(deviceId) && identifier(pipelineId) && identifier(runId) && identifier(attemptId)
+      ? { pipelineId: 'device:' + deviceId + ':' + pipelineId, runId, attemptId } : null;
+  };
+  let notifiedTarget = readNotifiedTarget();
+  let selectedPage: string | null = notifiedTarget?.pipelineId ?? null;
   const pageKey = (route: PipelinePageRoute) => route.pipelineId || route.packageName || route.name;
   const page = () => pageRoutes.find(route => pageKey(route) === selectedPage);
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
@@ -158,8 +168,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     resultToggle.type = 'button'; resultFull.tabIndex = 0;
     resultFull.id = 'step-result-' + (++panelId); resultToggle.setAttribute('aria-controls', resultFull.id);
     append(resultBox, resultLabel, resultPreview, resultToggle, resultFull, resultStatus); append(panel, resultBox);
-    const proofToggle = element('button', 'View acceptance proof'), proofBox = element('div', undefined, 'pipeline-proof');
-    proofToggle.type = 'button'; proofToggle.hidden = !attempt.task; proofBox.hidden = !openProofs.has(key); proofToggle.setAttribute('aria-expanded', String(!proofBox.hidden)); if (!proofBox.hidden) proofToggle.textContent = 'Hide acceptance proof';
+    const proofToggle = element('button', 'View workflow proof'), proofBox = element('div', undefined, 'pipeline-proof');
+    proofToggle.type = 'button'; proofToggle.hidden = !attempt.task; proofBox.hidden = !openProofs.has(key); proofToggle.setAttribute('aria-expanded', String(!proofBox.hidden)); if (!proofBox.hidden) proofToggle.textContent = 'Hide workflow proof';
     append(panel, proofToggle, proofBox);
     let proofMessage: string | null = null;
     const paintProof = () => {
@@ -167,9 +177,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       proofMessage = selected.result?.message ?? null; proofBox.replaceChildren();
       const report = selected.result && readProof(selected.result.message, selected.result.truncated);
       if (!report) { append(proofBox, element('p', selected.pending ? 'Reading saved proof…' : selected.error || 'No complete acceptance report was recorded. Inspect the return message and logs.', 'muted')); proofMessage = null; return; }
-      append(proofBox, element('h4', 'Acceptance proof'), element('p',
-        'Target: ' + report.target + ' · Installed: ' + report.installedVersion + ' · Expected: ' + report.expectedVersion),
-        element('small', 'Source: ' + report.sourceCommit + ' · Task device: ' + (attempt.task?.deviceId || deviceId || 'Not reported') + ' · Runner: ' + (deviceId || 'Not reported'), 'muted'));
+      append(proofBox, element('h4', 'Workflow proof'));
+      if (report.kind === 'aglit-workflow-result-v1') {
+        append(proofBox, element('p', ({ succeeded: 'Succeeded', failed: 'Failed', blocked: 'Blocked' })[report.status]));
+      } else {
+        append(proofBox, element('p', 'Target: ' + report.target + ' · Installed: ' + report.installedVersion + ' · Expected: ' + report.expectedVersion));
+      }
+      append(proofBox, element('small', 'Source: ' + report.sourceCommit + ' · Task device: ' + (attempt.task?.deviceId || deviceId || 'Not reported') + ' · Runner: ' + (deviceId || 'Not reported'), 'muted'));
       append(proofBox, element('small', 'Recorded observations from this workflow; case status does not establish release approval.', 'muted'));
       const taskDeviceId = attempt.task?.deviceId ?? deviceId;
       if (validDeviceId(taskDeviceId) && attempt.task?.sessionId && validDeviceId(attempt.task.employeeId) && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
@@ -214,11 +228,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       paintProof();
       const open = openLogs.has(key);
       const hasPreview = typeof attempt.resultPreview === 'string', expanded = openResults.has(key);
-      resultBox.hidden = !open || (!hasPreview && !selected.result);
-      resultPreview.textContent = attempt.resultPreview ?? selected.result?.message.slice(0, 500) ?? '';
+      const report = selected.result && readProof(selected.result.message, selected.result.truncated);
+      const response = report?.kind === 'aglit-workflow-result-v1' ? report.response : selected.result?.message;
+      resultBox.hidden = !hasPreview && !selected.result;
+      resultPreview.textContent = response?.slice(0, 500) ?? attempt.resultPreview ?? '';
       resultPreview.hidden = expanded && Boolean(selected.result);
-      resultFull.hidden = !expanded || !selected.result; resultFull.textContent = selected.result?.message ?? '';
-      resultToggle.hidden = !attempt.resultTruncated && !selected.result?.truncated && (selected.result?.message.length ?? 0) <= 500;
+      resultFull.hidden = !expanded || !selected.result; resultFull.textContent = response ?? '';
+      resultToggle.hidden = !attempt.resultTruncated && !selected.result?.truncated && (response?.length ?? 0) <= 500;
       resultToggle.textContent = expanded ? 'Collapse message' : 'Expand message';
       resultToggle.setAttribute('aria-expanded', String(expanded)); resultToggle.disabled = selected.pending;
       resultStatus.hidden = !expanded;
@@ -270,8 +286,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       paint(); if (openResults.has(key) && !selected.result) void load(true);
     };
     more.onclick = () => { void load(); }; paint();
-    proofToggle.onclick = () => { proofBox.hidden = !proofBox.hidden; if (proofBox.hidden) openProofs.delete(key); else openProofs.add(key); proofToggle.textContent = proofBox.hidden ? 'View acceptance proof' : 'Hide acceptance proof'; proofToggle.setAttribute('aria-expanded', String(!proofBox.hidden)); paintProof(); if (!proofBox.hidden && !selected.resultRead) void load(true); };
-    if (openLogs.has(key) && !selected.attempted) queueMicrotask(() => { if (panel.isConnected) void load(); });
+    proofToggle.onclick = () => { proofBox.hidden = !proofBox.hidden; if (proofBox.hidden) openProofs.delete(key); else openProofs.add(key); proofToggle.textContent = proofBox.hidden ? 'View workflow proof' : 'Hide workflow proof'; proofToggle.setAttribute('aria-expanded', String(!proofBox.hidden)); paintProof(); if (!proofBox.hidden && !selected.resultRead) void load(true); };
+    if ((openResults.has(key) || openProofs.has(key)) && !selected.resultRead)
+      queueMicrotask(() => { if (panel.isConnected) void load(true); });
+    else if (openLogs.has(key) && !selected.attempted)
+      queueMicrotask(() => { if (panel.isConnected) void load(); });
     return panel;
   }
   const nativeRequests = new Set<string>();
@@ -575,6 +594,53 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     box.ontoggle = () => { if (box.open) { openHistory.add(id); if (!selected.loaded) void load(); } else openHistory.delete(id); };
     more.onclick = () => { void load(); }; paint(); return box;
   }
+  const notifiedReads = new Set<string>(), notifiedErrors = new Map<string, string>();
+  const openedNotifiedAttempts = new Set<string>();
+  function renderNotifiedAttempt(view: Queue) {
+    const target = notifiedTarget!, key = target.runId + ':' + target.attemptId;
+    const panel = element('section', undefined, 'release-workflow');
+    panel.setAttribute('aria-label', 'Workflow result');
+    append(panel, element('h2', 'Workflow result'));
+    const saved = runDetails.get(target.runId);
+    if (saved?.run.pipelineId === target.pipelineId) {
+      const attempt = saved.attempts.find(item => item.id === target.attemptId && item.runId === target.runId);
+      if (!attempt) {
+        append(panel, element('p', 'This workflow attempt is unavailable in the saved run.', 'muted'));
+        return panel;
+      }
+      if (!openedNotifiedAttempts.has(key)) {
+        openedNotifiedAttempts.add(key); openResults.add(key); openProofs.add(key);
+      }
+      const step = saved.steps.find(item => item.id === attempt.stepId);
+      const card = stageCard(step ? stepName(step) : 'Workflow', attemptStatus(attempt), 'Original workflow attempt');
+      append(card, renderLogs(attempt, view.runnerId)); append(panel, card);
+      return panel;
+    }
+    const error = notifiedErrors.get(key);
+    append(panel, element('p', error || 'Reading the original workflow result…', 'muted'));
+    if (error) {
+      const retry = element('button', 'Retry workflow result'); retry.type = 'button';
+      retry.onclick = () => { notifiedErrors.delete(key); render(); }; append(panel, retry);
+    } else if (!notifiedReads.has(key)) {
+      notifiedReads.add(key);
+      queueMicrotask(async () => {
+        try {
+          const value = await api('run', undefined, '', { pipelineId: target.pipelineId, runId: target.runId }) as RunDetail;
+          if (value.run.id !== target.runId || value.run.pipelineId !== target.pipelineId ||
+              !Array.isArray(value.attempts) || value.attempts.some(item => item.runId !== target.runId))
+            throw Error('The original workflow result could not be confirmed.');
+          if (runDetails.size >= 32) runDetails.delete(runDetails.keys().next().value!);
+          runDetails.set(target.runId, value);
+        } catch (error) {
+          notifiedErrors.set(key, error instanceof Error ? error.message : 'Workflow result unavailable.');
+        } finally {
+          notifiedReads.delete(key);
+          if (active && notifiedTarget?.runId === target.runId && notifiedTarget?.attemptId === target.attemptId) render();
+        }
+      });
+    }
+    return panel;
+  }
   function pipelineState(selected: PipelinePageRoute) {
     const views = pipelines.filter(view => selected.pipelineId ? view.definition.id === selected.pipelineId : view.definition.packageName === selected.packageName), blockers: string[] = [];
     let setup = !views.length, failed = false;
@@ -629,7 +695,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
       return;
     }
-    const { views, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
+    const { views, blockers, label, style } = pipelineState(selected);
+    const selectedTarget = notifiedTarget;
+    const notifiedView = selectedTarget && views.find(view => view.definition.id === selectedTarget.pipelineId);
+    if (notifiedView) append(detail, renderNotifiedAttempt(notifiedView));
+    badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
     {
       const flow = element('section', undefined, 'pipeline-flow ' + (views.length > 1 ? 'platform-flow' : 'release-workflow'));
@@ -692,12 +762,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (refreshAfterConnection) { refreshAfterConnection = false; void refresh(); }
     }
   }
-  function navigate() {  render(); }
+  function navigate() { render(); }
+  listen('popstate', () => {
+    notifiedTarget = readNotifiedTarget();
+    if (notifiedTarget) selectedPage = notifiedTarget.pipelineId;
+    render();
+  });
   refreshButton.onclick = () => { histories.clear(); runDetails.clear(); logs.clear(); void refresh(); };
   listen('aglit:pipeline-access-revoked', () => {
     accessRevision++; stopReads();
     histories.clear(); runDetails.clear(); logs.clear();
     openLogs.clear(); openResults.clear(); openProofs.clear(); openHistory.clear(); openRuns.clear();
+    notifiedErrors.clear(); openedNotifiedAttempts.clear();
     pipelines = []; runnerActivity = []; pageRoutes.splice(0, pageRoutes.length);
     readAvailable = false;
     message.textContent = 'Employee access changed. Reconnect to read current pipelines.';

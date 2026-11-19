@@ -20,11 +20,12 @@ expires after five minutes, belongs to the original user, employee and chat,
 and can be consumed once. The device reads the saved credential again at fill
 time, so a reference does not retain its password after lookup.
 
-- For a website, use Browser fill_saved_password with the exact owned tab and a
-  unique password-field selector. The browser checks the compatible HTTPS origin
-  and original document and fills the field without submitting the form.
-- For an application with a credential configured under app:<bundle-id>, use
-  Desktop fill_saved_password with the exact macOS app and window containing a
+- For a website, use Browser fill_saved_password with the exact owned tab, the
+  intended HTTPS `expected_origin`, and a unique password-field selector. The
+  browser verifies the origin and original document and fills the field without
+  submitting the form. The vault label is used to look up the credential.
+- For an application, use the saved credential ID with Desktop
+  fill_saved_password and the exact macOS app and window containing a
   single secure password field. Aglit focuses that field and the signed input
   helper verifies it before sending the credential. For explicitly requested
   visible entry, focus the intended field in the frontmost app window and set

@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { createHash, randomUUID } from 'node:crypto';
-import type { VisualFrame, LiveStreamController, WindowIdentitySeed } from '@aglit-ai/types';
+import { parseNativeWindowReference, type VisualFrame, type LiveStreamController, type WindowIdentitySeed } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import {
@@ -1081,6 +1081,10 @@ export class DesktopService {
 
     const key = this.getDesktopStreamKey(params.employeeId, params.sessionId, params.streamId);
     const streamType = params.streamType ?? 'desktop';
+    if (streamType === 'app' && (params.captureTarget?.type !== 'app' ||
+        !parseNativeWindowReference(params.captureTarget.windowId))) {
+      throw new Error('App window capture requires an exact native window ID.');
+    }
     const shouldStartCaptureLoop = params.startCaptureLoop !== false;
     if (params.alwaysOn) {
       this.alwaysOnDesktopStreams.add(key);
@@ -1824,6 +1828,9 @@ export class DesktopService {
     }
 
     const { employeeId, sessionId, streamId, streamType, captureTarget } = params;
+    if (captureTarget.type === 'app' && !parseNativeWindowReference(captureTarget.windowId)) {
+      return { success: false, message: 'App window capture requires an exact native window ID.' };
+    }
     const key = this.getDesktopStreamKey(employeeId, sessionId, streamId);
     const label =
       params.label ??
@@ -2507,27 +2514,8 @@ export class DesktopService {
   }
 
   private resolveWindowNumericId(windowId: number | string | undefined): number | null {
-    // Window ID is just the CGWindowNumber
-    if (typeof windowId === 'number' && Number.isFinite(windowId)) {
-      return windowId;
-    }
-    if (typeof windowId === 'string') {
-      const trimmed = windowId.trim();
-      if (!trimmed) {
-        return null;
-      }
-      const direct = Number.parseInt(trimmed, 10);
-      if (Number.isFinite(direct)) {
-        return direct;
-      }
-      const match = trimmed.match(/(\d+)/);
-      if (match?.[1]) {
-        const parsed = Number.parseInt(match[1], 10);
-        return Number.isFinite(parsed) ? parsed : null;
-      }
-      return null;
-    }
-    return null;
+    const id = parseNativeWindowReference(windowId);
+    return id ? Number(id) : null;
   }
 
   private startDesktopStreamCaptureLoop(params: {
@@ -2909,24 +2897,12 @@ export class DesktopService {
     }
 
     try {
-      const resolved = await this.windowManagementService.resolveWindow(
-        target.windowId,
-        target.appId
-      );
-      if (!resolved) {
-        return false;
-      }
-
-      const numericId =
-        typeof resolved.windowNumber === 'number'
-          ? resolved.windowNumber
-          : Number.parseInt(resolved.id ?? '', 10);
-      if (!Number.isFinite(numericId)) {
-        return false;
-      }
-
-      const newWindowId = String(Math.trunc(numericId));
-      const previousWindowId = String(target.windowId ?? '');
+      const windowId = parseNativeWindowReference(target.windowId);
+      if (!windowId) return false;
+      const resolved = await this.windowManagementService.resolveWindow(windowId, target.appId, { strict: true });
+      if (!resolved || resolved.appId !== target.appId ||
+          parseNativeWindowReference(resolved.windowNumber ?? resolved.id) !== windowId) return false;
+      const numericId = Number(windowId);
 
       const bounds = resolved.bounds
         ? {
@@ -2937,7 +2913,6 @@ export class DesktopService {
           }
         : target.cachedWindowInfo?.bounds;
 
-      target.windowId = newWindowId;
       target.cachedWindowInfo = {
         ...(target.cachedWindowInfo ?? {}),
         numericId,
@@ -2960,7 +2935,7 @@ export class DesktopService {
       this.desktopStreamCaptureTargets.set(params.key, target);
 
       console.log(
-        `🔁 [DesktopService] Recovered capture target for stream ${params.streamId}: window ${previousWindowId || 'unknown'} → ${newWindowId}`
+        `🔁 [DesktopService] Recovered window ${windowId} for stream ${params.streamId}`
       );
       return true;
     } catch (error) {

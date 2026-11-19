@@ -239,6 +239,11 @@ const isPersistentFilePreviewExecution = (execution: ToolExecutionRecord): boole
 };
 
 const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): boolean => {
+  // Native audit arguments are diagnostic hashes and method identifiers, not
+  // a user-facing result. Keep them accessible through the tool details.
+  if (getRecord(execution.metadata)?.source === 'open_automation') {
+    return false;
+  }
   if (!hasFormattedView(execution)) {
     return false;
   }

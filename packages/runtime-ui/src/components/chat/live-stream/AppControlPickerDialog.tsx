@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, parseNativeWindowReference, type NativeWindowId } from '@aglit-ai/types';
 import { AppWindow, ChevronDown, Globe2, Loader2, MousePointer2, RefreshCw } from 'lucide-react';
 
 import { typedApi } from '../../../api/desktop-api';
@@ -14,7 +14,7 @@ import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { Dialog } from '../../Dialog';
 
 export type AppControlWindowInfo = {
-  id: string;
+  id: NativeWindowId;
   title: string;
   bounds?: {
     x: number;
@@ -56,7 +56,7 @@ export type AppControlTarget =
   | {
       type: 'app';
       app: AppControlApplicationInfo;
-      window?: AppControlWindowInfo;
+      window: AppControlWindowInfo;
     };
 
 type AppControlPickerDialogProps = {
@@ -204,13 +204,8 @@ const normalizeApplications = (value: unknown): AppControlApplicationInfo[] => {
           return;
         }
         const windowRecord = window as Record<string, unknown>;
-        const idValue = windowRecord.id ?? windowRecord.windowId ?? windowRecord.windowNumber;
-        const id =
-          typeof idValue === 'string'
-            ? idValue.trim()
-            : typeof idValue === 'number' && Number.isFinite(idValue)
-              ? String(idValue)
-              : '';
+        const id = parseNativeWindowReference(windowRecord.windowNumber) ??
+          parseNativeWindowReference(windowRecord.id) ?? parseNativeWindowReference(windowRecord.windowId);
         if (!id) {
           return;
         }
@@ -468,7 +463,7 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
   const loadApplications = useCallback(async () => {
     try {
       const nextApplications = await fetchApplicationsViaDesktopTool();
-      if (nextApplications.length > 0) {
+      if (nextApplications.some(app => app.windows?.length)) {
         return { applications: nextApplications, error: null };
       }
     } catch (toolError) {
@@ -711,9 +706,10 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
                       type="button"
                       onClick={event => {
                         event.stopPropagation();
-                        void handleSelect(appKey, { type: 'app', app });
+                        if (windows.length === 1) void handleSelect(appKey, { type: 'app', app, window: windows[0] });
+                        else if (windows.length > 1) toggleExpand(app.appId);
                       }}
-                      disabled={selectingKey !== null}
+                      disabled={selectingKey !== null || windows.length === 0}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-400 disabled:opacity-50"
                     >
                       {selectingKey === appKey ? (

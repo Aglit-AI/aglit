@@ -215,6 +215,59 @@ test('production auth handler issues only after PAKE and admits the exact signed
   assert.equal((await second(request)).status, 401);
 });
 
+test('restart recovers an exact local re-pairing and still denies revoked enrollment', async context => {
+  const f = fixture(context), peer = fixture(context);
+  peer.binding.deviceId = 'reapproval-peer';
+  const team = { teamId: 'reapproval-team', computers: [f, peer].map(device => ({
+    deviceId: device.binding.deviceId, publicKey: publicKey(device.storage.userDataPath),
+  })) };
+  const issue = issuer => enrollment.issueClientEnrollment({
+    profile: issuer.storage.userDataPath, deviceId: issuer.binding.deviceId, team,
+    account: f.binding.authenticatedEmail, clientInstanceId: f.binding.clientInstanceId,
+    signingPublicKey: f.binding.clientSigningPublicKey, signingKeyAlgorithm: 'Ed25519',
+    encryptionPublicKey: f.binding.clientEncryptionPublicKey,
+  });
+  const pair = async () => {
+    await f.init();
+    const client = await pairing.startDevicePairingClient(f.code(), f.binding);
+    const started = await f.start(client.message);
+    const result = await f.finish(started.exchangeId, client.finish(started.message).message);
+    assert.equal(result.success, true);
+    return { session: result.session, certificate: await issue(f) };
+  };
+  const connect = async certificate => {
+    const targetDeviceId = f.binding.deviceId;
+    const nonce = crypto.randomUUID(), timestamp = String(Date.now());
+    const data = await remoteRequestProofData({ certificate, targetDeviceId }, nonce,
+      { version: '2', timestamp, method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature });
+    const verified = await enrollment.verifyEnrollmentRequest({
+      profile: f.storage.userDataPath, deviceId: targetDeviceId, team, account: f.binding.authenticatedEmail,
+      request: { certificate, proof: { nonce, timestamp,
+        signature: crypto.sign(null, Buffer.from(data), f.signing.privateKey).toString('base64') } },
+    });
+    return f.service.createSessionForEnrolledDevice(clientContext(f), verified.issuedAt,
+      verified.issuerDeviceId === targetDeviceId);
+  };
+  const first = await pair();
+  const revoke = () => f.service.revokeClientKey(f.binding.authenticatedEmail, f.binding.clientSigningPublicKey,
+    Date.now());
+  await revoke();
+  await assert.rejects(connect(first.certificate), /Device was revoked/);
+
+  const approvedAgain = await pair();
+  f.service = new f.service.constructor(f.storage);
+  context.after(() => clearInterval(f.service.nonceCleanupTimer));
+
+  await assert.rejects(connect(first.certificate), /Device was revoked/, 'the earlier grant remains revoked');
+  await assert.rejects(connect(await issue(peer)), /Device was revoked/, 'a peer cannot replace local approval');
+  const resumed = await connect(approvedAgain.certificate);
+  assert.equal(resumed.session.sessionId, approvedAgain.session.sessionId);
+  assert.equal(resumed.serverEncryptionPublicKey, approvedAgain.session.encryptionServerPublicKey);
+
+  await revoke();
+  await assert.rejects(connect(approvedAgain.certificate), /Device was revoked/);
+});
+
 test('new client fingerprints and a runtime restart cannot reset the account code-guess budget', async context => {
   const f = fixture(context);
   for (let attempt = 0; attempt < 6; attempt++) {

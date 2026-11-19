@@ -3784,6 +3784,7 @@ ${toolsList}
 
     try {
       const indexById = new Map<string, number>();
+      const nativeParentsByTool = new Map<string, Set<string>>();
 
       for (const entry of timelineEntries) {
         try {
@@ -3800,6 +3801,23 @@ ${toolsList}
             }),
           });
           const entryToolName = toolRecord.toolName;
+          // Older native audits have no parent ID. Recover presentation grouping
+          // only inside one unambiguous recorded start/completion interval.
+          // This does not change execution, approval, or history ownership.
+          if (entryToolName === 'p1_computer_use' || entryToolName === 'p1_browser_use') {
+            const metadata = toolRecord.metadata as Record<string, any> | undefined;
+            const parents = nativeParentsByTool.get(entryToolName) ?? new Set<string>();
+            if (metadata?.source === 'open_automation') {
+              if (!metadata.parentExecutionId && parents.size === 1) {
+                toolRecord.metadata = { ...metadata, parentExecutionId: [...parents][0] };
+              }
+            } else if (metadata?.isExecuting === true && toolRecord.id) {
+              parents.add(toolRecord.id);
+            } else if (metadata?.isExecuting === false && toolRecord.id) {
+              parents.delete(toolRecord.id);
+            }
+            nativeParentsByTool.set(entryToolName, parents);
+          }
           const entryMetadata = toolRecord.metadata as Record<string, any> | undefined;
           const toolUseFilePath =
             typeof entryMetadata?.toolUseFilePath === 'string'

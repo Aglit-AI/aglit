@@ -1489,6 +1489,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         notificationChatTarget.mode,
         notificationChatTarget.audit,
         notificationChatTarget.loginToken,
+        notificationChatTarget.pipeline?.pipelineId,
+        notificationChatTarget.pipeline?.runId,
+        notificationChatTarget.pipeline?.attemptId,
       ].join('|')
     : null;
   const scopedLaunchRouteKey = launchScopedChatTarget
@@ -1548,6 +1551,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       mode: routeTarget?.mode,
       audit: routeTarget?.audit,
       loginToken: routeTarget?.loginToken,
+      pipeline: routeTarget?.pipeline,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
     // The Dev/QA renderer is static source; its worker does not own
@@ -1556,7 +1560,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const rendererLaunchUrl = rendererEntry ? new URL(rendererEntry) : null;
     // Root discovery must not replace the native device restored from the vault.
     // This URL is cached once; employee swaps still use the retained route bridge.
-    if (rendererLaunchUrl) rendererLaunchUrl.searchParams.set('deviceId', mobileWebChatDeviceId);
+    if (rendererLaunchUrl) {
+      rendererLaunchUrl.searchParams.set('deviceId', mobileWebChatDeviceId);
+      const launchParams = new URL(scopedUri).searchParams;
+      for (const key of ['settings', 'pipelineId', 'pipelineRunId', 'pipelineAttemptId']) {
+        const value = launchParams.get(key);
+        if (value) rendererLaunchUrl.searchParams.set(key, value);
+      }
+    }
     const uri = rendererLaunchUrl?.toString() ?? scopedUri;
     // Android uses the verified native account bridge; an inline session form can remain at about:blank.
     const sessionSyncSource = Platform.OS !== 'android' && haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
@@ -1617,6 +1628,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         mode: effectiveMobileWebChatTarget?.mode,
         audit: effectiveMobileWebChatTarget?.audit,
         loginToken: effectiveMobileWebChatTarget?.loginToken,
+        pipeline: effectiveMobileWebChatTarget?.pipeline,
       }
     );
   }, [
@@ -1717,7 +1729,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (!target || target.deviceId?.trim() !== mobileWebChatDeviceId) return;
     const url = buildMobileRemoteChatUrl(target.employeeId ?? effectiveMobileWebRouteEmployeeId, {
       deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
-      audit: target.audit, loginToken: target.loginToken,
+      audit: target.audit, loginToken: target.loginToken, pipeline: target.pipeline,
     });
     // Install the current native scope before asking the shared router to navigate.
     // A notification/deep link changes history, never the WebView's launch source.
@@ -2357,6 +2369,18 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       );
       if (!action) {
         console.warn('[Notifications] Ignoring an incomplete or unsupported action', { actionIdentifier });
+        return false;
+      }
+
+      if (action.kind === 'open_pipeline') {
+        activeRemoteDeviceIdRef.current = action.target.deviceId;
+        setActiveRemoteDeviceId(action.target.deviceId);
+        setExternalLaunchRevision(value => value + 1);
+        const { pipelineId, runId, attemptId, deviceId, employeeId } = action.target;
+        setNotificationChatTarget({
+          deviceId, employeeId, title: 'Workflow result', surface: 'chat',
+          pipeline: { pipelineId, runId, attemptId }, openLoadingImmediately: true,
+        });
         return false;
       }
 

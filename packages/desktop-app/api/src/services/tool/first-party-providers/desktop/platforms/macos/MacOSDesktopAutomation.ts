@@ -468,12 +468,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
   }
 
-  async getWindows(appId?: string): Promise<DesktopWindow[]> {
+  async getWindows(appId?: string, options?: { includeOffScreen?: boolean }): Promise<DesktopWindow[]> {
     this.ensureMacPlatform();
     try {
       // Read-only window enumeration is backed by CGWindowList/JXA and does not
       // require Accessibility/System Events permissions.
-      const windows = await enumerateWindows({ appId });
+      const windows = await enumerateWindows({ appId, ...options });
       // Map first to preserve z-order index from CGWindowListCopyWindowInfo
       // (windows are returned front-to-back by the OS)
       const mapped = windows
@@ -630,10 +630,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       const observed = await inspectMacProtectedSystemPrompt({appId,pid:processId,windowNumber:windowId,maxDepth:7},'focus');
       return observed.systemPromptReadiness?.frontmostProcessMatches === true && observed.systemPromptReadiness.focusedWindowMatches === true;
     }
-    const target = (await this.getWindows(appId)).find(window =>
+    const target = (await this.getWindows(appId, { includeOffScreen: true })).find(window =>
       window.id === windowId && window.appId === appId);
     if (!target?.ownerProcessId ||
-        processId !== undefined && processId !== target.ownerProcessId) return false;
+        (processId !== undefined && processId !== target.ownerProcessId)) return false;
     await dispatchMacWebRtcInput({
       type: 'focusWindow', appId, pid: target.ownerProcessId, windowNumber: windowId,
     });

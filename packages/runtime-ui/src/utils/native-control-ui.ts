@@ -1,4 +1,4 @@
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, parseNativeWindowReference } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { p1_browser_useTools, p1_computer_useTools } from '../generated/tool-client';
@@ -74,6 +74,13 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     return {success:true,data:{...result,windowId:`display:${displayId}`,displayId,captureTransport:'webrtc'}};
   }
   if (mobileNativeRuntimeBridge()) throw new Error('This mobile surface supports inventory and the desktop stream view.');
+  if (!browser && args.action === 'focus') {
+    const windowId = parseNativeWindowReference(args.windowId);
+    if (!windowId || typeof args.appId !== 'string' || !args.appId.trim()) {
+      throw new Error('Native focus requires an exact app and window ID.');
+    }
+    return invoke(false, { action: 'focus_window', app_id: args.appId, window_id: windowId }, reason, context);
+  }
   if (!browser && args.windowId != null && !/^\d+$/.test(String(args.windowId).replace(/^window:/, ''))) throw new Error('Native app control requires a numeric window ID.');
   const variable = `aglitUi_${crypto.randomUUID().replace(/-/g, '')}`;
   let code: string;
@@ -86,7 +93,7 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
       code = `var ${variable} = await cua.createBrowserTab("chrome",${JSON.stringify(args.url)},{sessionName:"🌐 Chat stream"});`;
     } else throw new Error('An exact tab or HTTP(S) URL is required.');
   } else {
-    if (!['focus', 'view', 'open', 'capture'].includes(args.action)) throw new Error('Unsupported app UI operation.');
+    if (!['view', 'open', 'capture'].includes(args.action)) throw new Error('Unsupported app UI operation.');
     if (typeof args.appId !== 'string' || !args.appId.trim() || args.appId === 'desktop') {
       throw new Error('Select an application from the native app inventory.');
     }
@@ -112,7 +119,7 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     streamId = captured.streamId ?? data?.streamId;
     if (!streamId) throw new Error('Native stream did not return a binding.');
   }
-  if (args.action === 'focus' || args.action === 'switch_tab') {
+  if (args.action === 'switch_tab') {
     await invoke(browser, { action: 'focus', stream_id: streamId }, reason, context);
   }
   return { ...captured, success: true, data: { ...data, streamId, windowId, captureTransport: 'native-screenshot-frames' } };

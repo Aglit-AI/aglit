@@ -1201,18 +1201,12 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
   }
 
   async focusWindow(
-    _windowId: number,
+    handle: number,
     _appIdentifier: string,
     _processName?: string,
     processId?: number
   ): Promise<boolean> {
-    if (process.platform !== 'win32') {
-      return false;
-    }
-
-    const handle = await this.resolveWindowHandle(_windowId, _appIdentifier, _processName);
-    if (handle === null) {
-      console.warn('⚠️ [WindowsAutomation] No matching window handle found to focus');
+    if (process.platform !== 'win32' || !Number.isSafeInteger(handle) || handle <= 0) {
       return false;
     }
 

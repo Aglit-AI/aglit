@@ -931,6 +931,24 @@ export type ToolAnnotation =
 // Live Stream Event
 // ============================================================================
 
+declare const nativeWindowId: unique symbol;
+
+/** A positive OS window handle, serialized as a canonical decimal string. */
+export type NativeWindowId = string & { readonly [nativeWindowId]: true };
+
+export function parseNativeWindowId(value: unknown): NativeWindowId | undefined {
+  const id = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
+  if (typeof id !== 'string' || !/^[1-9][0-9]{0,15}$/.test(id) ||
+      !Number.isSafeInteger(Number(id))) return undefined;
+  return id as NativeWindowId;
+}
+
+/** Read older Electron window references at the stream/inventory boundary. */
+export function parseNativeWindowReference(value: unknown): NativeWindowId | undefined {
+  const legacy = typeof value === 'string' ? /^window[:_]([1-9][0-9]{0,15})(?::0)?$/.exec(value) : null;
+  return parseNativeWindowId(legacy?.[1] ?? value);
+}
+
 /**
  * Live stream event emitted from backend to frontend.
  *
