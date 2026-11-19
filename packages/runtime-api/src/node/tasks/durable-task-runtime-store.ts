@@ -382,6 +382,7 @@ export class DurableTaskRuntimeStore {
     eventKey?: string;
     notificationKey?: string;
     payload?: Record<string, unknown>;
+    expectedPausedReply?: { updatedAt: number; pauseCreatedAt: number; employeeId: string; turnId: string };
   }): Promise<{ changed: boolean; run: DurableTaskRun } | null> {
     const result = await this.storage.taskRuntime<DurableTaskFinishResult | null>(
       'run.finish',

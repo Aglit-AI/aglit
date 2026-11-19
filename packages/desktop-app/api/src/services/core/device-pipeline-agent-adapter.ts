@@ -419,6 +419,38 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           sourceCommit:reported.sourceCommit,configRevision:reported.configRevision,task:reference});
         run = await runtime.get(reference.runId) ?? run;
       }
+      // Legacy workflow replies were saved as conversational pauses. Close only the
+      // exact completed turn, leaving explicit input waits and user pauses resumable.
+      if (isPipelineWorkflow && !reported && run.state === 'paused' &&
+          run.payload?.pipelineWorkflowResultRequired === undefined &&
+          !pausedByUser && selectedTask?.status === 'active' && run.sessionId &&
+          detailBefore?.run.chatSessionId === run.sessionId && !detailBefore.run.finishedAt &&
+          freshLifecycle && lifecycle?.state === 'completed' &&
+          !hasProviderInvocationOwnerForSession(run.sessionId)) {
+        const [pause] = await runtime.getExecutionRuns([run.id]);
+        if (pause?.run.state === 'paused' && pause.run.updatedAt === run.updatedAt &&
+            pause.pausePayload?.terminalReason === 'reply' && pause.pauseCreatedAt != null &&
+            lifecycle.updated_at <= pause.pauseCreatedAt) {
+          const activity = await readTaskRunActivity({ taskId: run.taskId, employeeId: owner.employeeId,
+            sessionId: run.sessionId, startedAt: detailBefore.run.startedAt, history,
+            hasProviderOwner: hasProviderInvocationOwnerForSession });
+          if (activity.status === 'available' && activity.provider_owner_present === false &&
+              getSessionPauseState(run.sessionId)?.pausedByUser !== true &&
+              !hasProviderInvocationOwnerForSession(run.sessionId)) {
+            // Revalidate the installed owner binding and fence the close against a
+            // concurrent resume or a newer native turn in the storage transaction.
+            await workflowBinding(run.id);
+            const closed = await runtime.finish({ runId: run.id, state: 'failed',
+              eventType: 'pipeline.workflow_replied_without_result',
+              eventKey: `${run.id}:pipeline-reply-without-result`,
+              payload: { taskId: run.taskId, sessionId: run.sessionId },
+              expectedPausedReply: { updatedAt: run.updatedAt, pauseCreatedAt: pause.pauseCreatedAt,
+                employeeId: owner.employeeId, turnId: lifecycle.turn_id },
+            });
+            if (closed?.changed) run = closed.run;
+          }
+        }
+      }
       // Reconcile a real final event/report after the original provider has gone.
       // This repairs missing scheduler callbacks without inventing a native exit.
       if (isPipelineWorkflow && !pausedByUser && detailBefore && run.sessionId && selectedTask &&

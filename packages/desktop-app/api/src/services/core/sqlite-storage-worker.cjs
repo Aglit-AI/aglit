@@ -761,10 +761,48 @@ const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
   return database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(row.id);
 });
 
+function stillOwnsPausedPipelineReply(row, expected) {
+  if (!expected || row.state !== 'paused' || row.owner_id !== null ||
+      row.updated_at !== expected.updatedAt || !row.session_id ||
+      row.wait_reason || row.wait_condition) return false;
+  const workflow = JSON.parse(row.payload ?? '{}');
+  if (workflow.pipelineWorkflowResultRequired !== undefined ||
+      row.trigger_key !== row.task_id + ':pipeline:' + row.id ||
+      workflow.pipelineOwner?.employeeId !== expected.employeeId ||
+      database.prepare('SELECT 1 FROM task_runtime_events WHERE idempotency_key = ?')
+        .get('pipeline-workflow-result:' + row.id)) return false;
+  const pause = database.prepare(`
+    SELECT created_at, payload FROM task_runtime_events
+    WHERE run_id = ? AND type = 'run.paused_for_input' ORDER BY sequence DESC LIMIT 1
+  `).get(row.id);
+  if (!pause || pause.created_at !== expected.pauseCreatedAt || pause.created_at < row.updated_at) return false;
+  const evidence = JSON.parse(pause.payload ?? '{}');
+  if (evidence.terminalReason !== 'reply' || evidence.taskId !== row.task_id ||
+      evidence.sessionId !== row.session_id) return false;
+  const entry = selectEntry.get('tasks', 'task:' + row.task_id);
+  if (!entry || entry.deleted || JSON.parse(entry.value)?.status !== 'active') return false;
+  const lifecycle = database.prepare(`
+    SELECT 1 FROM chat_session_lifecycle
+    WHERE employee_id = ? AND session_id = ? AND turn_id = ? AND state = 'completed'
+      AND updated_at BETWEEN ? AND ?
+  `).get(expected.employeeId, row.session_id, expected.turnId, row.started_at, pause.created_at);
+  if (!lifecycle) return false;
+  const byTask = database.prepare(`
+    SELECT 1 FROM task_runtime_runs WHERE task_id = ? AND id != ?
+      AND (state IN ('waiting', 'starting', 'running') OR enqueued_at >= ?) LIMIT 1
+  `).get(row.task_id, row.id, row.enqueued_at);
+  const bySession = database.prepare(`
+    SELECT 1 FROM task_runtime_runs WHERE session_id = ? AND id != ?
+      AND (state IN ('waiting', 'starting', 'running') OR enqueued_at >= ?) LIMIT 1
+  `).get(row.session_id, row.id, row.enqueued_at);
+  return !byTask && !bySession;
+}
+
 const finishRuntimeRun = runTransaction(
-  (runId, ownerId, state, eventType, eventKey, notificationKey, eventPayload, now) => {
+  (runId, ownerId, state, eventType, eventKey, notificationKey, eventPayload, now, expectedPausedReply) => {
     const row = database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(runId);
     if (!row) return null;
+    if (expectedPausedReply !== undefined && !stillOwnsPausedPipelineReply(row, expectedPausedReply)) return null;
     if (['succeeded', 'failed', 'cancelled'].includes(row.state)) {
       return { changed: false, row };
     }
@@ -1503,7 +1541,8 @@ function executeTaskRuntime(action, payload) {
       String(payload.eventKey || `${payload.runId}:${state}`),
       payload.notificationKey ? String(payload.notificationKey) : null,
       payload.payload == null ? null : JSON.stringify(payload.payload),
-      now
+      now,
+      payload.expectedPausedReply
     );
   }
   if (action === 'run.project-pipeline-execution-failure') {
@@ -1520,11 +1559,15 @@ function executeTaskRuntime(action, payload) {
           AND trigger_key = ?
           AND NOT EXISTS (SELECT 1 FROM task_runtime_leases WHERE run_id = ?)
       `).get(runId, taskId, sessionId, finishedAt, taskId + ':pipeline:' + runId, runId);
-      if (!run || !database.prepare(`
-        SELECT 1 FROM task_runtime_events
-        WHERE run_id = ? AND type = 'run.failed' AND idempotency_key = ? AND created_at = ?
+      if (!run) return false;
+      const outcome = database.prepare(`
+        SELECT type FROM task_runtime_events
+        WHERE run_id = ? AND created_at = ?
+          AND ((type = 'run.failed' AND idempotency_key = ?)
+            OR (type = 'pipeline.workflow_replied_without_result' AND idempotency_key = ?))
           AND json_extract(payload, '$.taskId') = ? AND json_extract(payload, '$.sessionId') = ?
-      `).get(runId, runId + ':provider-failed', finishedAt, taskId, sessionId)) return false;
+      `).get(runId, finishedAt, runId + ':provider-failed', runId + ':pipeline-reply-without-result', taskId, sessionId);
+      if (!outcome) return false;
       const workflow = JSON.parse(run.payload ?? '{}');
       if (!workflow?.pipelineId || !workflow.pipelineRunId || !workflow.commandId) return false;
       if (database.prepare(`
@@ -1541,7 +1584,9 @@ function executeTaskRuntime(action, payload) {
           !['pending', 'running'].includes(prior.status) ||
           !Number.isFinite(Date.parse(prior.startedAt)) || Date.parse(prior.startedAt) > finishedAt) return false;
       const finished = new Date(finishedAt).toISOString();
-      const failure = 'The Pipeline execution failed before its task history was finalized.';
+      const failure = outcome.type === 'pipeline.workflow_replied_without_result'
+        ? 'The original workflow replied without completing acceptance.'
+        : 'The Pipeline execution failed before its task history was finalized.';
       putEntry.run(namespace, key, JSON.stringify({
         ...prior, status: 'failed', finishedAt: finished, summary: failure, errorDetails: failure,
       }), now);
