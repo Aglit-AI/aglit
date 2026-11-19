@@ -8,7 +8,8 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
     : undefined;
 
 const identity = (tool: ToolExecutionRecord): string | undefined =>
-  tool.id?.trim() || tool.toolUseId?.trim() || undefined;
+  (typeof tool.id === 'string' ? tool.id.trim() : '') ||
+  (typeof tool.toolUseId === 'string' ? tool.toolUseId.trim() : '') || undefined;
 
 const invocation = (tool: ToolExecutionRecord): string | undefined => {
   const metadata = object(tool.metadata);
@@ -20,8 +21,7 @@ const invocation = (tool: ToolExecutionRecord): string | undefined => {
 };
 
 const nativeAudit = (tool: ToolExecutionRecord): boolean =>
-  object(tool.metadata)?.source === 'open_automation' &&
-  object(tool.arguments)?.action === 'native_action';
+  object(tool.metadata)?.source === 'open_automation';
 
 /** Presentation only. The original execution and approval records stay intact. */
 export const getNativeActionExecutions = (tool: ToolExecutionRecord): ToolExecutionRecord[] => {
