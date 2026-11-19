@@ -40,6 +40,7 @@ import {
   executeToolsChildRequiresApproval,
 } from './shared/executeToolsModel';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
+import { getNativeActionExecutions } from './shared/nativeActionExecutions';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from './utils/toolPreview';
@@ -206,6 +207,8 @@ function ToolDetailDialogComponent({
   const fallbackToolReason = rootPresentation.reason;
   const executeToolsChildren = useMemo(() => {
     if (execution) {
+      const nativeActions = getNativeActionExecutions(execution);
+      if (nativeActions.length) return [execution, ...nativeActions];
       return buildExecuteToolsChildren(
         execution,
         0,
@@ -732,7 +735,9 @@ function ToolDetailDialogComponent({
         onChange={event => setSelectedExecuteToolsChildId(event.target.value)}
         className="mt-1 block w-full rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-950">
         {visibleExecuteToolsChildren.map(child => (
-          <option key={child.id} value={child.id}>{resolvePresentation({ execution: child }).actionTitle}</option>
+          <option key={child.id} value={child.id}>{child.metadata?.source === 'open_automation'
+            ? `Native action: ${String(child.metadata.nativeTool ?? 'device action')}${child.isError ? ' (failed)' : ''}`
+            : resolvePresentation({ execution: child }).actionTitle}</option>
         ))}
       </select>
     </label>
