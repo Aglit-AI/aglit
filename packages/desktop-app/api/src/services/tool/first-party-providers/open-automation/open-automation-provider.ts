@@ -176,7 +176,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const allowed = fill ? ['action', 'credential_id', 'x_aglit_ai_tool_reason',
         ...(name === 'p1_browser_use' ? ['tab_id', 'selector', 'expected_origin'] : ['app_id', 'window_id', 'allow_visible_input'])]
         : browserFields ? ['action', 'tab_id', 'x_aglit_ai_tool_reason', ...browserFields]
-        : args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
+        : args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason',
+          ...(name === 'p1_computer_use' ? ['app_id', 'window_id', 'target_variable'] : [])]
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
