@@ -158,7 +158,7 @@ function createDevicePipelineService(options = {}) {
     if(reason===null)delete record.admissionHold;else record.admissionHold=reason;
     record.admissionHoldRevision=revision+1;record.updatedAt=now();save();return clone(record);
   }
-  function pipeline(id) { if (!safeId(id) || !state.pipelines[id]) throw Error('Pipeline not found'); return state.pipelines[id]; }
+  function pipeline(id, includeDeleted=false) { if (!safeId(id) || !state.pipelines[id] || state.pipelines[id].deletedAt && !includeDeleted) throw Error('Pipeline not found'); return state.pipelines[id]; }
   function runPath(pipelineId, runId) {
     if (!safeId(pipelineId) || !safeId(runId)) throw Error('Invalid pipeline run identity');
     return path.join(stateRoot,'runs',pipelineId,runId + '.json');
@@ -297,6 +297,7 @@ function createDevicePipelineService(options = {}) {
     const definitions=(await discover(record,commit)).filter(value=>!record.selectedConfigPaths||record.selectedConfigPaths.includes(value.configPath));
     for (const current of definitions) {
       const previous=state.pipelines[current.id];
+      if(previous?.deletedAt)continue;
       const changed=await affected(record,previous,current);
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
       state.pipelines[current.id]={...previous,...current,
@@ -310,7 +311,7 @@ function createDevicePipelineService(options = {}) {
         state.pipelines[current.id].gateRevision=(previous?.gateRevision??0)+1;
       delete state.pipelines[current.id].configurationError;
     }
-    record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
+    record.sourceCommit=commit; record.pipelineIds=definitions.filter(value=>!state.pipelines[value.id]?.deletedAt).map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
     save();
   }
   function validateRepositorySelection(input) {
@@ -445,7 +446,7 @@ function createDevicePipelineService(options = {}) {
     if(closed)return;
     // Source refresh coalesces new commits in one pending slot. Only the
     // current run can release its active slot through normal settlement.
-    if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
+    if (value.deletedAt || !value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
     if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
     const owner=repo(value.repositoryId);
@@ -1018,6 +1019,7 @@ function createDevicePipelineService(options = {}) {
       }
       for(const value of Object.values(state.pipelines)){
         if(closed)break;
+        if(value.deletedAt)continue;
         try{await recoverInterruptedBuilds(value);}catch{}
         try{await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
@@ -1206,17 +1208,48 @@ function createDevicePipelineService(options = {}) {
     }),
     listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
     listPipelines:scope=>readOnly(()=>({pipelines:Object.values(state.pipelines).filter(value=>{
+      if(value.deletedAt)return false;
       if(value.activeRunId || value.status!=='configuration-error')return true;
       const repository=repo(value.repositoryId);
       return repository.pipelineIds.includes(value.id) ||
         repository.configurationErrors.some(error=>error.configPath===value.configPath);
     }).map(safePublicPipeline),
       ...(scope?{runnerActivity:external().listRunnerActivity(scope)}:{})})),
-    getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
-    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
-    getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
+    getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id,true))),
+    deletePipeline:(id,input)=>exclusive(()=>{
+      if(!input||Object.keys(input).sort().join(',')!=='expectedConfigRevision,expectedRunId'||
+          !/^[a-f0-9]{64}$/.test(input.expectedConfigRevision)||
+          input.expectedRunId!==null&&!safeId(input.expectedRunId))throw Error('Invalid pipeline deletion');
+      const value=pipeline(id,true),conflict=message=>Object.assign(Error(message),{code:'PIPELINE_CONFLICT'});
+      if(value.deletedAt){
+        if(value.deletion.configRevision!==input.expectedConfigRevision||value.deletion.activeRunId!==input.expectedRunId)
+          throw conflict('Pipeline deletion binding changed. Refresh before deleting.');
+        return {pipelineId:id,deleted:true,deletedAt:value.deletedAt,historyPreserved:true};
+      }
+      if(value.configRevision!==input.expectedConfigRevision||(value.activeRunId??null)!==input.expectedRunId)
+        throw conflict('Pipeline changed. Refresh before deleting.');
+      if(value.preparationHold)throw conflict('Pipeline source preparation custody is unconfirmed. Reconcile it before deleting.');
+      const runs=[...new Set([...(value.retainedRunIds||[]),...(value.activeRunId?[value.activeRunId]:[])])].map(runId=>getRunRecord(id,runId));
+      if(runs.some(run=>run.commands.some(command=>command.status==='running'||
+          command.attempts.some(attempt=>attempt.closureConfirmed!==true)||isRepairActive(command.repair)||
+          resourceRepair.active(state.resourceBlockages,command.resourceRepair))))
+        throw conflict('Pipeline still owns admitted work. Cancel it and wait for confirmed closure before deleting.');
+      const deletedAt=now();
+      for(const run of runs){
+        if(run.completedAt)continue;
+        run.cancelRequestedAt ||= deletedAt;
+        skipCancelledCommands(run);run.status='cancelled';run.completedAt=deletedAt;delete run.waitReason;saveRun(run);
+      }
+      value.deletion={configRevision:value.configRevision,activeRunId:value.activeRunId??null};
+      value.deletedAt=deletedAt;value.status='deleted';value.lastRunId=value.activeRunId||value.lastRunId;
+      delete value.activeRunId;delete value.pendingSourceCommit;delete value.waitReason;
+      const repository=repo(value.repositoryId);repository.pipelineIds=repository.pipelineIds.filter(current=>current!==id);
+      save();return {pipelineId:id,deleted:true,deletedAt,historyPreserved:true};
+    }),
+    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id,true);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
+    getRun:(id,runId)=>readOnly(()=>{pipeline(id,true);return publicRun(getRunRecord(id,runId));}),
     getCommandLog:(id,runId,commandId,attemptId)=>readOnly(async()=>{
-      pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
+      pipeline(id,true);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
       if(!command)throw Error('Pipeline command not found');
       const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
       if(attemptId&&!attempt)throw Error('Pipeline attempt not found');

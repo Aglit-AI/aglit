@@ -302,6 +302,7 @@ aglit pipelines init --repo https://github.com/example/project.git --branch main
 aglit pipelines list
 aglit pipelines devices
 aglit pipelines promote PIPELINE_ID --to approval-check --run RUN_ID --source FULL_COMMIT
+aglit pipelines delete PIPELINE_ID
 ```
 
 `pipelines init` uses the current Git repository’s `origin` when you omit
@@ -310,6 +311,11 @@ Promote a specific run using its stage ID or `branch/stage` path. If the
 outcome is uncertain, retry with the same printed request ID via
 `--request-id UUID`. Promotion may require native approval and preserves
 the saved progression gates.
+
+`pipelines delete` removes a pipeline from the active catalog and prevents
+repository polling from adding it again. It cancels queued work and preserves
+run history, logs, and artifacts. Started work must finish or be cancelled with
+confirmed closure before deletion. Deletion may require native approval.
 
 ### Models
 

@@ -88,6 +88,7 @@ export interface DevicePipelineService {
   listRepositories():Promise<{repositories:DevicePipelineRepository[]}>;
   listPipelines(scope?:{deviceId:string;ownerId:string}):Promise<{pipelines:DevicePipeline[];runnerActivity?:PipelineRunnerActivity[]}>;
   getPipeline(id:string):Promise<DevicePipeline>;
+  deletePipeline(id:string,input:{expectedConfigRevision:string;expectedRunId:string|null}):Promise<{pipelineId:string;deleted:true;deletedAt:string;historyPreserved:true}>;
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;

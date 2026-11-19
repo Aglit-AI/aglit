@@ -9,7 +9,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   proof = { readPipelineProof, proofImageReference, proofDeviceId }, stageComponents = pipelineStageComponents) {
   const { readPipelineProof: readProof, proofImageReference: imageReference, proofDeviceId: validDeviceId } = proof;
   type PipelineView = components['schemas']['PipelineView'];
-  type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean } };
+  type View = PipelineView & { management?: PipelineView['management'] & { canCancelStep?: boolean; configRevision?: string; observedAt?: string } };
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
     api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>,options?:RefreshOptions):Promise<{handled:boolean;value?:unknown}>;
@@ -303,10 +303,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     nativeRequests.add(key); render();
     try {
       await api(name, body, '', { pipelineId:key, ...parameters });
+      if (name === 'deviceDelete') selectedPage = null;
       message.textContent = name === 'deviceCancelTask'
         ? 'Cancellation requested. Waiting for the task to close.'
         : name === 'deviceCancelRun' ? 'Run cancellation requested.'
-        : name === 'deviceCancelStep' ? 'Step cancellation requested.' : 'Pipeline change saved.';
+        : name === 'deviceCancelStep' ? 'Step cancellation requested.'
+        : name === 'deviceDelete' ? 'Pipeline deleted. History and artifacts were preserved.' : 'Pipeline change saved.';
     } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
     finally { nativeRequests.delete(key); markReadModelStale(); render(); void refresh(); }
   }
@@ -319,6 +321,17 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }));
     build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError) || view.run?.status === 'running';
     append(controls, build);
+    const remove = actionButton('Delete pipeline', async () => {
+      if (await confirmDialog('Delete this pipeline?',
+        element('p', 'Remove it from Pipelines and stop future builds. Queued work will be cancelled. History and artifacts are kept. Started work must finish or be cancelled first.'), 'Delete pipeline')) {
+        await changeDevicePipeline(view, 'deviceDelete', {
+          expectedConfigRevision:management.configRevision, expectedRunId:management.activeRunId ?? null,
+        });
+      }
+    });
+    remove.disabled = !management.canManage || needsSignIn || nativeRequests.has(view.definition.id) ||
+      !management.configRevision || !reportCurrent({ ...view, reportedAt:management.observedAt || null });
+    append(controls, remove);
     const activeRunId = management.activeRunId;
     if (activeRunId && view.run?.id === activeRunId && !view.run.historicalOnly) {
       if (view.run.cancelRequestedAt) {
