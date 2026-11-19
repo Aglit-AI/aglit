@@ -2905,8 +2905,8 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock {
     bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
     background: transparent;
     gap: 0.375rem;
-    padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
-    padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
+    padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
+    padding-right: max(0.75rem, env(safe-area-inset-right)) !important;
   }
 
 /* Keep the mobile composer at the bottom of the visible viewport. Older native
@@ -3702,8 +3702,14 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
-  margin-bottom: 0;
+  margin: 0;
+  max-width: 100%;
   padding: 12px 24px 8px;
+  scrollbar-width: none;
+}
+
+.aglit-new-chat-composer-surface [data-testid='chat-context-controls']::-webkit-scrollbar {
+  display: none;
 }
 
 /* Desktop dropdowns share the glass shell. Mobile keeps the original pill
@@ -3726,9 +3732,9 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 .aglit-new-chat-composer-surface .aglit-new-chat-composer {
   /* One continuous glass surface, including the desktop typing area. */
   background: transparent;
-  border: 0;
+  border: 0 !important;
   border-radius: 0 0 31px 31px;
-  box-shadow: none;
+  box-shadow: none !important;
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -4714,9 +4720,9 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer {
     border-radius: 14px !important;
     border-color: rgba(255, 255, 255, 0.72) !important;
-    background: rgba(248, 251, 255, 0.88) !important;
-    -webkit-backdrop-filter: blur(22px) saturate(1.25);
-    backdrop-filter: blur(22px) saturate(1.25);
+    background: #fff !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
 /* Give the phone composer room for suggested phrases without hiding its actions. */
@@ -4981,7 +4987,8 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   inset: auto !important;
   bottom: auto !important;
   flex: 0 0 auto !important;
-  padding-inline: 0 !important;
+  padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
+  padding-right: max(0.75rem, env(safe-area-inset-right)) !important;
 }
 
 .is-console-web .aglit-remote-workspace-wordmark {
