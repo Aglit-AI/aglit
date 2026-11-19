@@ -1,5 +1,10 @@
 # Pipeline installed-app acceptance
 
+> As of 2026-11-19 the Host and Mobile agent QA workflows, and the Public API
+> Staging acceptance workflow, are commented out of their pipelines. Only the
+> CLI lifecycle QA (`qa-mac`, `qa-windows`) still runs this runbook. Agent
+> workflows time out after `task.timeoutMinutes` (default 5).
+
 This is the agent workflow for an admitted release, not source development. Read
 AGENTS.md and the owning Pipeline's successful source/version/artifact receipts.
 Use the same durable workflow task through processing, installation and test waits.

@@ -1,18 +1,8 @@
 # Mobile store workflow commands
 
-`pnpm --filter @aglit-ai/mobile-app run verify:ios:review` and
-`verify:android:review` verify the exact saved package artifact after production
-submission. They read the private source-bound build and uploaded/submitted
-checkpoint, rehash the artifact, and read the matching store version and native
-build. Apple requires both version and build; Google matches authoritative
-versionCode rather than its display release name. They do not create store edits,
-upload, submit, cancel review, or change credentials.
-
-Only a published matching candidate exits zero. Pending review, approval awaiting
-publication, rejection, missing identity and unavailable store access exit nonzero;
-the generic pipeline preserves that workflow as blocked. These commands can be
-mapped to the configured `verify-production` stage using `stageScripts`. Existing
-`status:asc` and `status:play` remain inventory tools, not release verification.
+Store review verification (`verify:ios:review`, `verify:android:review`,
+`deploy:verify-production`) was removed on 2026-11-19; Pipelines end at store
+submission. `status:asc` and `status:play` remain inventory tools.
 Google's release lifecycle API currently returns HTTP 403 with the existing
 canonical credential; that is an unresolved observation boundary, not evidence
 that the publisher is unauthorized. No account or scope change is implied.
@@ -36,9 +26,9 @@ version preflight and before shared interface generation. It inherits the
 existing heavy lease and resource guards; it does not put installation back in
 the pipeline runner. Retained artifact continuation recipes remain available.
 
-The default `deploy:production` and `deploy:verify-production` commands select the
+The default `deploy:production` command selects the
 unique private build receipt at the current admitted source, validate its saved
-marketing version and artifact digest, and then run the existing platform's exact
+marketing version and artifact digest, and then runs the existing platform's exact
 upload/submission checkpoint checks. Host OS does not select a production store.
 Two matching builds or no matching build require an explicit platform selector;
 the existing platform aliases remain available. The generic pipeline can use the
