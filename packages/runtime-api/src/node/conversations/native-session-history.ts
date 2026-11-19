@@ -956,7 +956,8 @@ async function readCatalogueDirectory(root: string): Promise<string[]> {
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
-  if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
+  // Directory count is not the history read budget. The caller batches home
+  // discovery and limits how many history records a request can read.
   const sources = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name))
     .map(entry => entry.name);
   if (revision && revision === await catalogueDirectoryRevision(root)) {
