@@ -1913,7 +1913,7 @@ function MarketingHomePage() {
               </a>
             </div>
             <div className="home-hero-copy">
-              <h1 className="home-hero-title" id="home-hero-title">{homeMarketing.headline}</h1>
+              <h1 className="home-hero-title" id="home-hero-title">{productIntro.marketingHeadline}</h1>
               <p className="home-hero-description">
                 {homeMarketing.description}
               </p>

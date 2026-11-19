@@ -1,5 +1,4 @@
 export const homeMarketing = {
-  headline: 'Run AI coding agents on your own computers',
   title: 'AI Coding Agents on Your Own Devices | Aglit AI',
   description:
     'Connect your Mac or Windows PC so AI coding agents can build and test on real devices. Watch their work live and take control from your browser or phone.',
