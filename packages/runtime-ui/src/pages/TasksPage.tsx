@@ -38,7 +38,7 @@ import { PendingApprovalsButton } from '../components/chat/PendingApprovalsButto
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { matchesRecentChatParticipants } from '../components/recentChatFilters';
 import { ProjectColorPicker } from '../components/tasks/ProjectColorPicker';
-import { TaskBoardPanel, buildTaskIssueKeyMap, summaryMatchesTaskSearch } from '../components/tasks/TaskBoardPanel';
+import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskGroupedListPanel } from '../components/tasks/TaskGroupedListPanel';
 import { TaskSprintFilter } from '../components/tasks/TaskSprintFilter';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
@@ -2298,6 +2298,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   };
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const taskQuerySearch = React.useDeferredValue(taskSearch);
   const remoteAccountEmail = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [selectedTaskTag, setSelectedTaskTag] = React.useState('all');
   const currentUserEmail = (user?.email || remoteAccountEmail || '')
@@ -2556,13 +2557,39 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   );
   const connectionWarnings = useEmployeeConnectionWarnings(headerSelectorDevices);
   const selectedComputerUnavailable = Boolean(taskDeviceId && connectionWarnings.has(taskDeviceId));
+  const teamByTaskDevice = React.useMemo(() => {
+    const teams = new Map<string, string>();
+    for (const device of remoteHeaderDevices) {
+      if (!teams.has(device.deviceId)) {
+        teams.set(device.deviceId, device.employeeTeam?.id || 'personal');
+      }
+    }
+    return teams;
+  }, [remoteHeaderDevices]);
+  const taskDeviceFilter = React.useMemo(() =>
+    selectedTeamId === 'all' ? undefined : [...teamByTaskDevice]
+      .filter(([, teamId]) => teamId === selectedTeamId)
+      .map(([deviceId]) => deviceId),
+  [selectedTeamId, teamByTaskDevice]);
+  const selectedCycles = [...new Set(taskCycleSelections(cycleFilter).map(
+    cycle => cycle === 'current' ? currentCycleStartDate : cycle
+  ))];
+  const selectedWeeks = selectedCycles.filter(cycle => cycle !== 'backlog' && cycle !== 'all');
+  const queryCycle = selectedCycles.includes('all') || selectedWeeks.length > 1
+    ? undefined
+    : selectedWeeks[0] ?? (selectedCycles.includes('backlog') ? 'backlog' : undefined);
   const tasksQuery = useTasks({
-    enabled: shouldLoadTasks,
+    enabled: shouldLoadTasks && selectedCycles.length > 0,
     live: true,
     paginate: true,
     employeeId: isRemoteScopedPage ? taskEmployeeId : null,
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
+    scopeDeviceIds: selectedCycles.length === 0 ? [] : taskDeviceFilter,
+    cycleStartDate: queryCycle,
+    search: taskQuerySearch,
+    includeCycleless: Boolean(queryCycle && queryCycle !== 'backlog' && selectedCycles.includes('backlog')),
+    kind: 'task',
     dateField: 'activity',
   });
   const projectScopes = React.useMemo(() => {
@@ -3237,9 +3264,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   );
   const taskTeamId = React.useCallback((summary: P1ChatConversationSummary) => {
     const deviceId = readTrimmedString(getSummaryContext(summary)?.deviceId) || taskDeviceId;
-    const device = remoteHeaderDevices.find(candidate => candidate.deviceId === deviceId);
-    return device ? device.employeeTeam?.id || 'personal' : null;
-  }, [remoteHeaderDevices, taskDeviceId]);
+    return deviceId ? teamByTaskDevice.get(deviceId) ?? null : null;
+  }, [teamByTaskDevice, taskDeviceId]);
   const filteredTaskSummaries = React.useMemo(() => {
     const source =
       selectedProjectId === 'all'
@@ -3252,7 +3278,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         (selectedTeamId === 'all' || taskTeamId(summary) === selectedTeamId) &&
         (isMobileNativeRuntimeView() || creatorScope === 'all' ||
           taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
-        summaryMatchesTaskSearch(summary, taskSearch, issueKeyBySummaryId.get(summary.id)) &&
         (selectedTaskTag === 'all' ||
           normalizeTaskCategoryList(getTaskSettingsRecord(summary).categories).includes(
             selectedTaskTag
@@ -3267,12 +3292,10 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     cycleFilter,
     creatorScope,
     currentUserEmail,
-    issueKeyBySummaryId,
     selectedProjectId,
     selectedTeamId,
     taskTeamId,
     selectedTaskTag,
-    taskSearch,
     taskStatusScope,
     visibleTaskSummaries,
   ]);
@@ -3712,7 +3735,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {!tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
-                No matching tasks in the loaded pages. Load more tasks to search older pages.
+                No tasks on this page match the selected filters.
               </p>
             ) : tasksView === 'board' ? (
               <div className="h-full overflow-y-auto" aria-label="Task board">
@@ -3781,7 +3804,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           {tasksQuery.nextPageError ? <p role="alert" className="px-4 py-1 text-xs text-red-600">{tasksQuery.nextPageError.message}</p> : null}
           {tasksQuery.hasNextPage ? (
             <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 px-4 py-2">
-              <span className="text-xs text-neutral-500">{combinedTaskSummaries.length} tasks loaded · Filters and search cover loaded pages</span>
               <button type="button" disabled={tasksQuery.isFetching || tasksQuery.isFetchingNextPage}
                 onClick={() => void tasksQuery.fetchNextPage()}
                 className="rounded-lg border border-neutral-200 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-50">
