@@ -364,6 +364,12 @@ function createExternalNodeService(deps,options){
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
+      // A measured reserve shortage before acquiring any native custody is
+      // temporary admission pressure, not a failed package command. Keep the
+      // original request queued so recovery does not need a new source commit.
+      if(error.capacityReason==='low-space'&&row.executionStarted!==true&&!row.attemptDirectory&&!row.task&&!row.hostExecution&&!row.parentCustodyReference&&!row.custodyReleasePending&&!held.has(row.id)&&!handle&&!error.nativeClosureUnconfirmed){
+        row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason=String(error.message||error).slice(0,1000);row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
+      }
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
       const closed=error.pipelineNativeExecutionNotStarted===true||
         row.kind==='agent'&&(error.pipelineAdmissionNotStarted===true||error.pipelineAgentAdmissionNotStarted===true)||
