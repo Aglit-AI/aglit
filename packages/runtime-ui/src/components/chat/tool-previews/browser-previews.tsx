@@ -14,6 +14,7 @@ interface BrowserJavaScriptPreviewProps {
   code: string;
   reason?: string;
   appIcon?: string;
+  appIconFallback?: ReactNode;
   screenshotUrl?: string;
   title?: string;
   actionLabel?: string;
@@ -29,6 +30,7 @@ const JavaScriptPreviewInner = ({
   code,
   reason,
   appIcon,
+  appIconFallback,
   screenshotUrl,
   title,
   actionLabel,
@@ -39,9 +41,9 @@ const JavaScriptPreviewInner = ({
       title={title ?? t('toolPreviews.browser.executeJavaScript')}
       icon={
         appIcon ? (
-          <ToolPillIcon src={appIcon} sizeClassName="h-3.5 w-3.5" fallback={<Globe size={12} />} />
+          <ToolPillIcon src={appIcon} sizeClassName="h-3.5 w-3.5" fallback={appIconFallback ?? <Globe size={12} />} />
         ) : (
-          <Globe size={12} />
+          appIconFallback ?? <Globe size={12} />
         )
       }
       status={
@@ -62,6 +64,7 @@ interface BrowserJavaScriptResponsePreviewProps {
   stdout: string | null;
   stderr: string | null;
   appIcon?: string;
+  appIconFallback?: ReactNode;
   screenshotUrl?: string;
   title?: string;
   actionLabel?: string;
@@ -76,6 +79,7 @@ export const BrowserJavaScriptResponsePreview = memo(
     stdout,
     stderr,
     appIcon,
+    appIconFallback,
     screenshotUrl,
     title,
     actionLabel,
@@ -96,10 +100,10 @@ export const BrowserJavaScriptResponsePreview = memo(
             <ToolPillIcon
               src={appIcon}
               sizeClassName="h-3.5 w-3.5"
-              fallback={<Globe size={12} />}
+              fallback={appIconFallback ?? <Globe size={12} />}
             />
           ) : (
-            <Globe size={12} />
+            appIconFallback ?? <Globe size={12} />
           )
         }
         screenshotUrl={screenshotUrl}
