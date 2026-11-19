@@ -28,6 +28,7 @@ import { Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
+import { StreamEdgeBackdrop } from './StreamEdgeBackdrop';
 import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
@@ -2178,7 +2179,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         <div
           ref={surfaceViewportRef}
-          className={`relative flex h-full w-full justify-center bg-black ${
+          className={`aglit-stream-edge-viewport relative flex h-full w-full justify-center bg-black ${
             dockMediaAboveMobileKeyboardPanel ? 'items-end' : 'items-center'
           } ${
             useStableDesktopMediaSurface ||
@@ -2199,6 +2200,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : undefined
           }
         >
+          {!isPreview && shouldRevealVideoSurface ? (
+            <StreamEdgeBackdrop video={webRtcVideoElement} sourceKey={preservedFrameKey} />
+          ) : null}
           {webRtcAudioWarnings?.length ? (
             <div
               role="status"
