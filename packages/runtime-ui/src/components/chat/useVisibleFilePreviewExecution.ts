@@ -104,7 +104,7 @@ export function useVisibleFilePreviewExecution(
     let disposed = false;
     let visible = typeof IntersectionObserver === 'undefined';
     let started = false;
-    let inFlight = false;
+    let activeRead: AbortController | undefined;
     let attempts = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const cancelRetry = () => {
@@ -112,10 +112,11 @@ export function useVisibleFilePreviewExecution(
       retryTimer = undefined;
     };
     const hydrate = async () => {
-      if (disposed || started || inFlight || !visible) return;
+      if (disposed || started || activeRead || !visible) return;
       cancelRetry();
       started = true;
-      inFlight = true;
+      const read = new AbortController();
+      activeRead = read;
       attempts += 1;
       let complete = false;
       try {
@@ -127,38 +128,43 @@ export function useVisibleFilePreviewExecution(
         // Use the existing history window contract; never scan unrelated executions.
         if (!tools || index < 0) return;
         const { getRuntimeAPI } = await import('../../api/runtime-api');
-        if (disposed || !visible) return;
+        if (read.signal.aborted) return;
         const response = await getRuntimeAPI().getChat(sessionId, employeeId, {
           includeMessages: false,
           includeToolExecutions: true,
           includeFullToolData: true,
           toolExecutionLimit: 1,
           toolExecutionOffset: tools.length - 1 - index,
-        }, deviceId);
+        }, deviceId, { signal: read.signal });
         const conversation = (response.conversation ?? response.chat) as SessionConversation | undefined;
         const full = conversation?.toolExecutions?.find(tool => tool.id === id);
         const resolved = full ? resolveToolDetailExecution(full) ?? full : undefined;
-        if (!disposed && visible && response.success && resolved &&
+        if (!read.signal.aborted && response.success && resolved &&
           !isToolExecutionPendingOrExecuting(resolved) && resolved.result != null) {
           complete = true;
           setHydrated({ key, execution: resolved });
         }
       } catch (error) {
-        console.warn('[ToolPreview] Failed to hydrate visible result:', error);
+        if (!read.signal.aborted) console.warn('[ToolPreview] Failed to hydrate visible result:', error);
       } finally {
-        inFlight = false;
-        if (!complete) started = false;
-        if (!disposed && visible && !complete && attempts < 4) {
-          retryTimer = setTimeout(() => { retryTimer = undefined; void hydrate(); }, 250 * 2 ** (attempts - 1));
+        activeRead = undefined;
+        started = complete;
+        if (!disposed && visible && !complete) {
+          if (read.signal.aborted) void hydrate();
+          else if (attempts < 4) {
+            retryTimer = setTimeout(() => { retryTimer = undefined; void hydrate(); }, 250 * 2 ** (attempts - 1));
+          }
         }
       }
     };
+    const dispose = () => {
+      disposed = true;
+      cancelRetry();
+      activeRead?.abort();
+    };
     if (typeof IntersectionObserver === 'undefined') {
       void hydrate();
-      return () => {
-        disposed = true;
-        cancelRetry();
-      };
+      return dispose;
     }
     const observer = new IntersectionObserver(entries => {
       if (disposed) return;
@@ -171,14 +177,14 @@ export function useVisibleFilePreviewExecution(
         setHydrated(null);
         cancelRetry();
         attempts = 0;
-        if (!inFlight) started = false;
+        activeRead?.abort();
+        if (!activeRead) started = false;
       }
     });
     observer.observe(previewRef.current);
     return () => {
-      disposed = true;
-      cancelRetry();
       observer.disconnect();
+      dispose();
     };
   }, [deviceId, employeeId, execution.timestamp, id, key, needsResult, pending, sessionId]);
 

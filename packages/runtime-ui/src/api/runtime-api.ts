@@ -3706,6 +3706,9 @@ export class RuntimeAPI {
       }
       return request();
     }
+    // A caller-owned cancellation must not abort a different coalesced reader
+    // or let a still-running transfer survive that caller's cancellation.
+    if (readPolicy?.signal) return request();
     // A bounded reader cannot join an older request with an unlimited lifetime.
     return coalesceChatRead(
       `${this.context}:${scopedPath}:${timeoutMs}`,
