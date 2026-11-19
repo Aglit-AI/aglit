@@ -1101,6 +1101,17 @@ export class SystemToolsProvider {
       return this.createErrorResult(`Tool not found: ${toolName}`);
     }
 
+    const actionName = requestedAction?.toLowerCase();
+    if (
+      resolvedTool.id === 'p1_system' &&
+      (actionName === 'require_user_input' || actionName === 'request_user_input')
+    ) {
+      return this.createErrorResult(
+        'Use the Codex harness tool request_user_input directly to show a question card. ' +
+          'If the harness does not expose it, ask the question in chat and keep the task open.'
+      );
+    }
+
     const osFilteredInputSchema = filterSchemaActionsForOs(
       resolvedTool.inputSchema,
       process.platform
