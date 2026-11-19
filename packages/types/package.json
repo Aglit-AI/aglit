@@ -16,6 +16,11 @@
       "require": "./dist/generated/*.js"
     },
     "./schema/*": "./schema/*",
+    "./live-stream-types": {
+      "types": "./dist/live-stream-types.d.ts",
+      "import": "./dist/live-stream-types.js",
+      "require": "./dist/live-stream-types.js"
+    },
     "./tool-types": {
       "types": "./dist/tool-types.d.ts",
       "import": "./dist/tool-types.js",

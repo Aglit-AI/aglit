@@ -19,6 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { buildSync } = require('esbuild');
 const { copyRuntimeDependencies } = require('./tool-runtime-dependencies.cjs');
 const { collectRelativeImportSpecifiers } = require('./relative-import-specifiers.cjs');
 const { withWorkspaceDistLock } = require('../build/workspace-dist-lock.cjs');
@@ -34,6 +35,7 @@ const distToolsRoot = path.join(packagesRoot, 'root-workspace', 'dist', 'tools')
 const sharedRoot = path.join(sourceToolsRoot, 'shared-runtime');
 // One authored native adapter is packaged into dependency-free custom runtimes.
 const nativeAdapterSource = path.join(packagesRoot, 'sdk', 'src', 'native-control-adapter.ts');
+const liveStreamTypesSource = path.join(packagesRoot, 'types', 'src', 'live-stream-types.ts');
 const generatedTypesPath = path.join(
   sourceToolsRoot,
   'generated',
@@ -523,6 +525,25 @@ const writeEsmPackageJson = (targetDir: string) => {
   );
 };
 
+const emitSharedRuntime = (fileName: string, inputPath: string, outputPath: string) => {
+  if (fileName !== 'native-controls.ts') {
+    transpileTsToJs(inputPath, outputPath);
+    return;
+  }
+
+  // Exported custom tools run without workspace packages. Bundle the canonical
+  // adapter and its window ID validator from the same source revision.
+  buildSync({
+    entryPoints: [nativeAdapterSource],
+    outfile: outputPath,
+    alias: { '@aglit-ai/types/live-stream-types': liveStreamTypesSource },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'es2020',
+  });
+};
+
 const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
   const generatedDir = path.join(targetDir, 'generated');
   removeIfExists(generatedDir);
@@ -533,7 +554,7 @@ const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
     const inputPath = fileName === 'native-controls.ts' ? nativeAdapterSource : path.join(targetDir, fileName);
     if (!fs.existsSync(inputPath)) continue;
     const outputPath = path.join(generatedDir, `${moduleName}.js`);
-    transpileTsToJs(inputPath, outputPath);
+    emitSharedRuntime(fileName, inputPath, outputPath);
     fs.writeFileSync(
       path.join(generatedDir, `${moduleName}.d.ts`),
       `export * from '../${moduleName}';\n`,
@@ -564,7 +585,7 @@ const copySharedWithJs = (targetDir: string, sourceMode: boolean) => {
     if (sourceMode) continue;
     const inputPath = path.join(targetDir, entry);
     const outputPath = path.join(targetDir, entry.replace(/\.ts$/, '.js'));
-    transpileTsToJs(inputPath, outputPath);
+    emitSharedRuntime(entry, inputPath, outputPath);
   }
 
   if (sourceMode) {
