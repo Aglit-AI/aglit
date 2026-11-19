@@ -1,4 +1,5 @@
 import { parseDeepLink } from '../links/mobileDeepLinks';
+import type { PipelineNavigationTarget } from '../types/mobileApp';
 import {
   readChatSessionTarget, RuntimeApiEndpoint, type ChatModeParam, type ChatSessionTarget,
   type createRuntimeApiClient, type SessionConversation, type SessionMessageAttachment,
@@ -13,6 +14,7 @@ export type NotificationChatTarget = ChatSessionTarget & {
   loginToken: string | null;
 };
 
+type OpenPipelineAction = { kind: 'open_pipeline'; target: PipelineNavigationTarget & { deviceId: string; employeeId: string } };
 type OpenChatAction = { kind: 'open'; target: NotificationChatTarget; followUp: string | null };
 type ReplyChatAction = { kind: 'reply'; target: NotificationChatTarget; text: string };
 type ApprovalAction = ({ kind: 'approve' } | { kind: 'reject' }) & {
@@ -138,7 +140,7 @@ export function readMobileNotificationAction(
   data: VerifiedMobileNotificationData,
   actionIdentifier: string,
   userText?: unknown
-): OpenChatAction | ReplyChatAction | ApprovalAction | TodoAction | null {
+): OpenPipelineAction | OpenChatAction | ReplyChatAction | ApprovalAction | TodoAction | null {
   const type = readNonEmptyString(data, 'type');
   const text = typeof userText === 'string' ? userText.trim() : '';
   const scope = readChatSessionTarget(data);
@@ -167,6 +169,18 @@ export function readMobileNotificationAction(
   const isReply = actionIdentifier === 'reply' || actionIdentifier === 'send_clarification';
   if (isReply && (!text || !scope)) return null;
   if (!isReply && actionIdentifier !== 'view_notification' && actionIdentifier !== 'view_session') return null;
+
+  if (!isReply && type === 'task_updated' && data.pipelineId !== undefined) {
+    const pipelineId = readNonEmptyString(data, 'pipelineId');
+    const runId = readNonEmptyString(data, 'pipelineRunId');
+    const attemptId = readNonEmptyString(data, 'pipelineAttemptId');
+    const employeeId = readNonEmptyString(data, 'employeeId');
+    const identifier = (value: string | undefined): value is string =>
+      Boolean(value && /^[A-Za-z0-9._:-]{1,200}$/.test(value));
+    if (!identifier(pipelineId) || !identifier(runId) || !identifier(attemptId) ||
+        !identifier(employeeId)) return null;
+    return { kind: 'open_pipeline', target: { deviceId: data.deviceId, employeeId, pipelineId, runId, attemptId } };
+  }
 
   const link = readNonEmptyString(data, 'deepLink');
   const parsed = link ? parseDeepLink(link) : null;

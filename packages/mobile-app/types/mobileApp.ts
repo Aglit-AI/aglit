@@ -156,7 +156,10 @@ export type ConversationSummary = components['schemas']['RemoteConversationSumma
 
 export type MobileChatLaunchIntent = 'attachments' | 'voice_record';
 
+export type PipelineNavigationTarget = { pipelineId: string; runId: string; attemptId: string };
+
 export type ActiveChatTarget = {
+  pipeline?: PipelineNavigationTarget;
   employeeId: string;
   title: string;
   deviceId: string;

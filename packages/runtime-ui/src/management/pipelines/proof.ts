@@ -1,5 +1,7 @@
 type ProofCase = { id: string; status: 'passed' | 'failed' | 'blocked' | 'not-verified'; evidence: string[] };
-export type PipelineProof = { kind: string; sourceCommit: string; target: string; expectedVersion: string; installedVersion: string; cases: ProofCase[] };
+export type PipelineProof =
+  | { kind: 'aglit-canary-acceptance-v1' | 'aglit-canary-acceptance-v2'; sourceCommit: string; target: string; expectedVersion: string; installedVersion: string; cases: ProofCase[] }
+  | { kind: 'aglit-workflow-result-v1'; sourceCommit: string; status: 'succeeded' | 'failed' | 'blocked'; response: string; cases: ProofCase[] };
 
 /** Self-contained for the serialized shell; mirrors PipelineStepAttempt.task metadata. */
 export function proofDeviceId(value: unknown): value is string {
@@ -11,6 +13,17 @@ export function readPipelineProof(message: string, truncated: boolean): Pipeline
   if (truncated || message.length > 49152) return null;
   try {
     const value = JSON.parse(message);
+    if (value?.kind === 'aglit-workflow-result-v1') {
+      if (!['succeeded', 'failed', 'blocked'].includes(value.status) ||
+          typeof value.response !== 'string' || value.response.length > 32768 ||
+          !/^[a-f0-9]{40}$/.test(value.sourceCommit) || !/^[a-f0-9]{64}$/.test(value.configRevision) ||
+          !['attemptId', 'pipelineId', 'runId'].every(key =>
+            typeof value[key] === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value[key])) ||
+          !Array.isArray(value.proof) || value.proof.length > 32 ||
+          !value.proof.every((ref: unknown) => typeof ref === 'string' && ref.length > 0 && ref.length <= 16384)) return null;
+      return { kind: value.kind, sourceCommit: value.sourceCommit, status: value.status, response: value.response,
+        cases: [{ id: 'workflow', status: value.status === 'succeeded' ? 'passed' : value.status, evidence: value.proof }] };
+    }
     if (!value || !['aglit-canary-acceptance-v1', 'aglit-canary-acceptance-v2'].includes(value.kind)) return null;
     if (value.kind === 'aglit-canary-acceptance-v2') {
       const candidate = value.candidate;

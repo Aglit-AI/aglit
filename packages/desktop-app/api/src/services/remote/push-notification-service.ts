@@ -2040,18 +2040,41 @@ export class PushNotificationService {
     );
     if (!reservation.reserved) return { delivered: true };
     try {
-      const title = `${input.stepName} for ${input.pipelineName} ${input.status === 'succeeded' ? 'completed' : 'failed'}`;
-      const body = 'Open Pipelines for the step result and execution log.';
+      let response = input.result?.message;
+      let outcome: 'succeeded' | 'failed' | 'blocked' = input.status;
+      let proof: string[] = [];
+      try {
+        const report = response && JSON.parse(response);
+        if (!input.result?.truncated && report?.kind === 'aglit-workflow-result-v1' &&
+            ['succeeded', 'failed', 'blocked'].includes(report.status) && typeof report.response === 'string') {
+          response = report.response;
+          outcome = input.status === 'failed' && report.status === 'succeeded' ? 'failed' : report.status;
+          proof = Array.isArray(report.proof) ? report.proof.filter((value: unknown): value is string => typeof value === 'string') : [];
+        }
+      } catch { /* Ordinary command output remains the original response. */ }
+      const title = `${input.pipelineName} · ${input.stepName} ${outcome === 'succeeded' ? 'succeeded' : outcome === 'blocked' ? 'blocked' : 'failed'}`;
+      const body = notificationFallbackBody(response || input.error,
+        outcome === 'succeeded' ? 'The workflow completed successfully.' : 'The workflow failed. Open its original result for details.') +
+        (proof.length ? `
+${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open to inspect the original evidence.` : '');
+      // Remote proof stays on its original employee. The Pipeline detail reader
+      // resolves it through its existing authenticated source-attempt route.
+      const localTask = input.task?.deviceId === input.scope.deviceId &&
+        input.task.employeeId === input.scope.employeeId && input.task.sessionId ? input.task : undefined;
+      const imageUrl = localTask ? proof.map(reference =>
+        notificationProofAssetUri(reference, { employeeId: localTask.employeeId!, sessionId: localTask.sessionId! }))
+        .find(reference => reference && /\.(png|jpe?g|webp|gif|avif)$/i.test(reference)) : undefined;
       const data = {
         employeeId: input.scope.employeeId, deviceId: input.scope.deviceId,
+        ...(localTask ? { sessionId: localTask.sessionId } : {}),
         pipelineId: input.pipelineId, pipelineRunId: input.runId,
         pipelineAttemptId: input.attemptId, pipelineNodeKey: input.nodeKey,
         eventId: reservation.storageKey, createdAt: input.completedAt,
         preferenceCategory: 'taskUpdates' as const, deepLink: input.deepLink,
       };
       const results = await this.sendToUser(null,
-        { type: 'task_updated', title, body, actionable: false, data },
-        { type: 'task_updated', title, body, ...data },
+        { type: 'task_updated', title, body, actionable: false, data, ...(imageUrl ? { imageUrl } : {}) },
+        { type: 'task_updated', title, body, ...data, ...(imageUrl ? { imageUrl } : {}) },
         { recipientEmails: [input.scope.ownerEmail] }
       );
       if (results.some(result => result.success) || this.persistedAttentionDeliveries.has(results)) {

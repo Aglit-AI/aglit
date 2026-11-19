@@ -442,6 +442,15 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     return { handled: true, value: { pipelineId: id(owner.device, owner.pipeline),
       runs: history.runs.map((run: Json) => project(owner.device, owner.pipeline, run, requestEpoch).run), nextCursor: history.hasMore ? history.nextCursor || null : null } };
   }
+  if (name === 'run' && !runs.has(parameters.runId) && parameters.pipelineId) {
+    const owner = owners.get(parameters.pipelineId);
+    if (!owner) throw Error('Original Pipeline owner is unavailable.');
+    const run = await pipeline<Json>(owner.device, 'get_run', { pipelineId: owner.pipeline.id, runId: parameters.runId });
+    assertScope(owner.device.deviceId, requestEpoch);
+    if (run.id !== parameters.runId || run.pipelineId !== owner.pipeline.id)
+      throw Error('Original Pipeline run could not be confirmed.');
+    return { handled: true, value: project(owner.device, owner.pipeline, run, requestEpoch) };
+  }
   const saved = runs.get(parameters.runId);
   if ((name === 'run' || name === 'logs') && saved) {
     if (name === 'run') {
