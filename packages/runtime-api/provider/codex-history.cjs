@@ -101,16 +101,26 @@ class CodexHistory {
       throw new Error('Invalid admitted native history page');
     const summaries = [], cursors = new Set();
     let cursor;
+    let encounteredRejectedRow = false;
     while (true) {
-      const input = page({ limit: Math.min(50, count - summaries.length), cursor });
+      // Once a row is rejected, an almost-full result can scan one stale row
+      // per request. Read ahead in a bounded page while admitting the same order.
+      const remaining = count - summaries.length;
+      const limit = Math.min(50, Math.max(remaining, encounteredRejectedRow ? 16 : 0));
+      const input = page({ limit, cursor });
       const response = await this.#listThreads(input, searchTerm);
       await onPage(response.data.length);
-      for (const thread of response.data) {
+      for (const [index, thread] of response.data.entries()) {
         const summary = this.summary(thread, input.archived);
-        if (await admit(summary, thread.path)) summaries.push(summary);
+        if (await admit(summary, thread.path)) {
+          summaries.push(summary);
+          if (summaries.length === count)
+            return { summaries, exhausted: !response.nextCursor && index === response.data.length - 1 };
+        } else {
+          encounteredRejectedRow = true;
+        }
       }
       if (!response.nextCursor) return { summaries, exhausted: true };
-      if (summaries.length >= count) return { summaries, exhausted: false };
       if (cursors.has(response.nextCursor)) throw new Error('Invalid native history cursor');
       cursor = response.nextCursor; cursors.add(cursor);
     }
