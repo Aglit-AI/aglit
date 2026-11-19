@@ -2053,7 +2053,12 @@ export class PushNotificationService {
         }
       } catch { /* Ordinary command output remains the original response. */ }
       const title = `${input.pipelineName} · ${input.stepName} ${outcome === 'succeeded' ? 'succeeded' : outcome === 'blocked' ? 'blocked' : 'failed'}`;
-      const body = notificationFallbackBody(response || input.error,
+      const failure = input.status === 'failed' ? input.error : undefined;
+      const explanation = failure && response && !response.includes(failure)
+        ? `${failure}
+
+${response}` : response || failure;
+      const body = notificationFallbackBody(explanation,
         outcome === 'succeeded' ? 'The workflow completed successfully.' : 'The workflow failed. Open its original result for details.') +
         (proof.length ? `
 ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open to inspect the original evidence.` : '');
