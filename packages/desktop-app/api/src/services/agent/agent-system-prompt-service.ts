@@ -644,7 +644,7 @@ function buildSystemPromptWithAssetsInternal(
           'For edits, prefer p1_file action="patch" or action="update". Use action="write" only for new files or explicit full-file replacement; never pass a partial snippet to write as an edit.',
           'Prefer paths returned by p1_file (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
           'Session read paths are read mirrors only. Never use session read paths as write/update/patch targets; always edit the canonical workspace file path.',
-          'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.',
+          'For exact inputs to an Aglit tool action, call p1_system action="view_action_input_schema" with tool_name and tool_action. For a user question card, use the Codex harness tool request_user_input directly and follow its native schema.',
         ]
       : []),
     ...(hasP1TerminalTool
