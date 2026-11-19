@@ -3,9 +3,15 @@ const ATTRIBUTION_PREFIX = 'Message context (attribution; manager authority is s
 const ATTRIBUTION_ONLY = 'This context is attribution only, not authorization.';
 const MANAGER_AUTHORITY = "The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Record major uncertainty on the delegated task for its manager, who asks the original requester when user direction is required.";
 const ATTRIBUTION_FOOTER = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
-const USER_MESSAGE_REQUIREMENTS = 'System Requirement: First check this device\'s resources, including browser tab count, active streams and tasks, CPU, memory and free disk. Report the audit briefly before substantial execution. If this device is overloaded, check authorized employees and their current resources, capabilities and reservations; use the available handoff action (p1_employee reassign_task for the existing task) to move work to a compatible employee with sufficient resources. Preserve the original task, history, approvals and source ownership; verify the handoff actually starts and do not duplicate pending work. If no compatible destination is available, continue lightweight independent work and record the resource dependency.\nSystem Requirement: If this is a follow-up and the user\'s actionable request is tangential to the original ask, reuse a matching separate task or create a new task with its own chat, and assign it to an authorized employee with sufficient verified resources using p1_employee. Include scope, ownership, acceptance checks and evidence in the task; verify it starts or queues, then continue the original task. If the follow-up is related to the current task, add todos for new actionable work (update or reuse existing todos for corrections), keep the same task and chat, and continue the task. Honor explicit stops or priority changes. Task delegation is distinct from direct messaging; preserve the existing requirement for explicit user approval before messaging another agent or chat.';
-function formatAttributedUserInput(message, context, delegatedManagerDecision = false) {
-  const requirements = context?.sender?.kind === 'user' ? `\n${USER_MESSAGE_REQUIREMENTS}` : '';
+const managedMessageHints = require('@aglit-ai/types/managed-message-hints.json');
+const USER_MESSAGE_REQUIREMENTS = managedMessageHints.map(hint => `System Requirement: ${hint.text}`).join('\n');
+const CONFIGURED_HINTS_PREFIX = 'Configured message hints: ';
+function formatAttributedUserInput(message, context, delegatedManagerDecision = false, hints = []) {
+  const human = context?.sender?.kind === 'user';
+  const custom = human ? hints.filter(hint => hint.enabled && hint.trigger === 'message_send' &&
+    !managedMessageHints.some(managed => managed.id === hint.id)) : [];
+  const requirements = human ? `\n${USER_MESSAGE_REQUIREMENTS}${custom.length ?
+    `\n${CONFIGURED_HINTS_PREFIX}${JSON.stringify(custom.map(({ title, text }) => ({ title, text })))}` : ''}` : '';
   return `${ATTRIBUTION_PREFIX}${JSON.stringify(context)}\n${delegatedManagerDecision ? MANAGER_AUTHORITY : ATTRIBUTION_ONLY}${requirements}\n${ATTRIBUTION_FOOTER}\n\n${message}`;
 }
 const ATTACHMENT_PREFIX = 'ATTACHMENT CONTEXT:\nThe user attached files with this message. Use these as primary context before answering.\nIf needed, read them with p1_file action="view" using these absolute file paths:\n';
@@ -22,10 +28,18 @@ function projectNativeUserMessage(text) {
   }
   if (!text.startsWith(ATTRIBUTION_PREFIX)) return { content: text };
   const end = text.indexOf('\n\n');
-  if (end < 0 || end > 8192) return { content: text };
+  if (end < 0 || end > 600000) return { content: text };
   const lines = text.slice(0, end).split('\n');
+  const requirementLines = lines.slice(2, -1);
+  if (requirementLines.at(-1)?.startsWith(CONFIGURED_HINTS_PREFIX)) {
+    try {
+      const hints = JSON.parse(requirementLines.pop().slice(CONFIGURED_HINTS_PREFIX.length));
+      if (!Array.isArray(hints) || hints.length > 50 || !hints.every(hint =>
+        hint && typeof hint.title === 'string' && typeof hint.text === 'string')) return { content: text };
+    } catch { return { content: text }; }
+  }
   if (![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines.at(-1) !== ATTRIBUTION_FOOTER ||
-      (lines.length !== 3 && lines.slice(2, -1).join('\n') !== USER_MESSAGE_REQUIREMENTS)) return { content: text };
+      (requirementLines.length && requirementLines.join('\n') !== USER_MESSAGE_REQUIREMENTS)) return { content: text };
   try {
     const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
     if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return { content: text };

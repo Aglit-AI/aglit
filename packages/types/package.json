@@ -16,6 +16,7 @@
       "require": "./dist/generated/*.js"
     },
     "./schema/*": "./schema/*",
+    "./managed-message-hints.json": "./src/managed-message-hints.json",
     "./tool-types": {
       "types": "./dist/tool-types.d.ts",
       "import": "./dist/tool-types.js",

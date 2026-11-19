@@ -1,9 +1,15 @@
-/** Persistent reminders delivered to the agent alongside tool results. */
+import managedMessageHints from './managed-message-hints.json';
+
+export type AgentHintTrigger = 'periodic' | 'message_send';
+
+/** Persistent reminders delivered at a configured lifecycle trigger. */
 export interface AgentHint {
   id: string;
   title: string;
   text: string;
   enabled: boolean;
+  /** Legacy hints default to periodic tool-result delivery. */
+  trigger?: AgentHintTrigger;
 }
 
 export const LIVE_STREAM_THUMBNAIL_GUIDANCE =
@@ -26,12 +32,13 @@ export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
     id: 'live-stream-thumbnail', title: 'Show a focusable stream thumbnail', enabled: true,
     text: LIVE_STREAM_THUMBNAIL_GUIDANCE,
   },
+  ...managedMessageHints as AgentHint[],
 ];
 
-/** Missing overrides retain defaults; explicit disabled entries remain disabled. */
+/** Managed hints are code-owned; legacy overrides cannot replace or disable them. */
 export function resolveAgentHints(overrides: readonly AgentHint[] = []): AgentHint[] {
   return [
-    ...DEFAULT_AGENT_HINTS.map(hint => ({ ...hint, ...overrides.find(value => value.id === hint.id) })),
+    ...DEFAULT_AGENT_HINTS.map(hint => ({ ...hint, trigger: hint.trigger ?? 'periodic' as const })),
     ...overrides.filter(hint => !DEFAULT_AGENT_HINTS.some(value => value.id === hint.id)).map(hint => ({ ...hint })),
   ];
 }
@@ -40,11 +47,17 @@ export function validateAgentHints(value: unknown): asserts value is AgentHint[]
   if (!Array.isArray(value) || value.length > 50) throw Error('Hints must be a list of at most 50 reminders.');
   const ids = new Set<string>();
   for (const hint of value) {
-    if (!hint || typeof hint !== 'object' || Object.keys(hint).some(key => !['id', 'title', 'text', 'enabled'].includes(key)) ||
+    if (!hint || typeof hint !== 'object' || Object.keys(hint).some(key => !['id', 'title', 'text', 'enabled', 'trigger'].includes(key)) ||
       typeof hint.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(hint.id) || ids.has(hint.id) ||
       typeof hint.title !== 'string' || !hint.title.trim() || hint.title.length > 120 ||
-      typeof hint.text !== 'string' || !hint.text.trim() || hint.text.length > 10000 || typeof hint.enabled !== 'boolean') {
+      typeof hint.text !== 'string' || !hint.text.trim() || hint.text.length > 10000 || typeof hint.enabled !== 'boolean' ||
+      (hint.trigger !== undefined && !['periodic', 'message_send'].includes(hint.trigger))) {
       throw Error('Each hint needs a unique ID, a title, reminder text and an enabled setting.');
+    }
+    const managed = DEFAULT_AGENT_HINTS.find(value => value.id === hint.id);
+    if (managed && (hint.title !== managed.title || hint.text !== managed.text || hint.enabled !== managed.enabled ||
+      (hint.trigger ?? 'periodic') !== (managed.trigger ?? 'periodic'))) {
+      throw Error('Managed hints are read-only. Add a custom hint for your own guidance.');
     }
     ids.add(hint.id);
   }

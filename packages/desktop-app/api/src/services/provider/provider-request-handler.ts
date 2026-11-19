@@ -1789,9 +1789,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const authenticatedSenderEmail =
         (req as any).remoteUser?.email ?? (req as any).userEmail ?? forwardedSenderEmail;
       const authenticatedUserAuthor = await resolveAuthenticatedMessageAuthor(storageManager, authenticatedSenderEmail);
+      const messageHints = !hidden && !suppressUserMessageLog && authenticatedUserAuthor
+        ? (await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))?.hints
+        : undefined;
       const attributeHumanMessage = (message: string): string =>
         !hidden && !suppressUserMessageLog && authenticatedUserAuthor
-          ? withMessageSenderContext(message, authenticatedUserAuthor, null)
+          ? withMessageSenderContext(message, authenticatedUserAuthor, null, undefined, false, messageHints)
           : message;
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
