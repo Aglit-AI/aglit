@@ -12,9 +12,6 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
-import { buildToolPillExecutions } from './shared/executeToolsModel';
-import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
 import {
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
@@ -104,16 +101,7 @@ export const AssistantReasoningToolRow = React.memo(
     sessionId,
     onToolClick,
     onStreamPreviewClick,
-    pendingToolApproval,
-    isApproving,
   }: AssistantReasoningToolRowProps) {
-    const toolPillEntries = useMemo(
-      () =>
-        buildToolPillExecutions([row.tool], row.timestamp, {
-          hideFromPill: isToolExecutionHiddenFromPill,
-        }),
-      [row.timestamp, row.tool]
-    );
 
     const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
     const hasFormatted = hasFormattedView(row.tool);
@@ -191,38 +179,12 @@ export const AssistantReasoningToolRow = React.memo(
         </span>
         <div className="bg-white px-3 py-2.5 text-[11px] text-neutral-800 sm:text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            {toolPillEntries.length > 0 && (
-              <div className="flex max-w-full flex-wrap items-center gap-1.5">
-                {toolPillEntries.map((entry, index) => {
-                  const metadata =
-                    entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
-                      ? (entry.pillTool.metadata as Record<string, unknown>)
-                      : null;
-                  const isChildApproving =
-                    Boolean(isApproving) ||
-                    (typeof metadata?.executeToolsParentExecutionId === 'string' &&
-                      row.tool.id === metadata.executeToolsParentExecutionId) ||
-                    (typeof metadata?.parentExecutionId === 'string' &&
-                      row.tool.id === metadata.parentExecutionId);
-                  const nestedExecutionId =
-                    typeof metadata?.nestedExecutionId === 'string'
-                      ? metadata.nestedExecutionId
-                      : '';
-                  return (
-                    <ToolExecutionPill
-                      key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
-                      tool={entry.pillTool}
-                      toolIndex={entry.sourceToolIndex}
-                      pendingToolApproval={pendingToolApproval}
-                      isApproving={isChildApproving}
-                      executeToolsChildren={entry.executeToolsChildren}
-                      onToolClick={onToolClick}
-                      visualState={{ isError: row.isError, timedOut: row.timedOut }}
-                    />
-                  );
-                })}
-              </div>
-            )}
+            {!previewNode ? (
+              <button type="button" onClick={() => onToolClick?.(row.tool)}
+                className="min-w-0 border-0 bg-transparent p-0 text-left font-medium text-neutral-950 hover:underline">
+                {row.text || row.toolDisplayName}
+              </button>
+            ) : null}
             <span className="shrink-0 whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400">
               {cleanedTimestampLabel}
             </span>
