@@ -560,7 +560,7 @@ body,
 }
 
 .chat-input-textarea-theme {
-  background: rgb(51 65 85 / 0.4);
+  background: #334155;
   border-color: rgb(100 116 139 / 0.5);
   color: rgb(248 250 252 / 0.98);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
@@ -710,7 +710,7 @@ body,
       rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08),
       rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.04)
     ),
-    rgb(15 23 42 / 0.64);
+    #0f172a;
   border-color: rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.04),
@@ -2462,9 +2462,10 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
   }
 }
 
-.aglit-new-chat-stream-stage.is-chat-open {
-  /* Preserve the stream surface while the chat divider moves. The player keeps
-     its fullscreen state and reflows inside the remaining stage width. */
+.aglit-new-chat-stream-stage.is-chat-open,
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage.is-chat-open {
+  /* Outrank the desktop stage's inset: 0 rule so the stream fits the width left
+     beside the chat panel. Keep the same player mounted while the divider moves. */
   position: absolute;
   inset: 0;
   right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
@@ -3664,8 +3665,215 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   border-radius: 28px;
 }
 
+:root {
+  /* Shared by chat cards and the desktop composer; the tint fades by 4%. */
+  --aglit-chat-glass-opacity: 0.94;
+}
+
+/* Frost only the shared outer surface so text and previews stay sharp. */
+.aglit-web-mini-chat.aglit-remote-chat-light-theme,
+.aglit-new-chat-composer-surface {
+  border-color: rgb(255 255 255 / 0.72);
+  background: linear-gradient(145deg,
+    rgb(255 255 255 / var(--aglit-chat-glass-opacity)),
+    rgb(240 244 255 / calc(var(--aglit-chat-glass-opacity) - 0.04)));
+  -webkit-backdrop-filter: blur(28px) saturate(140%);
+  backdrop-filter: blur(28px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 -1px 0 rgb(255 255 255 / 0.32),
+    0 12px 36px rgb(15 23 42 / 0.16);
+}
+
 .aglit-web-mini-chat.aglit-remote-chat-light-theme {
-  border-radius: 4px !important;
+  border-radius: 20px !important;
+}
+
+.aglit-mini-chat-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .aglit-mini-chat-header .aglit-mini-chat-actions {
+    max-width: 0;
+    margin-left: -8px;
+    overflow: hidden;
+    opacity: 0;
+    transform: translateX(8px) scale(0.94);
+    pointer-events: none;
+    transition: max-width 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      margin-left 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 160ms ease, transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .aglit-mini-chat-header:hover .aglit-mini-chat-actions,
+  .aglit-mini-chat-header:focus-within .aglit-mini-chat-actions {
+    max-width: 128px;
+    margin-left: 0;
+    overflow: visible;
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aglit-mini-chat-header .aglit-mini-chat-actions {
+    transition: none;
+  }
+}
+
+.aglit-web-mini-chat.aglit-remote-chat-light-theme > header:not(.bg-neutral-950),
+.aglit-web-mini-chat.aglit-remote-chat-light-theme > div,
+.aglit-web-mini-chat.aglit-remote-chat-light-theme .aglit-web-mini-chat-dialog,
+.aglit-web-mini-chat.aglit-remote-chat-light-theme .workspace-chat-theme-active,
+.aglit-web-mini-chat.aglit-remote-chat-light-theme .chat-dialog-header-theme,
+.aglit-web-mini-chat.aglit-remote-chat-light-theme .chat-dialog-footer-theme,
+.aglit-web-mini-chat.aglit-remote-chat-light-theme footer {
+  background: transparent !important;
+}
+
+.aglit-web-mini-chat.aglit-remote-chat-light-theme .aglit-web-mini-chat-dialog,
+.aglit-web-mini-chat.aglit-remote-chat-light-theme footer {
+  border-radius: 0 0 20px 20px !important;
+}
+
+.aglit-new-chat-composer-surface {
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.72);
+  border-radius: 32px;
+}
+
+.aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+  margin: 0;
+  max-width: 100%;
+  padding: 6px 24px 2px;
+  scrollbar-width: none;
+}
+
+.aglit-new-chat-composer-surface [data-testid='chat-context-controls']::-webkit-scrollbar {
+  display: none;
+}
+
+/* Desktop dropdowns share the glass shell. Mobile keeps the original pill
+   buttons; portalled popovers keep their own surfaces in every layout. */
+@media (min-width: 641px) {
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-employee-selector {
+    width: auto;
+    max-width: 220px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup] > svg:last-child {
+    width: 12px;
+    height: 12px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+    min-height: 52px;
+    padding-block: 6px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-actions {
+    bottom: 6px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface .aglit-new-chat-composer-input {
+    min-height: 40px;
+    padding-block: 8px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] .text-xs {
+    font-size: 10px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] .text-\[10px\] {
+    font-size: 9px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup],
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-device-selector-slot'] button[aria-label='Assigned device'] {
+    height: 36px;
+    min-height: 36px;
+    padding: 3px 10px;
+    gap: 6px;
+    font-size: 10px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 10px;
+  }
+
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-haspopup]:hover:not(:disabled),
+  html:not([data-aglit-mobile-layout='true']):not(.aglit-mobile-webview-embed) .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] button[aria-expanded='true'] {
+    background: rgb(255 255 255 / 0.28);
+  }
+}
+
+.aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  /* One continuous glass surface, including the desktop typing area. */
+  background: transparent;
+  border: 0 !important;
+  border-radius: 0 0 31px 31px;
+  box-shadow: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .aglit-web-mini-chat.aglit-remote-chat-light-theme,
+  .aglit-new-chat-composer-surface {
+    background: #f8fafc;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .aglit-web-mini-chat.aglit-remote-chat-light-theme,
+  .aglit-new-chat-composer-surface {
+    background: #f8fafc;
+  }
+}
+
+/* Mobile keeps the compact input without a second glass frame around it. */
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface [data-testid='chat-context-controls'],
+html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+  padding: 0 0 8px;
+}
+
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface .aglit-new-chat-composer,
+html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  background: #fff;
+  border-radius: 20px;
+}
+
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface,
+html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
+  padding: 0;
+  border: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+    padding: 0 0 8px;
+  }
+
+  .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+    background: #fff;
+    border-radius: 20px;
+  }
+
+  .aglit-new-chat-composer-surface {
+    padding: 0;
+    border: 0;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
 }
 
 .aglit-web-mini-chat .stream-preview-frame {
@@ -4593,9 +4801,9 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed:not([data-aglit
 html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat-composer {
     border-radius: 14px !important;
     border-color: rgba(255, 255, 255, 0.72) !important;
-    background: rgba(248, 251, 255, 0.88) !important;
-    -webkit-backdrop-filter: blur(22px) saturate(1.25);
-    backdrop-filter: blur(22px) saturate(1.25);
+    background: #fff !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
 /* Give the phone composer room for suggested phrases without hiding its actions. */
@@ -4860,7 +5068,8 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   inset: auto !important;
   bottom: auto !important;
   flex: 0 0 auto !important;
-  padding-inline: 0 !important;
+  padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
+  padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
 }
 
 .is-console-web .aglit-remote-workspace-wordmark {

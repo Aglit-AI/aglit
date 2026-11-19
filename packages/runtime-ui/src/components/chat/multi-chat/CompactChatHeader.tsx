@@ -123,7 +123,7 @@ export function CompactChatHeader({
 
   return (
     <header
-      className={`flex shrink-0 items-center border-b transition-colors ${
+      className={`${isMini ? 'aglit-mini-chat-header' : ''} flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
         showDarkAttention
@@ -235,6 +235,7 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
+      <div className={isMini ? 'aglit-mini-chat-actions' : 'contents'}>
       {!isMinimizedBar && chat.sessionId ? (
         <ChatHeaderStar
           inverted={showDarkAttention}
@@ -286,6 +287,7 @@ export function CompactChatHeader({
           <X className={iconClassName} aria-hidden="true" />
         </button>
       ) : null}
+      </div>
     </header>
   );
 }
