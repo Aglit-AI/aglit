@@ -44,11 +44,17 @@ type LoadRecentConversationsResult = {
 const recentDeviceRequests = new RemoteRequestGate();
 
 type RecentChatTarget = { deviceId: string };
+type RecentHistoryBoundary = { activity: string; id: string };
+function isBeforeRecentBoundary(row: RemoteSummaryLike, boundary: RecentHistoryBoundary): boolean {
+  const activity = row.lastActivity === undefined ? NaN : new Date(row.lastActivity).getTime();
+  const time = Date.parse(boundary.activity);
+  return activity < time || (activity === time && typeof row.id === 'string' && row.id < boundary.id);
+}
 const sortRecentSummaries = (summaries: P1ChatConversationSummary[]) =>
   summaries.sort(
     (a, b) =>
       new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() ||
-      a.id.localeCompare(b.id)
+      (a.id === b.id ? 0 : a.id < b.id ? 1 : -1)
   );
 
 let recentConversationsLoadPromise: Promise<LoadRecentConversationsResult> | null = null;
@@ -405,7 +411,8 @@ const loadRecentConversationSummaries = async (
   limit: number,
   employeeId?: string,
   offset?: number,
-  options?: LoadRecentConversationsOptions
+  options?: LoadRecentConversationsOptions,
+  before?: RecentHistoryBoundary
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   defaultSummaries?: P1ChatConversationSummary[];
@@ -413,6 +420,7 @@ const loadRecentConversationSummaries = async (
   lastScanTime: Date | null;
   hasMore: boolean;
   nextOffset: number;
+  nextBoundary?: RecentHistoryBoundary;
   unavailableTargets?: RecentChatTarget[];
   partialHistory?: boolean;
 }> => {
@@ -478,36 +486,69 @@ const loadRecentConversationSummaries = async (
         target.deviceId === getRemoteDeviceId();
       type NativeRecentPage = {
         historySource?: string;
+        historyPagination?: string;
         summaries?: RemoteSummaryLike[];
         defaultSummaries?: RemoteSummaryLike[];
         totalCount?: number;
         hasMore?: boolean;
         partial?: boolean;
       };
-      const desired = normalizedOffset + limit;
+      const desired = limit + normalizedOffset;
       const data = { historySource: 'codex', summaries: [] as RemoteSummaryLike[],
         defaultSummaries: [] as RemoteSummaryLike[], totalCount: 0, hasMore: true, partial: false };
-      while (data.summaries.length < desired && data.hasMore) {
-        signal.throwIfAborted();
-        request.offset = data.summaries.length;
-        request.limit = Math.min(100, desired - request.offset);
+      const readPage = async () => {
         path.searchParams.set('offset', String(request.offset));
         path.searchParams.set('limit', String(request.limit));
-        const page = (selectedNativeTarget
+        return (selectedNativeTarget
           ? await getRuntimeAPI().fetchJson('GET', `/chats${path.search}`, undefined, { signal })
           : nativeContext
             ? await requestNativeDeviceRecentChats({ ...request, signal })
             : await requestScopedRemoteJson(target, `${path.pathname}${path.search}`, 'GET', undefined, { signal })) as NativeRecentPage;
+      };
+      const validatePage = (page: NativeRecentPage) => {
         if (!page || !Array.isArray(page.summaries) || page.historySource !== 'codex' ||
             typeof page.hasMore !== 'boolean') throw new Error('Native Codex recent chat summaries unavailable');
         if (!page.summaries.length && page.hasMore) throw new Error('Native recent chat page did not advance');
-        if (!request.offset) data.defaultSummaries = page.defaultSummaries ?? [];
-        data.summaries.push(...page.summaries);
-        if (data.summaries.length > 2000) throw new Error('Native recent chat prefix exceeds its read budget');
-        data.totalCount = Math.max(data.totalCount, page.totalCount ?? data.summaries.length);
-        data.hasMore = page.hasMore;
+        return page.summaries;
+      };
+      if (before && (!nativeContext || selectedNativeTarget)) {
+        request.limit = limit;
+        path.searchParams.set('beforeActivity', before.activity);
+        path.searchParams.set('beforeId', before.id);
+        const page = await readPage();
+        if (page?.historyPagination === 'keyset-v1') {
+          const summaries = validatePage(page);
+          return normalizeTargetPage({ summaries, defaultSummaries: page.defaultSummaries ?? [],
+            totalCount: page.totalCount ?? summaries.length, hasMore: page.hasMore === true,
+            partial: page.partial === true }, target.deviceId);
+        }
+        path.searchParams.delete('beforeActivity');
+        path.searchParams.delete('beforeId');
+      }
+      let targetOffset = 0;
+      while (data.summaries.length < (before ? limit : desired) && data.hasMore) {
+        signal.throwIfAborted();
+        request.offset = targetOffset;
+        request.limit = Math.min(100, before ? limit : desired - targetOffset);
+        const page = await readPage();
+        const rows = validatePage(page);
+        if (!targetOffset) data.defaultSummaries = page.defaultSummaries ?? [];
+        targetOffset += rows.length;
+        const remaining = before ? rows.filter(row => isBeforeRecentBoundary(row, before)) : rows;
+        data.summaries.push(...remaining);
+        data.totalCount = Math.max(data.totalCount, page.totalCount ?? targetOffset);
+        data.hasMore = page.hasMore === true;
         data.partial ||= page.partial === true;
       }
+      return normalizeTargetPage(data, target.deviceId);
+    };
+    function normalizeTargetPage(data: {
+      summaries: RemoteSummaryLike[];
+      defaultSummaries: RemoteSummaryLike[];
+      totalCount: number;
+      hasMore: boolean;
+      partial: boolean;
+    }, deviceId: string) {
       return {
         ...data,
         defaultSummaries: (data.defaultSummaries ?? [])
@@ -516,7 +557,7 @@ const loadRecentConversationSummaries = async (
               ...item,
               sessionContext: {
                 ...item.sessionContext,
-                deviceId: target.deviceId,
+                deviceId,
               },
             })
           )
@@ -530,13 +571,13 @@ const loadRecentConversationSummaries = async (
               ...item,
               sessionContext: {
                 ...item.sessionContext,
-                deviceId: target.deviceId,
+                deviceId,
               },
             })
           )
           .filter((item): item is P1ChatConversationSummary => Boolean(item)),
       };
-    };
+    }
     // Bound cross-device handshakes without retaining failed authorization results.
     const results: PromiseSettledResult<Awaited<ReturnType<typeof readTarget>>>[] = [];
     let nextTarget = 0;
@@ -572,20 +613,23 @@ const loadRecentConversationSummaries = async (
       throw Object.assign(new Error('Recent chats could not be loaded'), { unavailableTargets });
     }
     const summaries = sortRecentSummaries(pages.flatMap(page => page.summaries));
-    const consumedPage = summaries.slice(normalizedOffset, normalizedOffset + limit);
+    const pageOffset = before ? 0 : normalizedOffset;
+    const consumedPage = summaries.slice(pageOffset, pageOffset + limit);
+    const last = consumedPage.at(-1);
     return {
       summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
       unavailableTargets,
       partialHistory: results.some(result => result.status === 'rejected') || pages.some(page => page.partial),
       nextOffset: normalizedOffset + consumedPage.length,
+      nextBoundary: last && typeof last.lastActivity === 'string' ? { activity: last.lastActivity, id: last.id } : undefined,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
-      totalCount: pages.reduce(
+      totalCount: Math.max(normalizedOffset + consumedPage.length, pages.reduce(
         (count, page) => count + (page.totalCount ?? page.summaries.length),
         0
-      ),
+      )),
       hasMore:
         consumedPage.length > 0 &&
-        (summaries.length > normalizedOffset + limit || pages.some(page => page.hasMore)),
+        (summaries.length > pageOffset + limit || pages.some(page => page.hasMore)),
       lastScanTime: new Date(),
     };
   }
@@ -596,7 +640,7 @@ const loadRecentConversationSummaries = async (
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
   });
-  const data = (await recentDeviceRequests.run(
+  const readSelectedDevice = async () => (await recentDeviceRequests.run(
     JSON.stringify([
       buildRecentConversationScopeKey(),
       query.toString(),
@@ -605,6 +649,7 @@ const loadRecentConversationSummaries = async (
     () =>
       getRuntimeAPI().fetchJson<{
         success?: boolean;
+        historyPagination?: string;
         summaries?: RemoteSummaryLike[];
         defaultSummaries?: RemoteSummaryLike[];
         conversations?: RemoteSummaryLike[];
@@ -617,6 +662,19 @@ const loadRecentConversationSummaries = async (
     summaries: [],
   };
 
+  if (before) {
+    query.set('offset', '0');
+    query.set('beforeActivity', before.activity);
+    query.set('beforeId', before.id);
+  }
+  let data = await readSelectedDevice();
+  const keyset = before !== undefined && data.historyPagination === 'keyset-v1';
+  if (before && !keyset) {
+    query.set('offset', String(normalizedOffset));
+    query.delete('beforeActivity');
+    query.delete('beforeId');
+    data = await readSelectedDevice();
+  }
   const sourceItems = Array.isArray(data.summaries)
     ? data.summaries
     : Array.isArray(data.conversations)
@@ -639,16 +697,21 @@ const loadRecentConversationSummaries = async (
     .filter((item): item is P1ChatConversationSummary => Boolean(item))
     .filter(summary => !isInternalHiddenConversationId(summary.id));
 
+  const lastItem = sourceItems.at(-1);
+  const last = lastItem ? normalizeSummary(lastItem) : null;
   return {
     summaries,
     nextOffset: normalizedOffset + sourceItems.length,
+    nextBoundary: data.historyPagination === 'keyset-v1' && last && typeof last.lastActivity === 'string'
+      ? { activity: last.lastActivity, id: last.id } : undefined,
     defaultSummaries: (data.defaultSummaries ?? [])
       .map(item => normalizeSummary(item))
       .filter(
         (item): item is P1ChatConversationSummary =>
           Boolean(item) && !isInternalHiddenConversationId(item?.id)
       ),
-    totalCount: typeof data.totalCount === 'number' ? data.totalCount : summaries.length,
+    totalCount: typeof data.totalCount === 'number'
+      ? data.totalCount + (keyset ? normalizedOffset : 0) : normalizedOffset + summaries.length,
     lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
     hasMore:
       sourceItems.length > 0 &&
@@ -887,11 +950,15 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           : {}),
       });
       try {
+        const previousPage = recentConversationPages.get(cacheKey)?.page;
+        const before = normalizedOffset > 0 && previousPage?.nextOffset === normalizedOffset
+          ? previousPage.nextBoundary : undefined;
         const data = await loadRecentConversationSummaries(
           limit,
           employeeId,
           normalizedOffset,
-          options
+          options,
+          before
         );
         // The same query can overlap across SSE refreshes. Query identity alone
         // cannot distinguish an older response from the latest request.
@@ -910,6 +977,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         // A different valid query may own the UI now. Retain this page for opening
         // its surface without replacing the other surface's current rows.
         if (!isCurrentRequest()) return { success: true };
+        let continuation = data.nextBoundary;
         set(state => {
           const shouldPreserveRemoteRows =
             isWorkspaceRemote &&
@@ -933,6 +1001,17 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             retainedSummaries.length > 0
               ? sortRecentSummaries([...data.summaries, ...retainedSummaries]).slice(0, limit)
               : data.summaries;
+          // Refresh the head without requesting or discarding already loaded
+          // older pages for the same authorized query.
+          const previousBoundary = previousPage?.nextBoundary;
+          const headBoundary = data.nextBoundary;
+          const preserveOlderPages = normalizedOffset === 0 && canRetainUnavailableRows &&
+            data.hasMore && previousBoundary && headBoundary && state.nextOffset > limit &&
+            isBeforeRecentBoundary({ id: previousBoundary.id, lastActivity: previousBoundary.activity }, headBoundary);
+          const olderRows = preserveOlderPages
+            ? state.summaries.filter(summary => isBeforeRecentBoundary(summary, headBoundary))
+            : [];
+          if (preserveOlderPages) continuation = previousBoundary;
           const retainedDefaults = canRetainUnavailableRows
             ? state.defaultSummaries.filter(summary =>
                 data.unavailableTargets?.some(
@@ -950,7 +1029,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
                 ]
               : shouldPreserveRemoteRows
                 ? state.summaries
-                : refreshedSummaries;
+                : [...refreshedSummaries, ...olderRows.filter(summary =>
+                    !refreshedSummaries.some(existing => existing.id === summary.id)
+                  )];
 
           return {
             summaries: mergedSummaries,
@@ -958,14 +1039,14 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             defaultSummaries: [...(data.defaultSummaries ?? []), ...retainedDefaults],
             totalCount: shouldPreserveRemoteRows
               ? state.totalCount
-              : data.totalCount + retainedSummaries.length,
+              : Math.max(data.totalCount + retainedSummaries.length, mergedSummaries.length),
             lastScanTime: data.lastScanTime,
-            hasMore: shouldPreserveRemoteRows
+            hasMore: shouldPreserveRemoteRows || preserveOlderPages
               ? state.hasMore
               : data.hasMore ||
                 (retainedSummaries.length > 0 && state.hasMore) ||
                 data.summaries.length + retainedSummaries.length > limit,
-            nextOffset: shouldPreserveRemoteRows
+            nextOffset: shouldPreserveRemoteRows || preserveOlderPages
               ? state.nextOffset
               : Math.max(data.nextOffset, retainedSummaries.length > 0 ? refreshedSummaries.length : 0),
             loading: false,
@@ -992,6 +1073,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             totalCount: snapshot.totalCount,
             hasMore: snapshot.hasMore,
             nextOffset: snapshot.nextOffset,
+            nextBoundary: continuation,
             lastScanTime: snapshot.lastScanTime,
           };
         }

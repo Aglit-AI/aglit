@@ -106,11 +106,11 @@ class CodexHistory {
   /** Filter under the admitted owner's policy before consuming visible offsets.
    * Storage pointers, authorization and aggregate read budgets belong to adapters. */
   async listAdmitted(options) {
-    const { count, admit, onPage, searchTerm } = options;
+    const { count, admit, onPage, searchTerm, cursor: initialCursor } = options;
     if (!Number.isSafeInteger(count) || count < 1 || typeof admit !== 'function' || typeof onPage !== 'function')
       throw new Error('Invalid admitted native history page');
-    const summaries = [], cursors = new Set();
-    let cursor;
+    const summaries = [], cursors = new Set(initialCursor ? [initialCursor] : []);
+    let cursor = initialCursor;
     let encounteredRejectedRow = false;
     while (true) {
       // Once a row is rejected, an almost-full result can scan one stale row

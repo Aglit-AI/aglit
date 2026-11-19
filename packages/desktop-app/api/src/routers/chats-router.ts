@@ -1272,8 +1272,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         (await employeeManagementService.getInstalledEmployee()).id;
       if (!nativeEmployeeId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
       await assertNativeHistoryRequestAccess(req, storageManager, { employeeId: nativeEmployeeId });
+      const { beforeActivity, beforeId } = req.query;
+      let before: { activity: number; id: string } | undefined;
+      if (beforeActivity !== undefined || beforeId !== undefined) {
+        const activity = typeof beforeActivity === 'string' ? Date.parse(beforeActivity) : NaN;
+        if (offset !== 0 || !Number.isSafeInteger(activity) ||
+            typeof beforeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(beforeId)) {
+          res.status(400).json({ success: false, error: 'Invalid recent chat page boundary' });
+          return;
+        }
+        before = { activity, id: beforeId };
+      }
       const result = await listNativeEmployeeConversations(storageManager, nativeEmployeeId, {
-        limit, offset, signal: cancellation.signal, allowPartial: true,
+        limit, offset, before, signal: cancellation.signal, allowPartial: true,
         ...(localScope ? { canReadSession: (sessionId: string, employeeId: string) => localScope.canReadSession(sessionId, employeeId) } : {}),
       });
 
@@ -1314,6 +1325,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         success: true,
         messageAcceptanceVersion: 1,
         historySource: 'codex',
+        historyPagination: 'keyset-v1',
         summaries,
         totalCount: result.totalCount,
         totalCountExact: result.totalCountExact,

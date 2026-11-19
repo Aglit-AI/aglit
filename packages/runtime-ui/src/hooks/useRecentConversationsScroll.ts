@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 // Keep unopened recents and the panel on the same cacheable request size.
-export const RECENT_CONVERSATIONS_PAGE_SIZE = 50;
+export const RECENT_CONVERSATIONS_PAGE_SIZE = 20;
 
 /** Follow the actual list node, including replacement after leaving search. */
 export function useRecentConversationsScroll(
