@@ -104,6 +104,12 @@ function inspect(artifact) {
   need(!result.error && result.status === 0, 'SDK complete artifact privacy inspection failed');
   return JSON.parse(result.stdout);
 }
+function isRegistryReadUnavailable(error) {
+  // Body reads may fail after fetch has returned headers.
+  return error.code === 'NPM_RUNTIME_REGISTRY_UNAVAILABLE' ||
+    error.name === 'TimeoutError' ||
+    (error instanceof TypeError && error.message === 'terminated');
+}
 async function readPublicPackage(manifest, integrity) {
   const response = await requestRegistry(registry + '@aglit-ai%2fsdk', {cache: 'no-store'});
   if (response.status === 404) return {};
@@ -179,6 +185,16 @@ async function main() {
   }
   if (args[0] === '--check') { console.log(JSON.stringify({...receipt, published: false})); return; }
   const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
+  const readIntent = () => {
+    const saved = evidence.read(intentFile);
+    if (!saved) return null;
+    const intent = JSON.parse(saved.bytes);
+    need(['kind', 'name', 'version', 'sha256', 'integrity'].every(key => intent?.[key] === receipt[key]),
+      'SDK version has a different retained publication; preserve both packages for reconciliation');
+    return intent;
+  };
+  const deferAcceptedReadback = () => readIntent()?.accepted === true &&
+    retainAcceptedPublication(manifest.name, manifest.version);
   const readPublic = () => readPublicPackage(manifest, receipt.integrity);
   const isCurrent = value => value.latest === manifest.version && archiveAvailable(value.version, receipt);
   if (args[0] === '--verify') {
@@ -190,21 +206,12 @@ async function main() {
         return;
       }
     } catch (error) {
-      // Request failures are classified by the shared registry reader. An
-      // interrupted body read can also surface after fetch has returned headers.
-      if (error.code !== 'NPM_RUNTIME_REGISTRY_UNAVAILABLE' &&
-          error.name !== 'TimeoutError' &&
-          !(error instanceof TypeError && error.message === 'terminated')) throw error;
+      if (!isRegistryReadUnavailable(error)) throw error;
     }
     if (current?.latest !== manifest.version) {
       need(advancesLatest(manifest.version, current?.latest), 'SDK latest has already advanced');
     }
-    const saved = evidence.read(intentFile);
-    const accepted = saved && JSON.parse(saved.bytes);
-    if (accepted?.accepted === true && accepted.kind === receipt.kind &&
-        accepted.name === receipt.name && accepted.version === receipt.version &&
-        accepted.sha256 === receipt.sha256 && accepted.integrity === receipt.integrity &&
-        retainAcceptedPublication(manifest.name, manifest.version)) return;
+    if (deferAcceptedReadback()) return;
     throw Error('SDK public version is not available yet');
   }
   const publicationConfig = path.join(directory, 'publication-npmrc');
@@ -217,47 +224,52 @@ async function main() {
       return npm([...args, '--registry', registry, '--logs-max=0', '--json'], {...options, env: {...options.env, NPM_CONFIG_USERCONFIG: publicationConfig}});
     } finally { fs.writeFileSync(publicationConfig, 'registry=' + registry + '\n', {mode: 0o600}); }
   };
-  const initial = await readPublic();
-  if (await isCurrent(initial)) {
-    console.log(JSON.stringify({...receipt, published: true, reused: true}));
-    return;
-  }
-  need(initial.latest === manifest.version || advancesLatest(manifest.version, initial.latest), 'SDK latest has already advanced');
-  // A release uploaded by earlier tooling may already be latest while its archive propagates.
-  if (initial.latest !== manifest.version || !initial.version) {
-    if (fs.existsSync(intentFile)) {
-      const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
-      need(previous.integrity === receipt.integrity, 'SDK version has a different retained publication; preserve both packages for reconciliation');
-      need(previous.accepted === true, 'SDK previous upload outcome is uncertain; reconcile its retained publication before retrying');
-    } else {
-      need(!initial.version && initial.latest !== manifest.version, 'SDK public version has no retained publication');
-      writeRegistry(['publish', '.', '--ignore-scripts', '--access', 'public', '--tag', uploadTag], () => {
-        fs.writeFileSync(intentFile, JSON.stringify({...receipt, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
-      });
-      fs.writeFileSync(intentFile, JSON.stringify({...receipt, accepted: true}) + '\n', {mode: 0o600});
+  try {
+    const initial = await readPublic();
+    if (await isCurrent(initial)) {
+      console.log(JSON.stringify({...receipt, published: true, reused: true}));
+      return;
     }
-  }
-  let tagRequested = false;
-  async function finish(value) {
-    if (!await archiveAvailable(value.version, receipt)) return false;
-    if (value.latest === manifest.version) return true;
-    if (tagRequested) return false;
-    const fresh = await readPublic();
-    if (fresh.latest === manifest.version) return true;
-    need(fresh.version && fresh.uploaded === manifest.version && advancesLatest(manifest.version, fresh.latest), 'SDK upload tag or latest changed before publication');
-    writeRegistry(['dist-tag', 'add', manifest.name + '@' + manifest.version, 'latest']);
-    tagRequested = true;
-    return false;
-  }
-  console.log(JSON.stringify({...receipt, accepted: true, published: false}));
-  if (await finish(await readPublic())) { console.log(JSON.stringify({...receipt, published: true})); return; }
-  if (retainAcceptedPublication(manifest.name, manifest.version)) return;
-  const deadline = Date.now() + registryReadbackBudgetMs;
-  while (Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, registryRetryIntervalMs));
+    need(initial.latest === manifest.version || advancesLatest(manifest.version, initial.latest), 'SDK latest has already advanced');
+    // A release uploaded by earlier tooling may already be latest while its archive propagates.
+    if (initial.latest !== manifest.version || !initial.version) {
+      const previous = readIntent();
+      if (previous) {
+        need(previous.accepted === true, 'SDK previous upload outcome is uncertain; reconcile its retained publication before retrying');
+      } else {
+        need(!initial.version && initial.latest !== manifest.version, 'SDK public version has no retained publication');
+        writeRegistry(['publish', '.', '--ignore-scripts', '--access', 'public', '--tag', uploadTag], () => {
+          fs.writeFileSync(intentFile, JSON.stringify({...receipt, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
+        });
+        fs.writeFileSync(intentFile, JSON.stringify({...receipt, accepted: true}) + '\n', {mode: 0o600});
+      }
+    }
+    let tagRequested = false;
+    async function finish(value) {
+      if (!await archiveAvailable(value.version, receipt)) return false;
+      if (value.latest === manifest.version) return true;
+      if (tagRequested) return false;
+      const fresh = await readPublic();
+      if (fresh.latest === manifest.version) return true;
+      need(fresh.version && fresh.uploaded === manifest.version && advancesLatest(manifest.version, fresh.latest), 'SDK upload tag or latest changed before publication');
+      writeRegistry(['dist-tag', 'add', manifest.name + '@' + manifest.version, 'latest']);
+      tagRequested = true;
+      return false;
+    }
+    console.log(JSON.stringify({...receipt, accepted: true, published: false}));
     if (await finish(await readPublic())) { console.log(JSON.stringify({...receipt, published: true})); return; }
+    if (retainAcceptedPublication(manifest.name, manifest.version)) return;
+    const deadline = Date.now() + registryReadbackBudgetMs;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, registryRetryIntervalMs));
+      if (await finish(await readPublic())) { console.log(JSON.stringify({...receipt, published: true})); return; }
+    }
+    throw Error('SDK upload accepted; public availability remains pending. Reconcile this version before another publication.');
+  } catch (error) {
+    // An accepted upload can wait for registry readback. A registry write error
+    // keeps its original outcome, including the fence on an uncertain upload.
+    if (!isRegistryReadUnavailable(error) || !deferAcceptedReadback()) throw error;
   }
-  throw Error('SDK upload accepted; public availability remains pending. Reconcile this version before another publication.');
 }
 module.exports = {prepare};
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
