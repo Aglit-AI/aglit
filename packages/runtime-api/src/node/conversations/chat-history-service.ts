@@ -3807,7 +3807,7 @@ ${toolsList}
           if (entryToolName === 'p1_computer_use' || entryToolName === 'p1_browser_use') {
             const metadata = toolRecord.metadata as Record<string, any> | undefined;
             const parents = nativeParentsByTool.get(entryToolName) ?? new Set<string>();
-            if (toolRecord.arguments.action === 'native_action' && metadata?.source === 'open_automation') {
+            if (metadata?.source === 'open_automation') {
               if (!metadata.parentExecutionId && parents.size === 1) {
                 toolRecord.metadata = { ...metadata, parentExecutionId: [...parents][0] };
               }
