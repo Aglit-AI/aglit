@@ -1825,6 +1825,7 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
 async function uploadToAppStore(ipaPath) {
   // Also validate upload-only artifacts, including externally re-signed IPAs.
   const artifact = assertExportedIpaApnsEnvironment(ipaPath);
+  require('./resolve-xcode.cjs').selectXcode();
   log('Uploading to App Store Connect...');
 
   const ascUploadConfig = resolveAppStoreConnectUploadConfig();
