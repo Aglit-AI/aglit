@@ -77,6 +77,13 @@ function prepare(helperSourceDir) {
     execFileSync('/usr/bin/tar', ['-xzf', archive, '--strip-components=1', '-C', temporary]);
     const permissions = path.join(temporary, 'packages/OpenComputerUseKit/Sources/OpenComputerUseKit/Permissions.swift');
     fs.writeFileSync(permissions, patchPermissions(fs.readFileSync(permissions, 'utf8')));
+    const cursor = path.join(temporary, 'packages/OpenComputerUseKit/Sources/OpenComputerUseKit/SoftwareCursorGlyphRenderer.swift');
+    let cursorSource = replaceOnce(fs.readFileSync(cursor, 'utf8'),
+      '    let fileURL = URL(fileURLWithPath: #filePath).standardizedFileURL',
+      '    #if AGLIT_PUBLIC_RELEASE\n    return nil\n    #else\n    let fileURL = URL(fileURLWithPath: #filePath).standardizedFileURL');
+    cursorSource = replaceOnce(cursorSource, '    return NSImage(contentsOf: referenceURL)',
+      '    return NSImage(contentsOf: referenceURL)\n    #endif');
+    fs.writeFileSync(cursor, cursorSource);
     const manifest = path.join(temporary, 'Package.swift');
     fs.writeFileSync(manifest, replaceOnce(fs.readFileSync(manifest, 'utf8'),
       '.package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.6.0")',

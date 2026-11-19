@@ -191,7 +191,9 @@ function ensureSwiftBinary() {
     process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
   // Drop linker debug records before it computes the Mach-O UUID. Stripping
   // afterward leaves a build-path-dependent UUID and changes the signed hash.
-  if (isPublicRelease) buildArgs.push('-Xlinker', '-S');
+  if (isPublicRelease) {
+    buildArgs.push('-Xswiftc', '-D', '-Xswiftc', 'AGLIT_PUBLIC_RELEASE', '-Xlinker', '-S');
+  }
   log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
   const buildResult = spawnSync('swift', buildArgs, {
     cwd: helperSourceDir,
@@ -313,7 +315,7 @@ function writeHelperAppBundle(appPath, appBinaryPath, compiledBinaryPath = binar
   fs.writeFileSync(path.join(notices, 'SOURCE.txt'),
     'Open Computer Use 1.1.3\nhttps://github.com/ifuryst/open-computer-use\nRevision: ' +
     require('./utils/screen-control-upstream.cjs').revision +
-    '\nAglit modifications: process-local permission diagnostics, current-bundle-only permission clients, and libwebp revision pin from upstream Package.resolved.\n');
+    '\nAglit modifications: process-local permission diagnostics, current-bundle-only permission clients, release-only bundled cursor lookup, and libwebp revision pin from upstream Package.resolved.\n');
   signIfConfigured(appPath, 'screen-capture-helper.app');
 }
 
