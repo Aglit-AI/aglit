@@ -29,7 +29,6 @@
     "generate:all": "node scripts/generate-all-clients.js",
     "generate:languages": "node scripts/generate-clients.js",
     "deploy": "node scripts/deploy.js",
-    "deploy:verify-production": "node scripts/deploy.js --verify",
     "publish:go": "node scripts/publish-go.js"
   },
   "dependencies": {

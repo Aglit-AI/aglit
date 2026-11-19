@@ -120,77 +120,6 @@ function requireReplacement(previous,next){
  need(previous.pipelineId===next.pipelineId&&previous.deviceId===next.deviceId&&previous.attemptId!==next.attemptId,
   'A new attempt on the original Staging Pipeline runner is required');
 }
-function candidateOutcome(stateRoot,previous,next){
- requireReplacement(previous,next);
- // A new run cannot be admitted while the prior run owns open work. Trusted
- // retries of an older run also require confirmed closure of the new run.
- need(previous.runId!==next.runId,'The current Staging run still owns the candidate');
- const root=path.join(stateRoot,'external');
- const index=read(path.join(root,'index.json')).value;
- need(index.version===1&&Array.isArray(index.active)&&index.requests&&Object.keys(index.requests).length<=1000);
- const receipt=id=>{need(uuid.test(id));return read(path.join(root,'receipts',id+'.json'));};
- const installation=receipt(previous.attemptId).value,current=receipt(next.attemptId).value;
- const producer=externalProducer(stateRoot,previous.attemptId,previous.runId,'succeeded',undefined,previous.pipelineId);
- need(same(producer.producer,previous)&&installation.nodeKey==='staging'&&current.nodeKey==='staging'&&
-  current.sourceDeviceId===installation.sourceDeviceId&&remoteRequest(current)&&
-  same(current.verified,installation.verified),'Original Staging controller or installation differs');
- const rows={readiness:[],acceptance:[]};
- for(const [key,id] of Object.entries(index.requests)){
-  const record=receipt(id),row=record.value;
-  if(row.pipelineId!==previous.pipelineId||row.runId!==previous.runId)continue;
-  const stage={'staging-readiness':'readiness','staging-acceptance':'acceptance'}[row.nodeKey];
-  if(!['staging','staging-readiness','staging-acceptance'].includes(row.nodeKey))continue;
-  need(row.id===id&&remoteRequest(row)&&uuid.test(row.sourceAttemptId)&&
-   key===sha(JSON.stringify([row.authorizationId,row.runId,row.nodeKey,row.sourceAttemptId]))&&
-   row.sourceCommit===previous.sourceSha&&row.configRevision===previous.configRevision&&
-   same(row.verified,installation.verified)&&row.closureConfirmed===true&&
-   !row.custodyReleasePending&&!index.active.includes(id)&&Number.isFinite(Date.parse(row.completedAt)),
-   'Original Staging work has no confirmed closure');
-  if(stage)rows[stage].push(record);
- }
- const attempts=[...rows.acceptance,...rows.readiness];
- if(!attempts.length){
-  need(uuid.test(installation.sourceDeviceId)&&uuid.test(current.sourceAttemptId));
-  return {controllerId:installation.sourceDeviceId,installedAttemptId:installation.sourceAttemptId,nextAttemptId:current.sourceAttemptId};
- }
- // Every workflow receipt above already has confirmed closure. The candidate is
- // released once its workflows have reported, whether they passed or failed.
- attempts.sort((a,b)=>Date.parse(b.value.completedAt)-Date.parse(a.value.completedAt));
- const [latest]=attempts;
- need(['succeeded','failed'].includes(latest?.value.status)&&Date.parse(latest.value.completedAt)>Date.parse(producer.completedAt),
-  'Original Staging workflows have not reported an outcome');
- return {kind:'staging-candidate-reported-v1',producer:previous,receiptId:latest.value.id,
-  nodeKey:latest.value.nodeKey,receiptSha256:latest.sha256,completedAt:latest.value.completedAt,outcome:latest.value.status};
-}
-function supersededCandidate(stateRoot,previous,next,installedAttemptId,nextAttemptId){
- requireReplacement(previous,next);
- need(previous.runId!==next.runId&&uuid.test(installedAttemptId)&&uuid.test(nextAttemptId));
- const readRun=id=>read(path.join(stateRoot,'runs',previous.pipelineId,id+'.json'));
- const old=readRun(previous.runId),run=old.value,active=readRun(next.runId).value;
- const state=read(path.join(stateRoot,'state.json')).value;
- const pipeline=Object.values(state.pipelines).find(item=>item.id===previous.pipelineId);
- const stage=run.commands?.find(command=>command.key==='staging'),installed=stage?.attempts.at(-1);
- const replacement=active.commands?.find(command=>command.key==='staging')?.attempts.at(-1);
- need(pipeline?.activeRunId===next.runId&&active.id===next.runId&&active.pipelineId===next.pipelineId&&
-  active.sourceCommit===next.sourceSha&&active.configRevision===next.configRevision&&
-  replacement?.id===nextAttemptId&&replacement.kind==='remote'&&replacement.admissionSubmitted===true,
-  'Original Staging controller has not admitted this replacement');
- need(run.id===previous.runId&&run.pipelineId===previous.pipelineId&&run.sourceCommit===previous.sourceSha&&
-  run.configRevision===previous.configRevision&&run.status==='interrupted'&&/^[a-f0-9]{40}$/.test(run.supersededBy)&&
-  Number.isFinite(Date.parse(run.completedAt))&&Date.parse(run.createdAt)<=Date.parse(active.createdAt)&&
-  stage?.status==='succeeded'&&installed?.id===installedAttemptId&&installed.execution?.receiptId===previous.attemptId&&
-  run.commands.every(command=>['succeeded','failed','skipped','interrupted'].includes(command.status)&&command.attempts.every(attempt=>attempt.closureConfirmed===true)),
-  'Original superseded Staging run has no confirmed closure');
- for(const key of ['staging-readiness','staging-acceptance']){
-  // A verification the superseded run never configured has nothing to skip.
-  if(!run.nodes?.some(node=>node.key===key))continue;
-  const command=run.commands.find(command=>command.key===key);
-  need(command?.status==='skipped'&&command.reason==='Superseded by latest queued source'&&!command.attempts.length,
-   'Original Staging verification was not skipped before admission');
- }
- return {kind:'staging-candidate-superseded-v1',producer:previous,
-  receiptSha256:old.sha256,supersededBy:run.supersededBy,completedAt:run.completedAt};
-}
 function createCustody({hardwareUuid,processIdentity}={}){
  hardwareUuid??=()=>require('node:child_process').execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  processIdentity??=()=>({pid:process.pid,birth:require('node:child_process').execFileSync('/bin/ps',['-p',String(process.pid),'-o','lstart='],{encoding:'utf8'}).trim()});
@@ -249,22 +178,21 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(hex.test(leaseSha256)&&!fs.existsSync(path.join(state,'transfer.lock')),'Transfer custody must close before candidate recovery');
   const candidate=installedCandidate(state),previous=candidate.binding.producer;
   requireReplacement(previous,next);
-  const reported=['staging-candidate-reported-v1','staging-candidate-failure-v1'].includes(proof?.kind)&&
-   ['staging-readiness','staging-acceptance'].includes(proof.nodeKey)&&uuid.test(proof.receiptId);
-  const superseded=proof?.kind==='staging-candidate-superseded-v1'&&/^[a-f0-9]{40}$/.test(proof.supersededBy);
-  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&(reported||superseded)&&
-   same(proof.producer,previous)&&hex.test(proof.receiptSha256)&&Number.isFinite(Date.parse(proof.completedAt)),
-   'Matching original Staging candidate outcome required');
+  // A newer Staging deploy always replaces the previous candidate. Pipeline
+  // workflows and checks never hold Staging.
+  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&proof?.kind==='staging-candidate-replaced-v1'&&
+   same(proof.producer,previous)&&Number.isFinite(Date.parse(proof.completedAt)),
+   'Matching original Staging candidate required');
   const archive=path.join(state,'closed-candidates');directory(archive,true);
   const lease=path.join(state,'candidate.lock'),closed=path.join(archive,leaseSha256);
  directory(closed,true);syncDirectory(archive);
  const journal=path.join(closed,'disposition.json');
-  const result={version:1,disposition:reported?'closed-after-workflows-reported':'superseded-with-closed-run',leaseSha256,
+  const result={version:1,disposition:'replaced-by-next-deploy',leaseSha256,
    artifactSha256:candidate.binding.artifactSha256,liveSlot:candidate.slot,transferOwner:candidate.binding.owner,proof};
   try{exclusive(journal,result);}catch(e){if(e.code!=='EEXIST'||!same(read(journal).value,result))throw e;}
   need(candidateHash(state)===leaseSha256&&!fs.existsSync(path.join(state,'transfer.lock')),'Staging custody changed before recovery');
   fs.renameSync(lease,path.join(closed,'lease'));syncDirectory(closed);syncDirectory(state);
-  return {leaseSha256,status:reported?'reported-candidate-closed':'superseded-candidate-closed',nodeKey:proof.nodeKey};
+  return {leaseSha256,status:'replaced-candidate-closed'};
  }
  function reserve(state,value){
   host(state);binding(value);need(value.receiverHardwareUuid===hardwareUuid());
@@ -414,4 +342,4 @@ function createCustody({hardwareUuid,processIdentity}={}){
  }
  return {identity,inspect,pending,reserve,claim,candidate,abortUpload,complete,recover,recoverCandidate,installed};
 }
-module.exports={createCustody,currentProducer,nativeProducer,candidateOutcome,supersededCandidate,requireReplacement,sha};
+module.exports={createCustody,currentProducer,nativeProducer,requireReplacement,sha};
