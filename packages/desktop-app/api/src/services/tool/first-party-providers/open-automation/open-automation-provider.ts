@@ -458,7 +458,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           marker: browserActionMarker(args, actionFrame),
         } : undefined;
         const actionMetadata = browserActionPreview ? { browserActionPreview } : {};
-        return { ...result, _meta: { ...meta, ...evidence, ...actionMetadata, nativeRoundTripMs: Math.round(performance.now() - started) },
+        return { ...result, _meta: { ...meta, ...evidence, ...actionMetadata, openAutomationInvocationId: invocationId, nativeRoundTripMs: Math.round(performance.now() - started) },
           structuredContent: { ...(result.structuredContent as any), success: !result.isError, ...evidence, ...actionMetadata } } as any;
       };
       if (browserFields) {

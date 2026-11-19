@@ -1,6 +1,7 @@
 import { createToolPresentation, type ToolExecutionRecord } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { groupNativeActionExecutions } from './nativeActionExecutions';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 
 const getNormalizedString = (value: unknown): string | null => {
@@ -702,7 +703,9 @@ export const buildToolPillExecutions = (
   messageTimestamp: Date | string | number,
   options?: BuildToolPillExecutionsOptions
 ): ToolPillExecutionEntry[] => {
-  const filteredTools = filterExecuteToolsChildExecutions(tools, messageTimestamp);
+  const filteredTools = groupNativeActionExecutions(
+    filterExecuteToolsChildExecutions(tools, messageTimestamp)
+  );
   const entries: ToolPillExecutionEntry[] = [];
 
   filteredTools.forEach((tool, toolIdx) => {

@@ -150,6 +150,7 @@ export async function recordOpenAutomationNativeCall(call: OpenAutomationNativeC
         success: !isError, ...(failure ? { error: failure.message, errorCode: failure.code } : {}), ...evidence,
       } } as any,
     metadata: { provider: call.backend, source: 'open_automation', actionLabel: title, toolReason: title,
+      openAutomationInvocationId: call.invocationId,
       nativeTool: call.tool, nativeCallId: call.callId, ...evidence },
   });
 }

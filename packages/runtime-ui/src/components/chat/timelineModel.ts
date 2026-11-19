@@ -1,5 +1,6 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { normalizeToolIdentifier } from './toolIdentifiers';
+import { groupNativeActionExecutions } from './shared/nativeActionExecutions';
 
 export const toTimelineTimestampValue = (
   value: Date | string | number | null | undefined
@@ -376,5 +377,5 @@ export const dedupeTimelineTools = (tools: ToolExecutionRecord[]): ToolExecution
     indexByKey.set(key, deduped.length);
     deduped.push(tool);
   });
-  return deduped;
+  return groupNativeActionExecutions(deduped);
 };
