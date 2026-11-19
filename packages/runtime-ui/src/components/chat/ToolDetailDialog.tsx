@@ -709,8 +709,8 @@ function ToolDetailDialogComponent({
       </select>
     </label>
   ) : isExecuteToolsBatch ? (
-    <div className="-mx-1 overflow-x-auto px-1 pb-1">
-      <div className="flex w-max min-w-full gap-2">
+    <div className="-mx-1 px-1 pb-1">
+      <div className="flex min-w-0 flex-wrap gap-2">
         {visibleExecuteToolsChildren.map(childTool => {
           const isSelected = childTool.id === selectedExecuteToolsChild?.id;
           return (
@@ -718,7 +718,7 @@ function ToolDetailDialogComponent({
               key={childTool.id ?? childTool.toolName}
               type="button"
               onClick={() => setSelectedExecuteToolsChildId(childTool.id ?? null)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 isSelected
                   ? 'border-neutral-950 bg-neutral-950 text-white'
                   : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400 hover:text-neutral-950'
