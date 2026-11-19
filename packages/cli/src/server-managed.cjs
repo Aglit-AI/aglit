@@ -26,15 +26,25 @@ const releaseRecipes = {
     script: 'pnpm run security-scan && node infra/scripts/deploy-hybrid.js',
   },
 };
-function isRepositoryOrigin(value) {
+function isRepositoryOrigin(value, allowStagingAlias) {
   // Git supports both scp-style and URL-style SSH remotes.
   const scp = /^git@([^:/]+):(.+)$/.exec(value);
-  const origin = new URL(scp ? 'ssh://' + scp[1] + '/' + scp[2] : value);
+  const origin = new URL(scp ? 'ssh://git@' + scp[1] + '/' + scp[2] : value);
   const expectedPath = /^\/aglit-ai\/monorepo(?:\.git)?$/i.test(origin.pathname);
-  return origin.hostname === 'github.com' && expectedPath && !origin.password &&
-    !origin.port && !origin.search && !origin.hash &&
-    (origin.protocol === 'https:' && !origin.username ||
-     origin.protocol === 'ssh:' && (scp || origin.username === 'git'));
+  if (!expectedPath || origin.password || origin.port || origin.search || origin.hash) return false;
+  if (origin.hostname === 'github.com') {
+    return origin.protocol === 'https:' && !origin.username ||
+      origin.protocol === 'ssh:' && origin.username === 'git';
+  }
+  if (!allowStagingAlias || origin.protocol !== 'ssh:' || origin.username !== 'git' ||
+      origin.hostname !== 'github-aglit-monorepo') return false;
+  // The original Staging runner uses its own repository-specific SSH identity.
+  const effective = execFileSync('/usr/bin/ssh', ['-G', 'git@github-aglit-monorepo'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+  });
+  const settings = new Map(effective.split('\n').map(line => line.split(' ', 2)));
+  return settings.get('hostname') === 'github.com' &&
+    settings.get('user') === 'git' && settings.get('port') === '22';
 }
 
 function repoPackage(recipe) {
@@ -43,7 +53,7 @@ function repoPackage(recipe) {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
     }).trim();
     const root = git('rev-parse', '--show-toplevel');
-    if (!path.isAbsolute(root) || !isRepositoryOrigin(git('-C', root, 'config', '--local', '--get', 'remote.origin.url'))) {
+    if (!path.isAbsolute(root) || !isRepositoryOrigin(git('-C', root, 'config', '--local', '--get', 'remote.origin.url'), recipe.provider === 'managed-release')) {
       throw Error();
     }
     const directory = path.join(root, 'packages', 'public-api');
