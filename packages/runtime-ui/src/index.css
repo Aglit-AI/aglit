@@ -2905,8 +2905,8 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-dock {
     bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
     background: transparent;
     gap: 0.375rem;
-    padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
-    padding-right: max(0.75rem, env(safe-area-inset-right)) !important;
+    padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
+    padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
   }
 
 /* Keep the mobile composer at the bottom of the visible viewport. Older native
@@ -5015,8 +5015,8 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   inset: auto !important;
   bottom: auto !important;
   flex: 0 0 auto !important;
-  padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
-  padding-right: max(0.75rem, env(safe-area-inset-right)) !important;
+  padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
+  padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
 }
 
 .is-console-web .aglit-remote-workspace-wordmark {
