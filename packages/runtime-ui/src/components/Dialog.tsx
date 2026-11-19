@@ -47,6 +47,7 @@ interface DialogProps {
   title?: React.ReactNode;
   description?: string;
   showHeaderIcon?: boolean;
+  showHeaderDivider?: boolean;
   headerIcon?: React.ReactNode;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
@@ -79,6 +80,7 @@ export const Dialog = memo(function Dialog({
   title,
   description,
   showHeaderIcon = true,
+  showHeaderDivider = true,
   headerIcon,
   children,
   maxWidth = 'sm',
@@ -208,7 +210,7 @@ export const Dialog = memo(function Dialog({
     ) : null
   ) : title ? (
     <div
-      className={`flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 sm:px-6 ${
+      className={`flex flex-shrink-0 items-center justify-between bg-white px-4 sm:px-6 ${showHeaderDivider ? 'border-b border-neutral-200' : ''} ${
         mobileSheet ? 'pb-3 pt-2' : 'py-4 sm:py-5'
       }`}
     >

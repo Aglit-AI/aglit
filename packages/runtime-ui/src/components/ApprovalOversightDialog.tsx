@@ -27,10 +27,8 @@ export interface ApprovalOversightDialogProps {
   isOpen: boolean;
   onClose: () => void;
   items: readonly OversightItem[];
-  hasMoreChats?: boolean;
   loadingChats?: boolean;
   notice?: string;
-  onLoadMoreChats?: () => void;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
   onResolved: (row: OversightItem) => void;
   onRefresh: () => void;
@@ -131,7 +129,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, notice, hasMoreChats, loadingChats, onLoadMoreChats, onDecision, onResolved, onRefresh,
+  isOpen, onClose, items, notice, loadingChats, onDecision, onResolved, onRefresh,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'updates'>('attention');
   const [selectedKey, setSelectedKey] = useState<string>();
@@ -188,7 +186,7 @@ export function ApprovalOversightDialog({
   const close = () => { if (!inFlight.current) onClose(); };
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
-      showHeaderIcon={false} maxWidth="3xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 sm:px-6">
+      showHeaderIcon={false} showHeaderDivider={false} maxWidth="3xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 sm:px-6">
       <DialogTabs label="Notifications" value={tab} onChange={value => setTab(value as typeof tab)} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
@@ -217,8 +215,6 @@ export function ApprovalOversightDialog({
             setError('');
             onRefresh();
           }}>Refresh</button>
-          {hasMoreChats && onLoadMoreChats &&
-            <button type="button" className={button} disabled={Boolean(busy || sendingReply || loadingChats)} onClick={onLoadMoreChats}>Load more requests</button>}
         </div>
       </div>
       </DialogTabs>
