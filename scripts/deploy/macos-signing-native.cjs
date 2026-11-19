@@ -3,6 +3,8 @@ const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_pro
 const context=require('./macos-signing-keychain.cjs');
 const timestampMissing=-67882; // Security.framework errSecTimestampMissing
 const timestampServiceUnavailable=-67885; // Security.framework errSecTimestampServiceNotAvailable
+// Use the builder's first two backoffs without repackaging the app.
+const timestampRetryDelaysMs=[15_000,30_000];
 const signingStages=new Set(['open','identity','static-code','signer-create','sign']);
 function need(v){if(!v)throw Error('Exact private Desktop signing operation required');}
 function parseSigningArguments(args,env){
@@ -37,8 +39,23 @@ function parseSigningArguments(args,env){
 function signMacCode(args,{env=process.env,timeout=120000}={}){
  need(process.platform==='darwin');const scoped=context.signingEnvironment(env.AGLIT_MAC_SIGNING_CONTEXT);
  const input=parseSigningArguments(args,{...env,...scoped});
- const result=cp.spawnSync('/usr/bin/python3',['-I',path.join(__dirname,'macos-signing-native.py')],{input:JSON.stringify(input),encoding:'utf8',timeout,stdio:['pipe','pipe','pipe'],env:{...env,...scoped}});
- let proof;try{proof=JSON.parse(result.stdout||'null');}catch{}
+ const signerArgs=['-I',path.join(__dirname,'macos-signing-native.py')];
+ const signerOptions={input:JSON.stringify(input),encoding:'utf8',stdio:['pipe','pipe','pipe'],env:{...env,...scoped}};
+ const deadline=performance.now()+timeout;
+ let result,proof;
+ for(const delayMs of [...timestampRetryDelaysMs,null]){
+  result=cp.spawnSync('/usr/bin/python3',signerArgs,{...signerOptions,timeout:Math.max(1,Math.floor(deadline-performance.now()))});
+  try{proof=JSON.parse(result.stdout||'null');}catch{proof=null;}
+  const canRetry=!result.error&&result.status!==0&&proof?.signed===false&&proof.identityKeyIsOwned===true&&
+   proof.stage==='sign'&&(proof.status===timestampMissing||proof.status===timestampServiceUnavailable)&&
+   input.force&&input.timestamp!=='none';
+  if(!canRetry||delayMs===null||performance.now()+delayMs>=deadline)break;
+  // The same owned target and required timestamp remain bound across attempts.
+  // Keep the original signing deadline and leave other failures to the caller.
+  process.stderr.write(`Retrying Apple timestamp for this signing operation in ${delayMs/1000}s.\n`);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)),0,0,delayMs);
+  if(performance.now()>=deadline)break;
+ }
  if(!result.error&&result.status!==0&&proof?.signed===false&&signingStages.has(proof.stage)&&Number.isInteger(proof.status)&&proof.status!==0){
   let message=`Native signer failed at ${proof.stage} (OSStatus ${proof.status}).`;
   if(proof.stage==='sign'&&proof.status===timestampMissing)message='A timestamp was expected but was not found.';
