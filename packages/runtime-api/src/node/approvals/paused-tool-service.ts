@@ -89,6 +89,8 @@ export interface PendingApprovalEntry {
   chosenActionId?: string;
   userInputRequest?: NativeUserInputRequest;
   userInputAnswers?: NativeUserInputAnswers;
+  /** Set only by the authenticated answer boundary. */
+  userInputAuthor?: import('@aglit-ai/types').RuntimeApi.MessageAuthor;
   /** Process owning the original paused execution; routing metadata, never authorization. */
   executionOwnerPid?: number;
 }
@@ -499,6 +501,7 @@ export class PausedToolService {
       message?: string;
       chosenActionId?: string;
       userInputAnswers?: NativeUserInputAnswers;
+      userInputAuthor?: import('@aglit-ai/types').RuntimeApi.MessageAuthor;
       decisionActor?: ApprovalDecisionActor;
       rejectionSource?: ApprovalRejectionSource;
     }
@@ -527,6 +530,7 @@ export class PausedToolService {
       ...(resolution.rejectionSource ? { rejectionSource: resolution.rejectionSource } : {}),
       ...(resolution.chosenActionId ? { chosenActionId: resolution.chosenActionId } : {}),
       ...(entry.userInputRequest && resolution.userInputAnswers ? { userInputAnswers: resolution.userInputAnswers } : {}),
+      ...(entry.userInputRequest && resolution.userInputAuthor ? { userInputAuthor: resolution.userInputAuthor } : {}),
     };
     // Manager decisions must be attributable on the original durable execution before
     // any live caller can observe the terminal transition. Fail closed if unavailable.
@@ -1555,6 +1559,7 @@ export class PausedToolService {
       message?: string;
       chosenActionId?: string;
       userInputAnswers?: NativeUserInputAnswers;
+      userInputAuthor?: import('@aglit-ai/types').RuntimeApi.MessageAuthor;
       decisionActor?: ApprovalDecisionActor;
       rejectionSource?: ApprovalRejectionSource;
     }
