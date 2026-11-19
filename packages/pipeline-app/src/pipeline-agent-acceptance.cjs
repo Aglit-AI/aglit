@@ -39,9 +39,27 @@ function candidateForWorkflow(run,node,readResult){
 }
 // Task success proves execution closure. This separately admits the canary outcome.
 function admitAgentAcceptance(policy,receipt,sourceCommit,context){
+ if(receipt?.closureConfirmed!==true)return receipt;
+ const original=receipt;let reported=false;
+ try {
+  if(receipt?.result && !receipt.result.truncated) {
+   let value;try{value=JSON.parse(receipt.result.message);}catch{return admitReportedAcceptance(policy,receipt,sourceCommit,context);}
+   if(value?.kind==='aglit-workflow-result-v1') {
+    if(value.sourceCommit!==sourceCommit||!['succeeded','failed','blocked'].includes(value.status)||
+       typeof value.response!=='string'||!Array.isArray(value.proof))throw Error();
+    if(value.status!=='succeeded')return {...receipt,status:'failed',error:'Agent workflow '+value.status};
+    reported=true;receipt={...receipt,result:{message:value.response,truncated:false}};
+   }
+  }
+ } catch {return {...receipt,status:'failed',error:'Invalid workflow result or original source binding'};}
+ const admitted=admitReportedAcceptance(policy,receipt,sourceCommit,context);
+ return reported?
+  {...admitted,result:original.result}:admitted;
+}
+function admitReportedAcceptance(policy,receipt,sourceCommit,context){
  if(policy?.target==='cli'){
   if(receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
-  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance-report.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'waiting',error:'Blocked: selected-device CLI lifecycle proof is missing or differs from this candidate'};}
+  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance-report.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'failed',error:'Selected-device CLI lifecycle proof is missing or differs from this candidate'};}
  }
  if(!policy||receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
  let reason='Canary acceptance report is missing, invalid, or differs from this frozen run';
