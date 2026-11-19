@@ -448,9 +448,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     ? desktopComputer?.deviceName?.trim() : null;
   const nativeBrowserDevice = displayEntry?.appId === 'app.aglit.mobile-browser' && displayEntry.captureTransport === 'native-screenshot-frames'
     ? displayEntry : null;
-  const previewDisplayName = desktopDeviceName || normalizeCollapsedPreviewDisplayName(nativeBrowserDevice?.displayName) || (previewImageSrc
+  const resolvedPreviewDisplayName = desktopDeviceName || normalizeCollapsedPreviewDisplayName(nativeBrowserDevice?.displayName) || (previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
     : getCollapsedPreviewDisplayName(displayEntry, displayName));
+  const previewDisplayName = isClosedPreview && displayEntry && isBrowserPreviewStream(displayEntry)
+    ? `${resolvedPreviewDisplayName ?? 'Browser'} · Ended`
+    : resolvedPreviewDisplayName;
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {

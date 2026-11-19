@@ -47,6 +47,8 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   const [focusing, setFocusing] = useState(false);
   const [focusError, setFocusError] = useState<string | null>(null);
   const isFileActivity = stream?.appId === WELL_KNOWN_APP_IDS.FILE;
+  const isEndedNativeStream = stream?.captureTransport === 'native-screenshot-frames' &&
+    (stream.status === 'ended' || stream.status === 'error');
   const title = isFileActivity ? 'Files' :
     stream?.displayName?.trim() ||
     stream?.windowName?.trim() ||
@@ -90,7 +92,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
-      headerExtra={!isFileActivity && stream.windowId ? (
+      headerExtra={!isFileActivity && !isEndedNativeStream && stream.windowId ? (
         <button
           type="button"
           onClick={() => void handleFocus()}
