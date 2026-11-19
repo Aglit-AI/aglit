@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 'use strict';
+if (process.argv[2] === 'ingress') {
+  require('./staging-ingress.cjs').runIngress(process.argv.slice(3));
+  return;
+}
 const {spawn}=require('node:child_process');
 const path=require('node:path');
 const publicEnvironment = Object.fromEntries(

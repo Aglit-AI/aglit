@@ -92,7 +92,7 @@ function prepareManagedRelease(name, env, config) {
       throw Error('The existing private staging connection is invalid.');
     }
     plan.connectionMode = operator.mode;
-    plan.action = 'Transfer the prepared artifact through the existing staging recipe';
+    plan.action = 'Install the prepared server, renderer and private TLS ingress through the existing staging recipe';
   } else {
     if (operator?.version !== 1 || !operator.workers || typeof operator.workers !== 'object' ||
         Array.isArray(operator.workers) || process.env.AGLIT_PUBLIC_API_ROUTING_CONFIG &&
