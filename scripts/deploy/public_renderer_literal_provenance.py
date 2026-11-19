@@ -34,6 +34,7 @@ _INTRO_FREE_RELEASE_KEYS = ('description', 'platformTitle', 'platformDescription
                            'personalPlanNotice', 'freeReleaseNotice', 'enterpriseLabel', 'enterpriseEmail')
 _INTRO_SUPPORT_KEYS = ('description', 'platformTitle', 'platformDescription',
                        'personalPlanNotice', 'freeReleaseNotice', 'supportLabel', 'supportEmail')
+_INTRO_MARKETING_SUPPORT_KEYS = ('marketingHeadline', 'marketingDescription', *_INTRO_SUPPORT_KEYS)
 _INTRO_SUPPORT_CONTACT = b'"supportEmail": "support@aglit.ai"'
 _INTRO_SUPPORT_LINK = b'<a href={`mailto:${productIntro.supportEmail}`}>{productIntro.supportEmail}</a>'
 _INTRO_CONTACT = b'"enterpriseEmail": "support@aglit.ai"'
@@ -155,11 +156,11 @@ class Provenance:
                     result[key] = value
                 return result
             copy = json.loads(blobs[OPTIONAL_SOURCE_PATHS[0]], object_pairs_hook=unique)
-            support = type(copy) is dict and tuple(copy) == _INTRO_SUPPORT_KEYS
+            support = type(copy) is dict and tuple(copy) in (_INTRO_SUPPORT_KEYS, _INTRO_MARKETING_SUPPORT_KEYS)
             field = 'supportEmail' if support else 'enterpriseEmail'
             contact = _INTRO_SUPPORT_CONTACT if support else _INTRO_CONTACT
             link = _INTRO_SUPPORT_LINK if support else _INTRO_LINK
-            self._intro_contact = (type(copy) is dict and tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS, _INTRO_SUPPORT_KEYS)
+            self._intro_contact = (type(copy) is dict and (support or tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS))
                 and copy.get(field) == 'support@aglit.ai'
                 and blobs[OPTIONAL_SOURCE_PATHS[0]].count(contact) == 1
                 and _INTRO_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[1]]

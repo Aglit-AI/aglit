@@ -1033,8 +1033,8 @@ def has_email_address(view, pattern):
     return False
 
 
-def matches_private_data(view):
-    if PRIVATE_LITERALS:
+def matches_private_data(view, *, check_private_identity=True):
+    if check_private_identity and PRIVATE_LITERALS:
         normalized = view.decode('utf8', 'replace').casefold().encode('utf8')
         if any(literal in normalized for literal in PRIVATE_LITERALS):
             return 'private-identity'
@@ -1050,6 +1050,8 @@ def matches_private_data(view):
         'private-identity': PRIVATE_LITERALS,
     }
     for reason, pattern in RULES[1:]:
+        if reason == 'private-identity' and not check_private_identity:
+            continue
         candidates = markers[reason]
         if isinstance(candidates, bytes):
             candidates = (candidates,)
@@ -1075,7 +1077,219 @@ def private_data_views(window):
     return tuple(views)
 
 
+# The exact public subject of the reviewed Desktop Developer ID leaf. This grant
+# applies only to the private-identity rule inside a native signature's CMS
+# certificate set. The original ZIP and mounted DMG bytes must still match.
+DEVELOPER_ID_LEAF_SHA256 = '6e7ef8b9b52e82b3bdfba4854289556c46d108cd8e2fc7048b303eea5ce5ea4a'
+DEVELOPER_ID_PUBLIC_SUBJECT = {
+    b'\x55\x04\x03': b'Developer ID Application: Allen Wang (JXF6MR68Q8)',  # commonName
+    b'\x55\x04\x0a': b'Allen Wang',  # organizationName
+}
+CMS_SIGNED_DATA_OID = b'\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02'
+MACH_O_64 = b'\xcf\xfa\xed\xfe'
+FAT_MACH_O = {b'\xca\xfe\xba\xbe': '>IIIII', b'\xca\xfe\xba\xbf': '>IIQQII'}
+LC_CODE_SIGNATURE = 0x1d
+CS_EMBEDDED_SIGNATURE = 0xfade0cc0
+CS_BLOB_WRAPPER = 0xfade0b01
+CS_SIGNATURE_SLOT = 0x10000
+MAX_CODE_SIGNATURE_BYTES = 16 * 1024**2
+
+
+def asn1_element(data, start, limit, expected=None, depth=0):
+    if start + 2 > limit or depth > 16:
+        raise ValueError()
+    tag, size = data[start:start + 2]
+    if not tag or tag & 0x1f == 0x1f or expected is not None and tag != expected:
+        raise ValueError()
+    cursor = start + 2
+    if size == 0x80:
+        # Apple emits BER for the CMS wrappers. Only constructed elements
+        # may be indefinite, with a complete end-of-contents marker.
+        if not tag & 0x20:
+            raise ValueError()
+        end = cursor
+        while data[end:end + 2] != b'\0\0':
+            _, _, end = asn1_element(data, end, limit, depth=depth + 1)
+        if end + 2 > limit:
+            raise ValueError()
+        return cursor, end, end + 2
+    if size > 0x80:
+        count = size & 0x7f
+        if not 0 < count <= 4 or cursor + count > limit or not data[cursor]:
+            raise ValueError()
+        size = int.from_bytes(data[cursor:cursor + count], 'big')
+        cursor += count
+        if size < 0x80:
+            raise ValueError()
+    end = cursor + size
+    if end > limit:
+        raise ValueError()
+    return cursor, end, end
+
+
+def approved_leaf_subject_ranges(cert):
+    cursor, end, _ = asn1_element(cert, 0, len(cert), 0x30)
+    cursor, end, _ = asn1_element(cert, cursor, end, 0x30)
+    if cert[cursor] == 0xa0:  # optional X.509 version
+        _, _, cursor = asn1_element(cert, cursor, end, 0xa0)
+    for tag in (0x02, 0x30, 0x30, 0x30):  # serial, algorithm, issuer, validity
+        _, _, cursor = asn1_element(cert, cursor, end, tag)
+    cursor, end, _ = asn1_element(cert, cursor, end, 0x30)  # subject
+    ranges = {}
+    while cursor < end:
+        entry, entry_end, cursor = asn1_element(cert, cursor, end, 0x31)
+        while entry < entry_end:
+            attribute, attribute_end, entry = asn1_element(cert, entry, entry_end, 0x30)
+            oid, oid_end, attribute = asn1_element(cert, attribute, attribute_end, 0x06)
+            expected = DEVELOPER_ID_PUBLIC_SUBJECT.get(cert[oid:oid_end])
+            if expected is None:
+                continue
+            first, last, after = asn1_element(cert, attribute, attribute_end)
+            if (cert[attribute] not in (0x0c, 0x13) or after != attribute_end or
+                    cert[first:last] != expected or expected in ranges):
+                return []
+            ranges[expected] = (first, last)
+    return list(ranges.values()) if len(ranges) == len(DEVELOPER_ID_PUBLIC_SUBJECT) else []
+
+
+def approved_cms_subject_ranges(cms):
+    try:
+        cursor, end, after = asn1_element(cms, 0, len(cms), 0x30)
+        if after != len(cms):
+            return None
+        start, oid_end, cursor = asn1_element(cms, cursor, end, 0x06)
+        if cms[start:oid_end] != CMS_SIGNED_DATA_OID:
+            return None
+        start, wrapped_end, after = asn1_element(cms, cursor, end, 0xa0)
+        if after != end:
+            return None
+        cursor, end, after = asn1_element(cms, start, wrapped_end, 0x30)
+        if after != wrapped_end:
+            return None
+        for tag in (0x02, 0x31, 0x30):
+            _, _, cursor = asn1_element(cms, cursor, end, tag)
+        cursor, end, _ = asn1_element(cms, cursor, end, 0xa0)
+        approved = []
+        while cursor < end:
+            _, _, next_cert = asn1_element(cms, cursor, end, 0x30)
+            cert = cms[cursor:next_cert]
+            if hashlib.sha256(cert).hexdigest() == DEVELOPER_ID_LEAF_SHA256:
+                if approved:
+                    return []
+                approved = [(cursor + first, cursor + last)
+                            for first, last in approved_leaf_subject_ranges(cert)]
+            cursor = next_cert
+        return approved
+    except ValueError:
+        return None
+
+
+def macho_signature_subject(stream, offset, length):
+    stream.seek(offset)
+    header = stream.read(32)
+    if len(header) != 32 or header[:4] != MACH_O_64:
+        return None
+    count, size = struct.unpack_from('<II', header, 16)
+    if not 0 < count <= 128 or not 0 < size <= min(1024**2, length - len(header)):
+        return None
+    commands = stream.read(size)
+    if len(commands) != size:
+        return None
+    cursor, signature = 0, None
+    for _ in range(count):
+        if cursor + 8 > size:
+            return None
+        command, command_size = struct.unpack_from('<II', commands, cursor)
+        if command_size < 8 or command_size % 8 or cursor + command_size > size:
+            return None
+        if command == LC_CODE_SIGNATURE:
+            if signature is not None or command_size != 16:
+                return None
+            signature = struct.unpack_from('<II', commands, cursor + 8)
+        cursor += command_size
+    if cursor != size or signature is None:
+        return None
+    start, size = signature
+    if start < len(header) + len(commands) or start + size != length or not 12 <= size <= MAX_CODE_SIGNATURE_BYTES:
+        return None
+    stream.seek(offset + start)
+    blob = stream.read(size)
+    if len(blob) != size:
+        return None
+    magic, used, count = struct.unpack_from('>III', blob)
+    slots_end = 12 + count * 8
+    if magic != CS_EMBEDDED_SIGNATURE or not 0 < count <= 64 or not slots_end <= used <= size:
+        return None
+    slots, identifiers, approved = [], set(), []
+    for index in range(count):
+        identifier, position = struct.unpack_from('>II', blob, 12 + index * 8)
+        if identifier in identifiers or not slots_end <= position <= used - 8:
+            return None
+        identifiers.add(identifier)
+        magic, item_size = struct.unpack_from('>II', blob, position)
+        end = position + item_size
+        if item_size < 8 or end > used or any(position < finish and first < end for first, finish in slots):
+            return None
+        slots.append((position, end))
+        if identifier == CS_SIGNATURE_SLOT:
+            if magic != CS_BLOB_WRAPPER:
+                return None
+            contents_start = offset + start + position + 8
+            approved = [(contents_start + first, contents_start + last)
+                        for first, last in approved_cms_subject_ranges(blob[position + 8:end]) or []]
+    return approved
+
+
+def signed_subject_ranges(stream, length, magic):
+    if magic == MACH_O_64:
+        return macho_signature_subject(stream, 0, length) or []
+    arch_format = FAT_MACH_O[magic]
+    arch_size = struct.calcsize(arch_format)
+    stream.seek(4)
+    count_bytes = stream.read(4)
+    if len(count_bytes) != 4:
+        return []
+    count = struct.unpack('>I', count_bytes)[0]
+    table_end = 8 + count * arch_size
+    if not 0 < count <= 16 or table_end > length:
+        return []
+    table = stream.read(count * arch_size)
+    slices = []
+    for arch in struct.iter_unpack(arch_format, table):
+        _, _, start, size, *_ = arch
+        if start < table_end or not 0 < size <= length - start:
+            return []
+        if any(start < end and first < start + size for first, end in slices):
+            return []
+        slices.append((start, start + size))
+    return [subject for start, end in slices
+            for subject in macho_signature_subject(stream, start, end - start) or []]
+
+
 def scan_stream(stream, length, public_prefix=0, public_ranges=()):
+    if TARGET_PLATFORM != 'mac' or not PRIVATE_LITERALS or public_prefix == length:
+        return scan_checked_bytes(stream, length, public_prefix, public_ranges)
+    magic = stream.read(4)
+    if magic != MACH_O_64 and magic not in FAT_MACH_O:
+        return scan_checked_bytes(PrefixedReader(magic, stream), length, public_prefix, public_ranges)
+    # The member reader accounts for each original byte once. A bounded
+    # temporary copy lets the signature parser seek without changing that
+    # accounting or holding large native binaries in memory.
+    need(0 <= length <= MAX_FILE, 'inspection-budget')
+    with tempfile.TemporaryFile() as held:
+        held.write(magic)
+        copied = len(magic)
+        while chunk := stream.read(1024 * 1024):
+            copied += len(chunk)
+            need(copied <= length, 'entry-size')
+            held.write(chunk)
+        need(copied == length, 'entry-size')
+        identity_ranges = signed_subject_ranges(held, length, magic)
+        held.seek(0)
+        return scan_checked_bytes(held, length, public_prefix, public_ranges, identity_ranges)
+
+
+def scan_checked_bytes(stream, length, public_prefix=0, public_ranges=(), identity_ranges=()):
     global count, total
     count += 1
     need(count <= MAX_ENTRIES and 0 <= public_prefix <= length <= MAX_FILE, 'inspection-budget')
@@ -1126,15 +1340,27 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
         # Both containers still undergo independent structural and byte-level
         # checks. Reuse only a passing privacy verdict for the same transformed
         # window, including the carry that preserves cross-chunk matches.
-        window_hash = hashlib.sha256(window).digest() if TARGET_PLATFORM in ('mac', 'win') and len(window) >= 65536 else None
+        identity_window = None
+        start = seen - len(window)
+        for begin, end in identity_ranges:
+            left, right = max(start, begin) - start, min(seen, end) - start
+            if left < right:
+                if identity_window is None:
+                    identity_window = bytearray(window)
+                identity_window[left:right] = b' ' * (right - left)
+        window_hash = hashlib.sha256(window).digest() if identity_window is None and TARGET_PLATFORM in ('mac', 'win') and len(window) >= 65536 else None
         if window_hash is None or window_hash not in private_windows:
             views = private_data_views(window)
             for index, view in enumerate(views):
                 # Scan each distinct representation once.
                 if any(view == previous for previous in views[:index]):
                     continue
-                reason = matches_private_data(view)
+                reason = matches_private_data(view, check_private_identity=identity_window is None)
                 need(reason is None, reason)
+            if identity_window is not None:
+                for view in private_data_views(bytes(identity_window)):
+                    reason = matches_private_data(view)
+                    need(reason is None, reason)
             if window_hash is not None and len(private_windows) < PRIVATE_WINDOW_LIMIT:
                 private_windows.add(window_hash)
         carry = window[-4096:]
