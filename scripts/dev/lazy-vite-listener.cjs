@@ -11,7 +11,11 @@ async function listenLazyVite({
   // generations; it is opt-in (finite idleMs) and off by default.
   idleMs = Infinity, startupWaitMs = 12_000,
   coldStartDeadlineMs = 5 * 60 * 1000, onColdStartStalled,
+  // After this many generations, ask the supervisor to recycle the process
+  // (the only way to release the pinned graphs) instead of creating another one.
+  maxGenerations = 4, onGenerationBudgetExceeded,
 }) {
+  let generations = 0;
   let starting;
   let vite;
   let closed = false;
@@ -97,6 +101,7 @@ async function listenLazyVite({
           await retiring.catch(() => {});
           if (closed) throw Error('Development listener closed during initialization');
           candidate = await create();
+          generations++;
           if (closed) throw Error('Development listener closed during initialization');
           await listen(candidate);
           vite = candidate;
@@ -159,10 +164,15 @@ async function listenLazyVite({
     reload() {
       reloading = reloading.catch(() => {}).then(async () => {
         if (closed || !starting) return;
+        if (generations >= maxGenerations && onGenerationBudgetExceeded) {
+          onGenerationBudgetExceeded(generations);
+          return;
+        }
         const previous = await starting;
         let candidate;
         try {
           candidate = await create();
+          generations++;
           await listen(candidate);
           if (closed) { await candidate.close(); return; }
         } catch (error) {

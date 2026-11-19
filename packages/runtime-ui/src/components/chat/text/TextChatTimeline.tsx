@@ -46,7 +46,7 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { NativeUserInputCard } from '../NativeUserInputCard';
-import { getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
+import { canReplyToNativeInput, getPendingNativeInput, submitNativeInputAnswer } from '../nativeUserInputReply';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
@@ -2721,16 +2721,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       deviceId: session.sessionContext?.deviceId,
       taskId: reassignmentTaskId,
     }, reassignmentHistory).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-    const collapsed = pendingNativeRequest
-      ? timeline.filter(item => {
-          if (item.type !== 'message' || item.data.role !== 'assistant') return true;
-          const metadata = item.data.metadata;
-          return metadata?.source !== 'native_user_input' ||
-            metadata.nativeThreadId !== pendingNativeRequest.threadId ||
-            metadata.nativeTurnId !== pendingNativeRequest.turnId ||
-            metadata.nativeUserInputItemId !== pendingNativeRequest.itemId;
-        })
-      : timeline;
+    // Questions are durable assistant messages. Keep their original position
+    // while waiting and after the user answers; only the reply controls expire.
+    const collapsed = timeline;
     if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
     // Mini-chats use the same current thinking card as full chat. Only older
     // reasoning is hidden; activity never gets a separate status/footer card.
@@ -4223,7 +4216,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const userActionCardElement = (
     <>
-    {pendingNativeInput && pendingNativeRequest ? (
+    {pendingNativeInput && pendingNativeRequest && !canReplyToNativeInput(pendingNativeRequest) ? (
         <div className={timelineMessagePaddingClass}>
           <NativeUserInputCard key={pendingNativeInput.id}
             request={pendingNativeRequest}

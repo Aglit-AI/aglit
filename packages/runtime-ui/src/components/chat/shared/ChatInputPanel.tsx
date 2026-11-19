@@ -87,6 +87,7 @@ export interface ChatInputPanelProps {
   showUnsafeWarning: boolean;
   followUpMessage: string;
   suggestedFollowUps?: readonly string[];
+  awaitingSuggestedReply?: boolean;
   placeholder?: string;
   onMessageChange: (value: string) => void;
   onAbort?: () => void;
@@ -117,6 +118,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   showUnsafeWarning,
   followUpMessage,
   suggestedFollowUps,
+  awaitingSuggestedReply = false,
   placeholder,
   onMessageChange,
   onAbort,
@@ -388,7 +390,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const showSuggestedFollowUps = !isSending && !activeSessionHasRun && !hasContent &&
+  const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) && !hasContent &&
     !hasAttachment && Boolean(suggestedFollowUps?.length);
   useEffect(() => {
     const row = suggestionsRef.current;

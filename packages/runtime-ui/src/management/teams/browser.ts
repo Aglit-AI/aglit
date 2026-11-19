@@ -536,13 +536,15 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const sendInvitation = async (recipient: string, action: 'invite' | 'resend_invitation') => {
         if (sending) return;
         sending = true;
-        message.textContent = 'Sending invitation to ' + recipient + '…';
+        message.textContent = 'Inviting ' + recipient + '…';
         try {
           const result = await write({ action, email: recipient });
           await load();
           if (current()) {
             const updated = result.members.find(member => member.email === recipient);
-            message.textContent = result.invitationWarning ?? (updated?.delivery === 'sent'
+            message.textContent = result.invitationWarning ?? (!result.emailDeliveryAvailable
+              ? 'Invitation available in Notifications → Needs Attention when ' + recipient + ' signs in.'
+              : updated?.delivery === 'sent'
               ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
               : 'The invitation email could not be confirmed. Refresh before using Resend.');
           }
@@ -561,7 +563,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
         form.hidden = true;
         invite.setAttribute('aria-controls', form.id);
         const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
-        const save = el('button', 'Send invitation'); save.type = 'submit'; save.className = 'primary';
+        const invitationLabel = team.emailDeliveryAvailable ? 'Send invitation email' : 'Invite';
+        const save = el('button', invitationLabel); save.type = 'submit'; save.className = 'primary';
         const address = el('label', 'Email address');
         append(address, email);
         const accessCodeNotice = el('p', 'After accepting, invitees need a one-time code from a team computer if 2FA is enabled.');
@@ -579,12 +582,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
           const recipient = email.value.trim().toLowerCase();
           const existing = team.members.find(member => member.email === recipient);
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
+          if (existing?.status === 'pending' && !team.emailDeliveryAvailable) { message.textContent = 'This invitation is already available in Needs Attention after sign-in.'; return; }
           if (sending) return;
           save.disabled = true; save.textContent = 'Sending…';
           try {
             await sendInvitation(recipient, existing?.status === 'pending' ? 'resend_invitation' : 'invite');
           }
-          finally { save.disabled = false; save.textContent = 'Send invitation'; }
+          finally { save.disabled = false; save.textContent = invitationLabel; }
         };
       }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
@@ -611,7 +615,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }
         append(row, person, acceptance);
         const controls = el('td');
-        if (team.canManage && member.status === 'pending') append(controls, action('Resend', async () => {
+        if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');
         }));
         if (team.canManage && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {

@@ -149,12 +149,14 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
               className={buttonStyle}
               disabled={busy || !email.trim() || (!policy.canManage && !reason.trim())}
             >
-              {policy.canManage ? 'Send invitation' : 'Request invitation'}
+              {policy.canManage ? (policy.emailDeliveryAvailable ? 'Send invitation email' : 'Invite') : 'Request invitation'}
             </button>
           </form>
           <p className="text-neutral-500">
             {policy.canManage
-              ? 'The manager sends a welcome email. New invitees must accept and enter a one-time access code displayed on one of this team’s devices to connect. Delivery failures appear below.'
+              ? (policy.emailDeliveryAvailable
+                ? 'Invitees receive an email and can accept or reject in Notifications → Needs Attention after signing in.'
+                : 'Invitees can accept or reject in Notifications → Needs Attention after signing in. Email delivery is not configured.')
               : 'Your manager reviews your reason before a welcome invitation is sent or access is granted.'}
           </p>
           <p className="text-neutral-500">Pending requests and recent decisions appear below.</p>
@@ -221,16 +223,16 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
                         </button>
                       )}
                     </div>
-                    {member.delivery && (
+                    {policy.emailDeliveryAvailable && member.delivery && (
                       <p className="mt-1 text-neutral-500">
                         Invitation:{' '}
                         {member.delivery === 'not_sent' ? 'Awaiting delivery' : member.delivery}
                       </p>
                     )}
-                    {member.deliveryError && (
+                    {policy.emailDeliveryAvailable && member.deliveryError && (
                       <p className="mt-1 break-words text-amber-800">{member.deliveryError}</p>
                     )}
-                    {policy.canManage &&
+                    {policy.canManage && policy.emailDeliveryAvailable &&
                       member.delivery === 'failed' &&
                       member.status === 'pending' && (
                         <button

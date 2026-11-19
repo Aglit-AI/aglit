@@ -87,7 +87,7 @@ export function MobileEmailAuthDialog({
     ? 'Request access'
     : isEmailCodeSent
       ? 'Verify your email'
-      : 'Login with Corporate Email';
+      : 'Email';
   const subtitle = isEmailIneligible
     ? 'Your company is not enabled yet.'
     : isEmailCodeSent

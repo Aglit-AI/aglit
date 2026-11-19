@@ -1,8 +1,7 @@
 import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { hasPendingNativeUserInput } from '../stores/sessionActivityState';
 import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { useTypedTranslation } from '@/i18n';
+import { useTypedTranslation } from '../i18n';
 
 import React, { memo } from 'react';
 
@@ -88,7 +87,7 @@ import {
   matchesRecentChatSearch,
   recentChatTaskMetadata,
 } from './recentChatFilters';
-import { SecureImage } from './shared/SecureMedia';
+import { resolveSessionAssetSrc, SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
 import { TaskSprintFilter } from './tasks/TaskSprintFilter';
 import { planningCycleDate } from './tasks/taskTimelineDate';
@@ -2103,7 +2102,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           toolName: 'p1_chat',
           ...(employeeScope.employeeId ? { employeeId: employeeScope.employeeId } : {}),
           ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
-          args: { action: 'search', query, limit: 20 },
+          args: { action: 'search', query },
           x_aglit_ai_tool_reason: 'Search conversations from Console',
         });
 
@@ -2950,12 +2949,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             hideHeader ? 'flex-1' : 'flex-1 pb-3'
           }`}
         >
-          <div className="px-3 pb-1 text-[11px] font-medium text-neutral-500">
-            {t('common.sessionHistory.searchResultsFor', {
-              count: filteredSearchResults.length,
-              query: searchQuery,
-            })}
-          </div>
           <div>
             {filteredSearchResults.map(result => {
               const isUnread = isUnreadConversation(result.sessionId);

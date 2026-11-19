@@ -173,6 +173,28 @@ function isAdmittedPipelinePublication(capability,packageName,platform,source){
   const binding=capabilities.get(capability);if(!binding)return false;need(binding.packageName===packageName&&binding.platform===platform&&binding.source===source);
   capability.assertUnchanged();return true;
 }
+function pairedDesktopFromFrozenGraph(input, projection) {
+ if (projection.pairedDesktop === true) return true;
+ // A still-installed origin can omit the flag. The admitted config digest
+ // binds the exact graph, and the graph must contain this bound command.
+ let text;
+ try {
+  text = execFileSync('git', ['show', input.source + ':packages/cli/.aglit/pipelines.yaml'], {
+   cwd: input.root, encoding: 'utf8', timeout: 15000, maxBuffer: 1024**2,
+   stdio: ['ignore', 'pipe', 'ignore'],
+  });
+ } catch { return false; }
+ if (require('node:crypto').createHash('sha256').update(text).digest('hex') !== projection.workflow.configRevision) return false;
+ const document = require('yaml').parseDocument(text, {uniqueKeys: true, maxAliasCount: 0});
+ need(document.errors.length === 0);
+ const {config, nodes} = require('../../packages/pipeline-app/scripts/package-pipeline-definition.cjs')
+  .compilePipelineConfig(document.toJS({maxAliasCount: 0}));
+ const node = nodes.find(value => value.key === projection.workflow.nodeKey);
+ need(node?.command === projection.command && (node.branch || '') === projection.graphBranch &&
+  (node.packageSource || 'packages/cli') === projection.packagePath);
+ return require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs')
+  .isPairedDesktopRun({packagePath: 'packages/cli', config, nodes});
+}
 function remoteStaging(input,assertSource){
  const config=process.env.AGLIT_SDK_IPC_CONFIG_PATH;
  need(typeof config==='string'&&path.isAbsolute(config)&&path.basename(config)==='sdk-ipc.json'&&path.basename(path.dirname(config))==='ipc');

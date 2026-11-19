@@ -406,7 +406,7 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
-        emailLabel="Login with Corporate Email"
+        emailLabel="Email"
         appleLabel={t('common.auth.signInWithApple')}
         copyrightLabel={t('webApp.footer.copyright', {
           year: new Date().getFullYear(),

@@ -6,7 +6,7 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import { clearPublicChatAuthSessionId, clearRemoteUserEmail } from '../../config/api-auth-storage';
-import { CompanyEmailLoginDialog } from '../CompanyEmailLoginDialog';
+import { buildRemoteWorkspaceHomepageLoginUrl } from '../../utils/remoteWorkspaceAuthRedirect';
 
 type Invitation = components['schemas']['PublicApiTeamInvitation'];
 const client = createDesktopPublicApiClient();
@@ -14,6 +14,7 @@ const client = createDesktopPublicApiClient();
 export function TeamInvitationPage({ teamId }: { teamId: string }) {
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [login, setLogin] = useState(false);
+  const [rejected, setRejected] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const revision = useRef(0);
@@ -64,6 +65,17 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
       setBusy(false);
     }
   };
+  const reject = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.invoke('/companies/teams/:teamId/reject', { teamId });
+      setInvitation(null);
+      setRejected(true);
+    } catch { setError('Unable to reject your invitation. Please try again.'); }
+    finally { setBusy(false); }
+  };
   const switchAccount = async () => {
     ++revision.current;
     setBusy(true);
@@ -94,7 +106,12 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f8f8f5] px-5 text-neutral-900">
       {login ? (
-        <CompanyEmailLoginDialog userGlobal isOpen contextPanel={openInApp} onSuccess={() => void load()} />
+        <section className="w-full max-w-md space-y-5 rounded-3xl bg-white p-7 shadow-lg">
+          <h1 className="text-2xl font-semibold">Sign in to review your invitation</h1>
+          <p className="text-sm text-neutral-600">Use the account that was invited. You can accept or reject after signing in.</p>
+          <a className="block rounded-xl bg-neutral-900 px-4 py-3 text-center text-white" href={buildRemoteWorkspaceHomepageLoginUrl(window.location.href)}>Sign in</a>
+          {openInApp}
+        </section>
       ) : (
         <section className="w-full max-w-md rounded-3xl bg-white p-7 shadow-lg">
           <img src="/favicon.png" alt="Aglit" className="mb-5 h-11 w-11" />
@@ -123,7 +140,7 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
                   </a>
                 </>
               ) : (
-                <button
+                <><button
                   type="button"
                   disabled={busy}
                   onClick={() => void accept()}
@@ -131,9 +148,10 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
                 >
                   {busy ? 'Accepting…' : 'Accept invitation'}
                 </button>
+                <button type="button" disabled={busy} onClick={() => void reject()} className="mt-3 w-full rounded-xl border border-neutral-300 px-4 py-3 disabled:opacity-50">Reject invitation</button></>
               )}
             </>
-          ) : busy ? (
+          ) : rejected ? <p role="status">Invitation rejected.</p> : busy ? (
             <p>Loading invitation…</p>
           ) : null}
           {error && (

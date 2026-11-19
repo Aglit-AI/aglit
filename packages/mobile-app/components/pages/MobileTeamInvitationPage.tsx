@@ -18,6 +18,7 @@ type Props = {
 export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onContinue }: Props) {
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [busy, setBusy] = useState(true);
+  const [rejected, setRejected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -49,6 +50,17 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onCo
       else setError('Unable to accept your invitation. Please try accepting again.');
     } finally { setBusy(false); }
   };
+  const reject = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.invoke('/companies/teams/:teamId/reject', { teamId });
+      setInvitation(null);
+      setRejected(true);
+    } catch { setError('Unable to reject your invitation. Please try again.'); }
+    finally { setBusy(false); }
+  };
   const continueWithTeam = async () => {
     if (!invitation) return;
     setBusy(true);
@@ -71,7 +83,8 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onCo
             onPress={() => void (invitation.status === 'accepted' ? continueWithTeam() : accept())}>
             <Text style={styles.buttonText}>{busy ? 'Please wait…' : invitation.status === 'accepted' ? `Continue with ${invitation.managerName}` : 'Accept invitation'}</Text>
           </TouchableOpacity>
-        </> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}
+          {invitation.status === 'pending' ? <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void reject()}><Text style={styles.link}>Reject invitation</Text></TouchableOpacity> : null}
+        </> : rejected ? <Text style={styles.description}>Invitation rejected.</Text> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={onSignIn}>
           <Text style={styles.link}>Switch account</Text>

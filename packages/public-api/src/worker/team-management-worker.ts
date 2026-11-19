@@ -8,18 +8,20 @@ import {
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor, getTeamManagementActor } from './team-management-access';
 import type { GmailSendEnv } from './gmail-send-service';
+import { hasGmailSendCredentials } from './gmail-send-service';
 import { setupAccountTeam } from './account-team-setup';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
-async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
+async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
   // The canonical view filters member details and derives current administration.
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   const taskIds = await requestTeamTaskIds(env, team, { action: 'read', email });
   return {
     companyId: team.companyId, canManage: policy.canManage,
+    emailDeliveryAvailable: hasGmailSendCredentials(env),
     canManageDevices: policy.canManage && team.ownerUserId === userId,
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
     teamId: team.teamId, teamName: team.teamName, revision: policy.accessRevision ?? 0,

@@ -667,6 +667,8 @@ export class PushNotificationService {
       ? {
           ...target,
           eventId,
+          title,
+          body,
           imageAssetUri: notificationProofAssetUri(image, target),
         }
       : undefined;

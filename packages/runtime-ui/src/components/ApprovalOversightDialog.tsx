@@ -2,6 +2,7 @@ import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-a
 import { useEffect, useRef, useState } from 'react';
 import { Bell, CircleAlert } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
+import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { NotificationChatLink } from './NotificationChatLink';
@@ -27,6 +28,7 @@ export interface ApprovalOversightDialogProps {
   isOpen: boolean;
   onClose: () => void;
   items: readonly OversightItem[];
+  teamInvitations?: ReturnType<typeof useTeamInvitations>;
   loadingChats?: boolean;
   notice?: string;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
@@ -121,7 +123,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, notice, loadingChats, onDecision, onResolved, onRefresh,
+  isOpen, onClose, items, teamInvitations, notice, loadingChats, onDecision, onResolved, onRefresh,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'updates'>('attention');
   const [selectedKey, setSelectedKey] = useState<string>();
@@ -130,6 +132,18 @@ export function ApprovalOversightDialog({
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const [sendingReply, setSendingReply] = useState(false);
+  const [invitationBusy, setInvitationBusy] = useState<string | null>(null);
+  const [invitationError, setInvitationError] = useState('');
+  const invitations = teamInvitations?.invitations ?? [];
+  const decideInvitation = async (teamId: string, action: 'accept' | 'reject') => {
+    if (inFlight.current || !teamInvitations) return;
+    inFlight.current = true;
+    setInvitationBusy(teamId);
+    setInvitationError('');
+    try { await teamInvitations.decide(teamId, action); }
+    catch { setInvitationError('Unable to resolve this invitation. Refresh and try again.'); }
+    finally { inFlight.current = false; setInvitationBusy(null); }
+  };
 
   const requests = items.filter(item => !resolved.has(oversightKey(item)))
     .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
@@ -180,13 +194,23 @@ export function ApprovalOversightDialog({
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
       showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 pb-5 sm:px-6">
       <DialogTabs compact label="Notifications" value={tab} onChange={value => setTab(value as typeof tab)} items={[
-        { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates onOpenChat={close} />}
       </div>
       <div hidden={tab !== 'attention'} className="space-y-3">
+        {invitations.map(invitation => <section key={invitation.teamId} className="space-y-3 rounded-xl border border-neutral-200 p-4">
+          <h3 className="text-sm font-semibold">Invitation to {invitation.teamName}</h3>
+          <p className="text-sm text-neutral-600">{invitation.managerName} invited you to join this team.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'accept')}>Accept invitation</button>
+            <button type="button" className={button} disabled={Boolean(invitationBusy || busy || sendingReply)} onClick={() => void decideInvitation(invitation.teamId, 'reject')}>Reject invitation</button>
+          </div>
+          {invitationBusy === invitation.teamId && <p role="status" className="text-xs text-neutral-500">Saving decision…</p>}
+        </section>)}
+        {(invitationError || teamInvitations?.error) && <p role="alert" className="text-sm text-red-700">{invitationError || teamInvitations?.error}</p>}
         {selected ? (
           <>
             <div className="flex items-start justify-between gap-3">
@@ -202,7 +226,7 @@ export function ApprovalOversightDialog({
               } : undefined} />
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           </>
-        ) : !notice && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
+        ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={button} disabled={Boolean(busy || sendingReply || loadingChats)} onClick={() => {
             setError('');
