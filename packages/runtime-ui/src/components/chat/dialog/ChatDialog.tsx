@@ -115,6 +115,7 @@ import {
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { desktopStreamTransitionName } from '../multi-chat/chatPresentationTransition';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
+import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -6906,6 +6907,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleCollapsedPreviewExpand = useCallback(
     (previewSessionId: string, stream: LiveStream) => {
       const request = ++thumbnailOpenRequest.current;
+      if (openRegisteredDeviceStream(stream, employeeId)) return;
       if (shouldOpenCollapsedPreviewHistory(stream)) {
         setActivityDialogStream(stream);
         return;
@@ -6941,21 +6943,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         openAudit();
         return;
       }
-      const selectedDeviceId =
-        useRemoteRouteStore.getState().deviceId ??
-        useRemoteBootstrapStore.getState().remoteHeaderSelectedDeviceId ??
-        effectiveRemoteDeviceId;
-      const switchStreamOwner =
-        onRequestStreamSelect && streamOwner &&
-        (streamOwner.deviceId !== selectedDeviceId || streamOwner.deviceId !== effectiveRemoteDeviceId)
-          ? streamOwner
-          : null;
       const openDesktop = (target: LiveStream) => {
+        if (openNativeMobileDesktop(target)) return;
         setActivityDialogStream(null);
-        openLiveStreamWithTracking(
-          target.sessionId || targetSessionId, target.streamId, 'collapsed_preview'
-        );
-        if (isDesktopSplitLayout) setIsSplitStreamPaneCollapsed(false);
+        // Keep the conversation, thumbnails and stream subscriptions mounted below
+        // the overlay. Selecting the outer stage can navigate away from this chat.
+        setLiveDialogStream({ ...target, sessionId: target.sessionId || targetSessionId });
       };
       const reconnectDesktop = () => {
         if (openNativeMobileDesktop(stream)) return;
@@ -6970,10 +6963,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }).catch(openAudit);
       };
       if (clickAction === 'open-desktop-fullscreen') {
-        if (switchStreamOwner) {
-          onRequestStreamSelect?.(switchStreamOwner);
-          return;
-        }
         if (isStreamRunning(stream)) openDesktop(stream);
         else reconnectDesktop();
         return;

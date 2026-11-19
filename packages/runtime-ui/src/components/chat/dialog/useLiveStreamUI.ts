@@ -18,6 +18,7 @@ import {
 
 import { RuntimeApiEndpoint, WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRegisteredDeviceStreamId } from '../live-stream/registeredDeviceStreamNavigation';
 import { useTypedTranslation } from '../../../i18n';
 import {
   deriveStreamTargetHints,
@@ -195,10 +196,7 @@ export function useLiveStreamUI({
           : 'ended';
       return {
         streamId,
-        registeredDeviceId:
-          typeof snapshot.registeredDeviceId === 'string' && snapshot.registeredDeviceId.trim()
-            ? snapshot.registeredDeviceId.trim()
-            : undefined,
+        registeredDeviceId: getRegisteredDeviceStreamId({ ...snapshot, streamId }),
         desktopPlatform:
           typeof snapshot.desktopPlatform === 'string' ? snapshot.desktopPlatform : undefined,
         appId,

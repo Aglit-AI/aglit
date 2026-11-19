@@ -88,6 +88,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         employeeId: stream.employeeId ?? employeeId,
         sessionId: stream.sessionId ?? sessionId,
         deviceId,
+        reveal: audit,
       });
       if (!focused) throw new Error('Saved target is unavailable.');
       if (audit) onClose();

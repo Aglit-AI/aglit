@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
+import { getRegisteredDeviceStreamId } from '../live-stream/registeredDeviceStreamNavigation';
 import { useLiveStreamStore, type SessionStreamMap } from '../../../stores/liveStreamStore';
 import { debugLogToMain } from './chatDialogStateCore';
 import { asRecord } from './chatDialogStateText';
@@ -101,6 +102,8 @@ export const snapshotToLiveStreamEvent = (
     appIcon: snapshot.appIcon ?? null,
     type: snapshot.type,
     captureTransport: snapshot.captureTransport,
+    registeredDeviceId: getRegisteredDeviceStreamId({ ...snapshot, streamId }),
+    desktopPlatform: snapshot.desktopPlatform,
     windowId:
       (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0
         ? snapshot.windowId
