@@ -54,6 +54,7 @@ function isTransientBuilderError(output, retryUnknownNsisSpawn = false) {
     ) ||
     /Resource temporarily unavailable\s+\(35\)/i.test(normalized) ||
     /The timestamp service is not available\./i.test(normalized) ||
+    /A timestamp was expected but was not found\./i.test(normalized) ||
     (isWindows && retryUnknownNsisSpawn && /spawn UNKNOWN/i.test(normalized))
   );
 }

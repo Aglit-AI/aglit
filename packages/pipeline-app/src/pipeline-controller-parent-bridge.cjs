@@ -85,27 +85,53 @@ function createControllerParentBridge(options){
   const attempts=fs.readdirSync(receiptDirectory);
   return attempts.length===1&&attempts[0]===path.basename(attemptDirectory)&&fs.readdirSync(attemptDirectory).length===0;
  }
- // Recovery handles can certify closure only. They cannot admit any work.
+ function originalExternalCommandReceipt(owner,row){
+  if(row?.kind!=='command'||row.task||owner.reference.task||row.executionStarted!==true||
+     row.custodyReleasePending||!uuid.test(owner.reference.token||''))return null;
+  const directory=owner.reference.attemptDirectory;
+  if(typeof directory!=='string'||path.dirname(directory)!==path.join(stateRoot,'external','commands',owner.attemptId)||
+     !uuid.test(path.basename(directory))||fs.realpathSync(directory)!==directory)return null;
+  const launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json');
+  const launch=readPrivate(launchPath),receipt=readPrivate(receiptPath);
+  if(launch.token!==row.token||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||
+     launch.configRevision!==row.configRevision||launch.script!==row.command||launch.stateDirectory!==stateRoot||
+     launch.receiptPath!==receiptPath||receipt.token!==row.token||receipt.executionStarted!==true)return null;
+  return {launchPath,launch,receipt};
+ }
+ // Reattached handles only release custody after original native closure.
  function closedExternalCommand(owner){
-  const reference=owner.reference,row=readExternalOwner(owner);
-  if(row?.kind!=='command'||row.task||reference.task)return false;
-  const external=path.join(stateRoot,'external');
+  const row=readExternalOwner(owner);
+  if(row?.kind!=='command'||row.task||owner.reference.task)return false;
+  const commands=path.join(stateRoot,'external','commands');
   try{
-   const commands=path.join(external,'commands');
    if(isClosedSourcePreflight(row))return !fs.existsSync(path.join(commands,owner.attemptId));
    if(row.executionStarted===false)return closedBeforeNativeLaunch(row,commands);
-   if(!uuid.test(reference.token||'')||row.executionStarted!==true||row.custodyReleasePending)return false;
-   const directory=reference.attemptDirectory;
-   if(typeof directory!=='string'||path.dirname(directory)!==path.join(external,'commands',owner.attemptId)||
-      !uuid.test(path.basename(directory))||fs.realpathSync(directory)!==directory)return false;
-   const receiptPath=path.join(directory,'receipt.json');
-   const launch=readPrivate(path.join(directory,'launch.json')),receipt=readPrivate(receiptPath);
-   if(launch.token!==row.token||launch.runId!==row.runId||launch.sourceCommit!==row.sourceCommit||
-      launch.configRevision!==row.configRevision||launch.script!==row.command||launch.stateDirectory!==stateRoot||
-      launch.receiptPath!==receiptPath||receipt.token!==row.token||receipt.executionStarted!==true||
-      receipt.closureConfirmed!==true||typeof receipt.completedAt!=='string'||!Number.isFinite(Date.parse(receipt.completedAt)))return false;
+   const receipt=originalExternalCommandReceipt(owner,row)?.receipt;
+   if(receipt?.closureConfirmed!==true||typeof receipt.completedAt!=='string'||!Number.isFinite(Date.parse(receipt.completedAt)))return false;
    return receipt.status==='succeeded'&&receipt.exitCode===0||receipt.status==='failed'&&
       (receipt.exitCode===undefined||Number.isInteger(receipt.exitCode)&&receipt.exitCode!==0);
+  }catch{return false;}
+ }
+ function liveExternalBuild(owner){
+  try{
+   const row=readExternalOwner(owner);
+   if(row?.command!=='build'||row.status!=='running'||row.closureConfirmed===true)return false;
+   const original=originalExternalCommandReceipt(owner,row);
+   const receipt=original?.receipt,identity=receipt?.supervisorIdentity;
+   if(receipt?.status!=='running'||receipt.closureConfirmed===true||!identity?.birth||
+      !Number.isSafeInteger(identity.pid)||identity.pid<=1||identity.pid!==receipt.supervisorPid)return false;
+   const {supervisorEntry,supervisorEntrySha256}=original.launch;
+   if(typeof supervisorEntry!=='string'||!path.isAbsolute(supervisorEntry)||
+      !/^device-pipeline-command[.]c?js$/.test(path.basename(supervisorEntry))||
+      !/^[a-f0-9]{64}$/.test(supervisorEntrySha256||'')||
+      fs.realpathSync(supervisorEntry)!==supervisorEntry||
+      crypto.createHash('sha256').update(fs.readFileSync(supervisorEntry)).digest('hex')!==supervisorEntrySha256)return false;
+   const processField=field=>execFileSync('/bin/ps',['-p',String(identity.pid),'-o',field+'='],
+     {encoding:'utf8',timeout:3000,maxBuffer:32768,stdio:['ignore','pipe','ignore']}).trim();
+   const executable=processField('comm');
+   return path.isAbsolute(executable)&&Number(processField('uid'))===process.getuid()&&
+      processField('command')===[executable,supervisorEntry,original.launchPath].join(' ')&&
+      nativeProcessIdentity(identity.pid).birth===identity.birth;
   }catch{return false;}
  }
  function recoverableExternalAgent(row){
@@ -138,7 +164,10 @@ function createControllerParentBridge(options){
   if(owner.kind==='external'){
    const opaque=reference.parentCustodyReference;
    const match=[...references].find(([,id])=>id===opaque);
-   if(!match)return {mode:closedExternalCommand(owner)?'closed':'held-unknown',binding:hash(reference)};
+   if(!match){
+    const mode=closedExternalCommand(owner)?'closed':liveExternalBuild(owner)?'retained':'held-unknown';
+    return {mode,binding:hash(reference)};
+   }
    const context=contexts.get(match[0]);
    if(!context||hash(context.request)!==hash(reference.request)||hash(context.verified)!==hash(reference.verified)||
       context.request.sourceCommit!==owner.sourceCommit||context.request.configRevision!==owner.configRevision)
@@ -196,7 +225,7 @@ function createControllerParentBridge(options){
    if(owner.kind!=='external')continue;
    const reference=owner.reference,match=[...references].find(([,id])=>id===reference.parentCustodyReference);
    if(!match){
-    if(closedExternalCommand(owner))custodyHandles.push({
+    if(closedExternalCommand(owner)||liveExternalBuild(owner))custodyHandles.push({
      attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,
      close:()=>{if(!closedExternalCommand(owner))throw Error('Original terminal native receipt changed');},
     });
