@@ -2,6 +2,7 @@
 // Native build authority and channel-specific qualification precede npm writes.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const {execFile, execFileSync, spawnSync} = require('node:child_process');
+const {isDeepStrictEqual} = require('node:util');
 const files = require('./package-receipt-files.cjs');
 const builds = require('./package-build-receipt.cjs');
 const contract = require('./npm-runtime-contract.cjs');
@@ -632,6 +633,18 @@ async function publish(channel) {
   if (channel !== 'staging') contract.runtimeTag(platform(), channel, selectedEnvironment());
   return withOriginal(channel, {}, context => publishOriginal(context, channel));
 }
+function runtimeQualification(plan, packages) {
+  return contract.qualification({
+    kind: 'aglit-npm-runtime-qualification-v1',
+    runtimeVersion: contract.descriptorVersion(plan.runtime),
+    platform: plan.runtime.platform,
+    ...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment: plan.runtime.aglitDesktopEnvironment} : {}),
+    sourceCommit: plan.sourceCommit,
+    archive: plan.runtime.archive,
+    packages: packages.map(({version, integrity}) => ({version, integrity})),
+    inspection: plan.inspection,
+  });
+}
 async function publishOriginal(context, channel) {
   const version = selectedRuntimeVersion(context);
   let existing;
@@ -675,7 +688,7 @@ async function publishOriginal(context, channel) {
   // Staging can upload its qualification after the immutable uploads close.
   // Public readiness still requires the qualification and every original part.
   if (!context.staging) await waitPublishedPackages(published, context, plan.packages.map(item => item.manifest));
-  const qualification = contract.qualification({kind: 'aglit-npm-runtime-qualification-v1', runtimeVersion: contract.descriptorVersion(plan.runtime), platform: plan.runtime.platform, ...(plan.runtime.aglitDesktopEnvironment ? {aglitDesktopEnvironment:plan.runtime.aglitDesktopEnvironment} : {}), sourceCommit: plan.sourceCommit, archive: plan.runtime.archive, packages: published, inspection: plan.inspection});
+  const qualification = runtimeQualification(plan, published);
   const qdir = path.join(plan.directory, 'qualification');
   let qpackage;
   if (fs.existsSync(qdir)) {
@@ -750,12 +763,18 @@ async function finalizePublished(context, version, prepared, qpackage, retained)
     const publicQualification = await registry.manifest(version + '.qualification');
     need(publicQualification, 'NPM_RUNTIME_CLEANUP_QUALIFICATION_UNAVAILABLE');
     const proof = contract.qualification(publicQualification.aglitRuntimeQualification);
-    need(proof.runtimeVersion === version && proof.sourceCommit === context.built.source && same(proof.archive,plan.runtime.archive) && same(proof.inspection,plan.inspection), 'NPM_RUNTIME_CLEANUP_PUBLIC_SOURCE_DIFFERS');
+    // npm can reorder nested metadata. Reconstruct the original local payload
+    // from its frozen plan and compare the public proof by value.
+    const qualification = runtimeQualification(plan, proof.packages);
+    need(proof.runtimeVersion === version && proof.sourceCommit === context.built.source && isDeepStrictEqual(proof, qualification), 'NPM_RUNTIME_CLEANUP_PUBLIC_SOURCE_DIFFERS');
     const description = contract.isStagingBuildCustody(proof.inspection.kind) ?
       'Build-custody verified Aglit Desktop staging release' : 'Native-inspected Aglit Desktop npm release';
-    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, description, 'runtime/release-inspection.json', {aglitRuntimeQualification:proof});
+    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, description, 'runtime/release-inspection.json', {aglitRuntimeQualification:qualification});
     files.directory(qdir,true); files.directory(path.join(qdir,'runtime'),true);
-    if (!qpackage) qpackage = {directory:qdir,manifest:expectedManifest,payloads:[{path:'runtime/release-inspection.json',size:Buffer.byteLength(json(proof)),sha256:sha(Buffer.from(json(proof)))}],inputs:Object.fromEntries(['package.json','runtime/release-inspection.json'].map(name=>[name,stamp(fs.lstatSync(path.join(qdir,name),{bigint:true}))]))};
+    if (!qpackage) {
+      const bytes = Buffer.from(json(qualification));
+      qpackage = {directory:qdir,manifest:expectedManifest,payloads:[{path:'runtime/release-inspection.json',size:bytes.length,sha256:sha(bytes)}],inputs:Object.fromEntries(['package.json','runtime/release-inspection.json'].map(name=>[name,stamp(fs.lstatSync(path.join(qdir,name),{bigint:true}))]))};
+    }
     need(qpackage.directory === qdir && same(qpackage.manifest,expectedManifest), 'NPM_RUNTIME_CLEANUP_QUALIFICATION_CHANGED');
     const packages = plan.packages.concat(qpackage);
     files.directory(directory,true);
