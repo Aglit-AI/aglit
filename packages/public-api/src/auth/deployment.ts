@@ -1,5 +1,7 @@
+import type { GmailSendEnv } from '../worker/gmail-send-service';
+
 /** Installation policy is explicit. Missing enterprise credentials never change hosted policy. */
-export type DeploymentEnv = {
+export type DeploymentEnv = GmailSendEnv & {
   ENVIRONMENT?: string;
   AGLIT_DEPLOYMENT_MODE?: string;
   AGLIT_BILLING_PROVIDER?: string;

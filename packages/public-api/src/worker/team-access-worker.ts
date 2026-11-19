@@ -2,7 +2,7 @@ import { getAppBaseUrl } from './remote-access/http-security';
 import { Hono, type Context } from 'hono';
 
 import type { GmailSendEnv } from './gmail-send-service';
-import { GmailSendUncertainError, getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
+import { GmailSendUncertainError, getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import {
   teamsForEmail,
   type TeamDefinition,
@@ -67,6 +67,8 @@ export async function deliverTeamInvitation(
     attempt: string
   ) => Promise<{ delivery: 'sent' | 'failed' | 'uncertain'; error?: string }>
 ) {
+  // A pending invitation is available in-app even when this installation has no mail service.
+  if (!send && !hasGmailSendCredentials(env)) return null;
   const attempt = crypto.randomUUID();
   const claim = await requestTeamPolicy<{ claimed: boolean; member?: TeamMember }>(env, team, {
     action: 'claim_delivery',
@@ -214,10 +216,10 @@ app.get('/teams/:teamId/access', async c => {
   const team = await teamDefinition(c.env, c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   return c.json(
-    await requestTeamPolicy(c.env, team, {
+    { ...await requestTeamPolicy(c.env, team, {
       action: 'view',
       email: c.get('authenticatedUser')!.email,
-    })
+    }), emailDeliveryAvailable: hasGmailSendCredentials(c.env) }
   );
 });
 app.post('/teams/:teamId/access', async c => {
@@ -278,7 +280,8 @@ app.post('/teams/:teamId/access', async c => {
     await sendApprovedTeamInvitation(c, team, user.email, value);
   }
   return c.json(
-    await requestTeamPolicy<TeamPolicy>(c.env, team, { action: 'view', email: user.email })
+    { ...await requestTeamPolicy<TeamPolicy>(c.env, team, { action: 'view', email: user.email }),
+      emailDeliveryAvailable: hasGmailSendCredentials(c.env) }
   );
 });
 app.post('/teams/:teamId/accept', async c => {
@@ -293,6 +296,17 @@ app.post('/teams/:teamId/accept', async c => {
     email: c.get('authenticatedUser')!.email,
   });
   await syncTeamNotificationMembership(c.env, team, c.get('authenticatedUser')!.email);
+  return c.json(result);
+});
+app.post('/teams/:teamId/reject', async c => {
+  if (c.get('authContext')?.isImpersonating)
+    return c.json({ error: 'Reject using your own invited email account' }, 403);
+  if ((await c.req.text()).trim()) return c.json({ error: 'Rejection takes no inputs' }, 400);
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
+  if (!team) return c.json({ error: 'Forbidden' }, 403);
+  const email = c.get('authenticatedUser')!.email;
+  const result = await requestTeamPolicy(c.env, team, { action: 'decline', email });
+  await syncTeamNotificationMembership(c.env, team, email);
   return c.json(result);
 });
 export default app;

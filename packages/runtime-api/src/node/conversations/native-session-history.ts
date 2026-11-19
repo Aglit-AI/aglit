@@ -1161,12 +1161,29 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         sessionContext: { ...conversation.sessionContext, nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
           ...foreignHistoryContext(scope) } };
     }
-    const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) },
-      ownsDelivery ? readRecentSessionTimelineEntries(scope.sessionPath, {
-        roles: ['user', 'assistant'],
-        predicate: entry => entry.metadata?.source === 'native_user_input' && entry.metadata.nativeThreadId === binding.threadId,
-      }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : []);
+    const nativeInputReceipts = ownsDelivery ? readRecentSessionTimelineEntries(scope.sessionPath, {
+      roles: ['user', 'assistant'],
+      predicate: entry => entry.metadata?.source === 'native_user_input' && entry.metadata.nativeThreadId === binding.threadId,
+    }).map(entry => ({ ...entry, id: entry.metadata?.messageId })) : [];
+    const read = await history.read(binding.threadId, { limit: Math.min(50, options.messageLimit), ...(options.messageCursor ? { cursor: options.messageCursor } : {}) }, nativeInputReceipts);
     const all = read.conversation.messages as any[];
+    // Native input RPCs can have a call ID distinct from the indexed function
+    // item ID. The original delivery journal owns those display-only messages.
+    // Keep them on their exact native turn's page, even when its RPC is absent
+    // from the native item index. Never inherit another delivery chat's receipts.
+    const pageTurnIds = new Set(all.map(message => message.metadata?.nativeTurnId).filter(Boolean));
+    for (const receipt of nativeInputReceipts) {
+      const metadata = receipt.metadata;
+      const kind = receipt.role === 'assistant' ? 'question' : 'answer';
+      const id = `native-input:${binding.threadId}:${metadata?.nativeTurnId}:${metadata?.nativeUserInputItemId}:${kind}`;
+      if (receipt.id !== id || !pageTurnIds.has(metadata?.nativeTurnId) || all.some(message => message.id === id)) continue;
+      const receiptTime = new Date(receipt.timestamp).getTime();
+      const laterIndex = all.findIndex(message => message.metadata?.nativeTurnId === metadata?.nativeTurnId &&
+        new Date(message.timestamp).getTime() > receiptTime);
+      const turnEnd = all.reduce((end, message, index) =>
+        message.metadata?.nativeTurnId === metadata?.nativeTurnId ? index + 1 : end, all.length);
+      all.splice(laterIndex < 0 ? turnEnd : laterIndex, 0, receipt);
+    }
     // The original delivery session can already contain a verified final reply
     // while the native index reports an empty thread. Keep that saved page for
     // the delivery owner only; a fork must never inherit another chat's messages.

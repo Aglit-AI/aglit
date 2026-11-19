@@ -143,6 +143,7 @@ export type TeamOperation = {
     | 'authorize_notification'
     | 'mine'
     | 'accept'
+    | 'decline'
     | 'invite'
     | 'approve_invite'
     | 'reject_invite'
@@ -255,6 +256,13 @@ export function applyTeamOperation(
   if (op.action === 'mine')
     return !member || member.status === 'revoked' || Object.hasOwn(member, 'legacyAccess')
       ? null : invitation();
+  if (op.action === 'decline') {
+    if (!member || !member.invitationId || Object.hasOwn(member, 'legacyAccess'))
+      throw new TeamPolicyError('Explicit invitation required');
+    if (accepted) throw new TeamPolicyError('Accepted membership cannot be rejected', 409);
+    member.status = 'revoked';
+    return { rejected: true };
+  }
   if (op.action === 'accept') {
     // Only an explicit invitation can become accepted whole-team membership.
     if (!member || member.status === 'revoked') throw new TeamPolicyError('Explicit invitation required');
@@ -795,7 +803,7 @@ export class TeamAccessState {
             requests.push(archived);
         }
         let result = applyTeamOperation(policy, body.team, body.operation);
-        if (['invite', 'revoke', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'decline', 'revoke', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),

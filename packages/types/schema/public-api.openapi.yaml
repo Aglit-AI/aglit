@@ -137,6 +137,17 @@ paths:
                 properties:
                   version: {type: integer, enum: [1]}
                   deploymentMode: {type: string, enum: [hosted, self-hosted]}
+                  capabilities:
+                    type: object
+                    additionalProperties: false
+                    required: [email]
+                    properties:
+                      email:
+                        type: object
+                        additionalProperties: false
+                        required: [enabled]
+                        properties:
+                          enabled: {type: boolean, description: Whether the installation has an email delivery service configured. Email login also requires email in AGLIT_AUTH_BUILTIN_PROVIDERS.}
                   billing:
                     type: object
                     additionalProperties: false
@@ -1047,6 +1058,27 @@ paths:
               schema: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
         '401': { description: Authentication required }
         '403': { description: Current email has no pending invitation or eligible pattern }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/reject:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: reject_team_invitation
+      summary: Reject a pending invitation for the authenticated invited email
+      responses:
+        '200':
+          description: Invitation rejected without granting team access
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [rejected]
+                properties:
+                  rejected: { type: boolean, enum: [true] }
+        '401': { description: Authentication required }
+        '403': { description: Current email has no explicit invitation }
+        '409': { description: An accepted membership cannot be rejected }
         '503': { description: Consistent storage unavailable }
   /api/users/me/project-preferences:
     get:
@@ -6309,6 +6341,7 @@ components:
       properties:
         companyId: { type: string }
         canManage: { type: boolean, description: Fresh accepted team_admin membership. }
+        emailDeliveryAvailable: { type: boolean }
         canManageDevices: { type: boolean, description: Current team owner with accepted admin membership. }
         managerDeviceId: { type: string }
         teamId: { type: string }
@@ -6352,6 +6385,7 @@ components:
       type: object
       required: [teamId, teamName, managerName, managerEmail, members]
       properties:
+        emailDeliveryAvailable: { type: boolean }
         canManage: { type: boolean }
         canApprove: { type: boolean }
         canViewMembers:

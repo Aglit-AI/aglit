@@ -13,6 +13,7 @@ import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { P1TaskInput } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
+import { CONSOLE_LIST_PAGE_SIZE } from '../constants/listPagination';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
@@ -324,7 +325,6 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
   };
 }
 
-const TASK_LIST_PAGE_SIZE = 20;
 type TaskListFilterSupport = { cycles: boolean; category: boolean; projectScope: boolean };
 type TaskListContinuation = { cursor: string; filters?: TaskListFilterSupport };
 
@@ -487,7 +487,7 @@ export function useTasks(options?: {
     executeTool({
       toolName: 'p1_task',
       args: {
-        action: 'list', prioritize_actionable: true, limit: TASK_LIST_PAGE_SIZE,
+        action: 'list', prioritize_actionable: true, limit: CONSOLE_LIST_PAGE_SIZE,
         ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
         ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
         date_field: options?.dateField ?? 'activity',
@@ -536,7 +536,7 @@ export function useTasks(options?: {
           const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
           // Revalidate only the range the user has loaded. Keep the current rows
           // visible until that range is authoritative, including removals.
-          const refreshCount = Math.max(TASK_LIST_PAGE_SIZE, previousTasks.length);
+          const refreshCount = Math.max(CONSOLE_LIST_PAGE_SIZE, previousTasks.length);
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;

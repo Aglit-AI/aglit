@@ -17,15 +17,18 @@ export function subscribeMobileSignInNotifications(
     for (const challenge of challenges) {
       if (sent.has(challenge.challengeId)) continue;
       sent.add(challenge.challengeId);
+      const deviceLabel = Array.from(challenge.deviceLabel || challenge.userAgentSummary || 'New device').slice(0, 96).join('');
       // Keep the code out of banner text, routing metadata and notification logs.
       void send({
         type: 'sign_in_requested', title: 'Approve sign-in',
         body: 'Open Aglit to review a sign-in request and reveal its security code.',
         data: { preferenceCategory: 'approvals' },
       }, {
+        title: 'Approve sign-in',
+        body: `${deviceLabel} is trying to sign in as ${challenge.userEmail}. Open Aglit to review the request.`,
         signInChallenge: {
           challengeId: challenge.challengeId, userEmail: challenge.userEmail,
-          deviceLabel: Array.from(challenge.deviceLabel || challenge.userAgentSummary || 'New device').slice(0, 96).join(''),
+          deviceLabel,
           code: challenge.code, expiresAt: challenge.expiresAt,
         },
       }, {

@@ -33,6 +33,21 @@ Public API Router (aglit.ai/api/*)
 
 ## Local hosted worker lifecycle
 
+### Login and email capabilities
+
+`AGLIT_AUTH_BUILTIN_PROVIDERS` selects comma-separated native login options,
+including `email` (for example, `google,apple,email`). Email is shown as **Email**,
+and is advertised by `/auth/providers` only when both the policy and the configured
+mail delivery service support it. Omit `email` to disable email login independently
+of invitation delivery. Custom OIDC login names come from `AGLIT_AUTH_PROVIDERS`.
+
+`/auth/providers` also reports `capabilities.email.enabled` for installation email
+delivery. Team access responses expose `emailDeliveryAvailable`; clients use this
+to offer email sending/resending only when configured. Invitations remain pending
+without mail delivery. After signing in with the invited account, recipients can
+accept or reject them in Notifications → Needs Attention. The recipient APIs use
+the authenticated email and never accept a body-selected account or role.
+
 Reuse the canonical `https://dev.aglit.ai/` services for validation.
 `scripts/dev/run-public-api-stack.sh` supervises the public stack separately from
 the model proxy, reuses healthy services, and defers to a live public lock owner

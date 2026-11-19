@@ -4,6 +4,7 @@ import { Bell } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { useNotificationActionCount } from '../hooks/useNotificationActionCount';
+import { useTeamInvitations } from '../hooks/useTeamInvitations';
 import { CountBadge } from './CountBadge';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
 
@@ -14,8 +15,10 @@ export function ApprovalOversightLauncher({
   employeeId?: string | null;
   deviceId?: string | null;
 }) {
-  const { count: actionCount, items, incomplete, loading, refresh } =
+  const { count, items, incomplete, loading, refresh } =
     useNotificationActionCount(deviceId, employeeId);
+  const teamInvitations = useTeamInvitations();
+  const actionCount = (count ?? 0) + teamInvitations.invitations.length;
   const [open, setOpen] = useState(false);
   const scope = JSON.stringify([deviceId, employeeId]);
   useEffect(() => setOpen(false), [scope]);
@@ -35,6 +38,7 @@ export function ApprovalOversightLauncher({
           }
           setOpen(true);
           void refresh();
+          void teamInvitations.refresh();
         }}
       >
         <Bell size={16} aria-hidden="true" />
@@ -45,6 +49,7 @@ export function ApprovalOversightLauncher({
         isOpen
         onClose={() => setOpen(false)}
         items={items}
+        teamInvitations={teamInvitations}
         notice={
           !deviceId
             ? 'Select a connected computer to review requests.'
@@ -54,7 +59,7 @@ export function ApprovalOversightLauncher({
         loadingChats={loading}
         onDecision={(row, action, reason) => runtimeAPI.decideApprovalOversight(row, action, reason)}
         onResolved={() => void refresh()}
-        onRefresh={() => void refresh()}
+        onRefresh={() => { void refresh(); void teamInvitations.refresh(); }}
       />}
     </>
   );

@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { CONSOLE_LIST_PAGE_SIZE } from '../constants/listPagination';
 
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -31,7 +32,7 @@ const notificationTitle: Record<PushNotificationAuditRecord['type'], string> = {
 
 async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortSignal) {
   const target = row.attention;
-  if (row.body !== privatePushBody || !target?.eventId) return;
+  if (!target?.eventId) return;
   const content = await runtimeAPI.instance.requestEndpoint(RuntimeApiEndpoint.GET_CHAT_NOTIFICATION_PRESENTATION, {
     input: {
       deviceId: target.deviceId,
@@ -59,7 +60,7 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
     refetchOnMount: 'always',
     queryFn: async ({ pageParam }) => {
       const page = await client.invoke('/users/me/push/notifications', {
-        limit: 25, scope: filter, ...(pageParam ? { before: pageParam } : {}),
+        limit: CONSOLE_LIST_PAGE_SIZE, scope: filter, ...(pageParam ? { before: pageParam } : {}),
       });
       if (!page.success || !Array.isArray(page.notifications) ||
           !(page.nextCursor === null || typeof page.nextCursor === 'string'))
@@ -101,7 +102,7 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
 const NotificationRow = memo(function NotificationRow({ row, identityKey, onOpenChat }: { row: PushNotificationAuditRecord; identityKey: string; onOpenChat?: () => void }) {
   const presentation = useQuery({
     queryKey: ['notification-presentation', identityKey, row.id, row.attention],
-    enabled: row.body === privatePushBody && Boolean(row.attention?.eventId),
+    enabled: Boolean(row.attention?.eventId),
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
@@ -113,11 +114,11 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, onOpen
           const redacted = row.body === privatePushBody;
           const title = details?.title ?? (redacted ? notificationTitle[row.type] : row.title);
           const body = details?.body ?? (redacted ? '' : row.body);
-          const image = redacted ? details?.imageAssetUri : row.imageUrl;
+          const image = details?.imageAssetUri ?? (redacted ? undefined : row.imageUrl);
           const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
             !/[?#]/.test(image)
             ? `${image}?deviceId=${encodeURIComponent(target.deviceId)}`
-            : undefined;
+            : !redacted && typeof image === 'string' && image.startsWith('https://') ? image : undefined;
           const content = <>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h3 className="min-w-0 break-words text-xs font-medium text-neutral-500">{target ? notificationTitle[row.type] : title || 'Notification'}</h3>

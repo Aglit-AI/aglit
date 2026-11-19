@@ -2142,12 +2142,12 @@ function MarketingHomePage() {
             {isLoginDialogEmailMode ? (
               <CompanyEmailLoginDialog
                 isOpen
-                title="Login with Company Email"
+                title="Email"
                 emailPromptText={
-                  ('Use your company email to access the app. We will send a one-time code.')
+                  ('Enter your email to receive a one-time verification code.')
                 }
                 emailPlaceholder={
-                  ('allen@aglit.ai')
+                  ('name@example.com')
                 }
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}
@@ -2172,20 +2172,16 @@ function MarketingHomePage() {
                 <div className="space-y-3 bg-white px-8 pb-8 text-black">
                   {loginOptions.loading ? <p role="status">Loading sign-in options…</p> : null}
                   {loginOptions.error ? <p role="alert">{loginOptions.error} <button type="button" onClick={loginOptions.reload}>Retry</button></p> : null}
-                  {loginOptions.providers.filter(provider => provider.protocol === 'oidc').map(provider => <button key={provider.id} type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="flex w-full items-center justify-center rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-semibold text-white">Continue with {provider.displayName}</button>)}
+                  {loginOptions.providers.filter(provider => provider.protocol === 'oidc').map(provider => <button key={provider.id} type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="flex w-full items-center justify-center rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50">Continue with {provider.displayName}</button>)}
                   {hasLoginProvider('email') ? (
                   <button
                     type="button"
                     onClick={openLoginEmailDialog}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-black bg-black px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800"
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50"
                   >
-                    <span>Login with Company Email</span>
+                    <span>Email</span>
                   </button>
                   ) : null}
-                  <div className="pt-1 text-center text-xs uppercase tracking-[0.18em] text-black/45">
-                    Or continue with
-                  </div>
-                  <div className="space-y-2">
                     {hasLoginProvider('google') ? (
                     <button
                       type="button"
@@ -2242,7 +2238,6 @@ function MarketingHomePage() {
                       <span>Continue with Apple</span>
                     </button>
                     ) : null}
-                  </div>
                   {loginAuthError && <p className="text-sm text-rose-300">{loginAuthError}</p>}
                 </div>
               </>

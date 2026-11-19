@@ -82,6 +82,14 @@ export interface GeneratedPublicApiRoutes {
 });
     output: components['schemas']['PublicApiTeamAccess'];
   };
+  '/companies/teams/:teamId/reject': {
+    input: {
+  "teamId": string;
+};
+    output: {
+  "rejected": true;
+};
+  };
   '/companies/teams/:teamId/task-ids': {
     input: {
   "teamId": string;
@@ -767,6 +775,11 @@ export interface GeneratedPublicApiRoutes {
     output: {
   "version": 1;
   "deploymentMode": "hosted" | "self-hosted";
+  "capabilities"?: {
+  "email": {
+  "enabled": boolean;
+};
+};
   "billing": {
   "provider": "stripe" | "disabled";
   "enabled": boolean;
@@ -1130,6 +1143,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/companies/teams/:teamId/access',
     method: 'GET',
     methods: ["GET","POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/reject': {
+    pathTemplate: '/companies/teams/:teamId/reject',
+    method: 'POST',
+    methods: ["POST"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,

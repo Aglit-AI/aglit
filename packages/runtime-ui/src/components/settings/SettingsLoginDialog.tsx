@@ -61,7 +61,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         showCloseButton={false} onClose={() => setEmailOpen(false)}>
         <CompanyEmailLoginDialog
           isOpen
-          title="Sign in with email"
+          title="Email"
           emailPromptText="Enter your email to receive a one-time verification code."
           emailPlaceholder="name@example.com"
           showCloseButton
@@ -104,7 +104,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         {options.providers.some(provider => provider.id === 'email' && provider.protocol === 'native') && emailAvailable && onEmailSignIn ? (
           <button type="button" onClick={() => setEmailOpen(true)}
             className="w-full rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold">
-            Continue with email
+            Email
           </button>
         ) : null}
         {enabled('google') ? (

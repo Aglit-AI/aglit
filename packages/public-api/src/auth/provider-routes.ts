@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
+import { hasGmailSendCredentials } from '../worker/gmail-send-service';
 import { deploymentPolicy, secureAuthUrl } from './deployment';
 import { accountAuthProviders, AuthProviderError } from './provider-spi';
 import { sameSecret } from './providers/oidc';
@@ -47,6 +48,7 @@ export function createAccountAuthRoutes() {
   app.get('/', c => {
     const policy = deploymentPolicy(c.env);
     return c.json({ version: 1, deploymentMode: policy.mode, billing: { provider: policy.billing, enabled: policy.billing !== 'disabled' },
+      capabilities: { email: { enabled: hasGmailSendCredentials(c.env) } },
       ...(c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER ? { deviceTransport: {
         provider: c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER,
         ...(c.env.AGLIT_TAILSCALE_DOMAIN ? { tailnet: c.env.AGLIT_TAILSCALE_DOMAIN,

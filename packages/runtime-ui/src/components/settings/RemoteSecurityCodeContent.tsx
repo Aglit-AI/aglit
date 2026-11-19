@@ -21,6 +21,10 @@ export function RemoteSecurityCodeContent({challenge,onApprove,onCopy,onCancel,s
  const requestedAt=new Date(challenge.createdAt);
  return (
           <div className={standalone ? "flex min-h-0 flex-1 flex-col gap-6" : "space-y-6"}>
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+              <p className="break-words text-base font-semibold text-neutral-950">{device}</p>
+              <p className="mt-1 break-all text-sm text-neutral-700">{challenge.userEmail}</p>
+            </div>
             <p className="text-sm text-neutral-600 leading-relaxed">
               {approved ? t('dialogs.remoteDevice.enterCode', { device }) : `Allow ${device} to sign in? Approve to reveal its security code.`}
             </p>

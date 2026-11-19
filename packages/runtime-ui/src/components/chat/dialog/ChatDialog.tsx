@@ -187,7 +187,7 @@ import {
   resolveChatDialogDeviceId,
   resolveSessionActionDeviceId,
 } from './resolveSessionActionDeviceId';
-import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, NativeInputClosedError, replyToNativeInput } from '../nativeUserInputReply';
+import { canReplyToNativeInput as supportsNativeChatReply, getPendingNativeInput, NativeInputClosedError, submitNativeInputAnswer } from '../nativeUserInputReply';
 import type {
   AttachmentPayload,
   ChatAgentSummary,
@@ -6369,10 +6369,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const pendingNativeInput = getPendingNativeInput(
-    sessionForTimeline.pausedAction, sessionForTimeline.id, employeeId
+    effectivePendingApproval ?? conversationFromStore?.pausedAction ?? sessionForTimeline.pausedAction,
+    sessionForTimeline.id, employeeId
   );
   const canReplyToNativeInput = supportsNativeChatReply(pendingNativeInput?.userInputRequest);
   const nativeReplyInFlightRef = useRef<string | null>(null);
+  const [nativeReplyDraft, setNativeReplyDraft] = useState<{
+    requestId: string; answers: Record<string, { answers: string[] }>;
+  } | null>(null);
+  const nativeReplyAnswers = nativeReplyDraft?.requestId === pendingNativeInput?.id
+    ? nativeReplyDraft?.answers ?? {} : {};
+  const nativeReplyQuestion = canReplyToNativeInput
+    ? pendingNativeInput?.userInputRequest?.questions.find(question => !nativeReplyAnswers[question.id])
+    : undefined;
 
   const handleSend = useCallback(
     async (messageOverride?: string) => {
@@ -6392,14 +6401,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return;
         }
 
-        nativeReplyInFlightRef.current = id;
         const request = pendingNativeInput.userInputRequest!;
-        const optimisticReplyId = addLocalOptimisticTextMessage(replySessionId, trimmedMessage,
+        const question = nativeReplyQuestion;
+        if (!question) return;
+        const answers = { ...nativeReplyAnswers, [question.id]: { answers: [trimmedMessage] } };
+        if (request.questions.some(entry => !answers[entry.id])) {
+          setNativeReplyDraft({ requestId: id, answers });
+          setMessage('');
+          return;
+        }
+        nativeReplyInFlightRef.current = id;
+        const replyText = request.questions.map(entry => request.questions.length > 1
+          ? `${entry.header}: ${answers[entry.id].answers[0]}` : answers[entry.id].answers[0]).join('\n\n');
+        const optimisticReplyId = addLocalOptimisticTextMessage(replySessionId, replyText,
           `native-input:${request.threadId}:${request.turnId}:${request.itemId}:answer`);
         setMessage(current => current.trim() === trimmedMessage ? '' : current);
         setLocalSendPending(true);
         try {
-          await replyToNativeInput(pendingNativeInput, trimmedMessage, replyDeviceId);
+          await submitNativeInputAnswer(pendingNativeInput, answers, replyDeviceId);
+          setNativeReplyDraft(null);
           // Reconcile the display-only reply with the runtime's recorded answer.
           void hydrateSession(replySessionId, { force: true });
         } catch (error) {
@@ -6651,6 +6671,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [
       canReplyToNativeInput,
       pendingNativeInput,
+      nativeReplyQuestion,
+      nativeReplyAnswers,
       nativeHistoryReadOnly,
       hydrateSession,
       sessionForTimeline,
@@ -7251,8 +7273,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
-          suggestedFollowUps={nativeHistoryReadOnly || canReplyToNativeInput || hasPendingApprovalSignal
-            ? undefined : sessionForTimeline.sessionContext?.followUpSuggestions}
+          awaitingSuggestedReply={canReplyToNativeInput}
+          suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
+            ? nativeReplyQuestion?.options?.map(option => option.label)
+            : hasPendingApprovalSignal ? undefined : sessionForTimeline.sessionContext?.followUpSuggestions}
+          followUpHelperText={canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
+            ? nativeReplyQuestion?.question : undefined}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
           onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}
