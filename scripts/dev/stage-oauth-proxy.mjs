@@ -9,6 +9,14 @@ import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '../../packa
 import {assertDirectory,assertFile,createPrivateDirectory} from '../../packages/host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const fallbackStatuses = new Set([429, 500, 502, 503, 504]);
+const temporaryConnectionErrors = new Set([
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN',
+]);
+function canUseAlternateDownload(error) {
+  return error?.name === 'TimeoutError' ||
+    (error instanceof TypeError && temporaryConnectionErrors.has(error.cause?.code));
+}
 /** Dependency staging only. No build, signing, app launch, account or deployment. */
 export async function stageOAuthProxy(directory, archiveFile) {
   const release = oauthProxyLibraryRelease.archive[`${process.platform}-${process.arch}`];
@@ -26,11 +34,16 @@ export async function stageOAuthProxy(directory, archiveFile) {
       archive = fs.readFileSync(archiveFile);
     } else {
       const downloadUrl = `https://github.com/router-for-me/CLIProxyAPI/releases/download/v${oauthProxyLibraryRelease.version}/${release.name}`;
-      let response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60000) });
+      let response;
+      try {
+        response = await fetch(downloadUrl, { signal: AbortSignal.timeout(60000) });
+      } catch (error) {
+        if (!canUseAlternateDownload(error)) throw error;
+      }
       // GitHub's release download router can fail while its official asset API
       // remains available. Both transports must produce the same pinned archive.
-      if ([429, 500, 502, 503, 504].includes(response.status)) {
-        await response.body?.cancel();
+      if (!response || fallbackStatuses.has(response.status)) {
+        await response?.body?.cancel();
         const metadata = await fetch(`https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/tags/v${oauthProxyLibraryRelease.version}`,
           { signal: AbortSignal.timeout(30000), headers: { Accept: 'application/vnd.github+json' } });
         if (!metadata.ok) throw new Error('Vendor archive unavailable');
