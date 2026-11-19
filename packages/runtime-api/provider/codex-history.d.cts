@@ -35,6 +35,7 @@ export class CodexHistory {
   }>;
   listAdmitted(options: {
     count: number;
+    cursor?: string;
     searchTerm?: string;
     admit(summary: CodexHistorySummary, rolloutPath: unknown): boolean | Promise<boolean>;
     onPage(count: number): void | Promise<void>;

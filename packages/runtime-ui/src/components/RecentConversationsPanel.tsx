@@ -1066,7 +1066,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     employeeScope,
   ]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
-  const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const historyFetchInFlightRef = React.useRef(false);
   const lastHistoryPageAttemptRef = React.useRef<string | null>(null);
   const lastResumeRefreshAtRef = React.useRef(0);
@@ -1076,8 +1075,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const requestId = Math.random().toString(36).slice(2, 10);
       const normalizedOffset = Math.max(0, offset);
       if (options?.force) lastHistoryPageAttemptRef.current = null;
-      const nextLoadedCount = normalizedOffset + limit;
-      setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
       console.debug('[RecentConversationsPanel] fetchSummaries:start', {
         requestId,
         limit,
@@ -1296,7 +1293,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       customEntriesCount: customEntries.length,
       loading,
       hasMore,
-      requestedLimit,
       isRemoteWorkspaceContext,
       isSharedRemoteWorkspaceContext,
       remoteWorkspaceAuthReady,
@@ -1308,7 +1304,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     isSharedRemoteWorkspaceContext,
     loading,
     remoteWorkspaceAuthReady,
-    requestedLimit,
     runningSessionEntries.length,
     summaries.length,
   ]);
@@ -1360,7 +1355,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
-    setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
     // Existing rows can render immediately, but reopening must read current history.
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }).then(success => {
       if (!success && lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
@@ -1382,9 +1376,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const reconnected = sseConnected && !wasSseConnectedRef.current;
     wasSseConnectedRef.current = sseConnected;
     if (includeRecentHistory && reconnected) {
-      void fetchSummaries(requestedLimit, 0, { force: true });
+      void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
     }
-  }, [fetchSummaries, includeRecentHistory, requestedLimit, sseConnected]);
+  }, [fetchSummaries, includeRecentHistory, sseConnected]);
 
   // Native CLI files and background imports do not emit live chat events.
   // Keep a slower inventory refresh even while SSE is connected.
@@ -1400,7 +1394,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (cancelled) return;
       if (isPageActiveForRecentConversationPolling() && !historyFetchInFlightRef.current) {
         try {
-          const success = await fetchSummaries(requestedLimit, 0, { force: true });
+          const success = await fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
           failureDelay = success ? refreshDelay : Math.min(failureDelay * 2, 60000);
         } catch {
           failureDelay = Math.min(failureDelay * 2, 60000);
@@ -1418,7 +1412,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     includeRecentHistory,
     sseConnected,
     fetchSummaries,
-    requestedLimit,
   ]);
 
   React.useEffect(() => {
@@ -1439,7 +1432,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           return;
         }
         lastResumeRefreshAtRef.current = now;
-        void fetchSummaries(requestedLimit, 0, { force: true });
+        void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
       });
     };
 
@@ -1455,7 +1448,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         document.removeEventListener('visibilitychange', handlePageResume);
       }
     };
-  }, [fetchSummaries, includeRecentHistory, requestedLimit]);
+  }, [fetchSummaries, includeRecentHistory]);
 
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);
@@ -1472,15 +1465,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const prevActiveCount = prevActiveCountRef.current;
 
     if (prevActiveCount > 0 && currentActiveCount === 0) {
-      void fetchSummaries(requestedLimit, 0, { force: true });
+      void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
     }
 
     if (prevActiveCount > currentActiveCount) {
-      void fetchSummaries(requestedLimit, 0, { force: true });
+      void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
     }
 
     prevActiveCountRef.current = currentActiveCount;
-  }, [fetchSummaries, includeRecentHistory, requestedLimit, runningSessionEntries]);
+  }, [fetchSummaries, includeRecentHistory, runningSessionEntries]);
 
   const formatRelativeTime = (value: Date | string | number) => {
     const date = value instanceof Date ? value : new Date(value);
@@ -2067,7 +2060,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
 
       if (includeRecentHistory) {
-        await fetchSummaries(requestedLimit, 0, { force: true });
+        await fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
       }
     } catch (error) {
       console.error('Failed to stop all sessions:', error);
@@ -2080,7 +2073,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     cancelProviderSession,
     fetchSummaries,
     includeRecentHistory,
-    requestedLimit,
     showError,
     showSuccess,
     streamingSessionEntries,
@@ -3411,7 +3403,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         pageSize={APPROVAL_PAGE_SIZE}
         refreshConversations={() => {
           if (includeRecentHistory) {
-            void fetchSummaries(requestedLimit, 0, { force: true });
+            void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
           }
         }}
         showSuccess={showSuccess}

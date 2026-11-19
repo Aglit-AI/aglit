@@ -956,7 +956,8 @@ async function readCatalogueDirectory(root: string): Promise<string[]> {
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
-  if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
+  // Directory count is not the history read budget. The caller batches home
+  // discovery and limits how many history records a request can read.
   const sources = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name))
     .map(entry => entry.name);
   if (revision && revision === await catalogueDirectoryRevision(root)) {
@@ -967,7 +968,7 @@ async function readCatalogueDirectory(root: string): Promise<string[]> {
 }
 
 async function listNativeEmployeeConversations(storage: FileStorageManager, employeeId: string,
-  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; allowPartial?: boolean; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; partial: boolean; lastScanTime: Date }> {
+  options: { limit: number; offset: number; before?: { activity: number; id: string }; signal?: AbortSignal; searchTerm?: string; allowPartial?: boolean; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; partial: boolean; lastScanTime: Date }> {
   if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
       !Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100)
     throw Error('Invalid native recent chat page');
@@ -1006,13 +1007,18 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   const output: any[][] = new Array(sourceNames.length);
   const pageBindings = new Map<string, { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding; select: boolean }>();
   const failures: unknown[] = [];
-  let next = 0, consumed = 0, nativeHasMore = false;
+  let next = 0, nativeHasMore = false;
   const desired = options.offset + options.limit;
+  // Indexed homes can seek directly to the shared page boundary. A live or
+  // legacy Codex owner still paginates with its own opaque cursors.
+  const before = options.before;
+  const indexCursor = before && Buffer.from(JSON.stringify([Math.ceil(before.activity / 1000),
+    before.activity % 1000 === 0 ? before.id : ''])).toString('base64url');
   const indexReader = createCodexHistoryIndexReader(options.signal);
   const profiles = await bindings.getNativeHistoryProfileRoots?.() ?? [];
   const foreignBindings = new Map<string, { scope: NativeSessionHistoryScope; binding: CodexHistoryBinding }>();
   const readCatalogue = async <T>(scope: NativeSessionHistoryScope,
-    operation: (history: CodexHistory, readSelectedThread: (id: string) => ReturnType<CodexHistoryOwner['request']>) => Promise<T>): Promise<T> => {
+    operation: (history: CodexHistory, readSelectedThread: (id: string) => ReturnType<CodexHistoryOwner['request']>, cursor?: string) => Promise<T>): Promise<T> => {
     await scope.assertCurrent();
     const readThread = (owner: CodexHistoryOwner, threadId: string) =>
       owner.request('thread/read', { threadId, includeTurns: false });
@@ -1035,7 +1041,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
       const result = await readThread(owner, id);
       await scope.assertCurrent();
       return result;
-    });
+    }, indexCursor);
   };
   const workers = await Promise.allSettled(Array.from({ length: Math.min(2, sourceNames.length) }, async () => {
     while (next < sourceNames.length) {
@@ -1054,16 +1060,17 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           storage, metadata.taskId, { sessionId: scope.sourceSessionId,
             employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
         );
-        output[index] = await readCatalogue(scope, async (history, readSelectedThread) => {
+        output[index] = await readCatalogue(scope, async (history, readSelectedThread, cursor) => {
           let selectedBinding: CodexHistoryBinding | undefined;
           const { summaries, exhausted } = await history.listAdmitted({
-            count: desired, searchTerm: options.searchTerm,
-            onPage: count => {
-              consumed += count;
-              if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
-            },
+            count: desired, searchTerm: options.searchTerm, cursor,
+            onPage: () => options.signal?.throwIfAborted(),
             admit: async (summary, rolloutPath) => {
               if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
+              if (before && !cursor) {
+                const activity = Date.parse(summary.lastActivity);
+                if (activity > before.activity || (activity === before.activity && summary.id >= before.id)) return false;
+              }
               if (scope.deviceNative && !await hasOriginalDeviceRollout(scope.originalCodexHome, rolloutPath)) {
                 const foreign = await foreignDeviceHistory(scope, profiles, summary.id, rolloutPath);
                 if (!foreign) return false;
@@ -1082,7 +1089,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           });
           if (!exhausted) nativeHasMore = true;
           // A sole native thread is unambiguous; never choose the latest of forks.
-          if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
+          if (!before && !options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
             const result = await readSelectedThread(summaries[0].id);
             if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
             const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);
