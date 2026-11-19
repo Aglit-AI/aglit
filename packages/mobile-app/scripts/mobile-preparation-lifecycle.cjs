@@ -126,8 +126,8 @@ function createLifecycle(options={}) {
   original.receipt.assertCurrent();return {first,registration:original.receipt};
  }
  function stagingIosBuild(key,script,pool='staging-ios'){
-  if(pool==='staging-android')return key==='android/build'&&script==='build:apps:android'||key==='android/build-staging'&&script==='build:staging:android';
-  return (key==='staging-ios/build'||key==='ios/build-staging')&&script==='build:staging:ios'||(key==='ios/build'||key==='ios/build-apps')&&script==='build:apps:ios';
+  if(pool==='staging-android')return key==='android/build'&&['build:apps:android','build:staging:android'].includes(script)||key==='android/build-staging'&&script==='build:staging:android';
+  return (key==='staging-ios/build'||key==='ios/build-staging')&&script==='build:staging:ios'||(key==='ios/build'||key==='ios/build-apps')&&['build:apps:ios','build:staging:ios'].includes(script);
  }
  function failedExternalPipelineEvidence(r,run,attempt){
   const device=path.join(os.homedir(),'Library/Application Support/Aglit Computer Use (Staging)/Aglit AI (Staging)/pipelines');

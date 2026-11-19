@@ -23,6 +23,8 @@
     "deploy:staging:testflight": "node scripts/mobile-staging-pipeline.cjs testflight",
     "build:android": "node scripts/package-commands.cjs build --android",
     "build:staging:android": "node scripts/mobile-pipeline-build.cjs android staging",
+    "build:release:ios": "node scripts/mobile-pipeline-build.cjs ios production",
+    "build:release:android": "node scripts/mobile-pipeline-build.cjs android production",
     "build:apps:ios": "node scripts/mobile-pipeline-build.cjs ios",
     "build:apps:android": "node scripts/mobile-pipeline-build.cjs android",
     "deploy:staging:android": "node scripts/mobile-staging-android-pipeline.cjs",
