@@ -20,7 +20,7 @@ The staging preparation command verifies clean, integrated source using the exis
 
 Milly (`TAILNET_IP`) runs the staging API and its private HTTPS gateway. Other Pipeline runners upload the compiled candidate over the device connection selected in their Staging target configuration. The API, storage engine and TLS listeners bind to loopback under macOS launchd. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and private routing. Milly's Tailscale Serve forwards tailnet TCP 443 to the staging-only TLS listener. Agle runs Dev and its phone Metro service. The private DNS resolver on Eglit serves both zones with distinct addresses. See [private environment DNS](private-environment-dns.md).
 
-A device-local transfer lock serializes uploads; a candidate lease remains held through acceptance so another build cannot replace the candidate under its tests. Each transfer uploads into its own directory. Before acquiring a new lock, the next deployment on the original runner archives a failed transfer when both endpoints confirm that it exited before slot writes, or when the original failed producer and receiver fence confirm its installer cannot start. Any delayed upload still targets its original directory. A new run can also archive the previous candidate lease when the original runner confirms a terminal readiness or acceptance failure for the exact installed artifact. If a newer revision superseded the run before either check started, the original controller must confirm the old run closed and both checks were skipped before admission. The failure records and active release stay in place during recovery. A run with missing receipts or unconfirmed closure keeps its lock. Successful source-bound acceptance closes its own lease.
+A device-local transfer lock serializes uploads; the installed candidate holds a lease that the next Staging deploy archives (to `closed-candidates/`) and replaces. Pipeline workflows never hold Staging. Each transfer uploads into its own directory. Before acquiring a new lock, the next deployment on the original runner archives a failed transfer when both endpoints confirm that it exited before slot writes, or when the original failed producer and receiver fence confirm its installer cannot start. Any delayed upload still targets its original directory. A new run can also archive the previous candidate lease when the original runner confirms a terminal readiness or acceptance failure for the exact installed artifact. If a newer revision superseded the run before either check started, the original controller must confirm the old run closed and both checks were skipped before admission. The failure records and active release stay in place during recovery. A run with missing receipts or unconfirmed closure keeps its lock. Successful source-bound acceptance closes its own lease.
 
 ## Named deployment profiles
 
@@ -104,38 +104,11 @@ The staging renderer compiles these exact login identifiers and callback scheme,
 
 Configure DNS/TLS and provider callback registrations before deployment. Google web origins/callbacks, native iOS/Android OAuth client identities, Apple Services ID return URLs, app IDs/extensions/app groups, distribution provisioning and the separate Store app all require their normal provider registration. No provider ID is invented by these scripts.
 
-## Commands and acceptance
+## Commands
 
-From an admitted clean source with completed Public API Build, `pnpm --dir packages/public-api run deploy:staging` prepares and deploys the candidate. It fails before building if the target is not provisioned or a candidate lease remains. The existing heavy-build lease bounds candidate preparation. The target's own launchd session supervises `current/runtime.cjs`; this service reads compiled files once and does not follow source changes.
+From an admitted clean source with completed Public API Build, `pnpm --dir packages/public-api run deploy:staging` prepares and deploys the candidate. It fails before building if the target is not provisioned; a previous candidate lease is archived and replaced. The existing heavy-build lease bounds candidate preparation. The target's own launchd session supervises `current/runtime.cjs`; this service reads compiled files once and does not follow source changes.
 
-`pnpm --dir packages/public-api run deploy:verify-staging` checks the real HTTPS revision, manifest hash, staging health and account-provider bootstrap. These checks establish reachability and provenance only. They do not prove successful Google/Apple login, model inference, streams, computer input, phone background behavior or a new installed staging app.
-
-The preceding Pipeline acceptance workflow must exercise those real staging journeys on authorized staging accounts/devices and retain original screenshots/tool results and installed versions. Missing account/provider/phone ownership is Blocked. This Public API acceptance uses the real browser and enrolled staging computers. It does not require an unrelated Mobile binary installation; the separate Mobile Pipeline owns its native candidate acceptance. Include a real notification-capability journey through the local sidecar.
-
-Only after every real case passes, the acceptance workflow writes owner-local `~/.aglit-ai/pipelines/public-api-staging/acceptance.json`:
-
-```json
-{
-  "version": 1,
-  "origin": "https://staging.aglit.ai",
-  "sourceSha": "<exact admitted commit>",
-  "artifactSha256": "<exact manifest digest from the revision endpoint>",
-  "taskId": "<original acceptance workflow task ID>",
-  "cases": [
-    {"id":"google-login","status":"passed","evidence":["<absolute original evidence file>"]},
-    {"id":"apple-login","status":"passed","evidence":["<absolute original evidence file>"]},
-    {"id":"inventory","status":"passed","evidence":["<absolute original evidence file>"]},
-    {"id":"stream-input","status":"passed","evidence":["<absolute original evidence file>"]},
-    {"id":"chat","status":"passed","evidence":["<absolute original evidence file>"]},
-    {"id":"reopen","status":"passed","evidence":["<absolute original evidence file>"]},
-    {"id":"notification","status":"passed","evidence":["<absolute original evidence file>"]}
-  ]
-}
-```
-
-Keep original screenshots and tool logs on the execution device. The verifier requires all seven passing cases, original nonempty regular evidence files, original task ID, exact origin, current admitted commit and artifact digest. It rejects stale, missing or blocked receipts. This is an operator evidence gate, not cryptographic attestation of browser input; a readiness response cannot produce it.
-
-`deploy:accept-staging` repeats source/health checks and closes that exact source-and-artifact candidate lease only after validating this receipt.
+The Staging stage runs no verification or acceptance workflows; builds and deploys are plain commands (verification steps were removed on 2026-11-19). Checks will return as a separate test command, not as a deploy gate. The next Staging deploy replaces the previous candidate regardless of how its run ended.
 
 `/__aglit_staging_revision` exposes only the candidate commit and artifact digest; no accounts, credentials or device metadata. It is served only by the loopback staging service behind the private TLS gateway.
 
