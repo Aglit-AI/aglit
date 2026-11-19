@@ -151,22 +151,6 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
  return {version:candidate.version,build:candidate.build,buildId,submissionId:submission.id,state:confirmed.attributes.state,submittedForReview:true,released:false,releaseType};
 }
 
-async function verifyPublication({request,candidate,buildId,verify=async()=>{}}){
- need(candidate?.appId===upload.appId&&candidate.bundleId===upload.bundleId&&id(buildId),'Exact uploaded Host build required for publication');
- await verify();
- await upload.admitStore(request,candidate,['MANUAL','AFTER_APPROVAL']);
- const observed=await upload.observeBuild(request,candidate);
- need(observed?.processingState==='VALID'&&observed.buildId===buildId,'Exact processed Host upload unavailable');
- const versions=await request('/v1/apps/'+upload.appId+'/appStoreVersions?'+new URLSearchParams({'filter[platform]':'MAC_OS','filter[versionString]':candidate.version,include:'build',limit:'200'}));
- need(Array.isArray(versions.data)&&versions.data.length===1&&!versions.links?.next,'One exact Host Store version required');
- const version=versions.data[0],current=state(version);
- need(id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&version.relationships?.build?.data?.id===buildId,'Exact Host Store build changed');
- need(version.attributes.releaseType==='AFTER_APPROVAL','Existing Host publication hold preserved');
- need(pending.has(current),'Host publication stopped in Apple state '+String(current));
- await verify();
- return {version:candidate.version,build:candidate.build,buildId,versionId:version.id,state:current,published:['READY_FOR_DISTRIBUTION','READY_FOR_SALE'].includes(current)};
-}
-
 function appleRequest(credential,key){
  const read=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...credential,privateKey:key});
  return async(route,init)=>{
@@ -184,7 +168,7 @@ function appleRequest(credential,key){
  };
 }
 
-async function main({source,preview=false,verifyOnly=false}={}){
+async function main({source,preview=false}={}){
  need(process.platform==='darwin'&&process.arch==='arm64','Original Mac arm64 Store runner required');
  source??=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
@@ -215,17 +199,11 @@ async function main({source,preview=false,verifyOnly=false}={}){
  };
  const request=appleRequest(value.appStoreConnect,snapshots.get(value.appStoreConnect.keyPath).bytes);
  const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source;
- const result=verifyOnly?await verifyPublication({request,candidate,buildId:uploaded.buildId,verify}):await review({request,candidate,buildId:uploaded.buildId,verify,authorize,intent,preview,automaticPublication:continuous});
- if(verifyOnly){
-  const file=process.env.AGLIT_PIPELINE_RESULT_FILE;
-  need(typeof file==='string'&&path.isAbsolute(file)&&process.env.AGLIT_PIPELINE_PENDING_RESULT_VERSION==='1','Pipeline publication result path required');
-  const bytes=JSON.stringify({version:1,pending:!result.published,message:'Mac App Store '+candidate.version+' ('+candidate.build+'): '+result.state})+'\n';
-  const previous=files.read(file);if(previous)files.replace(file,bytes,previous);else files.exclusive(file,bytes);
- }
+ const result=await review({request,candidate,buildId:uploaded.buildId,verify,authorize,intent,preview,automaticPublication:continuous});
  console.log(JSON.stringify({store:'mac-app-store',...result}));
  return result;
 }
-module.exports={review,verifyPublication,appleRequest,main};
+module.exports={review,appleRequest,main};
 if(require.main===module){
  const args=process.argv.slice(2);
  if(args.length>1||args.length===1&&args[0]!=='--preview'){console.error('Use mac-store-review.cjs [--preview]');process.exitCode=1;}
