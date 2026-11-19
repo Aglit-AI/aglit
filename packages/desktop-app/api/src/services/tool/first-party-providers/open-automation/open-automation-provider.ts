@@ -32,13 +32,6 @@ function credentialFillResult(status: string) {
     structuredContent: result, isError: false };
 }
 
-function browserCredentialOrigin(website: string): string | undefined {
-  if (website === 'google') return 'https://accounts.google.com';
-  if (website === 'github' || website === 'vercel') return 'https://' + website + '.com';
-  if (!/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(website) || !website.includes('.')) return;
-  try { return new URL('https://' + website).origin; } catch { return; }
-}
-
 const activeProviders = new Set<OpenAutomationProvider>();
 export async function disposeAllOpenAutomationProviders(): Promise<void> {
   await Promise.all([...activeProviders].map(provider => provider.dispose()));
@@ -163,7 +156,7 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
       const browserFields = name === 'p1_browser_use' ? browserActionFields(args.action) : undefined;
       const fill = args.action === 'fill_saved_password';
       const allowed = fill ? ['action', 'credential_id', 'x_aglit_ai_tool_reason',
-        ...(name === 'p1_browser_use' ? ['tab_id', 'selector'] : ['app_id', 'window_id', 'allow_visible_input'])]
+        ...(name === 'p1_browser_use' ? ['tab_id', 'selector', 'expected_origin'] : ['app_id', 'window_id', 'allow_visible_input'])]
         : browserFields ? ['action', 'tab_id', 'x_aglit_ai_tool_reason', ...browserFields]
         : args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
@@ -224,15 +217,20 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
           throw Error('Use the credential_id from a saved credential lookup.');
         const reference = resolveCredentialReference(args.credential_id, context);
         if (!reference) return credentialFillResult('credential_reference_unavailable');
+        if (reference.website === 'system') throw Error('Use respond_system_prompt with an inspected challenge for a system password.');
         this.scopes.add(key);
         if (name === 'p1_browser_use') {
-          const origin = browserCredentialOrigin(reference.website);
-          if (!origin) return credentialFillResult('credential_target_mismatch');
           if (typeof args.tab_id !== 'string' || !/^[1-9][0-9]{0,15}$/.test(args.tab_id) ||
               typeof args.selector !== 'string' || !args.selector.trim() || args.selector.length > 512)
             throw Error('Choose the exact browser tab and a password field selector.');
+          if (args.expected_origin !== undefined) {
+            const origin = args.expected_origin;
+            if (typeof origin !== 'string' || !origin.startsWith('https://') ||
+                !URL.canParse(origin) || new URL(origin).origin !== origin)
+              throw Error('expected_origin must be an HTTPS origin without a path.');
+          }
           const result = await this.browserService.fillSavedPassword(context.employeeId, context.sessionId,
-            args.tab_id, origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context));
+            args.tab_id, args.expected_origin, args.selector, reference.consume, context.abortSignal, () => this.authorize(name, context));
           return credentialFillResult(result.status);
         }
         if (process.platform !== 'darwin') return credentialFillResult('secure_input_unavailable');
@@ -242,8 +240,8 @@ export class OpenAutomationProvider implements FirstPartyToolProvider {
         if (args.allow_visible_input !== undefined && typeof args.allow_visible_input !== 'boolean')
           throw Error('allow_visible_input must be a boolean.');
         const appId = args.app_id.toLowerCase();
-        if (['com.apple.passwords', 'com.apple.securityagent'].includes(appId) || reference.website !== 'app:' + appId)
-          return credentialFillResult('credential_target_mismatch');
+        if (['com.apple.passwords', 'com.apple.securityagent'].includes(appId))
+          throw Error('Use respond_system_prompt with an inspected challenge for a protected macOS prompt.');
         const desktop = this.desktop ??= container.resolve(DesktopService);
         let attempted = false;
         try {

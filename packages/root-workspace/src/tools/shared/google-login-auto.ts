@@ -740,6 +740,7 @@ const fillGooglePassword = async (
     if (target.tabId === undefined) return false;
     const response = await browserCall('fill_saved_password', {
       tab_id: String(target.tabId), selector: 'input[type="password"]', credential_id: login.credentialId,
+      expected_origin: 'https://accounts.google.com',
     }, reasonPrefix + ': fill saved Google password', 20000).catch(() => ({}));
     const result = (response as Record<string, any>).structuredContent ?? parseScriptPayload(response);
     if (result.status !== 'filled') return false;
