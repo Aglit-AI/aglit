@@ -104,6 +104,9 @@ export function ApprovalRequestFallback({
     : args;
   const argumentRows = buildSafeApprovalRequestRows(safeArgs).slice(0, 10);
   const requestTitle = nativeComputer && typeof args.title === 'string' ? args.title.trim() : '';
+  const approvalRequest = nativeComputer && typeof args.x_aglit_ai_approval_request === 'string'
+    ? args.x_aglit_ai_approval_request.trim().slice(0, 1_000)
+    : '';
   const hasNativeTarget = ['app_id', 'window_id', 'target_variable', 'stream_id'].some(key => safeArgs[key]);
   const nativeRows = argumentRows.filter(row => row.label !== 'Action');
   const rows =
@@ -128,7 +131,7 @@ export function ApprovalRequestFallback({
           <div className="min-w-0 space-y-1">
             <p className="text-neutral-500">Requested action</p>
             <p className="whitespace-pre-wrap break-words text-[11px] font-medium leading-4 text-neutral-950">
-              {requestTitle || actionLabel?.trim() || 'Computer automation'}
+              {approvalRequest || reason?.trim() || requestTitle || actionLabel?.trim() || 'Computer automation'}
             </p>
           </div>
           {!hasNativeTarget ? (
