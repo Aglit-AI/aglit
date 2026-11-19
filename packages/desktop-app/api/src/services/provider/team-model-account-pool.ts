@@ -2,7 +2,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createModelAccountPool, createModelAccountPoolPolicyState } from '@aglit-ai/runtime-api/node/providers/model-account-pool';
 import type { ModelConnectionState } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
-import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
+import { nativeVoiceAccountAvailable, type LocalModelConnection, type NativeVoiceAccount } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentEnrollmentTeam } from '../remote/team-enrollment-trust';
@@ -174,6 +174,7 @@ export async function createTeamPoolConnection(deps: {
   owner: Owner;
   assertOwner(): Promise<void>;
   local: LocalAccounts;
+  acquireNativeVoice(connectionId: string): Promise<NativeVoiceAccount>;
   connectionId?: string;
 }): Promise<LocalModelConnection | undefined> {
   const { storage, owner, assertOwner } = deps;
@@ -212,6 +213,7 @@ export async function createTeamPoolConnection(deps: {
       return accounts.filter(account => ids.has(account.id)).map(account => ({
         key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available,
         expiresAt: account.expiresAt, revision: account.accountRevision ?? account.id, run: account.dispatch,
+        nativeVoice: nativeVoiceAccountAvailable(account),
       }));
     }
     try {
@@ -237,7 +239,7 @@ export async function createTeamPoolConnection(deps: {
       if (catalog.object !== 'list' || !Array.isArray(catalog.accounts) || catalog.accounts.length > 128) return [];
       return (catalog.accounts ?? []).filter(account => ids.has(account.id)).map(account => ({
         key: refKey({ deviceId: target, connectionId: account.id }), models: account.models, available: account.available, expiresAt: undefined,
-        revision: account.id, async run(request: RuntimeApi.ModelResponseRequest, signal: AbortSignal) {
+        revision: account.id, nativeVoice: false, async run(request: RuntimeApi.ModelResponseRequest, signal: AbortSignal) {
           const response = await requestRemoteModel(channel(target), 'responses', {
             ...request, connection_id: account.id, team_id: teamId,
           }, signal);
@@ -268,6 +270,29 @@ export async function createTeamPoolConnection(deps: {
   return {
     id, name: 'Model Account Pool', kind: 'local', available: models.length > 0 && models.length <= 512,
     models: models.length <= 512 ? models : [],
+    native_voice: snapshot.accounts.some(ref => accounts.get(refKey(ref))?.nativeVoice),
+    async acquireNativeVoice() {
+      // Saved membership order is addition order. Remote text transport does not
+      // grant native voice access to another computer's account.
+      const pool = await readPool();
+      const localRefs = pool.accounts.filter(ref => ref.deviceId === deviceId);
+      const current = await deps.local(localRefs.map(ref => ref.connectionId));
+      const selected = localRefs.find(ref => current.some(account =>
+        account.id === ref.connectionId && nativeVoiceAccountAvailable(account)));
+      if (!selected) throw Error('Model Account Pool has no available native voice account');
+      const voice = await deps.acquireNativeVoice(selected.connectionId);
+      const assertCurrent = async () => {
+        if (!(await readPool()).accounts.some(ref => refKey(ref) === refKey(selected)))
+          throw Error('Model Account Pool voice membership changed');
+        await voice.assertCurrent();
+      };
+      await assertCurrent();
+      return { ...voice,
+        namespace: createHash('sha256').update(JSON.stringify([id, refKey(selected), voice.namespace])).digest('hex'),
+        assertCurrent,
+        headers: async () => { await assertCurrent(); return voice.headers(); },
+      };
+    },
     async dispatch(request, signal) {
       if (models.length > 512 || !catalog.has(request.model)) throw Error('Model Account Pool model unavailable');
       const cancellation = new AbortController();
