@@ -1726,7 +1726,16 @@ export class PathManager {
       return candidates.find(candidate => fs.existsSync(candidate)) ?? candidates[0];
     }
 
-    const bundledAppPath = this.getRuntimePath(
+    // Application updates replace code, while native helpers stay in the
+    // original signed Desktop resources.
+    const resources = process.platform === 'darwin' ? this.getCanonicalDesktopResourceRoot() : undefined;
+    const runtimeRoot = process.platform === 'darwin'
+      ? resources && this.resolveRuntimeRootCandidate(resources)
+      : this.getCanonicalRuntimeRootOrThrow();
+    if (!runtimeRoot) throw new Error('Original native Desktop resources are unavailable.');
+
+    const bundledAppPath = path.join(
+      runtimeRoot,
       'dist-electron',
       'desktop-app',
       'bin',
@@ -1738,31 +1747,11 @@ export class PathManager {
     if (fs.existsSync(bundledAppPath)) {
       return bundledAppPath;
     }
-
-    // Managed rollouts run from immutable generations while /Applications may
-    // be refreshed asynchronously. Keep the canonical install as a last-resort
-    // compatibility fallback so a promoted API never launches stale native code.
     if (process.platform === 'darwin') {
-      const canonicalMacHelperPath = path.join(
-        '/Applications',
-        'Aglit AI.app',
-        'Contents',
-        'Resources',
-        'app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper.app',
-        'Contents',
-        'MacOS',
-        'screen-capture-helper'
-      );
-      if (fs.existsSync(canonicalMacHelperPath)) {
-        return canonicalMacHelperPath;
-      }
+      throw new Error('Original native Screen Control helper is unavailable.');
     }
 
-    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
+    return path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
   }
 
   static getScreenCaptureHelperCandidates(): string[] {
