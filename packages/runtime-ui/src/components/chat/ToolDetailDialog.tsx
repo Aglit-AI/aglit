@@ -711,7 +711,7 @@ function ToolDetailDialogComponent({
   );
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
   const headerTitle = (
-    <span className="inline-flex min-w-0 flex-col items-start gap-1.5">
+    <span className="inline-flex max-w-full min-w-0 flex-col items-start gap-1.5 whitespace-normal">
       {approvalContext && <span className="break-words text-sm font-semibold text-neutral-950">{approvalContext}</span>}
       <span className="inline-flex items-center gap-2 min-w-0">
         {headerToolExecution ? (
@@ -974,12 +974,12 @@ function ToolDetailDialogComponent({
   if (useApprovalDialog) {
     return (
       <ToolPreviewBodyProvider value={true}>
-        <Dialog isOpen onClose={onClose} title={approvalNavigation ? 'Needs Attention' : 'Tool approval'}
+        <Dialog isOpen onClose={onClose} title={approvalNavigation ? 'Needs Attention' : headerTitle}
           showHeaderIcon={false} maxWidth="2xl" zIndex={overlayZIndex} fullScreenOnCompact
           footer={footer} footerClassName="px-4 py-3 sm:px-6" contentClassName="px-4 py-3 sm:px-6">
           <OverlayLayerContext.Provider value={overlayZIndex}>
             {approvalNavigation}
-            <div className="mt-3 font-semibold">{headerTitle}</div>
+            {approvalNavigation ? <div className="mt-3 font-semibold">{headerTitle}</div> : null}
             {batchHeaderTabs}
             {body}
           </OverlayLayerContext.Provider>

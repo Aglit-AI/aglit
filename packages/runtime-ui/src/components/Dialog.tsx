@@ -44,7 +44,7 @@ const isMobileWebViewEmbed = (): boolean => {
 interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
-  title?: string;
+  title?: React.ReactNode;
   description?: string;
   showHeaderIcon?: boolean;
   headerIcon?: React.ReactNode;
