@@ -3713,7 +3713,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 .aglit-new-chat-composer-surface {
-  padding: 12px;
+  padding: 0;
   border: 1px solid rgb(255 255 255 / 0.72);
   border-radius: 32px;
   background: linear-gradient(145deg, rgb(255 255 255 / 0.78), rgb(240 244 255 / 0.58));
@@ -3723,11 +3723,22 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
     0 12px 36px rgb(15 23 42 / 0.16);
 }
 
+.aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+  margin-bottom: 0;
+  padding: 12px 24px 8px;
+}
+
 .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  /* A solid typing area joins the glass header, without another inset card. */
   background: #fff;
-  border-color: rgb(255 255 255 / 0.8);
-  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
-    inset 0 1px 0 rgb(255 255 255 / 0.85), 0 2px 8px rgb(15 23 42 / 0.06);
+  border: 0;
+  border-radius: 0 0 31px 31px;
+  box-shadow: none;
+}
+
+.aglit-new-chat-composer-surface:focus-within {
+  outline: 2px solid rgb(82 82 82 / 0.45);
+  outline-offset: 3px;
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -3747,6 +3758,16 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 /* Mobile keeps the compact input without a second glass frame around it. */
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface [data-testid='chat-context-controls'],
+html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+  padding: 0 0 8px;
+}
+
+html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface .aglit-new-chat-composer,
+html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+  border-radius: 20px;
+}
+
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   padding: 0;
@@ -3758,6 +3779,14 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 }
 
 @media (max-width: 640px) {
+  .aglit-new-chat-composer-surface [data-testid='chat-context-controls'] {
+    padding: 0 0 8px;
+  }
+
+  .aglit-new-chat-composer-surface .aglit-new-chat-composer {
+    border-radius: 20px;
+  }
+
   .aglit-new-chat-composer-surface {
     padding: 0;
     border: 0;
