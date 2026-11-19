@@ -1,31 +1,42 @@
 'use strict';
 const {execFileSync} = require('node:child_process');
+const {PRIVATE_DEV_API_HEALTH_TIMEOUT_MS} = require('./private-dev-api-health.cjs');
 
 // Agle also hosts the Staging Pipeline controller and Staging Computer Use. On
-// 2026-11-19 the local Worker stranded ~16k loopback connections between workerd
-// and Miniflare's loopback server within an hour, exhausting macOS's shared
-// ephemeral port range (49152-65535). Every outbound connect on the Mac then
-// failed with EADDRNOTAVAIL: Pipeline steps, device SSH and Staging chats.
-// A healthy Dev Worker tree holds well under 200 TCP sockets.
-const PRIVATE_DEV_API_SOCKET_LIMIT = 4000;
+// 2026-11-19 the local Worker stranded loopback connections between workerd and
+// Miniflare until macOS's shared ephemeral port range was exhausted; every
+// outbound connect on the Mac then failed with EADDRNOTAVAIL. The leak's trigger
+// is not yet identified, so this bounds the damage: the Dev Worker tree may hold
+// at most half of this machine's ephemeral ports, leaving the rest for everything
+// else on the host.
+// How many of the largest socket groups the restart log line names.
+const REPORTED_SOCKET_GROUPS = 8;
+
+function ephemeralPortCount() {
+  const read = name => Number(execFileSync('sysctl', ['-n', name], {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS}).trim());
+  return read('net.inet.ip.portrange.last') - read('net.inet.ip.portrange.first') + 1;
+}
 
 function processTree(rootPid) {
-  const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], {encoding: 'utf8', timeout: 20_000})
-    .trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
-  const tree = new Set([rootPid]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [pid, ppid] of rows) if (tree.has(ppid) && !tree.has(pid)) { tree.add(pid); grew = true; }
+  const tree = [rootPid];
+  for (let index = 0; index < tree.length; index++) {
+    let children = '';
+    try {
+      children = execFileSync('pgrep', ['-P', String(tree[index])], {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS});
+    } catch (error) {
+      if (error.status !== 1) throw error; // pgrep exits 1 when there are no children.
+    }
+    for (const pid of children.split('\n').filter(Boolean).map(Number)) if (!tree.includes(pid)) tree.push(pid);
   }
-  return [...tree];
+  return tree;
 }
 
 /** Count TCP sockets held by the Worker process tree; summarize the largest groups. */
-function inspectPrivateDevApiSockets(rootPid, limit = PRIVATE_DEV_API_SOCKET_LIMIT) {
+function inspectPrivateDevApiSockets(rootPid, limit = Math.floor(ephemeralPortCount() / 2)) {
   let output = '';
   try {
     output = execFileSync('lsof', ['-nP', '-a', '-p', processTree(rootPid).join(','), '-iTCP', '-F', 'cnT'],
-      {encoding: 'utf8', timeout: 20_000, maxBuffer: 64 << 20});
+      {encoding: 'utf8', timeout: PRIVATE_DEV_API_HEALTH_TIMEOUT_MS, maxBuffer: 64 << 20});
   } catch (error) {
     // lsof exits 1 when the tree holds no TCP sockets.
     if (error.status !== 1 || error.stdout === undefined) throw error;
@@ -49,8 +60,8 @@ function inspectPrivateDevApiSockets(rootPid, limit = PRIVATE_DEV_API_SOCKET_LIM
     else if (line.startsWith('TST=')) flush(line.slice(4));
   }
   flush();
-  const top = [...groups].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, n]) => `${n} ${key}`);
+  const top = [...groups].sort((a, b) => b[1] - a[1]).slice(0, REPORTED_SOCKET_GROUPS).map(([key, n]) => `${n} ${key}`);
   return {count, limit, exceeded: count > limit, top};
 }
 
-module.exports = {inspectPrivateDevApiSockets, PRIVATE_DEV_API_SOCKET_LIMIT};
+module.exports = {inspectPrivateDevApiSockets};
