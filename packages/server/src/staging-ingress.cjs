@@ -2,14 +2,12 @@
 
 const http = require('node:http');
 const http2 = require('node:http2');
-const fs = require('node:fs');
 const net = require('node:net');
-const path = require('node:path');
 const tls = require('node:tls');
-const {randomUUID, X509Certificate} = require('node:crypto');
+const {X509Certificate} = require('node:crypto');
 const {parseArgs} = require('node:util');
 const {createGzip} = require('node:zlib');
-const {createPrivate, privateDirectory, readPrivate} = require('./private-files.cjs');
+const {readPrivate} = require('./private-files.cjs');
 
 const stagingHost = 'staging.aglit.ai';
 const consoleHost = 'console.staging.aglit.ai';
@@ -180,49 +178,9 @@ function acceptsGzip(value) {
   });
 }
 
-function createDrain(file) {
-  const finite = new Set();
-  const streams = new Set();
-  let request, acknowledged;
-  function refresh() {
-    try {
-      request = readPrivate(file, 64);
-      if (!/^[0-9a-f-]{36}$/.test(request)) request = '';
-    } catch (error) {
-      request = error.code === 'ENOENT' ? undefined : '';
-    }
-    if (!request || finite.size || request === acknowledged) return;
-    for (const close of streams) close();
-    if (streams.size) return;
-    const temporary = file + '.' + randomUUID();
-    try {
-      createPrivate(temporary, request);
-      fs.renameSync(temporary, file + '.ready');
-      acknowledged = request;
-    } catch {
-      // Keep admission paused until the installer observes a positive acknowledgment.
-      try { fs.unlinkSync(temporary); } catch {}
-    }
-  }
-
-  if (file) refresh();
-  const timer = file && setInterval(refresh, 100);
-  timer?.unref();
-  return {
-    isDraining: () => request !== undefined,
-    track(close, streaming) {
-      const group = streaming ? streams : finite;
-      group.add(close);
-      return () => group.delete(close);
-    },
-    stop: () => clearInterval(timer),
-  };
-}
-
 function startIngress(config) {
   const {stagingTls, consoleTls, stagingPort} = config;
   const {admit, queueAsset} = createAdmission();
-  const drain = createDrain(config.drainFile);
   const sockets = new Set(), sessions = new Set();
   const tlsFor = hostname => hostname === consoleHost ? consoleTls : stagingTls;
   function routeRequest(request) {
@@ -245,26 +203,14 @@ function startIngress(config) {
   }, (request, response) => {
     const route = routeRequest(request);
     if (!route) { response.writeHead(421).end(); return; }
-    if (drain.isDraining()) {
-      request.resume();
-      response.writeHead(503, retryHeaders).end('Staging service is switching releases. Retry shortly.');
-      return;
-    }
     if (route.redirect) {
       response.writeHead(307, {location: route.redirect, 'cache-control': 'no-store'}).end();
       return;
     }
     const health = ['GET', 'HEAD'].includes(request.method) && route.pathname === '/health';
     const asset = request.method === 'GET' && immutableAsset.test(route.pathname);
-    const events = request.method === 'GET' && /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
+    const events = /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
     const kind = health ? 'health' : asset ? 'assets' : events ? 'events' : 'finite';
-    const close = () => {
-      if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
-      else response.destroy();
-    };
-    let untrack = drain.track(close, false);
-    response.once('close', () => untrack());
-    response.once('finish', () => untrack());
     function connect(release) {
       if (request.aborted || response.destroyed) { release?.(); return; }
       if (!release) {
@@ -283,11 +229,6 @@ function startIngress(config) {
           host: '127.0.0.1', port: stagingPort, agent: false, method: request.method,
           path: route.path, headers: incomingHeaders(request, route),
         }, result => {
-          if (request.method === 'GET' &&
-              /^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
-            untrack();
-            untrack = drain.track(close, true);
-          }
           result.once('error', fail);
           const headers = outgoingHeaders(result, request, route, stagingPort);
           if (!headers) {
@@ -311,7 +252,8 @@ function startIngress(config) {
           response.writeHead(result.statusCode, headers);
           sendBody(body, response, () => {
             upstream.destroy();
-            close();
+            if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
+            else response.destroy();
           });
         });
       } catch {
@@ -334,7 +276,7 @@ function startIngress(config) {
 
   server.on('upgrade', (request, socket, head) => {
     const route = routeRequest(request);
-    const release = route && !drain.isDraining() ? admit('upgrades') : null;
+    const release = route ? admit('upgrades') : null;
     socket.on('error', () => socket.destroy());
     if (!route) { socket.destroy(); return; }
     if (!release) {
@@ -357,15 +299,7 @@ function startIngress(config) {
       upstream.pipe(socket);
       socket.pipe(upstream);
     });
-    const untrack = drain.track(() => {
-      upstream.destroy();
-      socket.destroy();
-    }, true);
-    upstream.once('close', () => {
-      release();
-      untrack();
-      socket.destroy();
-    });
+    upstream.once('close', release);
     upstream.on('error', () => { upstream.destroy(); socket.destroy(); });
     socket.once('close', () => upstream.destroy());
   });
@@ -391,12 +325,10 @@ function startIngress(config) {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   server.once('close', () => {
-    drain.stop();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   });
   server.once('error', () => {
-    drain.stop();
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     console.error('staging_ingress_listen_failed');
@@ -408,15 +340,8 @@ function startIngress(config) {
 
 function runIngress(args) {
   try {
-    const {values} = parseArgs({args, options: {
-      config: {type: 'string'}, 'drain-file': {type: 'string'}, check: {type: 'boolean'},
-    }});
+    const {values} = parseArgs({args, options: {config: {type: 'string'}, check: {type: 'boolean'}}});
     const config = loadIngress(values.config);
-    if (values['drain-file'] !== undefined) {
-      if (!path.isAbsolute(values['drain-file'])) throw Error('invalid_drain_file');
-      privateDirectory(path.dirname(values['drain-file']));
-      config.drainFile = values['drain-file'];
-    }
     if (values.check) console.log('Staging HTTPS ingress configuration valid');
     else startIngress(config);
   } catch {

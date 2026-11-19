@@ -15,7 +15,8 @@ function exact(value,keys){return value&&typeof value==='object'&&!Array.isArray
 function absolute(value){return typeof value==='string'&&value.length<=4096&&path.isAbsolute(value)&&path.resolve(value)===value&&!/[\0\r\n]/.test(value);}
 function relative(value,empty=false){return typeof value==='string'&&value.length<=512&&(empty&&value===''||value==='.'||/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(value))&&!value.split('/').some(part=>part==='..'||part==='.git'||part==='node_modules');}
 function configuration(){
- const file=configPath(),saved=files.read(file);if(!saved)return null;
+ const read=process.platform==='win32'?files.readProtectedWindowsConfiguration:files.read;
+ const file=configPath(),saved=read(file);if(!saved)return null;
  const value=JSON.parse(saved.bytes);
  need(exact(value,[...configSchema.required,...(Object.hasOwn(value,'macNotaryProfile')?['macNotaryProfile']:[])])&&value.version===1&&typeof value.repositoryUrl==='string'&&value.repositoryUrl.length<=2048&&
   [value.nodeExecutable,value.operatorConfigRoot,value.stateDirectory].every(absolute)&&Array.isArray(value.nativeInputs)&&value.nativeInputs.length<=64,'Invalid private Pipeline execution configuration');
@@ -30,7 +31,9 @@ function configuration(){
  files.directory(value.operatorConfigRoot);files.directory(value.stateDirectory);
  const node=fs.lstatSync(value.nodeExecutable);need(node.isFile()&&!node.isSymbolicLink()&&fs.realpathSync(value.nodeExecutable)===value.nodeExecutable&&
   (typeof process.getuid!=='function'||[0,process.getuid()].includes(node.uid)&&!(node.mode&0o022)),'Canonical standalone Pipeline Node required');
- files.unchanged(file,saved);return {value,saved,file};
+ const current=read(file);
+ need(current&&current.stamp===saved.stamp&&current.bytes.equals(saved.bytes),'Private Pipeline execution configuration changed');
+ return {value,saved,file};
 }
 function environment(config,context){
  const input=config.nativeInputs.find(value=>value.packagePath===context.packagePath&&value.branch===context.branch&&value.platform===process.platform);

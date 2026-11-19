@@ -30,7 +30,7 @@ const notificationTitle: Record<PushNotificationAuditRecord['type'], string> = {
 
 async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortSignal) {
   const target = row.attention;
-  if (!target?.eventId) return;
+  if (row.body !== privatePushBody || !target?.eventId) return;
   const content = await runtimeAPI.instance.requestEndpoint(RuntimeApiEndpoint.GET_CHAT_NOTIFICATION_PRESENTATION, {
     input: {
       deviceId: target.deviceId,
@@ -100,9 +100,8 @@ export function NotificationUpdates() {
 const NotificationRow = memo(function NotificationRow({ row, identityKey }: { row: PushNotificationAuditRecord; identityKey: string }) {
   const presentation = useQuery({
     queryKey: ['notification-presentation', identityKey, row.id, row.attention],
-    enabled: Boolean(row.attention?.eventId),
-    staleTime: Infinity,
-    gcTime: Infinity,
+    enabled: row.body === privatePushBody && Boolean(row.attention?.eventId),
+    gcTime: 0,
     retry: false,
     queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
       (await loadPresentation(row, signal)) ?? null,
@@ -113,7 +112,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey }: { ro
           const redacted = row.body === privatePushBody;
           const title = details?.title ?? (redacted ? notificationTitle[row.type] : row.title);
           const body = details?.body ?? (redacted ? '' : row.body);
-          const image = details?.imageAssetUri ?? row.imageUrl;
+          const image = redacted ? details?.imageAssetUri : row.imageUrl;
           const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
             !/[?#]/.test(image)
             ? `${image}?deviceId=${encodeURIComponent(target.deviceId)}`

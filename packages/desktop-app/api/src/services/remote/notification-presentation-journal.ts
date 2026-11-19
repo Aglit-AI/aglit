@@ -59,11 +59,7 @@ async function readJournal(filePath: string): Promise<Map<string, JournalEntry>>
           entries.set(keyOf(p), {
             recipients: row.recipients,
             timestamp,
-            details: {
-              title: typeof p.title === 'string' ? p.title : row.content.title,
-              body: typeof p.body === 'string' ? p.body : row.content.body,
-              ...(imageAssetUri ? { imageAssetUri } : {}),
-            },
+            details: { title: row.content.title, body: row.content.body, ...(imageAssetUri ? { imageAssetUri } : {}) },
           });
         } catch {
           // Skip partial lines from an in-flight append and malformed legacy rows.
