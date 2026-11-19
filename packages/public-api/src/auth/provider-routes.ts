@@ -137,7 +137,17 @@ type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistent
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
- app.use('*',async(c,next)=>{c.header('Cache-Control','no-store');c.header('Referrer-Policy','no-referrer');if(!deploymentPolicy(c.env).selfHosted)return c.json({error:'not_found'},404);const origin=installation(c.env);if(new URL(c.req.url).origin!==origin.origin||c.req.header('Origin')&&![origin.origin,'https://console.aglit.ai','https://console.aglit.app',...deploymentPolicy(c.env).clientOrigins].includes(c.req.header('Origin')!))return c.json({error:'invalid_origin'},403);await next();});
+ app.use('*',async(c,next)=>{
+  c.header('Cache-Control','no-store');c.header('Referrer-Policy','no-referrer');
+  const policy=deploymentPolicy(c.env);if(!policy.selfHosted)return c.json({error:'not_found'},404);
+  const origin=installation(c.env),caller=c.req.header('Origin');
+  // Each internal installation uses its own Console, with no cross-environment fallback.
+  const builtinClients=origin.origin==='https://staging.aglit.ai'?['https://console.staging.aglit.ai']
+   :origin.origin==='https://dev.aglit.ai'?['https://console.dev.aglit.ai']
+   :['https://console.aglit.ai','https://console.aglit.app'];
+  if(new URL(c.req.url).origin!==origin.origin||caller&&![origin.origin,...builtinClients,...policy.clientOrigins].includes(caller))return c.json({error:'invalid_origin'},403);
+  await next();
+ });
  app.onError((_error,c)=>c.json({error:'native_login_unavailable'},400));
  app.post('/start',async c=>{
   if(!c.env.AGLIT_ARTIFACTS) return c.json({error:'native_login_unavailable'},503);
