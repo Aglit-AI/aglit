@@ -2,6 +2,9 @@ import { useSessionConversationStore } from '../../stores/sessionConversationSto
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import { memo, useEffect, useMemo, useState } from 'react';
+import { Monitor } from 'lucide-react';
+import { getNativeActionExecutions } from './shared/nativeActionExecutions';
+import { NativeActionPreview } from './tool-previews/NativeActionPreview';
 
 import {
   LiveStream,
@@ -846,9 +849,29 @@ function FormattedToolRequestAndResponseComponent({
       previewFrame && typeof previewFrame.path === 'string'
         ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
         : extractScreenshotUrl(result, previewMeta);
-    const appIcon = toTrimmedString(previewMeta?.appIcon) ?? undefined;
-    const displayName = toTrimmedString(previewMeta?.displayName) ?? title;
-    const actionLabel = toTrimmedString(previewMeta?.actionLabel) ?? undefined;
+    const isComputer = ['p1_computer_use', 'p1_codex_computer'].includes(normalizedToolId);
+    // Use only this invocation's recorded app/stream identities, never names guessed from code.
+    const nativeTargets = isComputer ? [execution, ...getNativeActionExecutions(execution)].map(item => {
+      const metadata = item.metadata as Record<string, unknown> | undefined;
+      const streamId = toTrimmedString(metadata?.streamId);
+      const stream = streamId ? effectiveResolveStreamById(streamId) : null;
+      return {
+        name: toTrimmedString(stream?.appName) ?? toTrimmedString(metadata?.appName),
+        icon: toTrimmedString(stream?.appIcon),
+      };
+    }).filter(target => target.name) : [];
+    const appNames = [...new Set(nativeTargets.map(target => target.name))];
+    const nativeAppName = appNames.length ? appNames.join(', ') :
+      toTrimmedString(previewStream?.appName) ?? toTrimmedString(previewMeta?.appName) ??
+      toTrimmedString(args.app_id);
+    const appIcon = isComputer
+      ? (appNames.length === 1 ? nativeTargets.find(target => target.icon)?.icon ?? undefined : undefined)
+      : toTrimmedString(previewMeta?.appIcon) ?? undefined;
+    const displayName = isComputer ? nativeAppName ?? 'Computer' :
+      toTrimmedString(previewMeta?.displayName) ?? title;
+    const actionLabel = isComputer ? 'Execute JavaScript' :
+      toTrimmedString(previewMeta?.actionLabel) ?? undefined;
+    const appIconFallback = isComputer ? <Monitor size={12} /> : undefined;
     const code =
       (typeof args.script === 'string' ? args.script : '') ||
       (typeof args.code === 'string' ? args.code : '');
@@ -892,6 +915,7 @@ function FormattedToolRequestAndResponseComponent({
           stdout={execution.isError ? null : stdout}
           stderr={stderr}
           appIcon={appIcon}
+          appIconFallback={appIconFallback}
           screenshotUrl={code ? undefined : frameSrc}
           title={displayName}
           actionLabel={actionLabel}
@@ -905,6 +929,7 @@ function FormattedToolRequestAndResponseComponent({
         code={code}
         reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         appIcon={appIcon}
+        appIconFallback={appIconFallback}
         screenshotUrl={code ? undefined : frameSrc}
         title={displayName}
         actionLabel={actionLabel}
@@ -920,6 +945,11 @@ function FormattedToolRequestAndResponseComponent({
   ) as TypedToolId;
   if (normalizedToolId === 'p1_pipeline') {
     return <PipelinePreview args={argsRecord} result={result} response={showResponse} isError={execution.isError} />;
+  }
+  if (execution.metadata?.source === 'open_automation' && argsRecord.action === 'native_action') {
+    const frameSrc = previewFrame && typeof previewFrame.path === 'string'
+      ? resolveSessionAssetSrc([previewFrame.path]) : extractScreenshotUrl(result, previewMeta);
+    return <NativeActionPreview execution={execution} response={showResponse} frameSrc={frameSrc} />;
   }
   const standardVisualAction = argsRecord.action;
   const mobileTerminalOutput = execution.toolName === 'mini_computer.local_tool' && argsRecord.action === 'terminal_execute'
@@ -951,7 +981,8 @@ function FormattedToolRequestAndResponseComponent({
       showResponse={showResponse} />;
   }
   // Executed JavaScript retains its audited input after completion.
-  if (typedToolId === 'p1_browser_use' && standardVisualAction === 'execute') {
+  if (['p1_browser_use', 'p1_computer_use', 'p1_codex_computer'].includes(typedToolId) &&
+      standardVisualAction === 'execute') {
     return renderBrowserExecuteJavascript();
   }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
