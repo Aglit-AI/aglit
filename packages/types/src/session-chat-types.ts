@@ -360,6 +360,9 @@ export interface SessionContext {
   prewarmGreeting?: string | null;
   /** Suggested example phrases to show while awaiting the first user message. */
   prewarmExamplePhrases?: string[];
+  /** Current tool-authored follow-ups; each update replaces the prior list. */
+  followUpSuggestions?: string[];
+  followUpSuggestionsUpdatedAt?: string;
   /** Last visible user/assistant message timestamp in epoch ms. */
   lastMessageActivity?: number;
   /** First user message snippet used for recent-conversation preview text. */

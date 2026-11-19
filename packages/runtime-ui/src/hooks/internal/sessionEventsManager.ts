@@ -1000,7 +1000,7 @@ class SessionEventsManager {
       if (epoch === previousEpoch && Number(value) <= Number(previousValue) && event.type === 'text_delta') return;
       if (epoch !== previousEpoch || Number(value) > Number(previousValue)) store.transportCursor = cursor;
     }
-    if (event.type === 'history_refresh') {
+    if (event.type === 'history_refresh' || event.type === 'follow_up_suggestions_updated') {
       for (const listener of snapshotConnectionStateListeners(this.connectionStateListeners)) {
         try { listener(sessionId, 'connected'); } catch { /* Other mounted views still reconcile. */ }
       }

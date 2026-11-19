@@ -36,6 +36,7 @@ p1_system:
     - model_proxy_read
     - wait
     - set_chat_title
+    - set_follow_up_suggestions
     - execute_app_js
     - view_app_logs
     - list_speech_clips
@@ -75,6 +76,7 @@ p1_system:
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
+      - $ref: ./set_follow_up_suggestions.yaml#/$defs/P1SystemSetFollowUpSuggestionsInput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveInput
       - $ref: ./reject.yaml#/$defs/P1SystemRejectInput
       - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
@@ -131,6 +133,7 @@ p1_system:
         view_action_input_schema: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
         get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
         set_chat_title: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
+        set_follow_up_suggestions: ./set_follow_up_suggestions.yaml#/$defs/P1SystemSetFollowUpSuggestionsInput
         approve: ./approve.yaml#/$defs/P1SystemApproveInput
         reject: ./reject.yaml#/$defs/P1SystemRejectInput
         stop_session: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
@@ -173,6 +176,7 @@ p1_system:
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaOutput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptOutput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleOutput
+      - $ref: ./set_follow_up_suggestions.yaml#/$defs/P1SystemSetFollowUpSuggestionsOutput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveOutput
       - $ref: ./reject.yaml#/$defs/P1SystemRejectOutput
       - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionOutput

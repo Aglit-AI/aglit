@@ -76,6 +76,7 @@ import {
 } from '../../../chat/chat-history-service';
 import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { saveChatCoverImage } from './chat-cover-image';
+import { replaceFollowUpSuggestions } from './follow-up-suggestions';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
@@ -660,6 +661,24 @@ export class SystemToolsProvider {
             } catch (error) {
               return this.createErrorResult(error instanceof Error ? error.message : String(error));
             }
+          }
+          case 'set_follow_up_suggestions': {
+            if (!context?.sessionId || !context.employeeId) {
+              return this.createErrorResult('Authenticated original session required');
+            }
+            const { sessionPath } = this.ensureSessionPaths(
+              context.employeeId, context.sessionId, this.resolveExplicitSessionPathFromContext(context)
+            );
+            const output = await replaceFollowUpSuggestions(sessionPath, args.suggestions, args.include_resource_cleanup === true);
+            this.chatHistoryService.clearCache();
+            emitEventToSession(context.sessionId, {
+              type: 'follow_up_suggestions_updated',
+              suggestions: output.suggestions,
+              updatedAt: output.updatedAt,
+              timestamp: output.updatedAt,
+            });
+            return { content: [{ type: 'text', text: JSON.stringify(output) }],
+              structuredContent: output, _meta: { result: output }, isError: false };
           }
           case 'set_chat_title':
             return this.handleSetChatTitle(args, context);

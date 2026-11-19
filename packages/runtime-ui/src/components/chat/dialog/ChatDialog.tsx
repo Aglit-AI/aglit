@@ -7262,6 +7262,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
+          suggestedFollowUps={nativeHistoryReadOnly || canReplyToNativeInput || hasPendingApprovalSignal
+            ? undefined : sessionForTimeline.sessionContext?.followUpSuggestions}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
           onAbort={!nativeHistoryReadOnly && stopAvailable && !(canReplyToNativeInput && message.trim()) ? abortStreaming : undefined}

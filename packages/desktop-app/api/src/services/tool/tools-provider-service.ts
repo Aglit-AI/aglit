@@ -34,19 +34,11 @@ import {
 } from '../chat/pending-user-message-service';
 import { SessionTodoService } from '../chat/session-todo-service';
 import { attachTodoProgressHints } from './todo-progress-hint';
-import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
 import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
-const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 60_000;
-const HIGH_SYSTEM_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_SYSTEM_CPU_PERCENT ?? 85);
-const HIGH_AGLIT_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_AGLIT_CPU_PERCENT ?? 40);
-const HIGH_SYSTEM_MEMORY_PERCENT = Number(process.env.AGLIT_TOOL_HINT_MEMORY_PERCENT ?? 90);
-const HIGH_CPU_CORE_PERCENT = Number(process.env.AGLIT_TOOL_HINT_CPU_CORE_PERCENT ?? 90);
-const HIGH_CPU_CORE_RATIO = Number(process.env.AGLIT_TOOL_HINT_CPU_CORE_RATIO ?? 0.8);
-
 const shouldInjectPendingUserMessages = (
   toolId: string,
   args: Record<string, any> | undefined,
@@ -84,7 +76,6 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
 @singleton()
 export class ToolsProviderService extends ToolRegistry {
   private dependencyInjectionComplete = false;
-  private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -97,8 +88,6 @@ export class ToolsProviderService extends ToolRegistry {
     private readonly toolMetricsService?: ToolMetricsService,
     @inject(delay(() => PendingUserMessageService))
     private readonly pendingUserMessageService?: PendingUserMessageService,
-    @inject(delay(() => ComputerMetricsService))
-    private readonly computerMetricsService?: ComputerMetricsService,
     @inject(delay(() => SessionTodoService))
     private readonly sessionTodoService?: SessionTodoService,
     @inject(delay(() => StreamStateRepository))
@@ -133,118 +122,6 @@ export class ToolsProviderService extends ToolRegistry {
       this.invalidateToolCache();
     }
     return reloaded;
-  }
-
-  private buildResourceHealthHint(context?: ToolExecutionContext): {
-    text: string;
-    metadata: Record<string, unknown>;
-    warning: Record<string, unknown>;
-  } | null {
-    if (!this.computerMetricsService) {
-      return null;
-    }
-
-    const sessionKey = context?.sessionId || '__global__';
-    const now = Date.now();
-    const lastEmittedAt = this.resourceHintLastEmittedAtBySession.get(sessionKey) ?? 0;
-    if (now - lastEmittedAt < RESOURCE_HEALTH_HINT_COOLDOWN_MS) {
-      return null;
-    }
-
-    try {
-      const metrics = this.computerMetricsService.getMetrics();
-      const systemCpu = metrics.system.cpuPercent;
-      const aglitCpu = metrics.aglit.cpuPercent;
-      const memoryPercent = metrics.system.memoryPercent;
-      const cpuCoreCount = metrics.system.cpuCoreCount;
-      const saturatedCpuCoreCount = Array.isArray(metrics.system.cpuCorePercents)
-        ? metrics.system.cpuCorePercents.filter(percent => percent >= HIGH_CPU_CORE_PERCENT).length
-        : metrics.system.saturatedCpuCoreCount;
-      const highSystemCpu =
-        typeof systemCpu === 'number' &&
-        Number.isFinite(systemCpu) &&
-        systemCpu >= HIGH_SYSTEM_CPU_PERCENT;
-      const highCpuCoreSaturation =
-        typeof cpuCoreCount === 'number' &&
-        cpuCoreCount > 0 &&
-        typeof saturatedCpuCoreCount === 'number' &&
-        saturatedCpuCoreCount / cpuCoreCount >= HIGH_CPU_CORE_RATIO;
-      const highAglitCpu =
-        typeof aglitCpu === 'number' &&
-        Number.isFinite(aglitCpu) &&
-        aglitCpu >= HIGH_AGLIT_CPU_PERCENT;
-      const highMemory =
-        typeof memoryPercent === 'number' &&
-        Number.isFinite(memoryPercent) &&
-        memoryPercent >= HIGH_SYSTEM_MEMORY_PERCENT;
-
-      // Pressure matters regardless of which process owns it. Guide workload scheduling rather
-      // than asking every task to investigate or interfere with the user's applications.
-      if (!highSystemCpu && !highCpuCoreSaturation && !highAglitCpu && !highMemory) {
-        return null;
-      }
-
-      this.resourceHintLastEmittedAtBySession.set(sessionKey, now);
-
-      const parts = [
-        typeof systemCpu === 'number' ? `system CPU ${systemCpu}%` : null,
-        highCpuCoreSaturation && typeof saturatedCpuCoreCount === 'number'
-          ? `${saturatedCpuCoreCount}/${cpuCoreCount} CPU cores >= ${HIGH_CPU_CORE_PERCENT}%`
-          : null,
-        typeof aglitCpu === 'number' ? `Aglit CPU ${aglitCpu}%` : null,
-        typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : null,
-      ].filter(Boolean);
-      const processCount =
-        typeof metrics.aglit.processCount === 'number'
-          ? `, Aglit process count ${metrics.aglit.processCount}`
-          : '';
-      const text = [
-        '[RESOURCE HEALTH HINT] Device resource usage is high: ' +
-          `${parts.join(', ')}${processCount}.`,
-        'Before continuing, close your task-owned unused browser tabs and stop your unused streams, helpers and temporary runtimes through their supported tools. Close only resources you created and no longer need; preserve user and other-session resources, active work, pending approvals, sign-ins, transfers and explicit handoffs. Then, before starting or retrying expensive local work, check for a compatible enrolled employee on a healthy physical host with p1_employee list, list_devices and computer_load. Delegate a separate outcome there when authorized. For an existing unfinished local Codex task blocked by sustained pressure, use p1_employee reassign_task if the current tools expose it and the destination has the required devices, capacity and reservations. Move the original task once using a stable request_id; a pending transfer is a reason to stop source work and inspect the same request, never to start a duplicate. If no destination fits, reuse healthy services, continue lighter work and retry after pressure clears. Preserve explicit pauses. Avoid repeated polling.',
-      ].join('\n');
-
-      return {
-        text,
-        metadata: {
-          capturedAt: metrics.capturedAt,
-          systemCpuPercent: systemCpu,
-          cpuCoreCount,
-          saturatedCpuCoreCount,
-          cpuCorePercents: metrics.system.cpuCorePercents,
-          aglitCpuPercent: aglitCpu,
-          memoryPercent,
-          aglitProcessCount: metrics.aglit.processCount,
-          thresholds: {
-            systemCpuPercent: HIGH_SYSTEM_CPU_PERCENT,
-            cpuCorePercent: HIGH_CPU_CORE_PERCENT,
-            cpuCoreRatio: HIGH_CPU_CORE_RATIO,
-            aglitCpuPercent: HIGH_AGLIT_CPU_PERCENT,
-            memoryPercent: HIGH_SYSTEM_MEMORY_PERCENT,
-          },
-        },
-        warning: {
-          type: 'resource_pressure',
-          severity: 'warning',
-          message: text,
-          reasons: {
-            highSystemCpu,
-            highCpuCoreSaturation,
-            highAglitCpu,
-            highMemory,
-          },
-          capturedAt: metrics.capturedAt,
-          systemCpuPercent: systemCpu,
-          cpuCoreCount,
-          saturatedCpuCoreCount,
-          aglitCpuPercent: aglitCpu,
-          memoryPercent,
-        },
-      };
-    } catch (error) {
-      console.warn('[ToolsProviderService] Failed to build resource health hint:', error);
-      return null;
-    }
   }
 
   /**
@@ -664,30 +541,6 @@ export class ToolsProviderService extends ToolRegistry {
               .join('\n\n'),
           },
         };
-      }
-
-      // Do not instruct another tool call after a successful native handoff.
-      if (!isQueueMessageAction) {
-        const resourceHint = this.buildResourceHealthHint(enrichedContext);
-        if (resourceHint) {
-          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
-          finalResult = {
-            ...finalResult,
-            content: [
-              ...existingContent,
-              {
-                type: 'text',
-                text: resourceHint.text,
-              },
-            ],
-            _meta: {
-              ...finalResult._meta,
-              x_aglit_ai_warning: resourceHint.warning,
-              x_aglit_resource_hint: resourceHint.text,
-              x_aglit_resource_health: resourceHint.metadata,
-            },
-          };
-        }
       }
 
       // Keep reminders model-visible through the shared MCP control-message adapter.

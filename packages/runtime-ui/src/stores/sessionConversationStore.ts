@@ -411,6 +411,7 @@ const messageSpeakerSignature = (message: SessionMessage | undefined): string =>
 // Compare only the scalar contract; never traverse arbitrary or cyclic tool payloads.
 const hydrationContextFields = [
   'awaitingUserMessage',
+  'followUpSuggestionsUpdatedAt',
   'hiddenUntilUserMessage',
   'hasPendingApproval',
   'hasError',
@@ -572,6 +573,11 @@ export const mergeSessionContext = (
   return {
     ...existing,
     ...incoming,
+    ...(normalizeDialogTimestamp(existing.followUpSuggestionsUpdatedAt) >
+      normalizeDialogTimestamp(incoming.followUpSuggestionsUpdatedAt) ? {
+        followUpSuggestions: existing.followUpSuggestions,
+        followUpSuggestionsUpdatedAt: existing.followUpSuggestionsUpdatedAt,
+      } : {}),
     ...(resolvedDialogContent !== undefined && { lastDialogContent: resolvedDialogContent }),
     ...(resolvedDialogKind !== undefined && { lastDialogKind: resolvedDialogKind }),
     ...(resolvedDialogUpdatedAt !== undefined && { lastDialogUpdatedAt: resolvedDialogUpdatedAt }),
