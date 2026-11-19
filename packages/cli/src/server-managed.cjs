@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
-const { privateText } = require('./server-local-testing.cjs');
+const { privateText } = require('./server-profile-file.cjs');
 
 const releaseRecipes = {
   staging: {

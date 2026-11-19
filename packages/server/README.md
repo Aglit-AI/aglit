@@ -40,6 +40,32 @@ When a browser UI is served from a separate origin, explicitly list that exact H
 
 The API endpoint is separate from the trusted app UI. Selecting a company server must not give that server native-renderer authority. This package contains no UI assets; Mobile retains its configured trusted renderer. A fully disconnected Mobile UI deployment has not been qualified.
 
+## OpenOrange
+
+OpenOrange can run the same packaged API and notification Workers against a
+local or external Rivet Engine. Install OpenOrange 1.0.3 and put `orange` on the
+runner's PATH. Use a fresh private state directory. In the server JSON, select
+`deviceTransport: "tailscale"` with your tailnet's `tailscaleDomain`, or select
+`deviceTransport: "public"` with a private HTTPS `deviceApiOrigin` template.
+
+```sh
+aglit-server check --open-orange --config /etc/aglit/server.json --state-dir /var/lib/aglit-orange --secrets-file /etc/aglit/auth.env
+aglit-server start --open-orange --config /etc/aglit/server.json --state-dir /var/lib/aglit-orange --secrets-file /etc/aglit/auth.env
+```
+
+For a local run, leave `RIVET_ENDPOINT` unset. Both Workers use the local engine
+state under `open-orange/`. For an externally managed engine, set
+`RIVET_ENDPOINT` to its HTTPS address and supply `RIVET_TOKEN` as a runtime
+secret. Set `RIVET_NAMESPACE` and `RIVET_POOL` if the operator uses a named
+namespace or pool. Keep installation keys and provider configuration consistent
+across runners. Provision and back up engine storage separately.
+
+OpenOrange requires direct device routing. The standalone server supports the
+outbound reverse relay and the native APNs transport. An existing installation
+needs a separate data migration before switching runtimes. The packaged path is
+locally exercised. AWS and authenticated Tailscale desktop streaming are still
+unverified. [Self-host Rivet Engine and its runners](https://openorange.dev/docs/deploy/#self-host)
+
 ## Explicit native providers and sandbox billing
 
 The server can explicitly enable the canonical Google and Apple native providers with `builtinAuth`, alongside optional OIDC providers. It does not infer hosted mode or load hosted environment files. Google configuration supplies distinct `loginWebClientId`, `loginIosClientId`, `toolsWebClientId`, `toolsIosClientId`, and private `loginSecretEnv` / `toolsSecretEnv` references. Apple supplies `clientId`, `bundleId` and `teamId`. Both secret references must name different `AUTH_*` bindings in the private secrets file. Login IDs cannot equal tools IDs. Register the native provider's normal callbacks against this installation; custom OIDC callbacks remain `/auth/providers/PROVIDER-ID/callback`.

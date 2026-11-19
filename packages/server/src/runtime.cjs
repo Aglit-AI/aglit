@@ -2,9 +2,9 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {parseArgs}=require('node:util');
-const {Miniflare,Log,LogLevel,Response:RelayResponse,WebSocketPair,fetch:relayFetch}=require('miniflare');
 const {createRelay}=require('./relay-server.cjs');
 const {createHttpFront,uiManifest}=require('./http-front.cjs');
+const {checkOrangeEngine,startOrange}=require('./orange-server.cjs');
 const {connectDevice}=require('./relay-connector.cjs');
 const {parse}=require('dotenv');
 const {deploymentPolicy,secureAuthUrl,validateDeploymentEnvironment}=require('../../public-api/src/auth/deployment.ts');
@@ -15,8 +15,8 @@ const {providerSettings,bindProviderSecrets}=require('./provider-settings.cjs');
 const {createApnsFetch}=require('../../public-api/src/server/apns-http2.cjs');
 const {developmentTailscaleOrigin}=require('../../public-api/src/worker/remote-access/private-device-transport.ts');
 async function main(){
- const {values,positionals}=parseArgs({allowPositionals:true,options:{config:{type:'string'},'state-dir':{type:'string'},'secrets-file':{type:'string'},license:{type:'string'},'probe-auth':{type:'boolean'},help:{type:'boolean'},'api-only':{type:'boolean'}}});
- if(values.help){console.log('aglit-server connect --config PRIVATE-CONNECTOR-FILE\naglit-server <start|check> --config FILE --state-dir DIRECTORY [--license FILE] [--secrets-file FILE]\nOptional enterprise license disables login reporting. Unix, Node24+. Listener is loopback-only. Start serves the full Console UI, API, streaming and WebSocket proxy. --api-only is for separately managed UI frontends.');return;}
+ const {values,positionals}=parseArgs({allowPositionals:true,options:{config:{type:'string'},'state-dir':{type:'string'},'secrets-file':{type:'string'},license:{type:'string'},'probe-auth':{type:'boolean'},help:{type:'boolean'},'api-only':{type:'boolean'},'open-orange':{type:'boolean'}}});
+ if(values.help){console.log('aglit-server connect --config PRIVATE-CONNECTOR-FILE\naglit-server <start|check> --config FILE --state-dir DIRECTORY [--open-orange] [--license FILE] [--secrets-file FILE]\nOptional enterprise license disables login reporting. Unix, Node24+. Listener is loopback-only. Start serves the full Console UI, API, streaming and WebSocket proxy. --api-only is for separately managed UI frontends.');return;}
  const command=positionals[0];
  if(process.platform==='win32')throw Error('unix_private_storage_required');
  if(command==='connect'){if(positionals.length!==1||!values.config||Object.keys(values).some(k=>k!=='config'))throw Error('server_arguments_required');await connectDevice(values.config);return;}
@@ -30,6 +30,11 @@ async function main(){
  const provider=['public','cloudflare'].includes(transport)?'custom':transport;
  if(!['relay','tailscale','custom'].includes(provider))throw Error('invalid_device_ingress');
  const relayEnabled=provider==='relay';
+ const openOrange=values['open-orange']===true;
+ if(openOrange){
+  if(relayEnabled||source.push?.apns)throw Error('open_orange_requires_direct_device_transport_and_no_apns');
+  checkOrangeEngine();
+ }
  if(provider==='custom'&&typeof source.deviceApiOrigin!=='string')throw Error('invalid_device_ingress');
  let origin;
  try{origin=secureAuthUrl(source.publicOrigin,source.allowLoopbackHttp===true);}catch{throw Error('invalid_server_origin');}
@@ -85,10 +90,14 @@ async function main(){
  if(policy.oidc.some(p=>p.clientSecretEnv&&!secrets[p.clientSecretEnv]))throw Error('provider_secret_required');
  const assets=values['api-only']?null:uiManifest(__dirname);
  privateDirectory(state);
+ if (openOrange ? ['kv','r2','do'].some(name=>fs.existsSync(path.join(state,name)))
+   : fs.existsSync(path.join(state,'open-orange'))) throw Error('server_runtime_requires_separate_state');
  const lock=path.join(state,'server.lock'),lockNonce=crypto.randomUUID();
  try{createPrivate(lock,JSON.stringify({pid:process.pid,nonce:lockNonce}));}catch{throw Error('state_in_use_or_recovery_required');}
- let mf,timer,relay,front;
- let requestStop;const stopped=new Promise(resolve=>{requestStop=resolve;});
+ let mf,timer,relay,front,orange;
+ const shutdown=new AbortController();
+ const requestStop=()=>shutdown.abort();
+ const stopped=new Promise(resolve=>shutdown.signal.addEventListener('abort',resolve,{once:true}));
  process.once('SIGINT',requestStop);process.once('SIGTERM',requestStop);process.once('disconnect',requestStop);
  process.on('message',message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-server-stop-v1')requestStop();});
  try{
@@ -99,15 +108,25 @@ async function main(){
   try{const key=crypto.createPrivateKey({key:Buffer.from(keys.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,'base64'),format:'der',type:'pkcs8'});if(key.asymmetricKeyType!=='rsa'||key.asymmetricKeyDetails.modulusLength<2048||crypto.createPublicKey(key).export({format:'der',type:'spki'}).toString('base64')!==keys.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY)throw Error();}catch{throw Error('installation_keys_invalid');}
   if(validateDeploymentEnvironment({...vars,...secrets,...builtinSecrets,...keys}).length)throw Error('server_configuration_incomplete');
   const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'bindings.json'),'utf8'));
+  const bindings={...vars,...secrets,...builtinSecrets,...keys,...(license?{AGLIT_ENTERPRISE_LICENSE:license.envelope}:{})};
+  const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_TRANSPORT_PROVIDER','AGLIT_TAILSCALE_DOMAIN','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
+  const expiry=()=>{const remaining=license.expiresAt*1000-Date.now();if(remaining<=0)requestStop();else timer=setTimeout(expiry,Math.min(30000,remaining));};if(license)expiry();
+  if(openOrange){
+   orange=await startOrange({packageDirectory:__dirname,state,manifest,bindings,notifications,port:values['api-only']?source.port:0,signal:shutdown.signal});
+   if(!values['api-only'])front=await createHttpFront({directory:__dirname,artifact:assets,origin:source.publicOrigin,port:source.port,upstreamPort:orange.port});
+   console.log('Aglit enterprise server with OpenOrange listening on 127.0.0.1:'+source.port+'. Public origin: '+source.publicOrigin);
+   const result=await Promise.race([stopped.then(()=>null),orange.closed.then(()=> 'exited')]);
+   if(result==='exited')throw Error('open_orange_start_failed');
+   return;
+  }
+  const {Miniflare,Log,LogLevel,Response:RelayResponse,WebSocketPair,fetch:relayFetch}=require('miniflare');
   relay=createRelay({Response:RelayResponse,WebSocketPair,fetch:relayFetch,getIdentity:async id=>{
     const kv=await mf.getKVNamespace('SCOPED_REMOTE_DEVICES');
     const row=await kv.get('workspace-device:global:device:'+encodeURIComponent(id),'json');
     return row&&row.deviceId===id&&row.enabled===true&&row.ownerUserId&&row.publicKeyFingerprint?row:null;
   }});
-  const bindings={...vars,...secrets,...builtinSecrets,...keys,...(license?{AGLIT_ENTERPRISE_LICENSE:license.envelope}:{})};
   const apnsFetch=source.push?.apns?createApnsFetch({sandbox:source.push.apns.sandbox,bundleId:source.push.apns.bundleId,Response:RelayResponse}):null;
   const workerOptions={modules:true,modulesRoot:__dirname,compatibilityDate:manifest.compatibilityDate,compatibilityFlags:manifest.compatibilityFlags};
-  const notifications=Object.fromEntries(['AGLIT_APP_ORIGIN','DOMAIN_NAME','ENVIRONMENT','AGLIT_DEVICE_TRANSPORT','AGLIT_DEVICE_TRANSPORT_PROVIDER','AGLIT_TAILSCALE_DOMAIN','AGLIT_DEVICE_API_ORIGIN','AGLIT_DEV_TAILSCALE_ORIGINS','AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY'].filter(k=>bindings[k]!==undefined).map(k=>[k,bindings[k]]));
   mf=new Miniflare({host:'127.0.0.1',port:values['api-only']?source.port:0,upstream:source.publicOrigin,cf:false,log:new Log(LogLevel.NONE),verbose:false,
    kvPersist:path.join(state,'kv'),r2Persist:path.join(state,'r2'),durableObjectsPersist:path.join(state,'do'),cachePersist:path.join(state,'cache'),
    workers:[{...workerOptions,name:'aglit-enterprise-server',scriptPath:path.join(__dirname,'worker.js'),bindings,kvNamespaces:manifest.kv,r2Buckets:manifest.r2,durableObjects:manifest.durableObjects,
@@ -118,8 +137,7 @@ async function main(){
   const notification=await mf.getWorker('aglit-enterprise-notification');
   if((await notification.fetch(source.publicOrigin+'/__server_service_probe')).status!==404)throw Error('server_configuration_incomplete');
   console.log('Aglit enterprise server listening on 127.0.0.1:'+source.port+'. Public origin: '+source.publicOrigin);
-  const expiry=()=>{const remaining=license.expiresAt*1000-Date.now();if(remaining<=0)requestStop();else timer=setTimeout(expiry,Math.min(30000,remaining));};if(license)expiry();
   await stopped;
- }finally{clearInterval(timer);relay?.close();try{await front?.stop();await mf?.dispose();}finally{const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
+ }finally{clearInterval(timer);relay?.close();try{await front?.stop();await orange?.stop();await mf?.dispose();}finally{const owner=JSON.parse(readPrivate(lock));if(owner.pid!==process.pid||owner.nonce!==lockNonce)throw Error('state_lock_owner_changed');fs.unlinkSync(lock);}}
 }
-main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});
+main().then(()=>{if(process.connected)process.disconnect();}).catch(error=>{const allowed=new Set(['invalid_connector_config','invalid_connector_identity','invalid_login_reporting','login_reporting_secret_required','unix_private_storage_required','server_arguments_required','auth_discovery_probe_failed','sensitive_path_in_package_or_checkout','invalid_server_config','invalid_server_origin','valid_enterprise_license_required','invalid_device_ingress','unexpected_or_empty_secret_binding','provider_secret_required','invalid_provider_secret_binding','private_file_required','state_in_use_or_recovery_required','installation_keys_invalid','server_configuration_incomplete','server_ui_missing','server_ui_invalid','invalid_orange_engine','open_orange_requires_direct_device_transport_and_no_apns','server_runtime_requires_separate_state','open_orange_executable_required','open_orange_start_failed']);console.error(allowed.has(error.message)?error.message:'server_start_failed');process.exitCode=1;if(process.connected)process.disconnect();});

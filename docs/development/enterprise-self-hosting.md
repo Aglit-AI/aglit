@@ -118,6 +118,21 @@ Use an approved production Worker-compatible host or implement and qualify stora
 adapters before treating it as a supported production server distribution. The
 account server selector and custom native handoff still need product integration.
 
+## OpenOrange enterprise runtime
+
+The enterprise CLI uses one OpenOrange runtime path for local and external
+Rivet Engine evaluation. On a fresh owner-only state directory, set
+`AGLIT_TARGET=open-orange` and configure direct private device routing. Use
+`aglit server start <environment>`; it starts the packaged API and notification
+Workers through OpenOrange. The old provider-specific Kubernetes generator and
+local kind path are retired. OpenOrange can run on a customer-operated Kubernetes
+or cloud cluster through its own deployment instructions.
+
+Milly's managed Staging release continues through its existing Pipeline and
+installed server path. Local OpenOrange results cover packaged Worker startup,
+OIDC and persisted account state. Native desktop streams and an external cloud
+deployment remain separate acceptance checks.
+
 ## Enterprise npm gateway
 
 The experimental `@aglit-ai/server` implementation is in [packages/server](../../packages/server/README.md). It packages the minified API and a standalone Node CLI with a pinned local workerd/Miniflare dependency. The installed package runs outside this checkout; no Wrangler account, deploy command, hosted configuration or credentials are needed. Native app endpoint selection/handoff and production/HA qualification remain separate work.

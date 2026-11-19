@@ -10,7 +10,7 @@ async function wizard(t,steps,initial='',prepare=()=>{}){
  const file=path.join(dir,'.env');if(initial)fs.writeFileSync(file,initial,{mode:0o600});
  prepare(dir);
  const env={...process.env};delete env.CI;
- const child=spawn(process.execPath,['-e',`process.stdin.isTTY=true;process.stdout.isTTY=true;require(${JSON.stringify(path.join(__dirname,'server-env.cjs'))}).initialize(process.argv[1],false).catch(e=>{console.error(e.message);process.exitCode=1;});`,file],{env,stdio:['pipe','pipe','pipe']});
+ const child=spawn(process.execPath,['-e',`process.stdin.isTTY=true;process.stdout.isTTY=true;require(${JSON.stringify(path.join(__dirname,'server-env.cjs'))}).initialize(process.argv[1]).catch(e=>{console.error(e.message);process.exitCode=1;});`,file],{env,stdio:['pipe','pipe','pipe']});
  let output='',pending='',index=0;
  child.stdout.on('data',chunk=>{
   output+=chunk;pending+=chunk;
@@ -24,10 +24,9 @@ async function wizard(t,steps,initial='',prepare=()=>{}){
  assert.equal(code,0,output);assert.equal(index,steps.length,output);
  return {file,output,env:require('node:util').parseEnv(fs.readFileSync(file,'utf8'))};
 }
-test('local setup defaults to Tailscale; clouds suggest existing HTTPS',()=>{
- assert.equal(suggestedIngress('local','',false),'tailscale');
- for(const provider of ['aws','gcp','azure'])assert.equal(suggestedIngress(provider,'',false),'existing-https');
- assert.equal(suggestedIngress('local','',true),'loopback');
+test('local setup suggests Tailscale and OpenOrange suggests existing HTTPS',()=>{
+ assert.equal(suggestedIngress('local'),'tailscale');
+ assert.equal(suggestedIngress('open-orange'),'existing-https');
 });
 test('one Google provider is configured; issuer is automatic and file is private',async t=>{
  const r=await wizard(t,[['Run server','local'],['Ingress','existing-https'],['Origin users open','https://private.example.com'],['OIDC provider ID','work'],['OIDC preset','google'],['work display name',''],['work client ID','test-client']]);

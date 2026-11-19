@@ -37,7 +37,7 @@ MEMBER_COHORTS = (_BASE, _BASE | _STARTUP, _LEGACY, MEMBERS, MEMBERS | _STAGING_
                   MEMBERS | _STAGING_RECOVERY | _SCREEN_CONTROL | _MANAGEMENT)
 _TEAM = {'package/src/setup-team.cjs'}
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _TEAM,)
-_SERVER = {'package/src/server.cjs', 'package/src/server-deploy.cjs', 'package/src/server-kubernetes.cjs', 'package/src/server-local-testing.cjs', 'package/src/server-env.cjs', 'package/src/server-managed.cjs', 'package/src/server-tsidp.cjs'}
+_SERVER = {'package/src/server.cjs', 'package/src/server-profile-file.cjs', 'package/src/server-env.cjs', 'package/src/server-managed.cjs', 'package/src/server-tsidp.cjs'}
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _SERVER,)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
