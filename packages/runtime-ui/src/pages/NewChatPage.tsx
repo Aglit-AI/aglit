@@ -4442,8 +4442,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const desktopMetadataSessionId =
     activeChatSessionId ?? compactDesktopStream?.sessionId;
   const chatDesktopParticipants = useAssignedStreamDevices({
-    enabled: Boolean(desktopMetadataSessionId && activeChatEmployeeId),
-    sessionId: desktopMetadataSessionId,
+    enabled: Boolean((desktopMetadataSessionId || nativeAgent) && activeChatEmployeeId),
+    sessionId: desktopMetadataSessionId ?? (nativeAgent ? 'desktop' : undefined),
     employeeId: activeChatEmployeeId,
     deviceId: runtimeDeviceId,
   });
@@ -5124,8 +5124,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       }
                       deviceSelectorHostRef={setDeviceSelectorHost}
                       deviceSelector={(nativePeer && !participantPrimaryStream) || (useLocalDesktopTransport && (!showVmStreamStage || !participantPrimaryStream)) ? (
-                        <AssignedStreamDeviceSelector devices={[]} selectedId={nativePeer?.deviceId}
-                          onSelect={() => {}} error={null} />
+                        <AssignedStreamDeviceSelector devices={chatDesktopParticipants.devices.filter(device => device.deviceId === chatDesktopParticipants.primaryLaptopDeviceId)} selectedId={chatDesktopParticipants.primaryLaptopDeviceId}
+                          onSelect={() => {}} error={chatDesktopParticipants.error}
+                          currentDevice={chatDesktopParticipants.currentDevice} />
                       ) : undefined}
                       key={projectScopeKey}
                       employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
