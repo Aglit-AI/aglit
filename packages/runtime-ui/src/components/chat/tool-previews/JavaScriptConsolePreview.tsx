@@ -11,6 +11,7 @@ export function JavaScriptConsolePreview({
   completed = false,
   outputLanguage = 'text',
   emptyLabel,
+  targetApp,
 }: {
   code?: string;
   stdout?: string | null;
@@ -18,13 +19,17 @@ export function JavaScriptConsolePreview({
   completed?: boolean;
   outputLanguage?: string;
   emptyLabel?: string;
+  targetApp?: string;
 }) {
   const isTimelinePreview = useIsTimelineToolPreview();
   return (
     <div className="min-w-0 overflow-hidden rounded-md border border-neutral-300 bg-white text-neutral-900" data-javascript-console>
       <div className="flex items-center justify-between border-b border-neutral-200 bg-neutral-50 px-3 text-[11px]">
         <span className="border-b-2 border-blue-600 py-1.5 font-medium text-neutral-800">Console</span>
-        <span className="font-mono text-[10px] text-neutral-500">JavaScript</span>
+        <span className="ml-3 min-w-0 truncate text-[10px] text-neutral-500" title={targetApp}>
+          {targetApp ? <span className="mr-2 font-medium text-neutral-700">{targetApp}</span> : null}
+          <span className="font-mono">JavaScript</span>
+        </span>
       </div>
       <div className="overflow-auto overscroll-contain" style={{ maxHeight: isTimelinePreview ? 88 : 200 }}
         tabIndex={0} role="region" aria-label="JavaScript console transcript">

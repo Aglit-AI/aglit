@@ -15,6 +15,7 @@ interface BrowserJavaScriptPreviewProps {
   reason?: string;
   appIcon?: string;
   appIconFallback?: ReactNode;
+  targetApp?: string;
   screenshotUrl?: string;
   title?: string;
   actionLabel?: string;
@@ -31,6 +32,7 @@ const JavaScriptPreviewInner = ({
   reason,
   appIcon,
   appIconFallback,
+  targetApp,
   screenshotUrl,
   title,
   actionLabel,
@@ -54,7 +56,7 @@ const JavaScriptPreviewInner = ({
       reason={reason}
       screenshotUrl={screenshotUrl}
     >
-      <JavaScriptConsolePreview code={code} />
+      <JavaScriptConsolePreview targetApp={targetApp} code={code} />
     </ScreenshotPreview>
   );
 };
@@ -65,6 +67,7 @@ interface BrowserJavaScriptResponsePreviewProps {
   stderr: string | null;
   appIcon?: string;
   appIconFallback?: ReactNode;
+  targetApp?: string;
   screenshotUrl?: string;
   title?: string;
   actionLabel?: string;
@@ -80,6 +83,7 @@ export const BrowserJavaScriptResponsePreview = memo(
     stderr,
     appIcon,
     appIconFallback,
+    targetApp,
     screenshotUrl,
     title,
     actionLabel,
@@ -109,7 +113,7 @@ export const BrowserJavaScriptResponsePreview = memo(
         screenshotUrl={screenshotUrl}
       >
         {code ? (
-          <JavaScriptConsolePreview code={code} stdout={stdout} stderr={stderr} completed
+          <JavaScriptConsolePreview targetApp={targetApp} code={code} stdout={stdout} stderr={stderr} completed
             outputLanguage={outputLanguage} emptyLabel={t('toolPreviews.browser.noOutput')} />
         ) : <>
         {stderr && (
