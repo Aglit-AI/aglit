@@ -21,6 +21,7 @@ import {
 } from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
+import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { OverlayLayerContext } from '../overlayLayer';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import {
@@ -41,6 +42,13 @@ import { getNativeActionExecutions } from './shared/nativeActionExecutions';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import { readableToolSummary } from './tool-previews/readable-tool-summary';
 import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from './utils/toolPreview';
+
+const toAuditTimestamp = (value: unknown): number | undefined => {
+  const timestamp = typeof value === 'number' ? value
+    : value instanceof Date ? value.getTime()
+    : typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : undefined;
+};
 
 interface ToolDetailDialogProps {
   approvalNavigation?: ReactNode;
@@ -540,8 +548,8 @@ function ToolDetailDialogComponent({
     const existing = detailPreviewStreamId ? detailSessionStreams?.[detailPreviewStreamId] : null;
     if (existing?.frames?.length) return existing;
     if (!auditEvidence?.path || !/\.(png|jpe?g|webp|gif)(?:[?#]|$)/i.test(auditEvidence.path) || !detailExecution) return null;
-    const timestamp = auditEvidence.timestamp ?? detailExecution.timestamp;
-    if (!Number.isFinite(timestamp)) return null;
+    const timestamp = toAuditTimestamp(auditEvidence.timestamp ?? detailExecution.timestamp);
+    if (timestamp === undefined) return null;
     // A saved result screenshot can outlive its target/stream record.
     return {
       streamId: `tool-audit-${detailExecution.id}`,
@@ -559,9 +567,9 @@ function ToolDetailDialogComponent({
   const matchingAuditFrame = auditStream?.frames?.find(frame =>
     frame.type !== 'file' && frame.path === auditEvidence?.path
   );
-  const auditTimestamp = matchingAuditFrame?.timestamp ?? (activeTab === 'request'
+  const auditTimestamp = toAuditTimestamp(matchingAuditFrame?.timestamp ?? (activeTab === 'request'
     ? beforeFrame?.timestamp ?? detailExecution?.timestamp
-    : afterFrame?.timestamp ?? detailExecution?.timestamp);
+    : afterFrame?.timestamp ?? detailExecution?.timestamp));
   const auditCaption = auditTimestamp
     ? `${detailPresentation.actionTitle} · ${activeTab === 'request' ? 'Request' : 'Response'} · ${new Date(auditTimestamp).toLocaleString()}`
     : detailPresentation.actionTitle;
