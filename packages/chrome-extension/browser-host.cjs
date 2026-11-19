@@ -103,9 +103,48 @@ function nativeManifest(browser = 'chrome') {
 // Installation is invoked only by the existing authorized extension installer.
 function register(userData, file = process.platform === 'win32' ? path.join(userData,'open-browser-use',HOST+'.json') : nativeManifest('chrome'), node = process.execPath) {
   const candidate = inspect(userData), extension = candidate.installed ? candidate : prepared(userData);
+  return writeRegistration(userData, file, node, extension);
+}
+// An installed generation may be retired while Chrome retains this wrapper.
+// Refresh only a registration already bound to this profile and known extension;
+// do not inspect Chrome profiles or create a browser registration during startup.
+function refreshExistingRegistration(userData, node = process.execPath) {
+  let file;
+  try { file = nativeManifest('chrome'); }
+  catch (error) {
+    if (process.platform === 'win32' && error.status === 1) return false;
+    throw error;
+  }
+  if (!fs.existsSync(file)) return false;
+  const profile = fs.realpathSync(userData);
+  const root = path.join(profile, 'open-browser-use');
+  const wrapper = path.join(root, process.platform === 'win32' ? 'native-host.cmd' : 'native-host');
+  const owned = (entry, directory = false) => {
+    const st = fs.lstatSync(entry);
+    return !st.isSymbolicLink() && (directory ? st.isDirectory() : st.isFile() && st.nlink === 1) &&
+      (typeof process.getuid !== 'function' || st.uid === process.getuid() && (st.mode & 0o022) === 0) &&
+      fs.realpathSync(entry) === path.resolve(entry);
+  };
+  const existing = read(file);
+  if (profile !== path.resolve(userData) || !owned(root, true) || !owned(file) || !owned(wrapper) ||
+      process.platform === 'win32' && file !== path.join(root, HOST+'.json') ||
+      existing.name !== HOST || existing.type !== 'stdio' || existing.path !== wrapper ||
+      !Array.isArray(existing.allowed_origins) || existing.allowed_origins.length !== 1)
+    throw Error('A different native browser registration was preserved');
+  if (process.platform === 'win32') require('./open-browser-use-windows.cjs').windowsCall('verify-directory',root);
+  const extension = prepared(userData);
+  const id = [extension.id, store.extensionId].find(value =>
+    existing.allowed_origins[0] === `chrome-extension://${value}/`);
+  if (!id) throw Error('A different native browser registration was preserved');
+  writeRegistration(userData, file, node, {...extension, id}, true);
+  return true;
+}
+function writeRegistration(userData, file, node, extension, existingOnly = false) {
   const root = path.join(fs.realpathSync(userData), 'open-browser-use');
-  fs.mkdirSync(root, {recursive:true,mode:0o700});
-  if(process.platform==='win32')require('./open-browser-use-windows.cjs').windowsCall('protect-directory',root);
+  if (!existingOnly) {
+    fs.mkdirSync(root, {recursive:true,mode:0o700});
+    if(process.platform==='win32')require('./open-browser-use-windows.cjs').windowsCall('protect-directory',root);
+  }
   const helper = path.join(__dirname, 'open-browser-use-native-host.cjs');
   if (!path.isAbsolute(node) || !fs.statSync(node).isFile() || !fs.statSync(helper).isFile())
     throw Error('Packaged native browser runtime required');
@@ -120,8 +159,9 @@ function register(userData, file = process.platform === 'win32' ? path.join(user
     const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
     wrapper = path.join(root,'native-host');
     fs.writeFileSync(wrapper, '#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec '+quote(node)+' '+quote(helper)+' '+quote(userData)+' '+quote(extension.id)+' "$@"\n', {mode:0o700});
-    fs.chmodSync(wrapper,0o700);
+    if (!existingOnly) fs.chmodSync(wrapper,0o700);
   }
+  if (existingOnly) return extension.id;
   if (fs.existsSync(file)) {
     const existing=read(file);
     if(existing.name!==HOST || existing.path!==wrapper)
@@ -141,4 +181,4 @@ function register(userData, file = process.platform === 'win32' ? path.join(user
   }
   return extension.id;
 }
-module.exports = { nativeHost: HOST, inspect, register, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };
+module.exports = { nativeHost: HOST, inspect, register, refreshExistingRegistration, nativeManifest, resolveConnection: require('./open-browser-use-native-host.cjs').resolveConnection, resolveMacChromeBundle: require('./open-browser-use-native-host.cjs').resolveMacChromeBundle };

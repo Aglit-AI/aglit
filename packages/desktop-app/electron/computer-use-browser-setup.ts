@@ -56,6 +56,12 @@ export async function getComputerUseBrowserStatus() {
   }
 }
 
+/** Keep an existing host on the current generation without changing browser setup. */
+export function refreshComputerUseBrowserRegistration() {
+  const { host } = browserExtensionRuntime();
+  return host.refreshExistingRegistration(PathManager.getUserDataPath());
+}
+
 export async function setupComputerUseBrowser() {
   const { resources, host, prepare, scoped } = browserExtensionRuntime();
   if (!path.isAbsolute(resources) || !fs.existsSync(path.join(resources, 'manifest.json')))
