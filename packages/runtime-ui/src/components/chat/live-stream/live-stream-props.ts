@@ -1,4 +1,5 @@
 import type { LiveStream } from '@aglit-ai/types';
+import type { ReactNode } from 'react';
 
 // ============================================================================
 // Display Variants
@@ -101,6 +102,8 @@ export interface LiveStreamWindowBaseProps {
   showControls?: boolean;
   /** Show the captured action-frame timeline when a replay surface first opens. */
   showAuditFramesByDefault?: boolean;
+  /** Tool-scoped saved evidence label and marker; never starts a capture. */
+  auditAnnotation?: { timestamp: number; reason?: string; marker: ReactNode };
   /** Hide the nested stream window header when an outer Dialog already owns chrome. */
   hideWindowHeader?: boolean;
   /** Hide device chrome in a room monitor; expanded controls retain their selector. */
