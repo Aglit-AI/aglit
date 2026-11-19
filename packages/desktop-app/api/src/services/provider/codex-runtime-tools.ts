@@ -87,7 +87,7 @@ export async function createCodexRuntimeTools(employeeId: string, sessionId: str
         const response = await nativeTaskExecutions.run(nativeTaskContext, () => BaseRouter.handleApiRequest({
           method: 'POST', path: `/agents/${encodeURIComponent(employeeId)}/tools/execute`,
           body: { jsonrpc: '2.0', id: callId, method: 'tools/call', params: { name, arguments: args },
-            _meta: { sessionId, conversationSessionId: sessionId, sessionPath, ...taskBinding,
+            _meta: { sessionId, conversationSessionId: sessionId, sessionPath,
               requestedToolExecutionId: callId, stream: false } },
         }, { isIpc: true, signal }));
         if (response?.error) {
