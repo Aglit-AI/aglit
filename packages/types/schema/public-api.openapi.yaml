@@ -2829,7 +2829,7 @@ paths:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
       summary: POST /api/users/auth/email/demo-eligibility
-      description: Legacy metadata-free email-code eligibility check. Any valid email qualifies, independent of enterprise, team or domain. New account creation remains invitation-only after email verification.
+      description: Legacy metadata-free email-code eligibility check. Any valid email qualifies, independent of enterprise, team or domain.
       responses:
         '200':
           description: Success
@@ -2853,7 +2853,7 @@ paths:
     post:
       operationId: post_api_users_auth_email_verify_code
       summary: POST /api/users/auth/email/verify-code
-      description: Schema entry for POST /api/users/auth/email/verify-code.
+      description: Verifies a one-time code and signs in or creates an account for the verified email address. Team and device access require separate authorization.
       responses:
         '428':
           description: First factor accepted; complete passkey verification before receiving a session.
