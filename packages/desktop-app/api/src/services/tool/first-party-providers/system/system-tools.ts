@@ -669,7 +669,7 @@ export class SystemToolsProvider {
             const { sessionPath } = this.ensureSessionPaths(
               context.employeeId, context.sessionId, this.resolveExplicitSessionPathFromContext(context)
             );
-            const output = await replaceFollowUpSuggestions(sessionPath, args.suggestions, args.include_resource_cleanup === true);
+            const output = await replaceFollowUpSuggestions(sessionPath, args.suggestions);
             this.chatHistoryService.clearCache();
             emitEventToSession(context.sessionId, {
               type: 'follow_up_suggestions_updated',

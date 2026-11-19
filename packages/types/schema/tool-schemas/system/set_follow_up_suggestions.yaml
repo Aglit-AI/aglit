@@ -20,10 +20,6 @@ $defs:
           minLength: 1
           maxLength: 300
         description: Useful next requests written in the user's voice. Replaces the entire prior list; use an empty list to clear it.
-      include_resource_cleanup:
-        type: boolean
-        default: false
-        description: Set true if you opened browsers, terminals, or apps during this work. Includes a suggestion to clean up only this chat's unused resources, preserving active work and handoffs.
   P1SystemSetFollowUpSuggestionsOutput:
     type: object
     additionalProperties: false
