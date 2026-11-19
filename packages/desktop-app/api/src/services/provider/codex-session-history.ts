@@ -1,4 +1,5 @@
 import { container } from 'tsyringe';
+import { nativeCodexProfileRoots } from './codex-native-profile-roots';
 import { createNativeSessionHistoryRuntime, NativeHistoryAccessError } from '@aglit-ai/runtime-api/node/conversations/native-session-history';
 import { PathManager } from '../../utils/path-manager';
 import { findPython311 } from '../../utils/python-env';
@@ -16,6 +17,7 @@ export type { NativeSessionHistoryScope } from '@aglit-ai/runtime-api/node/conve
 
 /** Protected native enrollment and process composition; runtime owns history policy/state. */
 const history = createNativeSessionHistoryRuntime({
+  getNativeHistoryProfileRoots: nativeCodexProfileRoots,
   isReassignedSourceChat: (storage, taskId, scope) =>
     isReassignedSourceChat(storage.userDataPath, taskId, scope),
   getTaskTitle: async taskId => {
