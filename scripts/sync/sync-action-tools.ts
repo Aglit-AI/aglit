@@ -536,7 +536,7 @@ const emitSharedRuntime = (fileName: string, inputPath: string, outputPath: stri
   buildSync({
     entryPoints: [nativeAdapterSource],
     outfile: outputPath,
-    alias: { '@aglit-ai/types/live-stream-types': liveStreamTypesSource },
+    alias: { '@aglit-ai/types': liveStreamTypesSource },
     bundle: true,
     format: 'esm',
     platform: 'node',

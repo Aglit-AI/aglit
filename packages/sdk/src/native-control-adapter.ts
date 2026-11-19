@@ -1,4 +1,4 @@
-import { parseNativeWindowId } from '@aglit-ai/types/live-stream-types';
+import { parseNativeWindowId } from '@aglit-ai/types';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
