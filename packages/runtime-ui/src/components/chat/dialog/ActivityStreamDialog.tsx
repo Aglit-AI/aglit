@@ -16,6 +16,9 @@ type ActivityStreamDialogProps = {
   deviceId?: string | null;
   interactionBlocked?: boolean;
   audit?: boolean;
+  /** Saved tool evidence to select instead of the latest frame. */
+  startFrame?: number;
+  auditCaption?: string;
   onClose: () => void;
 };
 
@@ -37,6 +40,8 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   deviceId,
   interactionBlocked = false,
   audit = true,
+  startFrame,
+  auditCaption,
   onClose,
 }: ActivityStreamDialogProps) {
   const [focusing, setFocusing] = useState(false);
@@ -84,7 +89,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
-      headerExtra={
+      headerExtra={stream.windowId ? (
         <button
           type="button"
           onClick={() => void handleFocus()}
@@ -99,9 +104,10 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
           )}
           <span className="hidden sm:inline">Bring to front</span>
         </button>
-      }
+      ) : undefined}
     >
       {focusError ? <p role="alert" className="bg-white px-4 py-2 text-sm text-red-700">{focusError}</p> : null}
+      {auditCaption ? <p className="shrink-0 border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-xs text-neutral-600">{auditCaption}</p> : null}
       <LiveStreamWindow
         event={stream}
         interactionBlocked={interactionBlocked}
@@ -110,7 +116,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         variant="full"
         isFullscreenOverride={isMobileNativeRuntimeView()}
         onToggleFullscreen={isMobileNativeRuntimeView() ? onClose : undefined}
-        startFrame={audit ? latestFrameTimestamp : undefined}
+        startFrame={audit ? startFrame ?? latestFrameTimestamp : undefined}
         onClose={onClose}
         showControls={false}
         showAuditFramesByDefault={audit}

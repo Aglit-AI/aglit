@@ -12,7 +12,7 @@ import {
   ToolExecutionRecord,
   isNativeApprovalPausedAction,
 } from '@aglit-ai/types';
-import { Code2, FileText, Image } from 'lucide-react';
+import { Code2 } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import {
@@ -22,17 +22,14 @@ import {
 import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
 import { OverlayLayerContext } from '../overlayLayer';
-import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
-import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
   hasMeaningfulFormattedRequest,
   isSystemPromptRequest,
 } from './FormattedToolRequestAndResponse';
-import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
-import { isTerminalTranscriptPath } from './live-stream/terminalAssetPath';
+import { ActivityStreamDialog } from './dialog/ActivityStreamDialog';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolPillDisplay } from './shared/ToolPillDisplay';
 import {
@@ -158,7 +155,8 @@ function ToolDetailDialogComponent({
   const [activeTab, setActiveTab] = useState<TabType>(
     () => initialTab ?? (execution?.result != null ? 'response' : 'request')
   );
-  const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
+  const [viewMode, setViewMode] = useState<'formatted' | 'curl'>('formatted');
+  const [auditOpen, setAuditOpen] = useState(false);
 
   // Determine if we're showing an approval or a completed execution
   const isApprovalMode = Boolean(
@@ -339,6 +337,7 @@ function ToolDetailDialogComponent({
 
     // Check all metadata sources for before/after frames
     for (const meta of [
+      detailExecution ? resolveToolPreviewMetadata(detailExecution) : undefined,
       resultMeta,
       execMeta,
       execMetadata,
@@ -376,11 +375,12 @@ function ToolDetailDialogComponent({
           'thumbnailPath',
           'sessionAssetUri',
           'snapshotPath',
+          'imageAssetUri',
         ] as const;
         for (const key of pathKeys) {
           const path = meta[key];
           if (typeof path === 'string' && path.trim()) {
-            after = { path: path.trim(), timestamp: meta.timestamp ?? Date.now() };
+            after = { path: path.trim(), timestamp: meta.timestamp ?? detailExecution?.timestamp };
             break;
           }
         }
@@ -410,28 +410,6 @@ function ToolDetailDialogComponent({
       streamPreview?.frameSrc || streamPreview?.streamId || beforeFrame?.path || afterFrame?.path
     );
 
-  // Get frame source for Request tab (before frame) - fallback to stream preview
-  const beforeFrameSrc = useMemo(() => {
-    if (beforeFrame?.path) {
-      return resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path;
-    }
-    // For pending approvals, the stream preview shows current state (effectively "before")
-    if (streamPreview?.frameSrc) return streamPreview.frameSrc;
-    return null;
-  }, [beforeFrame?.path, streamPreview?.frameSrc, resolveAssetUrl]);
-
-  // Get frame source for Response tab (after frame)
-  const afterFrameSrc = useMemo(() => {
-    if (afterFrame?.path) {
-      return resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path;
-    }
-    if (streamPreview?.frameSrc) return streamPreview.frameSrc;
-    if (beforeFrame?.path) {
-      return resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path;
-    }
-    return null;
-  }, [afterFrame?.path, beforeFrame?.path, streamPreview?.frameSrc, resolveAssetUrl]);
-
   const detailHasMeaningfulRequestContent = detailExecution
     ? hasMeaningfulFormattedRequest(detailExecution)
     : false;
@@ -449,34 +427,6 @@ function ToolDetailDialogComponent({
   const showApprovalRequestFallback =
     isApprovalMode &&
     ((isNativeComputerApproval && !isSystemPromptRequest(detailExecution)) || !detailHasRenderableRequestContent);
-  const isVisualRequest = isStandardVisualAction(
-    detailPresentation.rawToolName,
-    detailToolArguments.action,
-    detailExecution?.metadata
-  );
-  const isTerminalTool =
-    detailPresentation.rawToolName === 'p1_terminal' ||
-    detailPresentation.rawToolName.startsWith('p1_terminal_');
-  const preferredRequestViewMode = useMemo<'formatted' | 'stream'>(() => {
-    if (isTerminalTool) {
-      return 'formatted';
-    }
-    if (isApprovalMode && !isNativeComputerApproval && isVisualRequest && hasStreamPreview) {
-      return 'stream';
-    }
-    if (isApprovalMode && (detailHasRenderableRequestContent || showApprovalRequestFallback)) {
-      return 'formatted';
-    }
-    return hasStreamPreview ? 'stream' : 'formatted';
-  }, [
-    detailHasRenderableRequestContent,
-    hasStreamPreview,
-    isApprovalMode,
-    isNativeComputerApproval,
-    isTerminalTool,
-    isVisualRequest,
-    showApprovalRequestFallback,
-  ]);
   const detailCurlCommand = useMemo(
     () => generateCurlCommand(detailPresentation.rawToolName, detailToolArguments),
     [detailPresentation.rawToolName, detailToolArguments]
@@ -552,9 +502,7 @@ function ToolDetailDialogComponent({
       const state = useLiveStreamStore.getState();
       if (derivedSessionId) {
         const sessionMatch = state.streams[derivedSessionId]?.[trimmed];
-        if (sessionMatch) {
-          return sessionMatch;
-        }
+        return sessionMatch ?? null;
       }
       for (const sessionStreams of Object.values(state.streams)) {
         const match = sessionStreams?.[trimmed];
@@ -570,7 +518,6 @@ function ToolDetailDialogComponent({
     derivedSessionId ? state.streams[derivedSessionId] : undefined
   );
   const detailPreviewStreamId = useMemo(() => {
-    if (streamPreview?.streamId) return streamPreview.streamId;
     if (!detailExecution) return undefined;
     const framePaths = new Set([beforeFrame?.path, afterFrame?.path].filter(Boolean));
     const frameMatches = Object.values(detailSessionStreams ?? {}).filter(stream =>
@@ -584,10 +531,42 @@ function ToolDetailDialogComponent({
       executionId: detailExecution.id,
       streams: Object.values(detailSessionStreams ?? {}),
       resolveStreamById: effectiveResolveStreamById,
-    })?.streamId;
+    })?.streamId ?? streamPreview?.streamId;
   }, [afterFrame?.path, beforeFrame?.path, detailExecution, detailSessionStreams, effectiveResolveStreamById, rawToolName, streamPreview?.streamId]);
 
-  useEscapeToClose(!useApprovalDialog && !inlineApproval, onClose, overlayZIndex);
+  const auditEvidence = activeTab === 'request' ? beforeFrame : afterFrame;
+  const auditStream = useMemo<LiveStream | null>(() => {
+    if (!allowStreamPreview) return null;
+    const existing = detailPreviewStreamId ? detailSessionStreams?.[detailPreviewStreamId] : null;
+    if (existing?.frames?.length) return existing;
+    if (!auditEvidence?.path || !/\.(png|jpe?g|webp|gif)(?:[?#]|$)/i.test(auditEvidence.path) || !detailExecution) return null;
+    const timestamp = auditEvidence.timestamp ?? detailExecution.timestamp;
+    if (!Number.isFinite(timestamp)) return null;
+    // A saved result screenshot can outlive its target/stream record.
+    return {
+      streamId: `tool-audit-${detailExecution.id}`,
+      appId: 'desktop',
+      appName: 'Saved tool evidence',
+      windowId: '',
+      windowName: detailPresentation.actionTitle,
+      sessionId: derivedSessionId ?? undefined,
+      timestamp,
+      status: 'ended',
+      captureTransport: 'native-screenshot-frames',
+      frames: [{ type: 'visual', path: auditEvidence.path, timestamp }],
+    };
+  }, [allowStreamPreview, auditEvidence, detailExecution, detailPresentation.actionTitle, detailPreviewStreamId, detailSessionStreams, derivedSessionId]);
+  const matchingAuditFrame = auditStream?.frames?.find(frame =>
+    frame.type !== 'file' && frame.path === auditEvidence?.path
+  );
+  const auditTimestamp = matchingAuditFrame?.timestamp ?? (activeTab === 'request'
+    ? beforeFrame?.timestamp ?? detailExecution?.timestamp
+    : afterFrame?.timestamp ?? detailExecution?.timestamp);
+  const auditCaption = auditTimestamp
+    ? `${detailPresentation.actionTitle} · ${activeTab === 'request' ? 'Request' : 'Response'} · ${new Date(auditTimestamp).toLocaleString()}`
+    : detailPresentation.actionTitle;
+
+  useEscapeToClose(!useApprovalDialog && !inlineApproval && !auditOpen, onClose, overlayZIndex);
 
   const handleApproveClick = () => {
     if (isApproving || isRejecting) {
@@ -604,26 +583,9 @@ function ToolDetailDialogComponent({
   };
 
   useEffect(() => {
-    if (!allowStreamPreview && viewMode === 'stream') {
-      setViewMode('formatted');
-    }
-  }, [allowStreamPreview, viewMode]);
-
-  useEffect(() => {
-    if ((!developerModeEnabled || isNativeComputerApproval) && viewMode === 'curl') {
-      setViewMode(preferredRequestViewMode);
-    }
-  }, [developerModeEnabled, isNativeComputerApproval, preferredRequestViewMode, viewMode]);
-
-  const preferredResponseViewMode =
-    hasResult &&
-    (!afterFrameSrc || isTerminalTranscriptPath(afterFrameSrc)) &&
-    responseExecution?.metadata?.isExecuting !== true
-      ? 'formatted'
-      : preferredRequestViewMode;
-  useEffect(() => {
-    setViewMode(activeTab === 'response' ? preferredResponseViewMode : preferredRequestViewMode);
-  }, [dialogId, activeTab, preferredRequestViewMode, preferredResponseViewMode]);
+    setViewMode('formatted');
+    setAuditOpen(false);
+  }, [dialogId, activeTab, detailExecution?.id, developerModeEnabled]);
 
   useEffect(() => {
     if (!hasRequestTab && activeTab === 'request' && hasResult) {
@@ -669,36 +631,19 @@ function ToolDetailDialogComponent({
       </div>
       {/* View mode icons and close button */}
       <div className="flex items-center gap-0.5">
-        {hasStreamPreview && (
-          <button
-            type="button"
-            onClick={() => setViewMode('stream')}
-            title={t('common.toolDetail.viewModes.liveStream')}
-            className={`p-1 rounded transition-colors ${
-              viewMode === 'stream'
-                ? 'bg-neutral-100 text-neutral-950'
-                : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800'
-            }`}
-          >
-            <Image size={12} />
-          </button>
-        )}
-        {(hasStreamPreview || developerModeEnabled) && <button
+        <button
           type="button"
-          onClick={() => setViewMode('formatted')}
-          title={t('common.toolDetail.viewModes.formatted')}
-          className={`p-1 rounded transition-colors ${
-            viewMode === 'formatted'
-              ? 'bg-neutral-100 text-neutral-950'
-              : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800'
-          }`}
+          onClick={() => setAuditOpen(true)}
+          disabled={!auditStream}
+          title={auditStream ? 'View saved evidence for this tool' : 'No saved audit evidence for this tool'}
+          className="rounded-md bg-neutral-100 px-2.5 py-1 text-[10px] font-medium text-neutral-600 transition hover:bg-neutral-200 disabled:cursor-default disabled:opacity-40"
         >
-          <FileText size={12} />
-        </button>}
+          Audit
+        </button>
         {developerModeEnabled && !isNativeComputerApproval && (
           <button
             type="button"
-            onClick={() => setViewMode('curl')}
+            onClick={() => setViewMode(mode => mode === 'curl' ? 'formatted' : 'curl')}
             title={t('common.toolDetail.viewModes.curl')}
             className={`p-1 rounded transition-colors ${
               viewMode === 'curl'
@@ -832,6 +777,21 @@ function ToolDetailDialogComponent({
           />
         </div>
       ) : null}
+      {auditOpen && auditStream ? (
+        <OverlayLayerContext.Provider value={overlayZIndex}>
+          <ActivityStreamDialog
+            isOpen
+            stream={auditStream}
+            sessionId={derivedSessionId}
+            employeeId={auditStream.employeeId}
+            deviceId={auditStream.registeredDeviceId}
+            startFrame={auditTimestamp}
+            auditCaption={auditCaption}
+            interactionBlocked
+            onClose={() => setAuditOpen(false)}
+          />
+        </OverlayLayerContext.Provider>
+      ) : null}
       {hasDetailsPanel && (
         <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
           {tabBar}
@@ -843,39 +803,7 @@ function ToolDetailDialogComponent({
           >
             {activeTab === 'request' && (
               <div className="pr-1">
-                {viewMode === 'stream' && hasStreamPreview ? (
-                  <ToolLiveStreamPreview
-                    frameSrc={beforeFrameSrc}
-                    overlay={streamPreview?.overlay ?? null}
-                    streamLabel={
-                      streamPreview?.streamLabel
-                        ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.before')})`
-                        : t('common.toolDetail.stream.before')
-                    }
-                    streamIcon={streamPreview?.streamIcon ?? undefined}
-                    streamId={detailPreviewStreamId}
-                    streamSessionId={streamPreview?.streamSessionId ?? derivedSessionId}
-                    terminalSessionId={streamPreview?.terminalSessionId}
-                    resolveStreamById={effectiveResolveStreamById}
-                    resolveAssetUrl={resolveAssetUrl}
-                    preferLiveStreamFrames
-                    emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
-                    emptyFallback={isApprovalMode ? (
-                      <ApprovalRequestFallback args={detailToolArguments} reason={proposalReason ?? fallbackToolReason} nativeComputer={isNativeComputerApproval} actionLabel={detailPresentation.operationLabel} previewUnavailable />
-                    ) : undefined}
-                    hideHeader
-                  />
-                ) : viewMode === 'stream' && beforeFrameSrc ? (
-                  <div className="relative w-full">
-                    <ExpandableSecureImage
-                      src={beforeFrameSrc}
-                      alt={t('common.toolDetail.stream.before')}
-                      dialogTitle={t('common.toolDetail.stream.before')}
-                      className="w-full max-h-[40vh] rounded bg-black object-contain"
-                      loading="lazy"
-                    />
-                  </div>
-                ) : developerModeEnabled && !isNativeComputerApproval && viewMode === 'curl' ? (
+                {developerModeEnabled && !isNativeComputerApproval && viewMode === 'curl' ? (
                   <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                     {detailCurlCommand}
                   </pre>
@@ -909,36 +837,7 @@ function ToolDetailDialogComponent({
 
             {activeTab === 'response' && hasResult ? (
               <div className={`pr-1 ${execution?.isError ? 'text-rose-700' : ''}`}>
-                {viewMode === 'stream' && hasStreamPreview ? (
-                  <ToolLiveStreamPreview
-                    frameSrc={afterFrameSrc}
-                    overlay={streamPreview?.overlay ?? null}
-                    streamLabel={
-                      streamPreview?.streamLabel
-                        ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.after')})`
-                        : t('common.toolDetail.stream.after')
-                    }
-                    streamIcon={streamPreview?.streamIcon ?? undefined}
-                    streamId={detailPreviewStreamId}
-                    streamSessionId={streamPreview?.streamSessionId ?? derivedSessionId}
-                    terminalSessionId={streamPreview?.terminalSessionId}
-                    resolveStreamById={effectiveResolveStreamById}
-                    resolveAssetUrl={resolveAssetUrl}
-                    preferLiveStreamFrames
-                    emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
-                    hideHeader
-                  />
-                ) : viewMode === 'stream' && afterFrameSrc ? (
-                  <div className="relative w-full">
-                    <ExpandableSecureImage
-                      src={afterFrameSrc}
-                      alt={t('common.toolDetail.stream.after')}
-                      dialogTitle={t('common.toolDetail.stream.after')}
-                      className="w-full max-h-[40vh] rounded bg-black object-contain"
-                      loading="lazy"
-                    />
-                  </div>
-                ) : developerModeEnabled && viewMode === 'curl' ? (
+                {developerModeEnabled && viewMode === 'curl' ? (
                   <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                     {memoizedResultJson ?? '{}'}
                   </pre>
