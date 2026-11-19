@@ -85,7 +85,6 @@ Start with the curated [docs/README.md](README.md); use this list to find anythi
 - [Automatic Package CD controller adoption](agent-guidance/package-cd-controller.md) — The canonical Mac LaunchAgent keeps its existing finite invocation of package-cd.cjs --config <original-private-config>.
 - [Retained mobile candidate identity](agent-guidance/package-cd-mobile-candidate.md) — readMobileCandidate(target, sourceCommit, state) is an optional read-only native report projection.
 - [Stable Package CD entry lifetime](agent-guidance/package-cd-stable-entry.md) — The Mac installer registers its actual source root and package-cd.cjs path.
-- [Unadmitted Package CD custody](agent-guidance/package-cd-unadmitted-reconciliation.md) — The 2026-10-20 Public API dispatch bae0facc-bcea-47cb-9cd4-526b362111da exited before attachWorker.
 - [package-cd](agent-guidance/package-cd.md) — > Host GitHub publication/canary stages have been retired in the package-owned > definition.
 - [Package-owned automatic command retry](agent-guidance/package-command-automatic-retry.md) — A package may opt a replay-safe script into automatic retry with aglitPipeline: { retryScripts: ["deploy:verify-production"] } in its committed package.json.
 - [Package command results](agent-guidance/package-command-results.md) — Package CD advances a stage when its configured package command exits zero.

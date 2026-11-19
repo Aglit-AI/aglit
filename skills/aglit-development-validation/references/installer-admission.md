@@ -270,14 +270,10 @@ reject changed, missing or added members. Do not add a path-wide email exception
 
 Command supervisors must record failures in configuration/cache preflight before
 child admission as closed failures. Test that actual process path, not only syntax.
-Never infer historical closure from a missing PID. The bounded
-`reconcile-device-pipeline-preflight.cjs --inspect <launch.json>` repair admits only
-the old runner-config mismatch when the exact unchanged preflight modules and
-configuration have native change times preceding the original attempt. Apply only
-the returned binding with `--apply <launch.json> <bindingSha256>`; it archives the
-original receipt, records failure without execution or publication, and allows the
-ordinary service to reconcile. A changed module, configuration or existing command
-log prevents this repair; preserve that uncertain attempt for further inspection.
+Never infer historical closure from a missing PID. Recovery belongs in the
+Pipeline service, not in one-off repair scripts: a runner writes its own
+`~/.aglit-ai/pipelines/execution.json` when it has none, and refuses a step with
+the reason when it cannot.
 
 When a shared worker catalog becomes asynchronous or moves to account-owned
 storage, exercise Desktop's actual API and Electron production compilers before

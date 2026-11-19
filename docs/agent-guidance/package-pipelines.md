@@ -128,7 +128,17 @@ The installed runtime reads optional private local build configuration from
 `packages/pipeline-app/src/device-pipeline-local-execution.schema.json`.
 It binds one repository to its standalone Node, operator files, native state and
 package/branch/platform input descriptors. The detached command revalidates the
-frozen configuration hash and exact environment. No running legacy controller,
+frozen configuration hash and exact environment.
+
+A Staging runner with no `execution.json` writes one itself before its first
+step, from its own layout: the newest standalone Node 22+ in `~/.local/runtime`
+or on PATH, operator files in `~/.aglit-ai/pipelines/operator`, its Staging
+state directory, and one native input per
+`~/.aglit-ai/pipelines/native-inputs/<package>/<branch>.json`. Windows runners
+write the Desktop input (`desktop-app/windows.json`, unsigned Staging builds)
+themselves; the Host Windows input names machine assets, so place it at
+`host-app/windows.json`. An existing `execution.json` stays authoritative. If a
+runner cannot derive one, it refuses the step and says why. No running legacy controller,
 original launch receipt or source-owned private parent is required. Existing
 native descriptor and artifact qualification still belongs to each package.
 
