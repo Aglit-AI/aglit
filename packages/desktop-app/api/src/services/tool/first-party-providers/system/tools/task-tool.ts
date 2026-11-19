@@ -104,6 +104,9 @@ type TaskToolRuntimeArgs = {
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
+    cycle_start_dates?: string[];
+    category?: string;
+    empty_if_project_unavailable?: boolean;
     autoApproveTools?: boolean;
     _nativeConsoleAuthority?: CustomerGuestConsolePrincipal;
     _contextEmployeeId?: string;
@@ -2162,23 +2165,29 @@ this.notifyTaskCreated(
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
     let projectId = parseOptionalNonEmptyString(args.project_id);
+    const categoryFilter = parseOptionalNonEmptyString(args.category);
     const cycleFilter = parseOptionalNonEmptyString(args.cycle_start_date);
-    if (cycleFilter && cycleFilter !== 'backlog' && !/^\d{4}-\d{2}-\d{2}$/.test(cycleFilter)) {
-      return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
-    }
-    if (cycleFilter && cycleFilter !== 'backlog') {
-      const date = new Date(`${cycleFilter}T00:00:00.000Z`);
-      if (
-        !Number.isFinite(date.getTime()) ||
-        date.toISOString().slice(0, 10) !== cycleFilter ||
-        date.getUTCDay() !== 1
-      ) {
+    const selectedCycles = [...new Set(args.cycle_start_dates ?? (cycleFilter ? [cycleFilter] : []))].sort();
+    for (const cycle of selectedCycles) {
+      if (cycle === 'backlog') continue;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cycle)) {
+        return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
+      }
+      const date = new Date(`${cycle}T00:00:00.000Z`);
+      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== cycle ||
+          date.getUTCDay() !== 1) {
         return this.createErrorResult('Cycle filter must be a Monday ISO date or backlog');
       }
     }
     if (projectId && projectId !== 'unassigned') {
       const project = await this.resolveAccessibleTask(projectId, args);
       if (!project || project.kind !== 'project') {
+        if (args.empty_if_project_unavailable === true) {
+          return this.createSuccessResult(
+            { success: true, action: 'list', tasks: [], total: 0, hasMore: false },
+            this.formatListSummary([], { total: 0, hasMore: false })
+          );
+        }
         return this.createErrorResult(`Project not found or inaccessible: ${projectId}`);
       }
       projectId = project.id;
@@ -2198,8 +2207,9 @@ this.notifyTaskCreated(
       scopedSnapshots = new Map();
       this.taskListSnapshots.set(tasks, scopedSnapshots);
     }
-    const includeCycleless =
-      !!cycleFilter && cycleFilter !== 'backlog' && args.include_cycleless === true;
+    const includeCycleless = selectedCycles.includes('backlog') ||
+      Boolean(cycleFilter && args.include_cycleless === true);
+    const cycleDates = new Set(selectedCycles.filter(cycle => cycle !== 'backlog'));
     const scope = JSON.stringify([
       args._nativeConsoleAuthority?.employeeId,
       args._nativeConsoleAuthority?.deviceId,
@@ -2207,8 +2217,9 @@ this.notifyTaskCreated(
       args._contextSessionId,
       args.kind,
       projectId,
-      cycleFilter,
+      selectedCycles,
       includeCycleless,
+      categoryFilter,
       args.needs_attention === true,
     ]);
     let scopedTasks = scopedSnapshots.get(scope);
@@ -2237,12 +2248,12 @@ this.notifyTaskCreated(
           this.canReadTask(task, args) &&
           (!args.kind || (task.kind ?? 'task') === args.kind) &&
           (args.needs_attention !== true || Boolean(task.attentionReason?.trim())) &&
-          (!cycleFilter ||
-            (cycleFilter === 'backlog'
-              ? !task.cycleStartDate && task.kind !== 'project'
-              : task.cycleStartDate === cycleFilter ||
-                task.workedCycleStartDates?.includes(cycleFilter) ||
-                (includeCycleless && !task.cycleStartDate && task.kind !== 'project'))) &&
+          (!categoryFilter || task.categories?.some(category =>
+            typeof category === 'string' && category.trim() === categoryFilter)) &&
+          (!selectedCycles.length ||
+            (includeCycleless && !task.cycleStartDate && task.kind !== 'project') ||
+            (typeof task.cycleStartDate === 'string' && cycleDates.has(task.cycleStartDate.trim())) ||
+            task.workedCycleStartDates?.some(cycle => cycleDates.has(cycle))) &&
           (!projectId ||
             (projectId === 'unassigned'
               ? projectResolver.resolve(task).status === 'none' && task.kind !== 'project'
