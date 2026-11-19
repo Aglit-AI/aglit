@@ -41,7 +41,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code', 'purpose'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], 'open-web': ['environment'], 'open-console': ['environment', 'employee_id', 'device_id'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: ['repair_activity'], 'open-web': ['environment'], 'open-console': ['environment', 'employee_id', 'device_id'], login: ['provider_id'], 'account-server':['operation','server_url','provider_id'], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: ['permission'], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id', 'model_id'], window: ['mode'],
     'models-list': ['local_only'], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
@@ -104,6 +104,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action === 'configure' && input.model_id && !input.model_connection_id) throw new Error('Choose a model connection');
   if (Object.hasOwn(input, 'provider') && !(input.model_id && (input.action === 'models-setup' || input.model_connection_id)
       ? /^[a-z0-9._-]{1,64}$/.test(input.provider) : ['aglit', 'codex', 'claude'].includes(input.provider))) throw new Error('Unsupported provider');
+  if (input.action === 'status' && input.repair_activity !== undefined && input.repair_activity !== 'true')
+    throw Error('Invalid repair activity inspection input');
   if (input.action === 'permissions' && input.permission !== undefined && !['screen-recording', 'accessibility', 'chrome-profile-access'].includes(input.permission))
     throw Error('Unknown permission setup step');
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');

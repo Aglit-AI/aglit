@@ -71,6 +71,31 @@ aglit uninstall
   for scripts and agents.
 - `aglit uninstall` removes this installation and its local history.
 
+### Repair an existing computer
+
+```sh
+aglit init --repair
+aglit init --repair --json
+```
+
+Repair checks the running original installation and preserves its account/server,
+employee/device identity, team, name, model/provider/account selection and Anywhere
+Access setting. Use it for missing desktop or browser control prerequisites.
+It does not update, restart, enroll, sign in, change model choices or enable access.
+The selected native runtime must support the repair capability; an older or stopped
+runtime is reported as a blocker.
+
+Interactive repair asks before opening the supported permission/setup flow.
+macOS grants and protected prompts retain their normal user consent. JSON repair
+only reads status and reports exact blockers; it opens no permission screens.
+
+The result is scoped to desktop/browser control. Check `controls.complete` or
+`repair.complete`; model availability and inference remain `not-checked`.
+These are status-based prerequisite checks. Verify actual harmless desktop and
+browser actions before claiming end-to-end control. An incomplete control result
+exits unsuccessfully; success does not establish model inference or every
+onboarding step.
+
 ### Browser
 
 ```sh
