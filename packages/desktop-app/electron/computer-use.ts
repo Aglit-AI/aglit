@@ -34,7 +34,7 @@ import { registerComputerUseNativeControl } from '../api/src/services/sdk/comput
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
-import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
+import { setupComputerUseBrowser, getComputerUseBrowserStatus, refreshComputerUseBrowserRegistration } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { createComputerUseUpdateChatRecovery, readInterruptedComputerUseInvocations } from './computer-use-update-chats';
 import { miniComputerCliRuntime } from './mini-computer-environment';
@@ -83,6 +83,10 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')) ||
       (scope && (installation.environment !== scope.environment || installation.root !== root || installation.profile !== profile)))
     throw new Error('Computer Use installed executable differs');
+  if (!development) {
+    try { refreshComputerUseBrowserRegistration(); }
+    catch { console.warn('[Computer Use] Existing browser registration could not be refreshed; browser setup is required.'); }
+  }
   if (!development) {
     try {
       const releaseSchedulerOwner = await require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
