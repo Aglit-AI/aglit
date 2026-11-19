@@ -1140,7 +1140,7 @@ class SSESubscriptionManager {
         );
       }
     }
-    if (eventType === 'session_title_updated') {
+    if (eventType === 'session_title_updated' || eventType === 'follow_up_suggestions_updated') {
       // Title/task creation is the first point where a new chat becomes durable and displayable.
       // Refresh the backend projection immediately instead of waiting for a later stop/tool event.
       this.requestRecentHistoryRefresh(true);

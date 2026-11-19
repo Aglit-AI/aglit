@@ -1,3 +1,4 @@
+import { FOLLOW_UP_TODO } from '../follow-up-suggestions';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type {
   CallToolResult,
@@ -219,6 +220,11 @@ export class TodoTool extends BaseTool {
     }
 
     try {
+      const existing = await this.todoService.list(employeeId, sessionId);
+      if (!existing.some(item => item.content === FOLLOW_UP_TODO &&
+          !['completed', 'cancelled'].includes(item.status)) && !validItems.includes(FOLLOW_UP_TODO)) {
+        validItems.push(FOLLOW_UP_TODO);
+      }
       const { addedItems, allItems } = await this.todoService.addTodos(
         employeeId,
         sessionId,

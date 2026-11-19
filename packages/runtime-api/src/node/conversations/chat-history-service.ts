@@ -652,6 +652,8 @@ type ExtractedLLMInfo = {
   prewarmStateUpdatedAtMs?: number;
   prewarmGreeting?: string | null;
   prewarmExamplePhrases?: string[];
+  followUpSuggestions?: string[];
+  followUpSuggestionsUpdatedAt?: string;
   participantEmails?: string[];
 };
 
@@ -2684,6 +2686,8 @@ export class ChatHistoryService {
       const todoSummaryContext = await readTodoSummaryContext(sessionPath);
       const sessionContext = {
         coverImageAssetUri: extractedInfo.coverImageAssetUri ?? null,
+        followUpSuggestions: extractedInfo.followUpSuggestions ?? [],
+        followUpSuggestionsUpdatedAt: extractedInfo.followUpSuggestionsUpdatedAt,
         deviceId: getLocalSessionDeviceId(),
         titleSource,
         totalToolCalls: logScan.totalToolCalls,
@@ -3522,6 +3526,8 @@ ${toolsList}
     const ticketNumber = extractedInfo.ticketNumber ?? inferredTaskIdentity.ticketNumber;
     const sessionContext = {
       coverImageAssetUri: extractedInfo.coverImageAssetUri ?? null,
+        followUpSuggestions: extractedInfo.followUpSuggestions ?? [],
+        followUpSuggestionsUpdatedAt: extractedInfo.followUpSuggestionsUpdatedAt,
       deviceId: getLocalSessionDeviceId(),
       titleSource,
       totalMessages,
@@ -5384,6 +5390,13 @@ ${toolsList}
     )
       ? { reasoningEffortOverride: sessionConfig?.reasoningEffortOverride ?? null }
       : {};
+    const followUpContext = {
+      followUpSuggestions: Array.isArray(sessionConfig?.followUpSuggestions)
+        ? sessionConfig.followUpSuggestions.filter((value: unknown): value is string => typeof value === 'string')
+        : [],
+      followUpSuggestionsUpdatedAt: typeof sessionConfig?.followUpSuggestionsUpdatedAt === 'string'
+        ? sessionConfig.followUpSuggestionsUpdatedAt : undefined,
+    };
     const configProfiles = sessionConfig?.profiles;
     const configToolIds = Array.isArray(sessionConfig?.toolIds)
       ? (sessionConfig?.toolIds as string[]).filter(id => typeof id === 'string' && id.trim())
@@ -5509,6 +5522,7 @@ ${toolsList}
 
         return {
           ...reasoningOverrideContext,
+          ...followUpContext,
           coverImageAssetUri: coverImageAssetUri ?? null,
           providerSettings: {
             chatProvider: normalizedProvider,
@@ -5599,6 +5613,7 @@ ${toolsList}
               }
               return {
                 ...reasoningOverrideContext,
+          ...followUpContext,
                 coverImageAssetUri: coverImageAssetUri ?? null,
                 providerSettings: {
                   chatProvider: normalizedProvider,
@@ -5648,6 +5663,7 @@ ${toolsList}
         if (detectedSource) {
           return {
             ...reasoningOverrideContext,
+          ...followUpContext,
             coverImageAssetUri: coverImageAssetUri ?? null,
             providerSettings: {
               chatProvider: undefined,
@@ -5695,6 +5711,7 @@ ${toolsList}
     // Fallback to defaults if provider/model metadata not found
     return {
       ...reasoningOverrideContext,
+          ...followUpContext,
       coverImageAssetUri: coverImageAssetUri ?? null,
       providerSettings: {
         chatProvider: undefined,

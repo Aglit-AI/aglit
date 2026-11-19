@@ -86,6 +86,7 @@ export interface ChatInputPanelProps {
   attachmentStorageKey?: string;
   showUnsafeWarning: boolean;
   followUpMessage: string;
+  suggestedFollowUps?: readonly string[];
   placeholder?: string;
   onMessageChange: (value: string) => void;
   onAbort?: () => void;
@@ -115,6 +116,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   attachmentStorageKey: suppliedAttachmentStorageKey,
   showUnsafeWarning,
   followUpMessage,
+  suggestedFollowUps,
   placeholder,
   onMessageChange,
   onAbort,
@@ -153,6 +155,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [voiceState.recordingState]);
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
   const composerRef = useRef<HTMLDivElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
   const [submissionVersion, setSubmissionVersion] = useState(0);
   const audioLevel = Math.max(voiceState.micAudioLevel, voiceState.isTTSPlaying ? voiceState.ttsAudioLevel : 0);
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
@@ -385,6 +388,23 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
+  const showSuggestedFollowUps = !isSending && !activeSessionHasRun && !hasContent &&
+    !hasAttachment && Boolean(suggestedFollowUps?.length);
+  useEffect(() => {
+    const row = suggestionsRef.current;
+    if (!row) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? row.clientWidth : 1);
+      const next = Math.max(0, Math.min(row.scrollWidth - row.clientWidth, row.scrollLeft + delta));
+      if (next === row.scrollLeft) return;
+      row.scrollLeft = next;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    row.addEventListener('wheel', onWheel, { passive: false });
+    return () => row.removeEventListener('wheel', onWheel);
+  }, [showSuggestedFollowUps]);
   const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
   const shouldShowSpeakAction = !composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
   // An existing call must stay cancellable even if the account catalog refreshes,
@@ -603,6 +623,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         />
       )}
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
+        {showSuggestedFollowUps && (
+          <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
+            <div className="flex w-max flex-nowrap items-center gap-2 px-1">
+              {suggestedFollowUps!.map(suggestion => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  className="chat-follow-up-suggestion-chip shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+                  onClick={() => onSendClick(suggestion)}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {quotaNotice && (
           <button
             type="button"

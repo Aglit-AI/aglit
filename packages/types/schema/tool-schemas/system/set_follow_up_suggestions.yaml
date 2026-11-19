@@ -1,0 +1,42 @@
+$defs:
+  P1SystemSetFollowUpSuggestionsInput:
+    type: object
+    additionalProperties: false
+    required: [action, suggestions]
+    properties:
+      action:
+        type: string
+        const: set_follow_up_suggestions
+        description: Replace this chat's suggested follow-up pills. This does not send a message or perform the suggested actions.
+        x_aglit_ai_action_presentation:
+          set_follow_up_suggestions:
+            actionLabel: Suggest follow-ups
+            resolvedToolId: p1_system
+      suggestions:
+        type: array
+        maxItems: 6
+        items:
+          type: string
+          minLength: 1
+          maxLength: 300
+        description: Useful next requests written in the user's voice. Replaces the entire prior list; use an empty list to clear it.
+      include_resource_cleanup:
+        type: boolean
+        default: false
+        description: Set true if you opened browsers, terminals, or apps during this work. Includes a suggestion to clean up only this chat's unused resources, preserving active work and handoffs.
+  P1SystemSetFollowUpSuggestionsOutput:
+    type: object
+    additionalProperties: false
+    required: [action, success, suggestions, updatedAt]
+    properties:
+      action:
+        type: string
+        const: set_follow_up_suggestions
+      success:
+        type: boolean
+      suggestions:
+        type: array
+        items:
+          type: string
+      updatedAt:
+        type: string
