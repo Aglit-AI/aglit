@@ -39,7 +39,6 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   const origin = getPublicAppOrigin();
   const options = useLoginProviders(origin, isOpen);
   const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') =>
-    !options.providers.some(value => value.protocol === 'oidc') &&
     options.providers.some(value => value.protocol === 'native' && value.id === provider) &&
     (!enabledProviders || enabledProviders.includes(provider));
   const showMicrosoftSignIn = true;
