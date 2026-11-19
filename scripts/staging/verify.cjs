@@ -64,12 +64,15 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
  }
 }
 async function verify(){
+ // --release requires the agent acceptance report; --release-after-readiness closes the
+ // candidate lease once these readiness checks pass (agent acceptance is disabled).
+ const release=process.argv.includes('--release')||process.argv.includes('--release-after-readiness');
  const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');
  const expected=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const head=execFileSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../..'),encoding:'utf8'}).trim();
  const admitted=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||process.env.AGLIT_DEPLOY_SOURCE_REVISION||head;
  if(expected.sourceSha!==head||expected.sourceSha!==admitted)throw Error('Staging artifact differs from the current admitted source');
- if(expected.sourceMode==='qualification-ref'&&process.argv.includes('--release'))throw Error('Qualification candidates cannot release a stable staging acceptance lease');
+ if(expected.sourceMode==='qualification-ref'&&release)throw Error('Qualification candidates cannot release a stable staging acceptance lease');
  const artifactSha256=digest(path.join(artifact,'manifest.json'));
  const readOrigin=verificationFetch();
  const response=await readOrigin(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -99,12 +102,15 @@ async function verify(){
     const stat=fs.lstatSync(evidence);if(!stat.isFile()||stat.isSymbolicLink()||stat.size===0)throw Error('Staging evidence unavailable: '+id);
    }
   }
+ }
+ if(release){
   const selected=target();
-  // Release only the exact candidate lease after its preceding acceptance workflows pass.
-  const script=`const fs=require('fs'),path=require('path'),os=require('os');const p=path.join(os.homedir(),'.aglit-ai/staging/candidate.lock');const v=JSON.parse(fs.readFileSync(path.join(p,'owner.json')));if(v.sourceSha!==${JSON.stringify(expected.sourceSha)}||v.artifactSha256!==${JSON.stringify(artifactSha256)})throw Error('Staging candidate owner differs');fs.unlinkSync(path.join(p,'owner.json'));fs.rmdirSync(p);`;
+  // Close only the exact candidate lease after its preceding verification passes. The lease
+  // holds ingress rollback evidence, so archive it instead of deleting it.
+  const script=`const fs=require('fs'),path=require('path'),os=require('os');const p=path.join(os.homedir(),'.aglit-ai/staging/candidate.lock');const v=JSON.parse(fs.readFileSync(path.join(p,'owner.json')));if(v.sourceSha!==${JSON.stringify(expected.sourceSha)}||v.artifactSha256!==${JSON.stringify(artifactSha256)})throw Error('Staging candidate owner differs');const d=path.join(os.homedir(),'.aglit-ai/staging/closed-candidate-leases');fs.mkdirSync(d,{recursive:true,mode:0o700});fs.renameSync(p,path.join(d,v.sourceSha+'-'+Date.now()));`;
   onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(script));
  }
- console.log('Verified staging candidate '+expected.sourceSha+(process.argv.includes('--release')?'; acceptance lease closed':''));
+ console.log('Verified staging candidate '+expected.sourceSha+(release?'; candidate lease closed':''));
 }
 module.exports={verifyRenderer};
 if(require.main===module)verify().catch(e=>{console.error(e.message);process.exitCode=1;});
