@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { runtimeAPI } from '../api/runtime-api';
-import { oversightKey } from '../components/approvalOversightModel';
+import { oversightKey, type OversightItem } from '../components/approvalOversightModel';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { deriveSessionActivityState } from '../stores/sessionActivityState';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 
-/** Read requests only for live chats needing input, never scan the entire history. */
+/** Use the authorized action inventory for the badge and the Notifications dialog. */
 export function useNotificationActionCount(deviceId?: string | null, employeeId?: string | null) {
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const targetsKey = useSessionStreamingStore(state => JSON.stringify(
@@ -25,27 +25,46 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
   const query = useQuery({
     queryKey: ['notification-action-count', account, deviceId, employeeId, targetsKey],
     enabled: Boolean(account && deviceId && targets.length),
-    staleTime: 15_000,
     retry: false,
     queryFn: async () => {
       const keys = new Set<string>();
-      const remaining = [...targets];
-      await Promise.all(Array.from({ length: Math.min(3, remaining.length) }, async () => {
-        while (remaining.length) {
-          const target = remaining.shift()!;
-          if (!target.employeeId || !deviceId) throw new Error('Request scope unavailable');
+      const items = new Map<string, OversightItem>();
+      let incomplete = false;
+      if (!deviceId) return { count: keys.size, items: [], incomplete };
+      for (const target of targets) {
+        if (!target.employeeId) {
+          incomplete = true;
+          continue;
+        }
+        try {
           const response = await runtimeAPI.listApprovalOversight(target.sessionId, target.employeeId, { deviceId });
           if (!Array.isArray(response.items) || response.items.some(row =>
-            row.deviceId !== deviceId || row.employeeId !== target.employeeId || row.sessionId !== target.sessionId))
-            throw new Error('Request scope changed');
-          response.items.forEach(row => keys.add(oversightKey(row)));
-          // A chat can await an ordinary reply without a structured question.
-          if (target.awaitingReply && !response.items.some(row => row.kind === 'clarification' || row.kind === 'reply'))
+            row.deviceId !== deviceId || row.employeeId !== target.employeeId || row.sessionId !== target.sessionId)) {
+            incomplete = true;
+            continue;
+          }
+          for (const row of response.items) {
+            const key = oversightKey(row);
+            keys.add(key);
+            items.set(key, row);
+          }
+          // An ordinary reply can lack a structured question, but only the
+          // authorized inventory can supply the row used to open it.
+          if (target.awaitingReply && !response.items.some(row => row.kind === 'clarification' || row.kind === 'reply')) {
             keys.add(JSON.stringify([deviceId, target.employeeId, target.sessionId, 'reply']));
+          }
+        } catch {
+          incomplete = true;
         }
-      }));
-      return keys.size;
+      }
+      return { count: keys.size, items: [...items.values()], incomplete };
     },
   });
-  return { count: targets.length ? (query.isError ? undefined : query.data) : 0, refresh: query.refetch };
+  return {
+    count: targets.length ? (query.data?.incomplete ? undefined : query.data?.count) : 0,
+    items: query.data?.items ?? [],
+    incomplete: query.data?.incomplete === true || query.isError,
+    loading: query.isFetching,
+    refresh: query.refetch,
+  };
 }
