@@ -84,7 +84,7 @@ const BLOG_INDEX_STRUCTURED_DATA = {
   })),
 };
 
-const APP_ROUTE_FALLBACK = <div className="min-h-screen app-background" aria-hidden="true" />;
+const APP_ROUTE_FALLBACK = <div className="min-h-screen bg-white" aria-hidden="true" />;
 const LOCAL_REMOTE_ACCESS_PORT =
   typeof import.meta !== 'undefined' &&
   typeof import.meta.env?.VITE_SUBDOMAIN_PROXY_PORT === 'string' &&
@@ -489,7 +489,7 @@ function App() {
     <Router>
       <AnalyticsListener />
       <SeoListener />
-      <div className="min-h-screen app-background">
+      <div className="min-h-screen bg-white text-black">
         <Suspense fallback={APP_ROUTE_FALLBACK}>
           <Routes>
             {/* Landing page routes (aglit.ai) */}

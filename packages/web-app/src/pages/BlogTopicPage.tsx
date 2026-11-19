@@ -24,18 +24,18 @@ export function BlogTopicPage(): React.JSX.Element {
 
   if (!topic) {
     return (
-      <div className="min-h-screen overflow-y-auto bg-slate-950 bg-gradient-to-br from-slate-950 via-slate-900/70 to-slate-950 text-blue-100">
+      <div className="min-h-screen overflow-y-auto bg-white font-sans text-black">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-12 sm:px-6 lg:px-8">
           <Link
             to="/blog"
-            className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-700 transition-colors hover:text-black"
           >
             <span aria-hidden="true">←</span> {t('webApp.blog.topic.backToBlog')}
           </Link>
-          <h1 className="text-4xl font-semibold text-white">
+          <h1 className="text-4xl font-semibold text-black">
             {t('webApp.blog.topic.notFoundTitle')}
           </h1>
-          <p className="text-blue-200/80">{t('webApp.blog.topic.notFoundBody')}</p>
+          <p className="leading-relaxed text-neutral-600">{t('webApp.blog.topic.notFoundBody')}</p>
         </div>
       </div>
     );
@@ -45,19 +45,19 @@ export function BlogTopicPage(): React.JSX.Element {
   const relatedTopics = BLOG_TOPICS.filter(candidate => candidate.slug !== topic.slug);
 
   return (
-    <div className="min-h-screen overflow-y-auto bg-slate-950 bg-gradient-to-br from-slate-950 via-slate-900/70 to-slate-950 text-blue-100">
+    <div className="min-h-screen overflow-y-auto bg-white font-sans text-black">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-4 py-10 sm:px-6 lg:px-8">
         <header className="space-y-4">
           <Link
             to="/blog"
-            className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-700 transition-colors hover:text-black"
           >
             <span aria-hidden="true">←</span> {t('webApp.blog.topic.backToBlog')}
           </Link>
-          <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">
+          <h1 className="text-4xl font-semibold tracking-tight text-black sm:text-5xl">
             {topic.title}
           </h1>
-          <p className="max-w-3xl text-lg text-blue-200/80">{topic.summary}</p>
+          <p className="max-w-3xl text-lg text-neutral-600">{topic.summary}</p>
         </header>
 
         <main className="space-y-8">
@@ -65,22 +65,22 @@ export function BlogTopicPage(): React.JSX.Element {
             {posts.map(post => (
               <article
                 key={post.slug}
-                className="rounded-2xl border border-blue-400/20 bg-slate-900/60 p-6 shadow-[0_0_40px_rgba(59,130,246,0.12)] backdrop-blur"
+                className="rounded-2xl border border-neutral-200 bg-white p-6"
               >
-                <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-blue-200/70">
+                <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-neutral-500">
                   <span>{new Date(post.publishedAt).toLocaleDateString()}</span>
                   <span>•</span>
                   <span>{post.readTime}</span>
                 </div>
-                <h2 className="text-2xl font-semibold text-white">
-                  <Link to={`/blog/${post.slug}`} className="transition-colors hover:text-cyan-200">
+                <h2 className="text-2xl font-semibold text-black">
+                  <Link to={`/blog/${post.slug}`} className="transition-colors hover:text-black">
                     {post.title}
                   </Link>
                 </h2>
-                <p className="mt-3 text-blue-200/80">{post.summary}</p>
+                <p className="mt-3 text-neutral-600">{post.summary}</p>
                 <Link
                   to={`/blog/${post.slug}`}
-                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-cyan-300 transition-colors hover:text-cyan-200"
+                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-black transition-colors hover:text-black"
                 >
                   {t('webApp.blog.topic.readArticle')} <span aria-hidden="true">→</span>
                 </Link>
@@ -89,10 +89,10 @@ export function BlogTopicPage(): React.JSX.Element {
           </section>
 
           <section
-            className="rounded-2xl border border-blue-400/20 bg-slate-900/50 p-6"
+            className="rounded-2xl border border-neutral-200 bg-white p-6"
             data-analytics-section="related_topics"
           >
-            <h2 className="text-xl font-semibold text-white">
+            <h2 className="text-xl font-semibold text-black">
               {t('webApp.blog.topic.relatedTopicsTitle')}
             </h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -100,10 +100,10 @@ export function BlogTopicPage(): React.JSX.Element {
                 <Link
                   key={relatedTopic.slug}
                   to={`/blog/topic/${relatedTopic.slug}`}
-                  className="rounded-xl border border-blue-300/20 bg-slate-900/60 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/60"
+                  className="rounded-xl border border-neutral-200 bg-white p-4 transition-colors hover:border-neutral-400 hover:bg-neutral-50"
                 >
-                  <h3 className="text-sm font-semibold text-cyan-200">{relatedTopic.title}</h3>
-                  <p className="mt-2 text-sm text-blue-200/80">{relatedTopic.summary}</p>
+                  <h3 className="text-sm font-semibold text-black">{relatedTopic.title}</h3>
+                  <p className="mt-2 text-sm text-neutral-600">{relatedTopic.summary}</p>
                 </Link>
               ))}
             </div>
