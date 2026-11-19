@@ -5,11 +5,12 @@ import type { OversightItem } from './approvalOversightModel';
 import { NativeUserInputCard } from './chat/NativeUserInputCard';
 import { clearAnsweredNativeInput, getChatReplyQuestion } from './chat/nativeUserInputReply';
 
-export function OversightClarification({ row, action, onBusyChange, onAnswered }: {
+export function OversightClarification({ row, action, onBusyChange, onAnswered, onSkip }: {
   row: Extract<OversightItem, { kind: 'clarification' }>;
   action: SessionPausedAction;
   onBusyChange: (value: boolean) => void;
   onAnswered: () => void;
+  onSkip?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState('');
@@ -47,24 +48,30 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered }
       event.preventDefault();
       if (answer.trim()) void submit({ [question.id]: { answers: [answer.trim()] } }).catch(() => {});
     }}>
-      <p className="whitespace-pre-wrap break-words text-sm leading-6">{question.question}</p>
-      {question.options?.length ? <div className="flex flex-wrap gap-2">{question.options.map(option =>
+      <p className="whitespace-pre-wrap break-words text-sm leading-5">{question.question}</p>
+      {question.options?.length ? <div className="flex flex-wrap gap-1.5">{question.options.map(option =>
         <button key={option.label} type="button" disabled={busy} title={option.description}
           onClick={() => setAnswer(option.label)}
-          className={`min-h-10 rounded-lg border px-3 text-sm ${answer === option.label ? 'border-neutral-900 bg-neutral-100' : 'border-neutral-200'}`}>
+          className={`min-h-9 rounded-lg border px-2.5 text-xs font-medium ${answer === option.label ? 'border-neutral-900 bg-neutral-100' : 'border-neutral-200'}`}>
           {option.label}
         </button>)}</div> : null}
-      <label className="block text-xs font-medium">Your clarification
+      <label className="block">
+        <span className="sr-only">Your clarification</span>
         <textarea value={answer} onChange={event => setAnswer(event.target.value)} disabled={busy}
-          rows={3} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white p-3 text-base text-neutral-950"
+          rows={2} className="block w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400"
           placeholder="Write your answer…" />
       </label>
-      <button type="submit" disabled={busy || !answer.trim()}
-        className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-50">
-        {busy ? 'Sending…' : 'Send clarification'}
-      </button>
+      <div className="flex items-center gap-2">
+        <button type="submit" disabled={busy || !answer.trim()}
+          className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-40">
+          {busy ? 'Sending…' : 'Send clarification'}
+        </button>
+        {onSkip && <button type="button" disabled={busy} onClick={onSkip}
+          className="min-h-10 rounded-lg px-3 text-sm font-medium text-neutral-600 hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400">Skip</button>}
+      </div>
     </form> : action?.userInputRequest ?
-      <NativeUserInputCard request={action.userInputRequest} onAnswer={submit} /> : null}
+      <div><NativeUserInputCard request={action.userInputRequest} onAnswer={submit} />
+        {onSkip && <button type="button" disabled={busy} onClick={onSkip} className="min-h-10 rounded-lg px-3 text-sm text-neutral-600 hover:bg-neutral-100">Skip</button>}</div> : null}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;
 }

@@ -52,6 +52,7 @@ const toAuditTimestamp = (value: unknown): number | undefined => {
 
 interface ToolDetailDialogProps {
   approvalNavigation?: ReactNode;
+  approvalSecondaryAction?: ReactNode;
   inlineApproval?: boolean;
   canDecide?: boolean;
   approvalContext?: ReactNode;
@@ -137,6 +138,7 @@ NODE`;
  */
 function ToolDetailDialogComponent({
   approvalNavigation,
+  approvalSecondaryAction,
   inlineApproval = false,
   canDecide = true,
   approvalContext,
@@ -754,6 +756,7 @@ function ToolDetailDialogComponent({
       </form>
     ) : (
       <div className="flex items-center justify-end gap-2">
+        {approvalSecondaryAction}
         <button
           type="button"
           className={`${approvalButtonBase} ${secondaryFooterButtonClass}`}

@@ -4,7 +4,7 @@ import { Bell, CircleAlert } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 
 import { runtimeAPI } from '../api/runtime-api';
-import { usePersistedTaskMetadata } from '../hooks/usePersistedTaskTitle';
+import { NotificationChatLink } from './NotificationChatLink';
 import { buildExecutionFromPendingApprovalModel } from '../stores/toolPresentationStore';
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
@@ -36,13 +36,14 @@ export interface ApprovalOversightDialogProps {
 
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
 
-function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, onResolved }: {
+function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, onResolved, onSkip }: {
   row: OversightItem;
   busy: 'approve' | 'reject' | null;
   onClose: () => void;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<void>;
   onReplyBusyChange: (value: boolean) => void;
   onResolved: () => void;
+  onSkip?: () => void;
 }) {
   const { id, deviceId, employeeId, sessionId, kind } = row;
   const [pending, setPending] = useState<SessionPausedAction>();
@@ -56,7 +57,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
     setPending(undefined);
     const scope = { deviceId, employeeId, sessionId };
     void runtimeAPI.instance.getChat(sessionId, employeeId,
-      { includeMessages: false, includeToolExecutions: false }, deviceId,
+      { includeMessages: false, includeToolExecutions: true, toolExecutionLimit: 1 }, deviceId,
       { revalidateAuthorization: true, timeoutMs: 10_000, signal: controller.signal })
       .then(response => {
         if (controller.signal.aborted) return;
@@ -74,21 +75,13 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
     return () => controller.abort();
   }, [id, deviceId, employeeId, sessionId, kind, retry]);
 
-  const { data: task } = usePersistedTaskMetadata({
-    taskId: row.taskId, sessionId, employeeId, deviceId,
-    enabled: !row.ticketId || !row.taskName,
-  });
-  const taskContext = [row.ticketId || task?.ticketLabel || row.taskId, row.taskName || task?.title]
-    .filter(Boolean).join(' · ');
   if (row.kind === 'reply') return (
     <>
-      {taskContext && <p className="text-sm font-semibold">{taskContext}</p>}
-      <OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} />
+      <OversightReply row={row} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSkip={onSkip} />
     </>
   );
   if (error) return (
     <div className="space-y-2">
-      {taskContext && <p className="text-sm font-medium">{taskContext}</p>}
       <p role="alert" className="text-sm text-red-700">{error}</p>
       <button type="button" className={button} onClick={() => setRetry(count => count + 1)}>Retry request</button>
     </div>
@@ -97,8 +90,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 
   if (row.kind === 'clarification') return (
     <>
-      {taskContext && <p className="text-sm font-medium">{taskContext}</p>}
-      {pending.userInputRequest ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} /> :
+      {pending.userInputRequest ? <OversightClarification row={row} action={pending} onBusyChange={onReplyBusyChange} onAnswered={onResolved} onSkip={onSkip} /> :
         <p className="whitespace-pre-wrap break-words text-sm">{row.question}</p>}
     </>
   );
@@ -108,7 +100,6 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
       {!row.canApprove && row.denialReason && <p className="text-sm text-neutral-600">{row.denialReason}</p>}
       <ToolDetailDialog
         inlineApproval
-        approvalContext={taskContext}
         execution={buildExecutionFromPendingApprovalModel(pending)}
         pendingApproval={pending}
         approvalRequest={resolvePendingApprovalRequest(pending) || row.reason}
@@ -116,6 +107,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
         onClose={onClose}
         onApprove={() => void onDecision(row, 'approve')}
         onReject={reason => void onDecision(row, 'reject', reason)}
+        approvalSecondaryAction={onSkip ? <button type="button" className={button} disabled={Boolean(busy)} onClick={onSkip}>Skip</button> : undefined}
         isApproving={busy === 'approve'}
         isRejecting={busy === 'reject'}
         canDecide={row.canApprove}
@@ -186,27 +178,28 @@ export function ApprovalOversightDialog({
   const close = () => { if (!inFlight.current) onClose(); };
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
-      showHeaderIcon={false} maxWidth="3xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 sm:px-6">
-      <DialogTabs label="Notifications" value={tab} onChange={value => setTab(value as typeof tab)} items={[
+      showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 pb-5 sm:px-6">
+      <DialogTabs compact label="Notifications" value={tab} onChange={value => setTab(value as typeof tab)} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
       <div hidden={tab !== 'updates'}>
-        {tab === 'updates' && <NotificationUpdates />}
+        {tab === 'updates' && <NotificationUpdates onOpenChat={close} />}
       </div>
-      <div hidden={tab !== 'attention'} className="space-y-4">
-        {notice && <p role="status" className="text-sm text-neutral-600">{notice}</p>}
+      <div hidden={tab !== 'attention'} className="space-y-3">
         {selected ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <a className="text-sm font-medium text-neutral-700 underline" href={selected.chatPath}>Open original chat</a>
-              {nextRequest && <button type="button" className={button} disabled={Boolean(busy || sendingReply)} onClick={() => {
-                setSelectedKey(oversightKey(nextRequest));
-                setError('');
-              }}>Skip for now</button>}
+            <div className="flex items-start justify-between gap-3">
+              <NotificationChatLink {...selected} href={selected.chatPath} onOpen={close} />
+              <span className="shrink-0 pt-0.5 text-xs tabular-nums text-neutral-400">{requests.indexOf(selected) + 1} / {requests.length}</span>
             </div>
             <OversightRequest key={currentKey} row={selected} onClose={close} busy={busy}
-              onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)} />
+              onDecision={decide} onReplyBusyChange={markReplyBusy} onResolved={() => finish(selected)}
+              onSkip={nextRequest ? () => {
+                if (inFlight.current) return;
+                setSelectedKey(oversightKey(nextRequest));
+                setError('');
+              } : undefined} />
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           </>
         ) : !notice && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
@@ -216,6 +209,7 @@ export function ApprovalOversightDialog({
             onRefresh();
           }}>Refresh</button>
         </div>
+        {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
       </div>
       </DialogTabs>
     </Dialog>

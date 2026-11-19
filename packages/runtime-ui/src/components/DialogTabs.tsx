@@ -1,17 +1,18 @@
 import { useId, type ReactNode } from 'react';
 
 /** Shared account-dialog navigation: sidebar on desktop, tabs on narrow screens. */
-export function DialogTabs({ label, value, onChange, items, children }: {
+export function DialogTabs({ label, value, onChange, items, children, compact = false }: {
   label: string;
   value: string;
   onChange(value: string): void;
   items: { id: string; label: ReactNode; icon: ReactNode }[];
   children: ReactNode;
+  compact?: boolean;
 }) {
   const id = useId();
-  return <div className="settings-section-shell grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
+  return <div className={`settings-section-shell grid gap-4 ${compact ? '' : 'sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]'}`}>
     <nav role="tablist" aria-label={label}
-      className="flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pr-3"
+      className={`flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 ${compact ? '' : 'sm:flex-col sm:border-b-0 sm:border-r sm:pr-3'}`}
       onKeyDown={event => {
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const current = tabs.findIndex(tab => tab === event.target);
@@ -30,7 +31,7 @@ export function DialogTabs({ label, value, onChange, items, children }: {
         className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold ${
           value === item.id ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-100'
         }`}>
-        {item.icon}<span className="whitespace-nowrap sm:whitespace-normal">{item.label}</span>
+        {item.icon}<span className={compact ? 'whitespace-nowrap' : 'whitespace-nowrap sm:whitespace-normal'}>{item.label}</span>
       </button>)}
     </nav>
     <section id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${value}`} className="min-w-0">{children}</section>

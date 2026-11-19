@@ -9,6 +9,7 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { VirtualList } from './shared/VirtualList';
 import { ExpandableText } from './shared/ExpandableText';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
+import { NotificationChatLink } from './NotificationChatLink';
 
 const client = createDesktopPublicApiClient();
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
@@ -45,7 +46,7 @@ async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortS
 }
 
 /** Reads the authenticated user's durable history and resolves private text on its owning device. */
-export function NotificationUpdates() {
+export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void }) {
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [filter, setFilter] = useState<'participants' | 'all'>('all');
   const identity = useTaskQueryIdentity();
@@ -90,14 +91,14 @@ export function NotificationUpdates() {
       {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
       {!loading && !error && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
       <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
-        {row => <NotificationRow row={row} identityKey={identity.key} />}
+        {row => <NotificationRow row={row} identityKey={identity.key} onOpenChat={onOpenChat} />}
       </VirtualList>
       {history.hasNextPage && <button type="button" className={button} disabled={loading} onClick={() => void history.fetchNextPage()}>Load older updates</button>}
     </div>
   );
 }
 
-const NotificationRow = memo(function NotificationRow({ row, identityKey }: { row: PushNotificationAuditRecord; identityKey: string }) {
+const NotificationRow = memo(function NotificationRow({ row, identityKey, onOpenChat }: { row: PushNotificationAuditRecord; identityKey: string; onOpenChat?: () => void }) {
   const presentation = useQuery({
     queryKey: ['notification-presentation', identityKey, row.id, row.attention],
     enabled: row.body === privatePushBody && Boolean(row.attention?.eventId),
@@ -119,19 +120,21 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey }: { ro
             : undefined;
           const content = <>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h3 className="min-w-0 break-words text-sm font-semibold text-neutral-950">{title || 'Notification'}</h3>
-              <time className="text-xs text-neutral-500" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
+              <h3 className="min-w-0 break-words text-xs font-medium text-neutral-500">{target ? notificationTitle[row.type] : title || 'Notification'}</h3>
+              <time className="shrink-0 text-xs text-neutral-400" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
             </div>
-            {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-6 text-neutral-600">
-              {href && <a href={href} className="mt-4 inline-block text-sm font-medium underline">Open original chat</a>}
+            {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-neutral-600">
+
             </ExpandableText>}
-            {href && redacted && !details && <span className="mt-1 block text-sm text-neutral-600">Open original chat</span>}
+
           </>;
           return <div className="border-b border-neutral-200">
             {href ? (
-              <div className="rounded-lg px-2 py-3">
+              <div className="py-3">
+                <div className="mb-1"><NotificationChatLink deviceId={target!.deviceId} employeeId={target!.employeeId}
+                  sessionId={target!.sessionId} taskId={target!.taskId} taskName={target!.taskName} ticketId={target!.ticketId} href={href} onOpen={onOpenChat} /></div>
                 {content}
-                <a href={href} className="mt-2 inline-block text-xs font-medium text-neutral-600 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">Open original chat</a>
+
               </div>
             ) : <div className="px-2 py-3">{content}</div>}
           </div>;
