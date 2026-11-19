@@ -13,9 +13,9 @@ function canonical(file){
   if(p===path.dirname(p))break;
  }
 }
-function read(file){
+function read(file,{publishedManifest=false}={}){
  canonical(file);const s=fs.lstatSync(file);
- need(s.isFile()&&s.nlink===1&&s.uid===process.getuid()&&!(s.mode&0o077)&&s.size<=8*1024*1024);
+ need(s.isFile()&&s.nlink===1&&s.uid===process.getuid()&&!(s.mode&(publishedManifest?0o022:0o077))&&s.size<=8*1024*1024);
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const b=fs.readFileSync(fd),after=fs.fstatSync(fd),last=fs.lstatSync(file);
   need(s.ino===after.ino&&s.ino===last.ino&&s.size===b.length&&s.mtimeMs===after.mtimeMs&&s.mtimeMs===last.mtimeMs);
@@ -344,6 +344,36 @@ function createCustody({hardwareUuid,processIdentity}={}){
    receipt.artifactSha256===saved.artifactSha256;
  }
  function publicResult(value){return {version:value.version,owner:value.owner,bindingSha256:value.bindingSha256,status:value.status,receiptSha256:value.proof?.receiptSha256};}
+ function rolledBackLease(state,root,saved,decision,hash){
+  need(decision.value.version===1&&decision.value.phase==='install-started'&&decision.value.bindingSha256===hash,'Exact original installer decision required');
+  const receiver=decision.value.receiver;
+  need(Number.isSafeInteger(receiver?.pid)&&receiver.pid>1&&typeof receiver.birth==='string','Exact original installer occurrence required');
+  try{process.kill(receiver.pid,0);throw Error('Original Staging installer still owns the transfer');}
+  catch(error){if(error.code!=='ESRCH')throw error;}
+  const live=fs.realpathSync(path.join(state,'current'));
+  need(['a','b'].some(slot=>live===path.join(state,'releases',slot))&&!fs.existsSync(path.join(state,'current.next')),'Original restored Staging slot required');
+  const current=read(path.join(live,'manifest.json'),{publishedManifest:true});
+  need(current.value.sourceSha!==saved.value.sourceSha&&current.sha256!==saved.value.artifactSha256,'Previous Staging revision must be restored');
+  const expected=path.join(state,'candidate.lock'),archived=path.join(root,'candidate-lease');
+  const lease=directory(fs.existsSync(archived)?archived:expected);
+  const owner=read(path.join(lease,'owner.json')).value;
+  need(owner.version===1&&owner.transferOwner===saved.value.owner&&owner.sourceSha===saved.value.sourceSha&&owner.artifactSha256===saved.value.artifactSha256,'Original rolled-back candidate binding differs');
+  const previous=path.join(lease,'ingress.previous.plist');
+  const plist=path.join(require('node:os').homedir(),'Library/LaunchAgents/ai.aglit.staging.tls-gateway.plist');
+  for(const file of [previous,plist]){
+   canonical(file);const stat=fs.lstatSync(file);
+   need(stat.isFile()&&stat.uid===process.getuid()&&stat.nlink===1&&stat.size<=65536,'Original ingress configuration required');
+  }
+  need(fs.readFileSync(previous).equals(fs.readFileSync(plist)),'Previous ingress configuration must be restored');
+  const probe=require('node:child_process').execFileSync('/usr/bin/curl',['--fail','--silent','--max-time','6','https://staging.aglit.ai/__aglit_staging_revision'],{encoding:'utf8',maxBuffer:8192,timeout:8000});
+  const served=JSON.parse(probe);
+  need(served.sourceSha===current.value.sourceSha&&served.artifactSha256===current.sha256,'Restored Staging revision is not yet serving');
+  need(read(path.join(root,'decision.json')).sha256===decision.sha256&&fs.realpathSync(path.join(state,'current'))===live&&
+    read(path.join(live,'manifest.json'),{publishedManifest:true}).sha256===current.sha256,'Staging rollback evidence changed');
+  if(lease===expected){fs.renameSync(lease,archived);syncDirectory(root);syncDirectory(state);}
+  else need(!fs.existsSync(expected),'Unexpected replacement candidate lease');
+  return {sourceSha:served.sourceSha,artifactSha256:served.artifactSha256,receiver};
+ }
  function recover(state,owner,hash,proof,replacement){
   host(state);need(uuid.test(owner)&&hex.test(hash));
   const archive=path.join(state,'closed-transfers'),closed=path.join(archive,owner);if(fs.existsSync(archive))directory(archive);
@@ -352,7 +382,11 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(proof?.kind==='staging-native-exit-v1'&&same(proof.producer,saved.value.producer)&&hex.test(proof.receiptSha256)&&
    Number.isInteger(proof.exitCode)&&proof.exitCode!==0&&Number.isFinite(Date.parse(proof.completedAt)),'Matching original failed native exit attestation required');
   const decision=read(path.join(root,'decision.json'));
-  if(decision.value.phase==='upload-aborted'){
+  let rolledBack;
+  if(decision.value.phase==='install-started'&&!fs.existsSync(path.join(root,'receiver-exit.json'))){
+   requireReplacement(saved.value.producer,replacement);
+   rolledBack=rolledBackLease(state,root,saved,decision,hash);
+  }else if(decision.value.phase==='upload-aborted'){
    // Only the normal successor uses a different intake. The old writer may
    // still hold its original path, and the exclusive decision fences its installer.
    requireReplacement(saved.value.producer,replacement);
@@ -369,7 +403,7 @@ function createCustody({hardwareUuid,processIdentity}={}){
     'Original receiver failure before slot writes is not confirmed');
   }
   directory(archive,true);
-  const result={version:1,owner,bindingSha256:hash,status:'failed-transfer-closed',proof};
+  const result={version:1,owner,bindingSha256:hash,status:'failed-transfer-closed',proof,...(rolledBack?{rolledBack}:{})};
   const journal=path.join(root,'recovery.json');if(fs.existsSync(journal))need(same(read(journal).value,result));else exclusive(journal,result);
   // Keep the complete small custody bundle as a replay fence. Candidate and
   // incoming artifact are untouched; a new deployment still needs admission.

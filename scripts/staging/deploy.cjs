@@ -100,7 +100,8 @@ function readOnTarget(selected,script){
 }
 async function confirmInstallAfterDisconnect(selected,binding,hash){
  const script=quote(selected.nodeBinary)+' -e '+quote(receiverScript('installed',[binding.owner,hash]));
- for(let attempt=0;attempt<5;attempt++){
+ const deadline=Date.now()+120000;
+ do{
   try{
    // The API restart can close its own SSH tunnel before returning the exit
    // status. Reconnect to read the original receipt without starting an installer.
@@ -112,8 +113,8 @@ async function confirmInstallAfterDisconnect(selected,binding,hash){
     }
    }
   }catch{/* The original endpoint may still be restarting. */}
-  if(attempt<4)await new Promise(resolve=>setTimeout(resolve,2000));
- }
+  if(Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,2000));
+ }while(Date.now()<deadline);
  return false;
 }
 async function recoverTransfer(owner,hash){
@@ -190,7 +191,20 @@ async function deploy(reuseOnly=false){
   }
   installStarted=true;
   try{
-   onTarget(selected,quote(selected.nodeBinary)+' '+remoteIntake+'/artifact/install.cjs '+quote(owner)+' '+quote(bindingHash));
+   const install=remoteIntake+'/artifact/install.cjs';
+   if(selected.mode==='aglit-ssh'){
+    // The installer restarts the service carrying its own SSH session. Keep
+    // its lifetime and original log on the receiver and verify the receipt.
+    const detached="const fs=require('node:fs'),path=require('node:path');"+
+     "const [entry,owner,hash]=process.argv.slice(1),root=path.dirname(path.dirname(entry));"+
+     "const log=fs.openSync(path.join(root,'install.log'),'wx',0o600);"+
+     "const child=require('node:child_process').spawn(process.execPath,[entry,owner,hash],"+
+     "{detached:true,stdio:['ignore',log,log]});fs.closeSync(log);"+
+     "child.once('spawn',()=>child.unref());";
+    onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(detached)+' '+install+' '+quote(owner)+' '+quote(bindingHash));
+    if(!await confirmInstallAfterDisconnect(selected,binding,bindingHash))
+     throw Error('The original detached Staging install is unconfirmed; inspect the receiver install log.');
+   }else onTarget(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash));
   }catch(error){
    if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash))throw error;
    console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
