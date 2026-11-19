@@ -3711,7 +3711,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 .aglit-web-mini-chat.aglit-remote-chat-light-theme .chat-input-textarea-theme {
-  background: rgb(255 255 255 / 0.58) !important;
+  background: var(--aglit-glass-chat-input-bg, rgb(255 255 255 / 0.58)) !important;
 }
 
 .aglit-new-chat-composer-surface {
@@ -3726,7 +3726,7 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
 }
 
 .aglit-new-chat-composer-surface .aglit-new-chat-composer {
-  background: rgb(255 255 255 / 0.62);
+  background: var(--aglit-glass-chat-input-bg, rgb(255 255 255 / 0.62));
   border-color: rgb(255 255 255 / 0.8);
   box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
     inset 0 1px 0 rgb(255 255 255 / 0.85), 0 2px 8px rgb(15 23 42 / 0.06);
@@ -3748,7 +3748,12 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   }
 }
 
-/* Mobile keeps the compact input without a second glass frame around it. */
+/* Mobile keeps opaque input fields without a second glass frame around them. */
+html[data-aglit-mobile-layout='true'],
+html.aglit-mobile-webview-embed {
+  --aglit-glass-chat-input-bg: #fff;
+}
+
 html[data-aglit-mobile-layout='true'] .aglit-new-chat-composer-surface,
 html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
   padding: 0;
@@ -3760,6 +3765,10 @@ html.aglit-mobile-webview-embed .aglit-new-chat-composer-surface {
 }
 
 @media (max-width: 640px) {
+  html {
+    --aglit-glass-chat-input-bg: #fff;
+  }
+
   .aglit-new-chat-composer-surface {
     padding: 0;
     border: 0;
