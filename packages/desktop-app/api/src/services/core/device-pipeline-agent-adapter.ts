@@ -146,7 +146,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const {run, owner} = await workflowBinding(input.attemptId);
       if (run.taskId !== input.taskId || run.ownerId !== input.ownerId || run.sessionId !== input.sessionId ||
           owner.employeeId !== input.employeeId || !['running','starting'].includes(run.state) ||
-          getSessionPauseState(run.sessionId)?.pausedByUser === true)
+          getSessionPauseState(run.sessionId)?.pausedByUser === true ||
+          getActiveProviderInvocations(true).some(item => item.sessionId === run.sessionId &&
+            item.employeeId === owner.employeeId && item.pausedByUser === true))
         throw Error('Invalid current Pipeline workflow execution context');
       const task = await tasks.getTaskForExecution(run.taskId);
       const active = await runtime.getActiveByTaskId(run.taskId);
@@ -381,13 +383,16 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       let reported = isPipelineWorkflow ? await readWorkflowResult(run.id) : null;
       const detailBefore = await tasks.getTaskRunDetail(run.taskId, run.id);
       const selectedTask = await tasks.getTaskForExecution(run.taskId);
-      const pausedByUser = !!run.sessionId && getSessionPauseState(run.sessionId)?.pausedByUser === true;
+      const invocationSnapshots = getActiveProviderInvocations(true);
+      const pausedByUser = !!run.sessionId && (getSessionPauseState(run.sessionId)?.pausedByUser === true ||
+        invocationSnapshots.some(item => item.sessionId === run!.sessionId &&
+          item.employeeId === reference.employeeId && item.pausedByUser === true));
       const lifecycle = run.sessionId ? await storage.taskRuntime<TaskSessionLifecycle | null>(
         'session.lifecycle.get', {employeeId:owner.employeeId,sessionId:run.sessionId}) : null;
       const freshLifecycle = !!lifecycle && lifecycle.employee_id === owner.employeeId &&
         lifecycle.session_id === run.sessionId && !!detailBefore &&
         lifecycle.updated_at >= Date.parse(detailBefore.run.startedAt);
-      const unattendedApproval = getActiveProviderInvocations(true).some(item =>
+      const unattendedApproval = invocationSnapshots.some(item =>
         item.sessionId === run!.sessionId && item.employeeId === reference.employeeId &&
         item.taskId === run!.taskId && item.hasPendingApproval === true);
       if (isPipelineWorkflow && !reported && !pausedByUser && selectedTask?.status === 'active' &&
