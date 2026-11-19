@@ -32,7 +32,7 @@ export type ModelAccountQuotaSnapshot = {
   windows: { usedPercent: number; windowSeconds: number; resetAt?: number }[];
   checkedAt: number;
 };
-export type LocalModelConnection = ModelConnection & { credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type LocalModelConnection = ModelConnection & { acquireNativeVoice?(): Promise<NativeVoiceAccount>; credentialInfo?: ModelCredentialInfo; quota?: ModelAccountQuotaSnapshot; readNativeVoice?(): Promise<NativeConsumerVoiceBinding>; readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   nativeVoiceConnection?(): Promise<string | null>;
@@ -70,6 +70,19 @@ export class ModelConnectionService {
     const state = await this.state();
     const requested = connectionId ?? state.preferred_connection_id;
     const local = await this.local(requested?.startsWith('local:') ? requested : undefined);
+    const pool = local.find(value => value.id === requested && value.acquireNativeVoice);
+    if (pool) {
+      if (!pool.available || pool.native_voice !== true) throw unavailable();
+      const account = await pool.acquireNativeVoice!();
+      const assertCurrent = async () => {
+        await this.deps.assertOwner();
+        await assertVoicePreference();
+        if ((await this.state()).preferred_connection_id !== state.preferred_connection_id) throw unavailable();
+        await account.assertCurrent();
+      };
+      await assertCurrent();
+      return { ...account, assertCurrent, headers: async () => { await assertCurrent(); return account.headers(); } };
+    }
     if (requested?.startsWith('account:')) {
       const account = flattenModelConnections(local.map(value => this.accountView(value))).find(value => value.id === requested);
       if (!account?.available || !account.routing_connection_id) throw unavailable();
