@@ -35,7 +35,7 @@ export const attachTodoProgressHints = (
 ): CallToolResult => {
   const checkpoint = isTodoCompletionCheckpoint(options.toolId, options.action);
   const selected = resolveAgentHints(options.hints).filter((hint, index) => {
-    if (!hint.enabled) return false;
+    if (!hint.enabled || hint.trigger === 'message_send') return false;
     if (hint.id === 'live-stream-thumbnail') {
       const hasFocusableThumbnail = result.structuredContent?.focusSupported === true &&
         typeof result.structuredContent.imageAssetUri === 'string';

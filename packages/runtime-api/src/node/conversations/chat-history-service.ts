@@ -4401,6 +4401,7 @@ ${toolsList}
         metadata.source === 'todo_completed' ||
         metadata.source === 'respond_to_user' ||
         metadata.source === 'request_clarification' ||
+        metadata.source === 'native_user_input' ||
         metadata.source === 'speak'
       );
     };
@@ -4570,7 +4571,8 @@ ${toolsList}
           });
         }
         // Extract messageType from metadata ('thought' or 'message')
-        const messageType = providerMessageType(entry.role, entry.metadata);
+        const messageType = entry.metadata?.source === 'native_user_input'
+          ? 'message' : providerMessageType(entry.role, entry.metadata);
         // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
         const preservedMetadata =
           entry.metadata && typeof entry.metadata === 'object'

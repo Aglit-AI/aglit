@@ -98,6 +98,8 @@ export function ApprovalRequestFallback({
 }): React.ReactElement {
   // Native scripts and protected payloads can contain credential literals. Show
   // the supplied title and routing fields; never parse code to guess a target.
+  // Execute requests can discover apps or bind targets inside the script, so
+  // absent outer routing fields do not establish a missing execution target.
   const safeArgs = nativeComputer
     ? Object.fromEntries(Object.entries(args).filter(([key]) =>
         ['action', 'device_id', 'app_id', 'window_id', 'target_variable', 'stream_id', 'response'].includes(key)))
@@ -107,7 +109,6 @@ export function ApprovalRequestFallback({
   const approvalRequest = nativeComputer && typeof args.x_aglit_ai_approval_request === 'string'
     ? args.x_aglit_ai_approval_request.trim().slice(0, 1_000)
     : '';
-  const hasNativeTarget = ['app_id', 'window_id', 'target_variable', 'stream_id'].some(key => safeArgs[key]);
   const nativeRows = argumentRows.filter(row => row.label !== 'Action');
   const rows =
     nativeComputer
@@ -134,12 +135,6 @@ export function ApprovalRequestFallback({
               {approvalRequest || reason?.trim() || requestTitle || actionLabel?.trim() || 'Computer automation'}
             </p>
           </div>
-          {!hasNativeTarget ? (
-            <p className="break-words rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-amber-950" role="status">
-              <span className="font-medium">App or window not specified.</span>{' '}
-              The target cannot be confirmed from this request.
-            </p>
-          ) : null}
           {rows.length > 0 ? (
             <dl className="min-w-0 space-y-1.5 border-t border-neutral-200 pt-2">
               {rows.map(row => (

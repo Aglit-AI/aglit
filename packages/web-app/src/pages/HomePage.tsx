@@ -1,9 +1,11 @@
 import { publicWebUrl } from '../publicWebEnvironment';
+import {TailscaleIcon} from '../../../shared-ui/src/components/TailscaleIcon';
 import {useLoginProviders} from '../../../host-setup-shared/src/account-server/useLoginProviders';
 import { AuthenticationDialogHeader } from '../../../shared-ui/src/components/AuthenticationDialogHeader';
 import { desktopOAuthCallbackTarget } from '@aglit-ai/host-setup-shared/desktop-oauth-callback';
 import {
   type FormEvent,
+  Fragment,
   Suspense,
   lazy,
   useCallback,
@@ -636,7 +638,6 @@ function MarketingHomePage() {
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
   const loginOrigin = new URL(API_BASE_URL, typeof window === 'undefined' ? HOME_ORIGIN : window.location.origin).origin;
   const loginOptions = useLoginProviders(loginOrigin, isLoginDialogOpen);
-  const hasLoginProvider = (id: string) => loginOptions.providers.some(provider => provider.id === id && provider.protocol === 'native');
   const [isLoginDialogEmailMode, setIsLoginDialogEmailMode] = useState(false);
   const loginDialogSurface: 'marketing_nav' = 'marketing_nav';
   const [pendingPostLoginRedirect, setPendingPostLoginRedirect] = useState<string | null>(() =>
@@ -2172,8 +2173,9 @@ function MarketingHomePage() {
                 <div className="space-y-3 bg-white px-8 pb-8 text-black">
                   {loginOptions.loading ? <p role="status">Loading sign-in options…</p> : null}
                   {loginOptions.error ? <p role="alert">{loginOptions.error} <button type="button" onClick={loginOptions.reload}>Retry</button></p> : null}
-                  {loginOptions.providers.filter(provider => provider.protocol === 'oidc').map(provider => <button key={provider.id} type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="flex w-full items-center justify-center rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50">Continue with {provider.displayName}</button>)}
-                  {hasLoginProvider('email') ? (
+                  {loginOptions.providers.map(provider => <Fragment key={provider.id}>
+                  {provider.protocol === 'oidc' ? <button type="button" onClick={() => window.location.assign(loginOrigin + '/auth/providers/' + encodeURIComponent(provider.id) + '/start')} className="flex w-full items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50">{provider.id === 'tailscale' ? <TailscaleIcon/> : provider.iconUrl ? <img src={provider.iconUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4"/> : null}Continue with {provider.displayName}</button> : null}
+                  {provider.protocol === 'native' && provider.id === 'email' ? (
                   <button
                     type="button"
                     onClick={openLoginEmailDialog}
@@ -2182,7 +2184,7 @@ function MarketingHomePage() {
                     <span>Email</span>
                   </button>
                   ) : null}
-                    {hasLoginProvider('google') ? (
+                    {provider.protocol === 'native' && provider.id === 'google' ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -2216,7 +2218,7 @@ function MarketingHomePage() {
                       <span>Continue with Google</span>
                     </button>
                     ) : null}
-                    {hasLoginProvider('apple') ? (
+                    {provider.protocol === 'native' && provider.id === 'apple' ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -2238,6 +2240,7 @@ function MarketingHomePage() {
                       <span>Continue with Apple</span>
                     </button>
                     ) : null}
+                  </Fragment>)}
                   {loginAuthError && <p className="text-sm text-rose-300">{loginAuthError}</p>}
                 </div>
               </>

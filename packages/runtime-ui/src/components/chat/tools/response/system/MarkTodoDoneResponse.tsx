@@ -79,6 +79,9 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofP
     resolveProofPreviewUri(
       typedResult?.proof ? (typedResult.proof as Record<string, unknown>) : null
     ) ?? resolveProofPreviewUri(argsProof);
+  const proofAssetUri = typedResult?.proof?.assetUri ?? readTrimmedString(argsProof?.assetUri);
+  const hasPlayableProof = /\.(?:mp4|m4v|mov|webm|ogv|aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i.test(proofAssetUri ?? '');
+  const showSourcePreview = Boolean(proofPreview && (!proofImageAssetUri || hasPlayableProof));
   const proofLabel =
     toUserFacingProofLabel(typedResult?.proof?.displayName) ||
     toUserFacingProofLabel(typedResult?.proof?.caption) ||
@@ -93,9 +96,9 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofP
         <ExpandableText
           text={[todoLabel, completionSummary, typedResult?.cancelledReason || args.cancelledReason, proofLabel].filter(Boolean).join('\n\n') || t(isCancelled ? 'toolResponse.todoCancelled' : 'toolResponse.todoCompleted')}
           title={isCancelled ? 'To-do cancellation' : 'To-do completion'}
-          image={proofImageAssetUri ? { src: proofImageAssetUri, alt: 'To-do proof', previewOnly: Boolean(proofPreview) } : undefined}
+          image={proofImageAssetUri ? { src: proofImageAssetUri, alt: 'To-do proof', previewOnly: showSourcePreview } : undefined}
         >
-          {proofPreview ? <div className="mt-4 min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
+          {showSourcePreview ? <div className="mt-4 min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
         </ExpandableText>
       </div>
     );

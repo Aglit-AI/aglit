@@ -6,7 +6,32 @@ import { TimelineToolPreviewProvider } from '../components/chat/tool-previews/Ti
 const code = `export function greeting(name: string) {\n  return \`Hello, \${name}!\`;\n}\n\nconsole.log(greeting('Aglit'));`;
 const promotionArgs = { pipeline_id: 'website', run_id: 'preview-run', source_commit: 'a'.repeat(40), environment: 'staging', request_id: 'preview-promotion' };
 const promotionRun = { id: 'preview-run', sourceCommit: 'a'.repeat(40), nodes: [{ key: 'build', name: 'Build' }, { key: 'staging', name: 'Staging' }, { key: 'production', name: 'Production' }], commands: [{ key: 'build', status: 'succeeded', attempts: [{ attempt: 1, closureConfirmed: true }] }, { key: 'staging', status: 'pending', attempts: [] }, { key: 'production', status: 'pending', attempts: [] }], promotionReceipts: [{ requestId: 'preview-promotion', binding: { runId: 'preview-run', sourceCommit: 'a'.repeat(40), environment: 'staging' }, commandIds: ['staging'] }] };
+const exampleCapacity = {
+  status: 'available', observed_at: '2026-11-19T22:56:18Z', incomplete: false,
+  active_count: 2, queued_count: 1, paused_count: 0,
+  device: { metrics_captured_at: '2026-11-19T22:56:18Z', cpu_percent: 96.8,
+    memory_percent: 82.8, disk_free_bytes: 320765931520, active_provider_count: 9,
+    max_concurrent_providers: null, available_provider_slots: null,
+    load_status: 'pressured', resource_pressure: { pressured: true } },
+};
 const cases = [
+  { label: 'Computer resources', tool: 'p1_employee', action: 'computer_load', name: 'Employees',
+    reason: 'Check available resources.', args: {},
+    result: { success: true, action: 'computer_load', employee: { name: 'Agle' }, capacity: exampleCapacity } },
+  { label: 'Team resources', tool: 'p1_employee', action: 'list', name: 'Employees',
+    reason: 'Find an available computer.', args: {},
+    result: { success: true, action: 'list', employees: [], teammates: [
+      { name: 'Mike', capacity: { ...exampleCapacity, active_count: 0, queued_count: 0,
+        device: { ...exampleCapacity.device, cpu_percent: 46, memory_percent: 73,
+          disk_free_bytes: 21316653056, active_provider_count: 0, load_status: 'nominal',
+          resource_pressure: { pressured: false } } } }] } },
+  { label: 'Tool documentation', tool: 'p1_system', action: 'view_action_input_schema', name: 'System',
+    reason: 'Inspect supported inputs.', args: { tool_name: 'p1_employee', tool_action: 'computer_load' },
+    result: { toolName: 'p1_employee', toolAction: 'computer_load', inputSchema: {
+      type: 'object', required: ['action', 'employee_id'], properties: {
+        action: { type: 'string', description: 'Read a computer resource snapshot.' },
+        employee_id: { type: 'string', description: 'The employee whose computer you want to inspect.' },
+      } } } },
   { label: 'Promote to Staging (example)', tool: 'p1_pipeline', action: 'promote', name: 'Pipelines', reason: 'Promote the verified candidate.', args: promotionArgs, result: promotionRun },
   { label: 'Promotion conflict (example)', tool: 'p1_pipeline', action: 'promote', name: 'Pipelines', reason: 'Promote the verified candidate.', args: promotionArgs, result: { success: false, error: 'Pipeline candidate changed; refresh before promoting' } },
   { label: 'Read a file', tool: 'p1_file', action: 'view', name: 'File',
@@ -27,7 +52,7 @@ const cases = [
 export default function ToolPreviewsPreview() {
   const [response, setResponse] = useState(true);
   return (
-    <main className="min-h-screen bg-neutral-100 p-6 text-neutral-950">
+    <main className="min-h-screen bg-neutral-100 p-3 sm:p-6 text-neutral-950">
       <div className="mx-auto max-w-[860px] space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div><h1 className="text-lg font-semibold">Tool previews</h1><p className="text-xs text-neutral-500">Example data in the shared chat renderer</p></div>

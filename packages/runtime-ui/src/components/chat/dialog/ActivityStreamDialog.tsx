@@ -128,7 +128,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     >
       {focusError ? <p role="alert" className="bg-white px-4 py-2 text-sm text-red-700">{focusError}</p> : null}
       {auditCaption ? <p className="shrink-0 border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-xs text-neutral-600">{isFileActivity ? `${auditCaption} · Latest session files` : auditCaption}</p> : null}
-      <div className="min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <LiveStreamWindow
         key={`${stream.streamId}-${auditSeekKey}`}
         event={stream}

@@ -1,6 +1,6 @@
 import type { OAuthProvider } from '@aglit-ai/types';
 import { hasGmailSendCredentials } from '../worker/gmail-send-service';
-import { BUILTIN_AUTH_IDS, deploymentPolicy, type BuiltinAuthId, type DeploymentEnv } from './deployment';
+import { deploymentPolicy, type BuiltinAuthId, type DeploymentEnv } from './deployment';
 import { createOidcAuthProvider } from './providers/oidc';
 
 export type AccountAuthIdentity = {
@@ -52,8 +52,7 @@ export function accountAuthProviders(
   const policy = deploymentPolicy(env);
   const registry = new AccountAuthProviders();
   const names: Record<BuiltinAuthId, string> = { google: 'Google', apple: 'Apple', facebook: 'Facebook', microsoft: 'Microsoft', x: 'X', email: 'Email' };
-  for (const id of BUILTIN_AUTH_IDS) {
-    if (!policy.builtinIds.includes(id)) continue;
+  for (const id of policy.builtinIds as BuiltinAuthId[]) {
     if (id === 'email' && !hasGmailSendCredentials(env)) continue;
     registry.register({ id, displayName: names[id], protocol: 'native', async authenticate(input) {
       if (!verifyNative || input.flow !== 'native') throw new AuthProviderError('native_auth_flow_required', 400);

@@ -10,7 +10,7 @@ $defs:
       hints:
         type: array
         maxItems: 50
-        description: 'Default reminder overrides and custom hints. Use get_agent_settings section hints to read effective hints and defaults; update_agent_settings section hints to save. An empty list restores defaults.'
+        description: 'Custom lifecycle hints and unchanged managed hints. Managed hints cannot be edited or disabled. Use get_agent_settings section hints to read effective hints and defaults; update_agent_settings section hints to save. An empty list removes custom hints and retains managed hints.'
         items:
           type: object
           additionalProperties: false
@@ -20,6 +20,7 @@ $defs:
             title: {type: string, minLength: 1, maxLength: 120}
             text: {type: string, minLength: 1, maxLength: 10000}
             enabled: {type: boolean}
+            trigger: {type: string, enum: [periodic, message_send], default: periodic, description: 'Periodically with tool results, or on each authenticated user message.'}
       name: {type: string}
       voice_gender: {type: string, enum: [female, male]}
       system_prompt: {type: string, maxLength: 16000}

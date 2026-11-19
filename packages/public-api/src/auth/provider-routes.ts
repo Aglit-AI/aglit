@@ -30,6 +30,12 @@ function returnTarget(value: string | undefined, origin: URL): string {
   return target.href;
 }
 const random = () => randomBytes(32).toString('base64url');
+function signInFailurePage(taggedDevice = false) {
+  const message = taggedDevice
+    ? 'This Tailscale connection belongs to a tagged device, so it cannot identify your personal account. Try a device signed in to Tailscale as you, or choose another sign-in method.'
+    : 'Your identity provider could not complete sign-in. Try again or choose another sign-in method.';
+  return '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in could not complete | Aglit</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;padding:48px 24px;color:#171717;background:#fafafa}main{max-width:400px;margin:8vh auto;padding:28px;background:white;border:1px solid #e5e5e5;border-radius:16px}h1{font-size:24px;line-height:1.25}a{display:block;margin-top:24px;padding:12px 16px;border-radius:8px;background:#171717;color:white;text-align:center;text-decoration:none}</style></head><body><main><h1>Sign-in could not complete</h1><p>' + message + '</p><a href="/?login=1">Back to sign-in</a></main></body></html>';
+}
 export function createAccountAuthRoutes() {
   const app = new Hono<{Bindings: FederatedLoginEnv & PrivateDeviceTransportEnv}>({ strict: false });
   app.use('*', async (c,next) => {
@@ -42,6 +48,10 @@ export function createAccountAuthRoutes() {
     if (!(error instanceof AuthProviderError)) console.warn('[Account auth] Provider operation unavailable', {
       type: error.name, frames: error.stack?.split('\n').slice(1,5),
     });
+    if (c.req.path.endsWith('/callback')) {
+      c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+      return c.html(signInFailurePage(), error instanceof AuthProviderError ? error.status : 503);
+    }
     return c.json({error: error instanceof AuthProviderError ? error.code : 'authentication_unavailable'},
       error instanceof AuthProviderError ? error.status : 503);
   });
@@ -107,7 +117,19 @@ export function createAccountAuthRoutes() {
     const expectedIssuer = deploymentPolicy(c.env).oidc.find(value=>value.id===provider.id)?.issuer;
     if (c.req.query('iss') !== undefined && c.req.query('iss') !== expectedIssuer) throw new AuthProviderError('oidc_issuer_mismatch');
     c.header('Set-Cookie',`${name}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${origin.protocol==='https:'?'; Secure':''}`);
-    if (c.req.query('error')) throw new AuthProviderError('identity_provider_denied',403);
+    if (c.req.query('error')) {
+      if (typeof payload.nativeRequest === 'string' && /^[A-Za-z0-9_-]{43}$/.test(payload.nativeRequest)) {
+        const key = nativeKey(payload.nativeRequest);
+        const pending = await c.env.USER_SESSIONS.get<NativeLogin>(key, 'json');
+        if (pending && pending.providerId === provider.id && pending.expiresAt > Date.now() && !pending.approved) {
+          pending.failed = 'identity_provider_denied';
+          await c.env.USER_SESSIONS.put(key, JSON.stringify(pending), {expirationTtl: 600});
+        }
+      }
+      c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+      const taggedDevice = provider.id === 'tailscale' && c.req.query('error_description') === "tagged node doesn't have a user identity";
+      return c.html(signInFailurePage(taggedDevice), 403);
+    }
     const code = c.req.query('code');
     if (!code || code.length > 4096) throw new AuthProviderError('authorization_code_required',400);
     const identity = await provider.authenticate({flow:'authorization-code',code,redirectUri:payload.redirectUri,codeVerifier:payload.verifier,nonce:payload.nonce});
@@ -133,11 +155,21 @@ export function createAccountAuthRoutes() {
   return app;
 }
 
-type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;failed?:'additional_verification_required';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
+type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
- app.use('*',async(c,next)=>{c.header('Cache-Control','no-store');c.header('Referrer-Policy','no-referrer');if(!deploymentPolicy(c.env).selfHosted)return c.json({error:'not_found'},404);const origin=installation(c.env);if(new URL(c.req.url).origin!==origin.origin||c.req.header('Origin')&&![origin.origin,'https://console.aglit.ai','https://console.aglit.app',...deploymentPolicy(c.env).clientOrigins].includes(c.req.header('Origin')!))return c.json({error:'invalid_origin'},403);await next();});
+ app.use('*',async(c,next)=>{
+  c.header('Cache-Control','no-store');c.header('Referrer-Policy','no-referrer');
+  const policy=deploymentPolicy(c.env);if(!policy.selfHosted)return c.json({error:'not_found'},404);
+  const origin=installation(c.env),caller=c.req.header('Origin');
+  // Each internal installation uses its own Console, with no cross-environment fallback.
+  const builtinClients=origin.origin==='https://staging.aglit.ai'?['https://console.staging.aglit.ai']
+   :origin.origin==='https://dev.aglit.ai'?['https://console.dev.aglit.ai']
+   :['https://console.aglit.ai','https://console.aglit.app'];
+  if(new URL(c.req.url).origin!==origin.origin||caller&&![origin.origin,...builtinClients,...policy.clientOrigins].includes(caller))return c.json({error:'invalid_origin'},403);
+  await next();
+ });
  app.onError((_error,c)=>c.json({error:'native_login_unavailable'},400));
  app.post('/start',async c=>{
   if(!c.env.AGLIT_ARTIFACTS) return c.json({error:'native_login_unavailable'},503);

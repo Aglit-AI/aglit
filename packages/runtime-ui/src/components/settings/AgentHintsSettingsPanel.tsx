@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AgentHint } from '@aglit-ai/types';
-import { Lightbulb, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Lightbulb, LockKeyhole, Plus, Trash2 } from 'lucide-react';
 import { useAgentSettingsAction } from './agent-settings-action';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
@@ -36,8 +36,8 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
   };
   return <section className="space-y-4" aria-label="Agent hints">
     <div><h3 className="text-sm font-semibold text-neutral-950">Hints</h3>
-      <p className="mt-1 text-xs leading-5 text-neutral-500">Reminders help this agent follow instructions while it works. Enabled hints are delivered with tool results and appear as reminder cards in the chat.</p>
-      <p className="mt-1 text-xs leading-5 text-neutral-500">Default hints appear at todo checkpoints and occasionally during unfinished work. Custom hints appear at checkpoints and occasionally after tools. Changes apply to the next tool result, including in existing chats.</p></div>
+      <p className="mt-1 text-xs leading-5 text-neutral-500">Choose when your reminders reach this agent. Managed hints are maintained by Aglit and are read-only.</p>
+      <p className="mt-1 text-xs leading-5 text-neutral-500">Periodic hints appear at todo checkpoints and occasionally after tools. Message hints accompany each message you send. Changes apply at the next matching event, including in existing chats.</p></div>
     {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     {!hints && error && <button type="button" onClick={() => setLoadAttempt(value => value + 1)} className="text-xs font-semibold text-neutral-700">Try again</button>}
     {!hints && !error && <p role="status">Loading hints…</p>}
@@ -47,18 +47,19 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
         return <article key={hint.id} className="rounded-xl border border-neutral-200 bg-white p-3 shadow-sm">
           <div className="mb-3 flex items-center gap-2">
             <Lightbulb className="h-4 w-4 shrink-0 text-amber-600" />
-            <span className="flex-1 text-[11px] font-semibold text-neutral-500">{original ? 'Default hint' : 'Custom hint'}</span>
-            <label className="flex items-center gap-1.5 text-xs text-neutral-700"><input type="checkbox" checked={hint.enabled} onChange={event => change(hint.id, { enabled: event.target.checked })} />Enabled</label>
-            {original ? <button type="button" aria-label={`Reset ${hint.title}`} onClick={() => change(hint.id, original)} className="p-1 text-neutral-500"><RotateCcw className="h-3.5 w-3.5" /></button> :
+            <span className="flex-1 text-[11px] font-semibold text-neutral-500">{original ? 'Managed · Read-only' : 'Custom hint'}</span>
+            <label className="flex items-center gap-1.5 text-xs text-neutral-700"><input type="checkbox" disabled={!!original} checked={hint.enabled} onChange={event => change(hint.id, { enabled: event.target.checked })} />Enabled</label>
+            {original ? <LockKeyhole aria-label="Managed hint" className="h-3.5 w-3.5 text-neutral-400" /> :
               <button type="button" aria-label={`Remove ${hint.title || 'hint'}`} onClick={() => { setHints(values => values?.filter(value => value.id !== hint.id) ?? null); setSaved(false); }} className="p-1 text-neutral-500"><Trash2 className="h-3.5 w-3.5" /></button>}
           </div>
-          <label className="block text-xs text-neutral-700">Title<input aria-label={`Hint title ${hint.id}`} value={hint.title} maxLength={120} onChange={event => change(hint.id, { title: event.target.value })} className="mt-1 w-full rounded-lg border border-neutral-200 px-2.5 py-2 text-sm text-neutral-950" /></label>
-          <label className="mt-3 block text-xs text-neutral-700">Reminder<textarea aria-label={`Hint reminder ${hint.id}`} value={hint.text} maxLength={10000} rows={4} onChange={event => change(hint.id, { text: event.target.value })} className="mt-1 w-full rounded-lg border border-neutral-200 px-2.5 py-2 text-xs leading-5 text-neutral-800" /></label>
+          <label className="mb-3 block text-xs text-neutral-700">When<select aria-label={`Hint trigger ${hint.id}`} disabled={!!original} value={hint.trigger ?? 'periodic'} onChange={event => change(hint.id, { trigger: event.target.value as AgentHint['trigger'] })} className="mt-1 w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-sm text-neutral-950 disabled:bg-neutral-50"><option value="periodic">Periodically during work</option><option value="message_send">On message send</option></select></label>
+          <label className="block text-xs text-neutral-700">Title<input readOnly={!!original} aria-label={`Hint title ${hint.id}`} value={hint.title} maxLength={120} onChange={event => change(hint.id, { title: event.target.value })} className="mt-1 w-full rounded-lg border border-neutral-200 px-2.5 py-2 text-sm text-neutral-950" /></label>
+          <label className="mt-3 block text-xs text-neutral-700">Reminder<textarea readOnly={!!original} aria-label={`Hint reminder ${hint.id}`} value={hint.text} maxLength={10000} rows={4} onChange={event => change(hint.id, { text: event.target.value })} className="mt-1 w-full rounded-lg border border-neutral-200 px-2.5 py-2 text-xs leading-5 text-neutral-800" /></label>
         </article>;
       })}
-      {hints && <button type="button" onClick={() => { setHints(values => [...(values ?? []), { id: crypto.randomUUID(), title: 'New reminder', text: '', enabled: true }]); setSaved(false); }} disabled={hints.length >= 50} className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700"><Plus className="h-3.5 w-3.5" />Add hint</button>}
+      {hints && <button type="button" onClick={() => { setHints(values => [...(values ?? []), { id: crypto.randomUUID(), title: 'New reminder', text: '', enabled: true, trigger: 'periodic' }]); setSaved(false); }} disabled={hints.length >= 50} className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700"><Plus className="h-3.5 w-3.5" />Add hint</button>}
     </fieldset>
-    {saved && <p role="status" className="text-xs text-neutral-600">Hints saved. The next tool result uses these reminders.</p>}
+    {saved && <p role="status" className="text-xs text-neutral-600">Hints saved. These reminders apply at the next matching event.</p>}
     {hints && <button type="button" onClick={() => void save()} disabled={saving || hints.some(hint => !hint.title.trim() || !hint.text.trim())} className={customerSetupPrimaryButton}>{saving ? 'Saving…' : 'Save hints'}</button>}
   </section>;
 }

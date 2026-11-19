@@ -17,6 +17,7 @@ const clientFor=(origin:string)=>createPublicApiClient({baseUrl:origin,credentia
 export function createAccountServerController(adapter:{
  openAuthorization?(url:string):Promise<void>;
  read():Promise<AccountServerSelection>;save(value:AccountServerSelection):Promise<void>;hasAccount():Promise<boolean>;
+ hasAccountSession?():Promise<boolean>;
  user():Promise<{email:string}|null>;saveSession(origin:string,session:NativeAccountSession):Promise<void>;
  random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;persistentNativeSession?:boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
 }){
@@ -55,7 +56,9 @@ export function createAccountServerController(adapter:{
   if(args.action!=='sign_in_account_server'||typeof args.provider_id!=='string'||args.server_url!==undefined||!selected.origin)throw Error('Select a company server and sign-in provider first.');
   const providerId=args.provider_id;
   if(pending)throw Error('Sign-in is already in progress.');
-  if(await adapter.hasAccount())throw Error('Already signed in.');
+  // Browser cookies can outlive the selected installation's tab-scoped session.
+  // Keep the broader account guard for server changes, but allow session recovery.
+  if(await (adapter.hasAccountSession?.()??adapter.hasAccount()))throw Error('Already signed in.');
   const discovery=await discover(selected.origin);if(discovery.workerIdentityPublicKey!==selected.workerIdentityPublicKey)throw Error('Server signing key changed. Sign out and select the server again.');if(!discovery.providers.some(p=>p.id===providerId))throw Error('The sign-in provider is no longer available.');
   const verifier=adapter.random(),challenge=await adapter.challenge(verifier);
   const client=clientFor(selected.origin);

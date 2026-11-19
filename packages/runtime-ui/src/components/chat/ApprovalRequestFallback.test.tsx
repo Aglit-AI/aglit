@@ -33,9 +33,9 @@ it('shows the requested title rather than the generic automation label', () => {
   expect(screen.getByText('approval-17')).toBeTruthy();
 });
 
-it.each([undefined, 'device-17'])('shows a missing app target even with device routing (%s)', deviceId => {
+it.each([undefined, 'device-17'])('does not infer a missing execution target from absent outer routing (%s)', deviceId => {
   render(<ApprovalRequestFallback nativeComputer args={{ action: 'execute', device_id: deviceId, code: 'opaque' }} />);
   if (deviceId) expect(screen.getByText(deviceId)).toBeTruthy();
   expect(screen.getByText('Computer automation')).toBeTruthy();
-  expect(screen.getByText('App or window not specified.')).toBeTruthy();
+  expect(screen.queryByText('App or window not specified.')).toBeNull();
 });

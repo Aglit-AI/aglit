@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { EmployeeCapacityPreview } from './EmployeeCapacityPreview';
 
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 
@@ -61,7 +61,7 @@ export function readEmployeeRoster(value: unknown, depth = 0): Record<string, un
   if (typeof value === 'string') {
     try {
       const prefix = 'Tool execution successful:';
-      const payload = value.trim();
+      const payload = value.replace(/\s*\[Tool Execution ID: [^\]]+\]\s*$/u, '').trim();
       return readEmployeeRoster(
         JSON.parse(payload.startsWith(prefix) ? payload.slice(prefix.length).trim() : payload),
         depth + 1
@@ -80,6 +80,7 @@ export function readEmployeeRoster(value: unknown, depth = 0): Record<string, un
     return data;
   const candidates = [
     data.employeeRoster,
+    data.text,
     record(data._meta)?.result,
     data.result,
     data.data,
@@ -102,91 +103,18 @@ function EmployeeCard({
   employee: Record<string, unknown>;
   relationship: string;
 }) {
-  const [lastExpiry, setLastExpiry] = useState(0);
-  const now = Date.now();
-  const capacity = record(employee.capacity);
-  const observed = text(capacity?.observed_at);
-  const captured = text(record(capacity?.device)?.metrics_captured_at);
-  useEffect(() => {
-    // Expire the displayed snapshot locally; never fetch or poll the employee catalogue.
-    const nextExpiry = [observed, captured]
-      .filter(value => isFresh(value))
-      .map(value => Date.parse(value ?? '') + 30_001)
-      .filter(expiry => Number.isFinite(expiry) && expiry > Date.now())
-      .sort((a, b) => a - b)[0];
-    if (nextExpiry === undefined) return;
-    const timer = setTimeout(() => setLastExpiry(Date.now()), nextExpiry - Date.now());
-    return () => clearTimeout(timer);
-  }, [observed, captured, lastExpiry]);
-  const available = capacity?.status === 'available' && isFresh(capacity.observed_at, now);
-  const workload = readEmployeeWorkloadSummary(employee);
-  const device = record(capacity?.device);
-  const measured = available && isFresh(device?.metrics_captured_at, now);
   const name = text(employee.name) ?? 'Employee name unavailable';
-  const devices = [
-    ...new Set(
-      records(employee.registered_devices).map(assigned =>
-        assigned.platform === 'ios'
-          ? 'iPhone'
-          : assigned.platform === 'android'
-            ? 'Android'
-            : assigned.kind === 'laptop'
-              ? 'laptop'
-              : (text(assigned.displayName) ?? 'unnamed device')
-      )
-    ),
-  ];
-  const deviceList =
-    devices.length > 1
-      ? `${devices.slice(0, -1).join(', ')} and ${devices[devices.length - 1]}`
-      : devices[0];
-  const percent = (value: unknown) =>
-    measured && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
-      ? `${Math.round(value)}%`
-      : 'unknown';
-  const measuredCount = (value: unknown) => (measured ? count(value) : null);
-  const formatCount = (value: unknown) => measuredCount(value)?.toString() ?? 'unknown';
-  const formatPair = (used: unknown, maximum: unknown) =>
-    `${formatCount(used)}/${formatCount(maximum)}`;
-  const freeBytes =
-    measured &&
-    typeof device?.disk_free_bytes === 'number' &&
-    Number.isFinite(device.disk_free_bytes) &&
-    device.disk_free_bytes >= 0
-      ? `${(device.disk_free_bytes / 1024 ** 3).toFixed(1)} GB free`
-      : 'free space unknown';
-  const summary = [
-    relationship === 'Direct report' ? 'IC' : relationship,
-    workload.active !== null
-      ? `${workload.active} running ${workload.active === 1 ? 'task' : 'tasks'}`
-      : null,
-    workload.queued !== null ? `${workload.queued} queued` : null,
-    workload.paused !== null ? `${workload.paused} paused` : null,
-    deviceList,
-    measured ? `CPU ${percent(device?.cpu_percent)}` : null,
-    measured ? `memory ${percent(device?.memory_percent)}` : null,
-  ].filter(Boolean).join(' · ');
-  const resourceSummary = [
-    `disk ${percent(device?.disk_percent)} (${freeBytes})`,
-    `providers ${formatPair(device?.active_provider_count, device?.max_concurrent_providers)}`,
-    `slots ${formatCount(device?.available_provider_slots)}`,
-    `sockets ${formatPair(device?.sockets_open, device?.sockets_max)}`,
-    `proxy sockets ${formatPair(device?.proxy_sockets_open, device?.proxy_sockets_max)}`,
-  ].join(' · ');
-  const observedAt = text(capacity?.observed_at);
+  const devices = records(employee.registered_devices ?? employee.devices)
+    .map(device => text(device.displayName)).filter(Boolean);
   return (
-    <article className="min-w-0 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-[14px]">
+    <article className="min-w-0 rounded border border-border/70 bg-muted/25 px-2 py-2 text-[10px] leading-[14px]">
       <div className="flex min-w-0 items-center gap-1.5">
         <ChatParticipantAvatar name={name} compact />
         <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
+        <span className="ml-auto shrink-0 text-muted-foreground">{relationship}</span>
       </div>
-      <p className="mt-1 break-words text-muted-foreground">{summary}.</p>
-      {measured ? <p className="mt-1 break-words text-muted-foreground">{resourceSummary}.</p> : null}
-      {observedAt ? (
-        <p className="mt-1 break-words text-muted-foreground">
-          {available ? 'Current snapshot' : 'Snapshot out of date'}
-        </p>
-      ) : null}
+      {devices.length ? <p className="mt-1 break-words text-muted-foreground">{devices.join(' · ')}</p> : null}
+      <div className="mt-2"><EmployeeCapacityPreview capacity={employee.capacity} /></div>
     </article>
   );
 }

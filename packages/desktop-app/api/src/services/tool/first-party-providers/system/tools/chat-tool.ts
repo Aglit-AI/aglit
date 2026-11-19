@@ -439,7 +439,8 @@ export class ChatTool extends ChatInvocationTool {
       author,
       sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null,
       senderEmail,
-      getTaskContinuationAuthor(context)?.role === 'manager'
+      getTaskContinuationAuthor(context)?.role === 'manager',
+      author?.kind === 'user' ? (await this.agentService.getAgent(employeeId, { skipProviderHydration: true }))?.hints : undefined
     );
   }
 

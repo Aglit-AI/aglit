@@ -1299,7 +1299,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                   const proofExecution = session.toolExecutions?.find(tool => tool.id === storedItem.proofExecutionId);
                   const imagePath = storedItem.proofImagePath ?? resolveTodoProofImagePath(proofExecution, Object.values(completionProofStreams ?? {}));
                   const item = { ...storedItem, proofImagePath: imagePath };
-                  const useSourcePreview = proofExecution && hasFormattedView(proofExecution) &&
+                  const useSourcePreview = !imagePath && proofExecution && hasFormattedView(proofExecution) &&
                     (normalizeToolIdentifier(proofExecution.toolId || proofExecution.toolName || '') === 'p1_terminal' ||
                       proofExecution.toolName === 'mini_computer.local_tool' && proofExecution.arguments?.action === 'terminal_execute');
                   return (
@@ -1338,12 +1338,10 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             ) ? (
                             <div className="space-y-2 p-2">
                               {item.proofImagePath ? (
-                                <ExpandableSecureImage
+                                <SecureImage
                                   src={item.proofImagePath}
                                   alt={item.content}
-                                  dialogTitle={item.content}
-                                  containerClassName="w-full"
-                                  className="aspect-video max-h-40 w-full object-contain"
+                                  className="h-auto w-full object-contain"
                                   loading="lazy"
                                 />
                               ) : null}
@@ -1356,16 +1354,14 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                               />
                             </div>
                           ) : item.proofImagePath ? (
-                            <ExpandableSecureImage
+                            <SecureImage
                               // Keep the scoped asset mounted while remote auth is bootstrapping.
                               // SecureImage subscribes to auth readiness and resolves/retries the
                               // path; resolving here would return undefined once and permanently
                               // omit the image from this completed card.
                               src={item.proofImagePath}
                               alt={item.content}
-                              dialogTitle={item.content}
-                              containerClassName={`w-full ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
-                              className={`h-auto w-full object-contain ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}
+                              className="h-auto w-full object-contain"
                               loading="lazy"
                             />
                           ) : (

@@ -1,7 +1,8 @@
+import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json' with { type: 'json' };
+
 export const homeMarketing = {
-  title: 'AI Coding Agents on Your Own Devices | Aglit AI',
-  description:
-    'Connect your Mac or Windows PC so AI coding agents can build and test on real devices. Watch their work live and take control from your browser or phone.',
+  title: `Aglit AI | ${productIntro.marketingHeadline}`,
+  description: productIntro.marketingDescription,
 };
 
 export const downloadMarketing = {

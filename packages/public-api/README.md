@@ -36,7 +36,8 @@ Public API Router (aglit.ai/api/*)
 ### Login and email capabilities
 
 `AGLIT_AUTH_BUILTIN_PROVIDERS` selects comma-separated native login options,
-including `email` (for example, `google,apple,email`). Email is shown as **Email**,
+including `email` (for example, `email,google,apple`). Options retain this list order,
+followed by custom providers in `AGLIT_AUTH_PROVIDERS` order. Email is shown as **Email**,
 and is advertised by `/auth/providers` only when both the policy and the configured
 mail delivery service support it. Omit `email` to disable email login independently
 of invitation delivery. Custom OIDC login names come from `AGLIT_AUTH_PROVIDERS`.
