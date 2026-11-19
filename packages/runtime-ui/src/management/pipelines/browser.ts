@@ -127,7 +127,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (attempt.status === 'succeeded') return 'Success';
     return { queued: 'Queued', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
   }
-  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean };
+  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean; resultVersion?: string };
   const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(), openProofs = new Set<string>(); let panelId = 0;
   function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
@@ -160,6 +160,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); openResults.delete(oldest); }
       state = { chunks: [], after: 0, next: null, available: null, complete: false, truncated: false, pending: false, attempted: false, error: '' }; logs.set(key, state);
     }
+    const resultVersion = JSON.stringify([attempt.status, attempt.completedAt, attempt.resultPreview]);
+    if (state.resultVersion !== resultVersion) { state.resultVersion = resultVersion; state.resultRead = false; }
     const selected = state, toggle = element('button'), content = element('div'), status = element('small', '', 'muted'), output = element('pre', '', 'mono'), more = element('button');
     toggle.type = more.type = 'button'; output.tabIndex = 0; output.setAttribute('aria-label', 'Command output');
     content.id = 'step-logs-' + (++panelId); toggle.setAttribute('aria-controls', content.id); status.setAttribute('role', 'status');
