@@ -1,11 +1,10 @@
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, type ReactNode } from 'react';
 
 import { CheckCircle2, XCircle } from 'lucide-react';
 
-import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
+import { ExpandableText } from '../../../../shared/ExpandableText';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 const IMAGE_PROOF_EXTENSION_PATTERN =
@@ -80,55 +79,28 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofP
     resolveProofPreviewUri(
       typedResult?.proof ? (typedResult.proof as Record<string, unknown>) : null
     ) ?? resolveProofPreviewUri(argsProof);
-  const proofFrameUrl = proofImageAssetUri ? resolveSessionAssetSrc([proofImageAssetUri]) : null;
   const proofLabel =
     toUserFacingProofLabel(typedResult?.proof?.displayName) ||
     toUserFacingProofLabel(typedResult?.proof?.caption) ||
     toUserFacingProofLabel(argsProof?.caption);
   const todoLabel = content;
 
-  return (
-    <ScreenshotPreview
-      screenshotUrl={success && !proofPreview ? proofFrameUrl ?? undefined : undefined}
-      icon={
-        success ? (
-          isCancelled ? (
-            <XCircle size={12} />
-          ) : (
-            <CheckCircle2 size={12} />
-          )
-        ) : (
-          <XCircle size={12} />
-        )
-      }
-      title={
-        success
-          ? isCancelled
-            ? t('toolResponse.todoCancelled')
-            : content
-              ? `✓ ${content}`
-              : t('toolResponse.todoCompleted')
-          : t('toolResponse.failedToUpdateTodo')
-      }
-    >
-      {!success ? <div role="alert" className="text-[10px] text-rose-700">{t('toolResponse.failedToUpdateTodo')}</div> : null}
-      {success && proofPreview ? <div className="min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
-      {success && (todoLabel || completionSummary || proofLabel) ? (
-        <div className="space-y-1 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[10px] text-foreground">
-          {todoLabel ? (
-            <div className="leading-relaxed">
-              <span className="font-semibold">Todo:</span> {todoLabel}
-            </div>
-          ) : null}
-          {completionSummary ? <div className="leading-relaxed">{completionSummary}</div> : null}
-          {proofLabel ? (
-            <div className="leading-relaxed">
-              <span className="font-semibold">Proof:</span> {proofLabel}
-            </div>
-          ) : null}
-        </div>
-      ) : undefined}
-    </ScreenshotPreview>
-  );
+  if (success) {
+    const Icon = isCancelled ? XCircle : CheckCircle2;
+    return (
+      <div className="flex min-w-0 items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-[14px] text-foreground">
+        <Icon size={12} className="mt-0.5 shrink-0" />
+        <ExpandableText
+          text={[todoLabel, completionSummary, typedResult?.cancelledReason || args.cancelledReason, proofLabel].filter(Boolean).join('\n\n') || t(isCancelled ? 'toolResponse.todoCancelled' : 'toolResponse.todoCompleted')}
+          title={isCancelled ? 'To-do cancellation' : 'To-do completion'}
+          image={proofImageAssetUri ? { src: proofImageAssetUri, alt: 'To-do proof', previewOnly: Boolean(proofPreview) } : undefined}
+        >
+          {proofPreview ? <div className="mt-4 min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
+        </ExpandableText>
+      </div>
+    );
+  }
+
+  return <div role="alert" className="flex items-center gap-1.5 text-[10px] text-rose-700"><XCircle size={12} />{t('toolResponse.failedToUpdateTodo')}</div>;
 });
 MarkTodoDoneResponse.displayName = 'MarkTodoDoneResponse';

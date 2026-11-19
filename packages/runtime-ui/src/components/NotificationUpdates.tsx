@@ -6,7 +6,6 @@ import { runtimeAPI } from '../api/runtime-api';
 
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
 import { ExpandableText } from './shared/ExpandableText';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
@@ -123,11 +122,9 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey }: { ro
               <h3 className="min-w-0 break-words text-sm font-semibold text-neutral-950">{title || 'Notification'}</h3>
               <time className="text-xs text-neutral-500" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
             </div>
-            {body && <ExpandableText text={body} title={title || 'Notification'} className="mt-1 text-sm leading-6 text-neutral-600">
+            {(body || imageSrc) && <ExpandableText text={body} title={title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-6 text-neutral-600">
               {href && <a href={href} className="mt-4 inline-block text-sm font-medium underline">Open original chat</a>}
             </ExpandableText>}
-            {imageSrc && <SecureImage src={imageSrc} alt="Notification proof" loading="lazy"
-              className="mt-2 max-h-60 max-w-full rounded-lg object-contain" />}
             {href && redacted && !details && <span className="mt-1 block text-sm text-neutral-600">Open original chat</span>}
           </>;
           return <div className="border-b border-neutral-200">

@@ -1,6 +1,7 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { TaskActivityCard } from '../shared/TaskActivityCard';
+import { ExpandableText } from '../../shared/ExpandableText';
 import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 import { AgentHintCard } from './AgentHintCard';
 
@@ -1284,14 +1285,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                   >
                     <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-emerald-600" />
                     <div className="min-w-0 flex-1">
-                      <div>
-                        <span>{item.content}</span>
-                        {item.completionSummary ? (
-                          <p className="mt-1 text-[11px] leading-relaxed text-neutral-600">
-                            {item.completionSummary}
-                          </p>
-                        ) : null}
-                      </div>
+                      <ExpandableText
+                        text={[item.content, item.completionSummary].filter(Boolean).join('\n\n')}
+                        title="To-do completion"
+                        image={item.proofImagePath ? { src: item.proofImagePath, alt: 'To-do proof', previewOnly: true } : undefined}
+                      >
                       {useSourcePreview ? (
                         <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-neutral-200">
                           <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} hideStreamPreview={true} />
@@ -1362,6 +1360,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                           <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} hideStreamPreview={true} />
                         </div>
                       ) : null}
+                      </ExpandableText>
                     </div>
                   </li>
                   );

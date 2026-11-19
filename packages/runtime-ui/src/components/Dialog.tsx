@@ -197,7 +197,7 @@ export const Dialog = memo(function Dialog({
     headerContent !== undefined ? (
       headerContent
     ) : description ? (
-      <p className="border-b border-neutral-200 px-4 py-3 text-sm text-neutral-600">
+      <p className={`${showHeaderDivider ? 'border-b border-neutral-200' : ''} px-4 py-3 text-sm text-neutral-600`}>
         {description}
       </p>
     ) : null
@@ -328,7 +328,7 @@ export const Dialog = memo(function Dialog({
             {mobileSheet ? <ResponsiveOverlayGrabber /> : null}
             {mobilePage ? (
               <div
-                className="flex flex-none items-center gap-3 border-b border-neutral-200 bg-white px-3 pb-3"
+                className={`flex flex-none items-center gap-3 ${showHeaderDivider ? 'border-b border-neutral-200' : ''} bg-white px-3 pb-3`}
                 style={{
                   paddingTop:
                     'calc(var(--aglit-native-safe-area-top, env(safe-area-inset-top)) + 0.75rem)',
