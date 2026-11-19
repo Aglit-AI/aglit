@@ -777,7 +777,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       }
     }
 
-    const requestKey = buildRecentConversationRequestKey(limit, employeeId, normalizedOffset, options);
+    let requestKey = buildRecentConversationRequestKey(limit, employeeId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey(employeeId, options);
     const filterKey = JSON.stringify([
       normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
@@ -810,6 +810,8 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       if (cached.page) {
         // Refresh the loaded range instead of truncating appended pages.
         limit = Math.max(limit, cached.page.nextOffset);
+        requestKey = buildRecentConversationRequestKey(limit, employeeId, normalizedOffset, options);
+        recentConversationsLastRequestKey = requestKey;
         set({
           ...cached.page,
           defaultSummaries: cached.page.defaultSummaries ?? [],

@@ -3710,7 +3710,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
             </div>
           </div>
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
-            {tasksView === 'board' ? (
+            {!tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
+              <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
+                No matching tasks in the loaded pages. Load more tasks to search older pages.
+              </p>
+            ) : tasksView === 'board' ? (
               <div className="h-full overflow-y-auto" aria-label="Task board">
                 <TaskBoardPanel
                   issuePrefix={taskIssuePrefix}
@@ -3775,7 +3779,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           </section>
           {tasksQuery.nextPageError ? <p role="alert" className="px-4 py-1 text-xs text-red-600">{tasksQuery.nextPageError.message}</p> : null}
           {tasksQuery.hasNextPage ? (
-            <div className="flex shrink-0 justify-center py-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 px-4 py-2">
+              <span className="text-xs text-neutral-500">{combinedTaskSummaries.length} tasks loaded · Filters and search cover loaded pages</span>
               <button type="button" disabled={tasksQuery.isFetching || tasksQuery.isFetchingNextPage}
                 onClick={() => void tasksQuery.fetchNextPage()}
                 className="rounded-lg border border-neutral-200 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-50">
