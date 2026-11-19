@@ -7,6 +7,7 @@ import {
 } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { VirtualList } from '../shared/VirtualList';
+import { ExpandableText } from '../shared/ExpandableText';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { TaskCardDetails } from './TaskCardDetails';
 import {
@@ -462,9 +463,7 @@ export function TaskListPanel({
                       ) : null}
                       <div className="flex min-w-0 items-start gap-1.5 text-sm leading-5 text-neutral-600">
                         <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                        <span className="min-w-0 line-clamp-3 md:line-clamp-2">
-                          {preview || 'No update yet'}
-                        </span>
+                        <ExpandableText text={preview || 'No update yet'} title="Task update" />
                       </div>
                     </div>
                   </div>

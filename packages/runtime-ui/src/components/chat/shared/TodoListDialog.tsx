@@ -5,6 +5,7 @@
  * Displays the session todo list in a dialog.
  */
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { ExpandableText } from '@/components/shared/ExpandableText';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
@@ -284,19 +285,17 @@ const TodoItemCard = memo(function TodoItemCard({
           >
             <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
             <div className="flex-1 min-w-0">
-              <p
-                className={`text-xs leading-snug break-words ${
+              <ExpandableText
+                text={item.content}
+                title="To-do"
+                className={`text-xs leading-snug ${
                   item.status === 'completed' || item.status === 'cancelled'
                     ? 'text-neutral-600'
                     : 'text-neutral-900'
                 }`}
-              >
-                {item.content}
-              </p>
+              />
               {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
-                <p className="mt-1 text-[11px] italic text-rose-600">
-                  {t('chat.reason')} {item.cancelledReason || item.reasonNotPossible}
-                </p>
+                <ExpandableText text={`${t('chat.reason')} ${item.cancelledReason || item.reasonNotPossible}`} title="To-do cancellation" className="mt-1 text-[11px] italic text-rose-600" />
               )}
               <div className="mt-1.5 flex items-center gap-2 text-[10px]">
                 {item.status === 'completed' ? null : (

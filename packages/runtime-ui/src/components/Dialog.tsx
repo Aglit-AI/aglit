@@ -390,7 +390,10 @@ export const Dialog = memo(function Dialog({
   );
 
   // Render in a portal to ensure it's always on top
-  return ReactDOM.createPortal(dialogContent, document.body);
+  return ReactDOM.createPortal(
+    <OverlayLayerContext.Provider value={resolvedZIndex}>{dialogContent}</OverlayLayerContext.Provider>,
+    document.body
+  );
 });
 
 // Convenience components for common dialog types
