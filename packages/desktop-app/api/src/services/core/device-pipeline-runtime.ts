@@ -114,11 +114,31 @@ export function getDevicePipelineRuntime(): Service {
         nodeEnvironment: localNodeEnvironment,
         admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
         externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
+        executionAdapter: {
+          requiresRemote: async ({node}) => {
+            if (sourceDevelopmentProfile() !== developmentProfile)
+              throw Error('Original source development profile changed');
+            const owner = await agentRuntime().getRepairScope();
+            if (node.employeeId && node.employeeId !== owner.employeeId ||
+                node.platform && node.platform !== process.platform)
+              throw Error('Source development supports only its original local employee and platform');
+            return false;
+          },
+          start: async () => { throw Error('Source development cannot dispatch cross-device execution'); },
+          poll: async () => { throw Error('Source development cannot observe cross-device execution'); },
+        },
         agentAdapter: {
+          tracksSubmission: true,
+          getRepairScope: () => agentRuntime().getRepairScope(),
           getStepNotificationScope: () => agentRuntime().getStepNotificationScope(),
           notifyStepCompleted: input => agentRuntime().notifyStepCompleted(input),
-          start: async () => { throw Error('Source development agent execution is unavailable'); },
-          poll: async () => { throw Error('Source development agent execution is unavailable'); },
+          start: input => agentRuntime().start(input),
+          recoverAdmission: input => agentRuntime().recoverAdmission(input),
+          cancelAdmittedWorkflow: input => agentRuntime().cancelAdmittedWorkflow(input),
+          cancelUnstartedAdmission: input => agentRuntime().cancelUnstartedAdmission(input),
+          readUnstartedAdmissionFence: input => agentRuntime().readUnstartedAdmissionFence(input),
+          poll: reference => agentRuntime().poll(reference),
+          notifyRepair: input => agentRuntime().notifyRepair(input),
         },
         onError,
       },
