@@ -1,10 +1,12 @@
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { memo, useCallback, useMemo, useState } from 'react';
 
-import { type LiveStream, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { type LiveStream, type ToolExecutionRecord, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { Focus, Loader2 } from 'lucide-react';
 
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { ToolExecutionPill } from '../shared/ToolExecutionPill';
+import { resolveToolTimelineTimestamp } from '../timelineModel';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 
@@ -19,6 +21,7 @@ type ActivityStreamDialogProps = {
   /** Saved tool evidence to select instead of the latest frame. */
   startFrame?: number;
   auditCaption?: string;
+  auditExecution?: ToolExecutionRecord | null;
   onClose: () => void;
 };
 
@@ -42,10 +45,12 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
   audit = true,
   startFrame,
   auditCaption,
+  auditExecution,
   onClose,
 }: ActivityStreamDialogProps) {
   const [focusing, setFocusing] = useState(false);
   const [focusError, setFocusError] = useState<string | null>(null);
+  const [auditSeekKey, setAuditSeekKey] = useState(0);
   const isFileActivity = stream?.appId === WELL_KNOWN_APP_IDS.FILE;
   const isEndedNativeStream = stream?.captureTransport === 'native-screenshot-frames' &&
     (stream.status === 'ended' || stream.status === 'error');
@@ -111,7 +116,9 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     >
       {focusError ? <p role="alert" className="bg-white px-4 py-2 text-sm text-red-700">{focusError}</p> : null}
       {auditCaption ? <p className="shrink-0 border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-xs text-neutral-600">{isFileActivity ? `${auditCaption} · Latest session files` : auditCaption}</p> : null}
+      <div className="min-h-0 flex-1">
       <LiveStreamWindow
+        key={`${stream.streamId}-${auditSeekKey}`}
         event={stream}
         interactionBlocked={interactionBlocked}
         suppressInteractionBlockedNotice={audit}
@@ -129,6 +136,21 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         deviceId={deviceId}
         className="h-full min-h-0 w-full overflow-hidden rounded-none border-0 bg-black shadow-none"
       />
+      </div>
+      {audit && auditExecution && !isFileActivity ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-neutral-200 bg-white px-4 py-2"
+          aria-label="Tool invocation on audit timeline">
+          <ToolExecutionPill
+            tool={auditExecution}
+            toolIndex={0}
+            onToolClick={() => setAuditSeekKey(key => key + 1)}
+          />
+          <span className="text-[10px] text-neutral-500">
+            Invoked {new Date(resolveToolTimelineTimestamp(auditExecution)).toLocaleString()}
+          </span>
+          <span className="w-full text-[10px] text-neutral-500">Select the tool to return to its saved frame.</span>
+        </div>
+      ) : null}
     </ChatSurfaceDialog>
   );
 });

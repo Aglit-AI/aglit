@@ -797,6 +797,7 @@ function ToolDetailDialogComponent({
             deviceId={auditStream.registeredDeviceId}
             startFrame={auditTimestamp}
             auditCaption={auditCaption}
+            auditExecution={detailExecution}
             interactionBlocked
             onClose={() => setAuditOpen(false)}
           />
