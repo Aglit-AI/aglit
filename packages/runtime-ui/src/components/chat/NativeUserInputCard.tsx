@@ -43,18 +43,18 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
   if (answered) return null;
   return (
     <section data-testid="native-user-input-card" aria-label="Your input"
-      className="my-3 min-w-0 max-w-[720px] space-y-3 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-neutral-900">
+      className="my-2 min-w-0 max-w-[720px] space-y-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-neutral-900">
       {request.questions.map((question, index) => (
         <div key={question.id} role="group" aria-labelledby={`${questionId}-${index}`} className="min-w-0 space-y-1.5">
           <p id={`${questionId}-${index}`} className="whitespace-pre-wrap break-words text-xs leading-4">{question.question}</p>
           {question.options?.length ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-nowrap gap-1.5 overflow-x-auto">
               {question.options.map(option => (
                 <button key={option.label} type="button" disabled={sending} title={option.description}
                   aria-pressed={answers[question.id] === option.label}
-                  className={`min-h-8 max-w-full rounded-lg border px-2.5 py-1 text-left text-xs font-medium text-neutral-800 transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 disabled:opacity-50 ${answers[question.id] === option.label ? 'border-neutral-700 bg-neutral-200' : 'border-neutral-300 bg-white'}`}
+                  className={`min-h-7 shrink-0 whitespace-nowrap rounded-lg border px-2 py-1 text-left text-xs font-medium text-neutral-800 transition-colors hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 disabled:opacity-50 ${answers[question.id] === option.label ? 'border-neutral-700 bg-neutral-200' : 'border-neutral-300 bg-white'}`}
                   onClick={() => choose(question.id, option.label)}>
-                  {option.label}
+                  {option.label.replace(/\s*\(recommended\)\s*$/i, '')}
                 </button>
               ))}
             </div>
