@@ -11,7 +11,9 @@ const definitions = [
     ['references/pipeline-conventions.md', 'pipeline-conventions', 'Configure and register a pipeline'],
   ] },
   { directory: 'aglit-connect-devices', id: 'aglit_connect_devices', name: 'Connect devices with Aglit', description: 'Connect original computers, discover phone/simulator input and verify device access through existing authenticated adapters.', tags: ['device', 'enrollment', 'connection', 'simulator'], references: [
+    ['references/setup-readiness.md', 'setup-readiness', 'Check and repair desktop and browser readiness'],
     ['references/connection-guide.md', 'connection-guide', 'Connect an original computer'],
+    ['references/cli-management.md', 'cli-management', 'Manage existing employee access and work'],
     ['references/device-integration.md', 'device-integration', 'Integrate phones, simulators and peripherals'],
   ] },
   { directory: 'aglit-storybook-avatar', id: 'storybook_avatar', name: 'Customize a live storybook avatar', description: 'Create transparent GIF avatars and customize authenticated voice-mode GIF/image/VRM scenes.', tags: ['avatar', 'GIF', 'VRM', 'voice', 'storybook'], references: [
