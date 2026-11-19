@@ -1540,7 +1540,10 @@ function buildArchiveWithCache(exportPath, signingConfig, cache) {
     throw new Error('Unsigned iOS archive fallback failed');
   }
 
-  success('Archive created successfully with export-time signing fallback');
+  // Export preserves the archive's entitlements; an unsigned fallback has none.
+  // Apply the existing source/profile-validated signing path before export.
+  signImportedArchive(archivePath, exportPath, signingConfig);
+  success('Archive created and signed successfully after unsigned fallback');
   return archivePath;
 }
 
