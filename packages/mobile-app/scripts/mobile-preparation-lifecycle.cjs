@@ -15,8 +15,14 @@ function createLifecycle(options={}) {
  function write(file,value){const temp=file+'.'+process.pid+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
  function locked(kind,fn){const dir=catalog(kind),lock=path.join(dir,'.lock');fs.mkdirSync(lock,{mode:0o700});try{return fn(dir);}finally{fs.rmdirSync(lock);}}
  const generated=(parent,name)=>name==='node_modules'||['.nx','.expo','.gradle'].includes(name)||(['.cxx','build'].includes(name)&&path.basename(parent)==='app'&&path.basename(path.dirname(parent))==='android')||(['Pods','build','DerivedData'].includes(name)&&['ios','android'].includes(path.basename(parent)))||(name==='target'&&fs.existsSync(path.join(parent,'Cargo.toml')));
+ const androidBuildOutputs=new Set([
+  'packages/mobile-app/android/local.properties',
+  'packages/mobile-app/android/build/generated/autolinking/autolinking.json',
+  'packages/mobile-app/android/build/generated/autolinking/package.json.sha',
+ ]);
  function sourceIdentity(output,originalGenerated){const root=path.join(output,'source');if(!fs.existsSync(root))return null;owned(root,true);const rows=[];let bytes=0;
-  function visit(p){if(rows.length>50000)throw Error('Source inventory bound exceeded');const rel=path.relative(root,p),s=fs.lstatSync(p);if(uid!==undefined&&s.uid!==uid)throw Error('Foreign preparation member');if(originalGenerated?.has(rel)){if(!s.isFile()||s.isSymbolicLink())throw Error('Generated preparation role changed');const digest=originalGenerated.get(rel);if(digest!==null)rows.push([rel,s.mode,digest]);return;}if(s.isSymbolicLink()){rows.push([rel,'link',fs.readlinkSync(p)]);return;}if(s.isDirectory()){if(path.basename(p)==='.git')throw Error('Authored Git source is never disposable');for(const n of fs.readdirSync(p).sort())if(!generated(p,n))visit(path.join(p,n));return;}if(!s.isFile())throw Error('Unknown preparation source member');bytes+=s.size;if(bytes>8*1024**3)throw Error('Source hash budget exceeded');rows.push([rel,s.mode,hash(fs.readFileSync(p))]);}
+  const androidPreparation=path.dirname(output)===path.join(pipeline,'mobile-staging-android');
+  function visit(p){if(rows.length>50000)throw Error('Source inventory bound exceeded');const rel=path.relative(root,p),s=fs.lstatSync(p);if(uid!==undefined&&s.uid!==uid)throw Error('Foreign preparation member');if(androidPreparation&&s.isFile()&&(androidBuildOutputs.has(rel)||/^scripts\/mobile\/__pycache__\/android_native_cache\.cpython-\d+(?:\.opt-[12])?\.pyc$/.test(rel)))return;if(originalGenerated?.has(rel)){if(!s.isFile()||s.isSymbolicLink())throw Error('Generated preparation role changed');const digest=originalGenerated.get(rel);if(digest!==null)rows.push([rel,s.mode,digest]);return;}if(s.isSymbolicLink()){rows.push([rel,'link',fs.readlinkSync(p)]);return;}if(s.isDirectory()){if(path.basename(p)==='.git')throw Error('Authored Git source is never disposable');for(const n of fs.readdirSync(p).sort())if(!generated(p,n))visit(path.join(p,n));return;}if(!s.isFile())throw Error('Unknown preparation source member');bytes+=s.size;if(bytes>8*1024**3)throw Error('Source hash budget exceeded');rows.push([rel,s.mode,hash(fs.readFileSync(p))]);}
   visit(root);return hash(Buffer.from(JSON.stringify(rows)));
  }
  const uploadJournal='pipeline-upload.json';
@@ -215,9 +221,11 @@ function createLifecycle(options={}) {
     if(!evidence||evidence.sourceCommit!==registration.value.sourceCommit)continue;
     const originals=new Map(generatedConsumerPaths.map((name,i)=>[name,hashes[i]]));
     const unchanged=()=>sourceIdentity(r.output,originals)===r.snapshot.sourceSha256;
-    if(!unchanged()||pinned(r.output)||!native(r.output))continue;
+    const products=path.join(r.output,'source/packages/mobile-app/android/app/build/outputs');
+    const packaged=()=>['apk','bundle'].some(directory=>fs.existsSync(path.join(products,directory)));
+    if(packaged()||!unchanged()||pinned(r.output)||!native(r.output))continue;
     record.assertCurrent();registration.assertCurrent();environment.assertCurrent();evidence.assertCurrent();
-    if(!unchanged()||!native(r.output)||pinned(r.output))continue;
+    if(packaged()||!unchanged()||!native(r.output)||pinned(r.output))continue;
     // Only the unchanged frozen source is disposable. Signed APKs, build
     // receipts and any other output remain under their original custody.
     fs.rmSync(path.join(r.output,'source'),{recursive:true});
@@ -280,7 +288,39 @@ function createLifecycle(options={}) {
   if(retireSource){r.status='consumer-trimmed';r.sourceRetiredAt=Date.now();write(file,r);}
   return {disposition:retireSource?'retired-source':'retired-dependencies',paths};
  }
- function retire(dir,kind){reconcileConsumers(dir,kind);const all=records(dir,kind);
+ function retireTrimmedAndroidSlot(dir,file,r){
+  if(r.status!=='consumer-trimmed'||r.completedAt!==undefined||!Number.isSafeInteger(r.sourceRetiredAt)||
+     path.dirname(r.output)!==path.join(pipeline,'mobile-staging-android')||!slotName.test(path.basename(r.output))||
+     !fs.existsSync(r.output))return false;
+  owned(r.output,true);
+  if(JSON.stringify(fs.readdirSync(r.output).sort())!==JSON.stringify(['staging-client.json','staging.env']))return false;
+  const record=privateEvidence(file),registration=androidRegistration(r.output),environment=privateEvidence(path.join(r.output,'staging.env'),false);
+  const consumer=consumerIds(r),evidence=consumer&&failedExternalPipelineEvidence(r,...consumer);
+  if(!evidence||evidence.sourceCommit!==registration.value.sourceCommit||
+     JSON.stringify(evidence.summary)!==JSON.stringify(r.consumerFailure)||
+     r.generatedSource?.receiptSha256!==registration.sha256||r.generatedSource.environmentSha256!==environment.sha256||
+     pinned(r.output)||!native(r.output))return false;
+  const history=path.join(dir,'retired-receipts');
+  fs.mkdirSync(history,{recursive:true,mode:0o700});
+  owned(history,true);
+  if(fs.realpathSync(history)!==history)throw Error('Canonical retired preparation receipts required');
+  const retiredAt=Date.now(),archived=path.join(history,r.id+'-'+retiredAt+'-preparation');
+  if(fs.existsSync(archived))return false;
+  record.assertCurrent();registration.assertCurrent();environment.assertCurrent();evidence.assertCurrent();
+  if(pinned(r.output)||!native(r.output)||JSON.stringify(fs.readdirSync(r.output).sort())!==JSON.stringify(['staging-client.json','staging.env']))return false;
+  fs.renameSync(r.output,archived);
+  try{write(file,{...r,status:'retired',retiredAt,archivedPreparation:archived});}
+  catch(error){fs.renameSync(archived,r.output);throw error;}
+  return true;
+ }
+ function retire(dir,kind){
+  reconcileConsumers(dir,kind);
+  const result=[];
+  if(kind==='staging-android')for(const {file,r}of records(dir,kind)){
+   try{if(retireTrimmedAndroidSlot(dir,file,r))result.push(r.output);}
+   catch{/* Closed metadata remains protected if custody cannot be proven. */}
+  }
+  const all=records(dir,kind);
   for(const {file,r}of all)if(fs.existsSync(r.output))try{
    const result=trimCompletedDependencies(file,r);
    if(result)console.log(JSON.stringify({kind:'aglit-mobile-preparation-dependencies-v1',output:r.output,...result}));
@@ -302,7 +342,6 @@ function createLifecycle(options={}) {
     }catch{keep.add(r.id);/* An unconfirmed export cannot displace a verified rollback. */}
    }else if(otherComplete++<2)keep.add(r.id);
   }
-  const result=[];
   for(const {file,r}of all){if(!fs.existsSync(r.output)||keep.has(r.id)||!(completedPreparation(r)||['preparation-failed','consumer-failed'].includes(r.status))||!r.snapshot)continue;
    try{
     let consumer,original,failureRecord;
