@@ -311,6 +311,13 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     null;
   let authenticateAndCommitInflightScopeKey: string | null = null;
   let authenticationGeneration = 0;
+  let signingOut: { scopeKey: string } | null = null;
+  const beginSignOut = () => {
+    const state = { scopeKey: getAuthenticationScopeKey() };
+    signingOut = state;
+    authenticationGeneration++;
+    return () => { if (signingOut === state) signingOut = null; };
+  };
   let runtimeContext: PublicApiSecurityRuntimeContext | null = null;
   const getAuthenticationScopeKey = (): string =>
     JSON.stringify([
@@ -319,10 +326,12 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       normalizeEmail(runtimeContext?.getAuthenticatedEmail?.()),
       readTrimmedString(runtimeContext?.getRemoteSessionClientId?.()),
     ]);
-  const captureAuthenticationScope = (): (() => void) => {
+  const captureAuthenticationScope = (forSignOut = false): (() => void) => {
     const scopeKey = getAuthenticationScopeKey();
+    const generation = authenticationGeneration;
     return () => {
-      if (getAuthenticationScopeKey() !== scopeKey) {
+      if (getAuthenticationScopeKey() !== scopeKey ||
+          (!forSignOut && (signingOut?.scopeKey === scopeKey || generation !== authenticationGeneration))) {
         throw new StaleAuthenticationScopeError('Remote authentication scope changed.');
       }
     };
@@ -420,18 +429,27 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     // A failed public auth check may carry diagnostics, but never publishes credentials.
     if (!bootstrap.sessionToken && !bootstrap.sessionId && !bootstrap.serverEncryptionPublicKey && !bootstrap.authSessionId && !bootstrap.sessionOwnerToken) return bootstrap;
     if (!verifiedBootstrapPayloads.has(payload)) throw new Error('Verified remote bootstrap required.');
-    bootstrap.sessionToken ??= runtimeContext?.getRemoteSessionToken?.() ?? null;
+    const activeToken = runtimeContext?.getRemoteSessionToken?.();
+    if (!activeToken || (bootstrap.sessionToken && bootstrap.sessionToken !== activeToken)) {
+      throw new StaleAuthenticationScopeError('Established session was replaced.');
+    }
+    const assertTokenCurrent = () => {
+      assertCurrentScope();
+      if (runtimeContext?.getRemoteSessionToken?.() !== activeToken)
+        throw new StaleAuthenticationScopeError('Established session was replaced.');
+    };
+    bootstrap.sessionToken ??= activeToken;
     bootstrap.authenticatedEmail ??= normalizeEmail(runtimeContext?.getAuthenticatedEmail?.());
     if (!hasRequiredAuthenticatedBootstrapMaterial(bootstrap)) throw new Error('Remote session bootstrap is missing authenticated key material.');
-    Object.assign(bootstrap, await verifyBootstrapIdentity(payload, undefined, undefined, assertCurrentScope));
+    Object.assign(bootstrap, await verifyBootstrapIdentity(payload, undefined, undefined, assertTokenCurrent));
     const encryptionPublic = (await getEncryptionKeyInfo())?.publicKeyBase64;
-    assertCurrentScope();
+    assertTokenCurrent();
     if (!encryptionPublic) throw new Error('Local client key binding is unavailable.');
     await bindings.onAuthenticatedBootstrapCommitted?.(bootstrap, encryptionPublic);
-    assertCurrentScope();
+    assertTokenCurrent();
     if (options.persistServerEncryptionKey !== false) {
       await setServerEncryptionPublicKey(bootstrap.serverEncryptionPublicKey!, { verifiedIdentity: true });
-      assertCurrentScope();
+      assertTokenCurrent();
     }
     publishBootstrap(bootstrap);
     return bootstrap;
@@ -523,7 +541,9 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       assertCurrentScope();
 
       commitReplacement?.();
-      if (options.clearExistingSession !== false) clearSessionState();
+      // Publish the replacement directly so concurrent requests cannot observe
+      // an empty session between the old and newly verified credentials.
+      if (options.clearExistingSession === true) clearSessionState();
       publishBootstrap(bootstrap);
       return bootstrap;
     });
@@ -532,6 +552,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     options: PublicApiSecurityAuthenticateAndCommitOptions
   ): Promise<PublicApiSecurityAuthenticationResult | null> => {
     const clientInstanceId = options.clientInstanceId.trim();
+    if (signingOut?.scopeKey === getAuthenticationScopeKey()) return null;
     const scopeKey = JSON.stringify([clientInstanceId, getAuthenticationScopeKey(), options.replacementFingerprint]);
     if (authenticateAndCommitInflight && authenticateAndCommitInflightScopeKey === scopeKey) {
       return authenticateAndCommitInflight;
@@ -681,12 +702,19 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
 
   return {
     applyBootstrapPayload,
+    beginSignOut,
     authenticateAndCommitBootstrap,
     clearCredentialState: async (): Promise<void> => {
-      clearSessionState();
-      bindings.clearPublicChatAuthSessionId();
-      clearDerivedKeyCache();
-      await Promise.all([deleteSigningKey(), clearEncryptionKey()]);
+      const assertScope = captureAuthenticationScope(true);
+      authenticationGeneration++;
+      await runRemoteSessionCredentialUpdate(async () => {
+        assertScope();
+        clearDerivedKeyCache();
+        await Promise.all([deleteSigningKey(), clearEncryptionKey()]);
+        assertScope();
+        clearSessionState();
+        bindings.clearPublicChatAuthSessionId();
+      });
     },
     clearSessionState,
     commitAuthenticatedBootstrap,

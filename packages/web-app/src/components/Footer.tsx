@@ -1,4 +1,5 @@
 import { WEBSITE_ORIGIN } from '../config';
+import { downloadMarketing } from '../content/marketingSeo';
 import { SOCIAL_LINKS } from '@aglit-ai/types';
 
 import { useTypedTranslation } from '../i18n';
@@ -90,6 +91,12 @@ export function Footer({ fixed = false, homepage = false }: FooterProps) {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs sm:text-sm md:justify-end md:justify-self-end">
+            <a
+              href={`${WEBSITE_ORIGIN}${downloadMarketing.path}`}
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
+            >
+              Download
+            </a>
             <a
               href={`${WEBSITE_ORIGIN}/security`}
               className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"

@@ -38,3 +38,10 @@ Exercise actual behavior: scoped cursor reads, query plans, independent-process 
 
 See [SQLite write contention](references/sqlite-write-contention.md) for runtime retry ordering,
 worker availability, packaged-byte verification and the focused independent-connection tests.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

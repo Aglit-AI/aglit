@@ -54,6 +54,7 @@ import {
   handleCreatePublicRouteAuthSession,
   handleGetEstablishedRemoteAuthSession,
   handleGetPublicRouteAuthState,
+  handleRevokeEstablishedRemoteAuthSession,
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { parsePublicBundledAssetPath } from '../utils/public-bundled-asset-path';
@@ -955,6 +956,8 @@ const createSurfaceApiRouter = (): Router => {
   router.use(requireAuthenticatedRemoteChannel);
   router.get('/auth/session', (req, res) =>
     handleGetEstablishedRemoteAuthSession(req as RemoteAccessRequest, res));
+  router.delete('/auth/session', (req, res) =>
+    handleRevokeEstablishedRemoteAuthSession(req as RemoteAccessRequest, res));
   // Custom remote tool/voice/approval routes also need the native-thread binding;
   // canonical BaseRouter routes alone do not cover this authenticated surface.
   const admitNativeHistoryRoute: RequestHandler = async (req, res, next) => {

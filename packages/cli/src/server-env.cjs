@@ -5,11 +5,10 @@ const path = require('node:path');
 const { parseEnv } = require('node:util');
 const { createInterface } = require('node:readline/promises');
 const { spawnSync } = require('node:child_process');
-const { privateText } = require('./server-local-testing.cjs');
+const { privateText } = require('./server-profile-file.cjs');
 
-const targets = ['local', 'managed-release', 'kubernetes', 'aws', 'azure', 'gcp'];
+const targets = ['local', 'open-orange', 'managed-release'];
 const ingressModes = ['loopback', 'tailscale', 'existing-https', 'private-tailscale'];
-const cloudTargets = ['aws', 'gcp', 'azure'];
 
 function tailscaleOrigin() {
   try {
@@ -22,15 +21,9 @@ function tailscaleOrigin() {
   } catch { return ''; }
 }
 
-function suggestedIngress(target, detectedOrigin, localTesting) {
-  if (localTesting) return 'loopback';
+function suggestedIngress(target) {
   return target === 'local' ? 'tailscale' : 'existing-https';
 }
-const fields = {
-  kubernetes: ['context', 'namespace', 'storageClassName', 'image', 'proxyImage', 'configMap', 'authSecret'],
-  test: ['image', 'proxyImage'],
-  'managed-release': ['connectionFile'],
-};
 
 function json(value, key, fallback) {
   if (value === undefined || value === '') return fallback;
@@ -66,7 +59,7 @@ function readProfile(file) {
   if (env.AGLIT_TARGET === 'cloudflare' && env.AGLIT_MANAGED_RELEASE !== 'public-api') {
     throw Error('Standalone Cloudflare Worker promotion has been retired. Choose a server target or deploy your Worker separately.');
   }
-  if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET) && env.AGLIT_TARGET !== 'cloudflare') throw Error('Unknown AGLIT_TARGET.');
+  if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET) && env.AGLIT_TARGET !== 'cloudflare') throw Error('Unsupported AGLIT_TARGET. Choose local or open-orange for self-hosting.');
   if (env.AGLIT_MANAGED_TSIDP !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(env.AGLIT_MANAGED_TSIDP)) throw Error('AGLIT_MANAGED_TSIDP must name the managed OIDC provider.');
   if (env.AGLIT_MANAGED_TSIDP && env.AGLIT_TARGET !== 'local') throw Error('Managed tsidp runs only with the local server target.');
   if (env.AGLIT_INGRESS && !ingressModes.includes(env.AGLIT_INGRESS)) throw Error('Unknown AGLIT_INGRESS.');
@@ -115,19 +108,11 @@ function readProfile(file) {
   return { env, config, missing, authEnv: Object.entries(secrets).map(([key, value]) => envLine(key, value)).join('') };
 }
 
-function missingTarget(config, localTesting) {
-  const provider = config.deployment.provider;
-  if (provider === 'local') return ['a deployment target'];
-  const required = fields[localTesting && provider === 'kubernetes' ? 'test' : provider] ??
-    (['aws', 'azure', 'gcp'].includes(provider) ? fields.kubernetes : []);
-  return required.filter(key => !config.deployment[key]).map(key => 'deployment ' + key);
-}
-
 function interactive() {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI);
 }
 
-async function initialize(file, localTesting) {
+async function initialize(file) {
   const exists = fs.existsSync(file);
   const env = exists ? parseEnv(privateText(file)) : {};
   if (env.AGLIT_MANAGED_RELEASE === 'public-api') {
@@ -136,40 +121,32 @@ async function initialize(file, localTesting) {
   }
   const providers = json(env.AUTH_PROVIDERS, 'AUTH_PROVIDERS', []);
   if (!Array.isArray(providers)) throw Error('AUTH_PROVIDERS must be a JSON array.');
-  const deployment = json(env.AGLIT_DEPLOYMENT, 'AGLIT_DEPLOYMENT', {});
-  let target = env.AGLIT_TARGET || (localTesting ? 'kubernetes' : 'local');
+  let target = env.AGLIT_TARGET || 'local';
   if (target === 'cloudflare') {
     throw Error('Standalone Cloudflare Worker promotion has been retired. Choose a server target or deploy your Worker separately.');
   }
-  let ingress = env.AGLIT_INGRESS || (target === 'local' || localTesting ? 'loopback' : 'existing-https');
+  let ingress = env.AGLIT_INGRESS || (target === 'local' ? 'loopback' : 'existing-https');
   let origin = env.AGLIT_APP_ORIGIN || (ingress === 'loopback' ? 'http://127.0.0.1:59090' : '');
   if (interactive()) {
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
     const question = async (label, fallback = '') =>
       (await terminal.question(label + (fallback ? ' [' + fallback + ']' : '') + ': ')).trim() || fallback;
     try {
-      process.stdout.write('local: run the server on this computer. cloud: deploy to existing cloud infrastructure.\n');
       const previousTarget = target;
-      const location = await question('Run server (local, cloud)', target === 'local' ? 'local' : 'cloud');
-      if (!['local', 'cloud'].includes(location)) throw Error('Choose local or cloud.');
-      target = location === 'local' ? 'local' : await question('Cloud (aws/EKS, gcp/GKE, azure/AKS)', cloudTargets.includes(target) ? target : 'aws');
-      if (target !== 'local' && !cloudTargets.includes(target)) throw Error('Choose a supported cloud target.');
+      target = await question('Run server (local, open-orange)', target === 'open-orange' ? target : 'local');
+      if (!['local', 'open-orange'].includes(target)) throw Error('Choose local or open-orange.');
       if (target !== 'local') delete env.AGLIT_MANAGED_TSIDP;
-      const detectedOrigin = target === 'local' ? tailscaleOrigin() : '';
+      const detectedOrigin = tailscaleOrigin();
       const keepIngress = env.AGLIT_INGRESS && target === previousTarget;
-      const choices = localTesting ? ['loopback', 'existing-https']
-        : target === 'local' ? ['tailscale', 'existing-https', 'loopback'] : ['existing-https'];
+      const choices = ['tailscale', 'existing-https', 'loopback'];
       ingress = keepIngress && choices.includes(env.AGLIT_INGRESS) ? env.AGLIT_INGRESS
-        : suggestedIngress(target, detectedOrigin, localTesting);
+        : suggestedIngress(target);
       ingress = await question('Ingress (' + choices.join(', ') + ')', ingress);
-      if (!choices.includes(ingress) && !(localTesting && ingress === 'loopback')) throw Error('Choose an ingress supported by this target.');
+      if (!choices.includes(ingress)) throw Error('Choose a supported ingress.');
       origin = keepIngress && env.AGLIT_INGRESS === ingress ? env.AGLIT_APP_ORIGIN || ''
         : ingress === 'tailscale' ? detectedOrigin : ingress === 'loopback' ? 'http://127.0.0.1:59090' : '';
       origin = await question('Origin users open', origin);
       if (ingress === 'tailscale') process.stdout.write('Tailscale ingress does not configure login. Configure Serve to forward this HTTPS origin to 127.0.0.1:59090; existing Serve routes are not changed.\n');
-      const targetFields = fields[localTesting && target === 'kubernetes' ? 'test' : target]
-        ?? (['aws', 'azure', 'gcp'].includes(target) ? fields.kubernetes : []);
-      for (const key of targetFields) deployment[key] = await question(key, deployment[key]);
       if (target !== 'managed-release' && !env.AGLIT_SERVER_OPTIONS) {
         process.stdout.write('Set up one OIDC provider now; existing additional providers are preserved.\n');
         const id = await question('OIDC provider ID', providers[0]?.id || 'work');
@@ -217,11 +194,9 @@ async function initialize(file, localTesting) {
     providers.push({ id: 'work', type: 'oidc', displayName: 'Work', issuer: '', clientId: '', clientSecret: '' });
   }
 
-  delete deployment.provider;
   for (const key of ['AGLIT_TARGET', 'AGLIT_INGRESS', 'AGLIT_APP_ORIGIN', 'AGLIT_DEPLOYMENT', 'AUTH_PROVIDERS']) delete env[key];
   const content = envLine('AGLIT_TARGET', target) + envLine('AGLIT_INGRESS', ingress) +
     envLine('AGLIT_APP_ORIGIN', origin) + jsonLine('AUTH_PROVIDERS', providers) +
-    (Object.keys(deployment).length ? jsonLine('AGLIT_DEPLOYMENT', deployment) : '') +
     Object.entries(env).map(([key, value]) => envLine(key, value)).join('');
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = fs.mkdtempSync(path.join(path.dirname(file), '.setup-'));
@@ -238,4 +213,4 @@ async function initialize(file, localTesting) {
   }
 }
 
-module.exports = { initialize, readProfile, interactive, missingTarget, suggestedIngress };
+module.exports = { initialize, readProfile, interactive, suggestedIngress };

@@ -103,6 +103,7 @@ const WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES = new Set([
   'key',
   'type',
   'mouseDown',
+  'mouseDrag',
   'mouseUp',
   'click',
   'drag',
@@ -500,7 +501,7 @@ export const useWebRtcLiveStreamInteractions = ({
   // the surviving pointer cannot become a remote mouse drag or click.
   const suppressRemoteTouchPointerUntilReleaseRef = useRef(false);
   const activeTouchPointerIdsRef = useRef<Set<number>>(new Set());
-  const suppressNextClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
   const hoverFocusedRef = useRef(false);
   const pointerCaptureRef = useRef<number | null>(null);
   // Track recent pointer activity over the stream so keyboard (incl. Cmd+C/V) keeps
@@ -550,18 +551,10 @@ export const useWebRtcLiveStreamInteractions = ({
     y: number;
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
-  const pendingClickDragRef = useRef<{
-    startX: number;
-    startY: number;
-    endX: number;
-    endY: number;
-    expiresAt: number;
-  } | null>(null);
   const mouseDragStartRef = useRef<{
     x: number;
     y: number;
   } | null>(null);
-  const mouseDragActiveRef = useRef(false);
   const pointerDragMovedRef = useRef(false);
   const pendingMoveTimeoutRef = useRef<number | null>(null);
   const pendingVolatilePayloadRef = useRef<Record<string, unknown> | null>(null);
@@ -864,6 +857,16 @@ export const useWebRtcLiveStreamInteractions = ({
         if (!supportsInput(payload.type)) return false;
         const volatileChannel = webRtcInputVolatileChannelRef.current;
         const reliableChannel = webRtcInputReliableChannelRef.current;
+        if (payload.type === 'mouseDrag' && streamType === 'desktop' && !registeredDeviceId) {
+          if (reliableChannel?.readyState !== 'open') return false;
+          if (reliableChannel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) return true;
+          try {
+            reliableChannel.send(JSON.stringify(payload));
+            return true;
+          } catch {
+            return false;
+          }
+        }
         if (!volatileChannel || volatileChannel.readyState !== 'open') {
           logInputTransportUnavailable({
             transport: 'volatile',
@@ -2053,10 +2056,7 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   const suppressNextSyntheticClick = useCallback(() => {
-    suppressNextClickRef.current = true;
-    window.setTimeout(() => {
-      suppressNextClickRef.current = false;
-    }, 350);
+    suppressClickUntilRef.current = Date.now() + 350;
   }, []);
 
   const shouldDeferSingleTouchToPointerPath = useCallback(
@@ -2110,35 +2110,11 @@ export const useWebRtcLiveStreamInteractions = ({
       if (event.detail >= 2) {
         return;
       }
-      if (suppressNextClickRef.current) {
-        suppressNextClickRef.current = false;
+      // Desktop mouseup and touch handlers already commit physical gestures.
+      // Keep click-only activations (for example assistive input) available.
+      if (Date.now() < suppressClickUntilRef.current ||
+          (streamType === 'desktop' && event.detail > 0)) {
         return;
-      }
-      const now = Date.now();
-      const pendingDrag =
-        pendingClickDragRef.current && pendingClickDragRef.current.expiresAt >= now
-          ? pendingClickDragRef.current
-          : null;
-      const activeMouseDragStart =
-        mouseDragActiveRef.current && pointerDragStartClientRef.current?.pointerId === -1
-          ? pointerDragStartClientRef.current
-          : null;
-      const clickDrag =
-        pendingDrag ??
-        (activeMouseDragStart
-          ? {
-              startX: activeMouseDragStart.x,
-              startY: activeMouseDragStart.y,
-              endX: event.clientX,
-              endY: event.clientY,
-              expiresAt: now,
-            }
-          : null);
-      if (clickDrag) {
-        pendingClickDragRef.current = null;
-        mouseDragActiveRef.current = false;
-        // A streaming click-and-hold already sent mouseDown/mouseDrag/mouseUp.
-        // Never follow that with a second atomic drag on the synthetic click.
       }
       triggerInteractionClick(
         event.clientX,
@@ -2148,11 +2124,10 @@ export const useWebRtcLiveStreamInteractions = ({
       );
     },
     [
-      convertToVideoCoordinates,
       focusKeyboardCapture,
       interaction,
       isInteractive,
-      resolveInteractionPoints,
+      streamType,
       triggerInteractionClick,
     ]
   );
@@ -2178,7 +2153,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handleMouseDown = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      if (!isInteractive || event.button !== 0) {
+      if (!isInteractive || !interaction.isReady || event.button !== 0) {
         return;
       }
       focusKeyboardCapture();
@@ -2211,12 +2186,11 @@ export const useWebRtcLiveStreamInteractions = ({
       };
       pointerDragMovedRef.current = false;
       mouseFallbackButtonDownRef.current = false;
-      if (!interaction.isReady) {
-        return;
-      }
+      suppressNextDoubleClickRef.current = false;
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, coordinateSystem } = resolveInteractionPoints(coords);
       if (!target) {
+        mouseDragStartRef.current = null;
         return;
       }
       pointerDragLastTargetRef.current = {
@@ -2248,7 +2222,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
         source: 'mouse',
       });
-      if (mouseFallbackButtonDownRef.current && event.buttons !== 1) {
+      if (mouseFallbackButtonDownRef.current && (event.buttons & 1) === 0) {
         const releasePoint = remoteButtonDownPointRef.current;
         flushPendingMouseDragReliably();
         mouseFallbackButtonDownRef.current = false;
@@ -2280,7 +2254,8 @@ export const useWebRtcLiveStreamInteractions = ({
       ) {
         return;
       }
-      if (!mouseDragStartRef.current || event.buttons !== 1) {
+      if (event.buttons !== 0 && !mouseDragStartRef.current) return;
+      if (!mouseDragStartRef.current || (event.buttons & 1) === 0) {
         if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
           return;
         }
@@ -2330,6 +2305,7 @@ export const useWebRtcLiveStreamInteractions = ({
             y: startTarget.y,
             coordinateSystem: startCoordinateSystem,
           };
+          lastDesktopPrimaryClickRef.current = null;
           mouseFallbackButtonDownRef.current = true;
           remoteButtonDownPointRef.current = {
             x: startTarget.x,
@@ -2375,10 +2351,7 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   const releaseActiveRemoteMouseButton = useCallback(
-    (reason: string, clientX?: number, clientY?: number): boolean => {
-      // Flush the last coalesced drag before mouseUp so the remote pointer lands where the
-      // user released. Dropping that sample made click-and-hold overshoot or stay latched.
-      flushPendingMouseDragReliably();
+    (reason: string, clientX?: number, clientY?: number, commitDrag = false): boolean => {
       const touchDragStart = touchDragStartRef.current;
       const hadActiveDown =
         pointerMouseButtonDownRef.current ||
@@ -2391,8 +2364,14 @@ export const useWebRtcLiveStreamInteractions = ({
       // Never use hover lastTarget. That is the current cursor and would finish
       // a leftover resize at the next click instead of the last drag point.
       const lastButtonPoint = remoteButtonDownPointRef.current;
-      const releaseTarget =
-        lastButtonPoint && typeof lastButtonPoint.x === 'number'
+      const nativeDesktop = streamType === 'desktop' && !registeredDeviceId;
+      const endpoint =
+        nativeDesktop && commitDrag && typeof clientX === 'number' && typeof clientY === 'number'
+          ? resolveInteractionPoints(convertToVideoCoordinates(clientX, clientY))
+          : null;
+      const releaseTarget = endpoint?.target
+        ? { x: endpoint.target.x, y: endpoint.target.y, coordinateSystem: endpoint.coordinateSystem }
+        : lastButtonPoint && typeof lastButtonPoint.x === 'number'
           ? lastButtonPoint
           : touchDragStart && typeof touchDragStart.x === 'number'
             ? {
@@ -2403,15 +2382,25 @@ export const useWebRtcLiveStreamInteractions = ({
             : null;
 
       const currentInteraction = interactionRef.current;
+      if (nativeDesktop) {
+        cancelPendingMouseDrag();
+      } else {
+        flushPendingMouseDragReliably();
+      }
+      suppressNextSyntheticClick();
       try {
         if (releaseTarget && currentInteraction.isReady) {
+          if (commitDrag && nativeDesktop) {
+            // Replay only the terminal position on the ordered lane. The last
+            // animation frame may have already been skipped under backpressure.
+            void currentInteraction.mouseDrag({ ...releaseTarget, clickType: 'left', reliable: true });
+          }
           logInputDebug('releaseActiveRemoteMouseButton', {
             reason,
             x: releaseTarget.x,
             y: releaseTarget.y,
             coordinateSystem: releaseTarget.coordinateSystem,
           });
-          suppressNextSyntheticClick();
           void currentInteraction.mouseUp({
             x: releaseTarget.x,
             y: releaseTarget.y,
@@ -2425,7 +2414,6 @@ export const useWebRtcLiveStreamInteractions = ({
         pointerMouseButtonDownRef.current = false;
         mouseFallbackButtonDownRef.current = false;
         mouseDragStartRef.current = null;
-        mouseDragActiveRef.current = false;
         pointerDragStartRef.current = null;
         pointerDragStartClientRef.current = null;
         pointerDragLastTargetRef.current = null;
@@ -2452,11 +2440,21 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       return true;
     },
-    [flushPendingMouseDragReliably, suppressNextSyntheticClick, updateLocalCursorOverlay]
+    [
+      cancelPendingMouseDrag,
+      convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
+      registeredDeviceId,
+      resolveInteractionPoints,
+      streamType,
+      suppressNextSyntheticClick,
+      updateLocalCursorOverlay,
+    ]
   );
 
   const handleMouseUp = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
       const hadStreamingButtonDown =
         pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current;
       if (hadStreamingButtonDown) {
@@ -2464,7 +2462,7 @@ export const useWebRtcLiveStreamInteractions = ({
         // even when the data channel blips or the pointer left the video.
         preventDefaultIfAllowed(event);
         event.stopPropagation();
-        releaseActiveRemoteMouseButton('mouseup streaming', event.clientX, event.clientY);
+        releaseActiveRemoteMouseButton('mouseup streaming', event.clientX, event.clientY, true);
         return;
       }
       if (!isInteractive || !interaction.isReady) {
@@ -2511,13 +2509,13 @@ export const useWebRtcLiveStreamInteractions = ({
             lastClick != null &&
             now - lastClick.timestamp <= DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS &&
             lastClick.coordinateSystem === coordinateSystem &&
-            Math.hypot(endTarget.x - lastClick.x, endTarget.y - lastClick.y) <=
+            Math.hypot(startTarget.x - lastClick.x, startTarget.y - lastClick.y) <=
               DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX;
           lastDesktopPrimaryClickRef.current = isDoubleClick
             ? null
             : {
-                x: endTarget.x,
-                y: endTarget.y,
+                x: startTarget.x,
+                y: startTarget.y,
                 coordinateSystem,
                 timestamp: now,
               };
@@ -2525,8 +2523,8 @@ export const useWebRtcLiveStreamInteractions = ({
             suppressNextDoubleClickRef.current = true;
           }
           void interaction.click({
-            x: endTarget.x,
-            y: endTarget.y,
+            x: startTarget.x,
+            y: startTarget.y,
             clickType: isDoubleClick ? 'double' : 'left',
             reason: isDoubleClick ? 'User double-click' : 'User click',
             coordinateSystem,
@@ -2549,6 +2547,7 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         return;
       }
+      lastDesktopPrimaryClickRef.current = null;
       logInputDebug('mouseUp.drag', {
         fromX: startTarget.x,
         fromY: startTarget.y,
@@ -2685,6 +2684,12 @@ export const useWebRtcLiveStreamInteractions = ({
         event.stopPropagation();
         return;
       }
+      if (event.button !== 0 || event.isPrimary === false) return;
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) return;
+      pendingMoveEventRef.current = null;
+      pendingVolatilePayloadRef.current = null;
       lastPointerActivityRef.current = Date.now();
       interactiveContainerRef.current?.focus();
       updateHoverFocus(true);
@@ -2713,24 +2718,8 @@ export const useWebRtcLiveStreamInteractions = ({
         x: event.clientX,
         y: event.clientY,
       };
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      pointerDragStartRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-            }
-          : null;
-      pointerDragLastTargetRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-            }
-          : null;
+      pointerDragStartRef.current = { x: target.x, y: target.y, coordinateSystem };
+      pointerDragLastTargetRef.current = pointerDragStartRef.current;
       pointerDragMovedRef.current = false;
       pointerMouseButtonDownRef.current = false;
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -2775,7 +2764,12 @@ export const useWebRtcLiveStreamInteractions = ({
 
       const currentInteraction = interactionRef.current;
       if (releaseTarget && currentInteraction.isReady) {
-        flushPendingMouseDragReliably();
+        if (streamType === 'desktop' && !registeredDeviceId) {
+          cancelPendingMouseDrag();
+          void currentInteraction.mouseDrag({ ...releaseTarget, clickType: 'left', reliable: true });
+        } else {
+          flushPendingMouseDragReliably();
+        }
         void currentInteraction.mouseUp({
           x: releaseTarget.x,
           y: releaseTarget.y,
@@ -2783,6 +2777,7 @@ export const useWebRtcLiveStreamInteractions = ({
           coordinateSystem: releaseTarget.coordinateSystem,
         });
       }
+      remoteButtonDownPointRef.current = null;
       pointerMouseButtonDownRef.current = false;
       if (touchDragStartRef.current) {
         touchDragStartRef.current.active = false;
@@ -2796,9 +2791,12 @@ export const useWebRtcLiveStreamInteractions = ({
       return true;
     },
     [
+      cancelPendingMouseDrag,
       convertToVideoCoordinates,
       flushPendingMouseDragReliably,
+      registeredDeviceId,
       resolveInteractionPoints,
+      streamType,
       updateLocalCursorOverlay,
     ]
   );
@@ -2949,11 +2947,9 @@ export const useWebRtcLiveStreamInteractions = ({
         ready: interaction.isReady,
       });
       const skipPointerActionForMouse = event.pointerType === 'mouse';
-      // Mouse let-go is owned by mouseup so pointerup cannot race it or drop
-      // the following click. Touch/pen still release here.
-      const usedStreamingMouseButton = skipPointerActionForMouse
-        ? false
-        : releaseActiveRemoteMouseButton('pointerup', event.clientX, event.clientY);
+      const usedStreamingMouseButton = event.button === 0 &&
+        pointerCaptureRef.current === event.pointerId &&
+        releaseActiveRemoteMouseButton('pointerup', event.clientX, event.clientY, true);
       if (!usedStreamingMouseButton && !dragStart && clientStart?.pointerId === event.pointerId) {
         const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
         const { target: startTarget, coordinateSystem: startCoordinateSystem } =
@@ -2994,6 +2990,7 @@ export const useWebRtcLiveStreamInteractions = ({
       } else if (
         !usedStreamingMouseButton &&
         !skipPointerActionForMouse &&
+        clientStart?.pointerId === event.pointerId &&
         isInteractive &&
         interaction.isReady &&
         target &&
@@ -3016,7 +3013,6 @@ export const useWebRtcLiveStreamInteractions = ({
       pointerDragMovedRef.current = false;
       if (!skipPointerActionForMouse || usedStreamingMouseButton) {
         mouseDragStartRef.current = null;
-        mouseDragActiveRef.current = false;
         mouseFallbackButtonDownRef.current = false;
       }
       if (pointerCaptureRef.current === event.pointerId) {
@@ -3082,6 +3078,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       cancelPendingMouseDrag();
       releaseActiveRemoteMouseButton('pointer cancel', event.clientX, event.clientY);
+      mouseDragStartRef.current = null;
       activeTouchGestureRef.current = null;
       clearPendingTouchTap();
       pointerCaptureRef.current = null;
@@ -3116,6 +3113,7 @@ export const useWebRtcLiveStreamInteractions = ({
       cancelPendingMouseDrag();
       touchDragAtomicFallbackRef.current = false;
       releaseActiveRemoteMouseButton('lost pointer capture', event.clientX, event.clientY);
+      mouseDragStartRef.current = null;
       if (event.pointerType === 'touch') {
         releaseTrackedTouchPointer(event.pointerId);
         if (activeTouchPointerIdsRef.current.size === 0) {
@@ -3230,12 +3228,13 @@ export const useWebRtcLiveStreamInteractions = ({
         });
         return;
       }
+      if (event.buttons !== 0 && pointerCaptureRef.current !== event.pointerId) return;
       updateHoverFocus(true);
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
       if (!target) {
         const clientStart = pointerDragStartClientRef.current;
-        if (clientStart?.pointerId === event.pointerId && event.buttons === 1) {
+        if (clientStart?.pointerId === event.pointerId && (event.buttons & 1) !== 0) {
           const deltaX = event.clientX - clientStart.x;
           const deltaY = event.clientY - clientStart.y;
           if (Math.hypot(deltaX, deltaY) > 3) {
@@ -3258,31 +3257,15 @@ export const useWebRtcLiveStreamInteractions = ({
         coordinateSystem,
       };
       updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true });
-      if (pointerCaptureRef.current == null && event.buttons === 1) {
-        pointerCaptureRef.current = event.pointerId;
-        pointerDragStartClientRef.current ??= {
-          pointerId: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-        };
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-      }
-      if (
-        pointerCaptureRef.current != null &&
-        pointerDragStartRef.current == null &&
-        event.buttons === 1
-      ) {
-        pointerDragStartRef.current = {
-          x: target.x,
-          y: target.y,
-          coordinateSystem,
-        };
-      }
-      if (event.buttons !== 1 && pointerCaptureRef.current != null) {
+      if ((event.buttons & 1) === 0 && pointerCaptureRef.current != null) {
+        releaseActiveRemoteMouseButton('pointer move after missed release');
         pointerCaptureRef.current = null;
         pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        mouseDragStartRef.current = null;
+        pointerDragMovedRef.current = false;
       }
-      if (pointerCaptureRef.current != null && pointerDragStartRef.current && event.buttons === 1) {
+      if (pointerCaptureRef.current === event.pointerId && pointerDragStartRef.current && (event.buttons & 1) !== 0) {
         const clientStart = pointerDragStartClientRef.current;
         const deltaX =
           clientStart?.pointerId === event.pointerId
@@ -3310,6 +3293,7 @@ export const useWebRtcLiveStreamInteractions = ({
           interaction.isReady
         ) {
           const start = pointerDragStartRef.current;
+          lastDesktopPrimaryClickRef.current = null;
           pointerMouseButtonDownRef.current = true;
           remoteButtonDownPointRef.current = { ...start };
           void interaction.mouseDown({
@@ -3331,7 +3315,7 @@ export const useWebRtcLiveStreamInteractions = ({
           });
           return;
         }
-        // Capture can outlive a missed mouseup. Still move the remote cursor.
+        return;
       }
       if (!interaction.isReady) {
         return;
@@ -3363,317 +3347,12 @@ export const useWebRtcLiveStreamInteractions = ({
       interaction,
       isInteractive,
       queueMouseDrag,
+      releaseActiveRemoteMouseButton,
       resolveInteractionPoints,
       updateLocalCursorOverlay,
       updateHoverFocus,
     ]
   );
-
-  useEffect(() => {
-    if (!isInteractive) {
-      return undefined;
-    }
-
-    let container: HTMLDivElement | null = null;
-    let cleanupListeners: (() => void) | null = null;
-    let retryTimer: number | null = null;
-    let cancelled = false;
-
-    const getActiveContainer = (): HTMLDivElement | null => interactiveContainerRef.current;
-
-    const beginDragTracking = (event: globalThis.PointerEvent): void => {
-      const activeContainer = getActiveContainer();
-      if (event.button !== 0 || event.pointerType === 'touch') {
-        return;
-      }
-      if (!activeContainer?.contains(event.target as Node | null)) {
-        return;
-      }
-      interactiveContainerRef.current?.focus();
-      updateHoverFocus(true);
-      pointerCaptureRef.current = event.pointerId;
-      pointerDragStartClientRef.current = {
-        pointerId: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-      };
-      pointerDragMovedRef.current = false;
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      pointerDragStartRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-            }
-          : null;
-      pointerDragLastTargetRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-            }
-          : null;
-      activeContainer.setPointerCapture?.(event.pointerId);
-    };
-
-    const updateDragTracking = (event: globalThis.PointerEvent): void => {
-      if (
-        event.pointerType === 'touch' ||
-        event.buttons !== 1 ||
-        pointerCaptureRef.current !== event.pointerId
-      ) {
-        return;
-      }
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      if (!target) {
-        const clientStart = pointerDragStartClientRef.current;
-        if (clientStart?.pointerId === event.pointerId && event.buttons === 1) {
-          const deltaX = event.clientX - clientStart.x;
-          const deltaY = event.clientY - clientStart.y;
-          if (Math.hypot(deltaX, deltaY) > 3) {
-            pointerDragMovedRef.current = true;
-          }
-        }
-        return;
-      }
-      pointerDragLastTargetRef.current = {
-        x: target.x,
-        y: target.y,
-        coordinateSystem,
-      };
-      if (!pointerDragStartRef.current) {
-        pointerDragStartRef.current = {
-          x: target.x,
-          y: target.y,
-          coordinateSystem,
-        };
-        return;
-      }
-      const clientStart = pointerDragStartClientRef.current;
-      const deltaX =
-        clientStart?.pointerId === event.pointerId
-          ? event.clientX - clientStart.x
-          : target.x - pointerDragStartRef.current.x;
-      const deltaY =
-        clientStart?.pointerId === event.pointerId
-          ? event.clientY - clientStart.y
-          : target.y - pointerDragStartRef.current.y;
-      if (Math.hypot(deltaX, deltaY) > 3) {
-        pointerDragMovedRef.current = true;
-      }
-    };
-
-    const finishDragTracking = (event: globalThis.PointerEvent): void => {
-      if (event.pointerType === 'touch' || pointerCaptureRef.current !== event.pointerId) {
-        return;
-      }
-      const activeContainer = getActiveContainer();
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      let dragStart = pointerDragStartRef.current;
-      const clientStart = pointerDragStartClientRef.current;
-      if (!dragStart && clientStart?.pointerId === event.pointerId) {
-        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
-        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
-          resolveInteractionPoints(startCoords);
-        dragStart =
-          startTarget != null
-            ? {
-                x: startTarget.x,
-                y: startTarget.y,
-                coordinateSystem: startCoordinateSystem,
-              }
-            : pointerDragLastTargetRef.current;
-      }
-      if (dragStart && pointerDragMovedRef.current && target) {
-        suppressNextSyntheticClick();
-        void interactionRef.current.drag({
-          fromX: dragStart.x,
-          fromY: dragStart.y,
-          toX: target.x,
-          toY: target.y,
-          coordinateSystem,
-        });
-        pointerDragStartRef.current = null;
-        pointerDragStartClientRef.current = null;
-        pointerDragLastTargetRef.current = null;
-        pointerCaptureRef.current = null;
-        activeContainer?.releasePointerCapture?.(event.pointerId);
-        return;
-      }
-      pointerDragStartRef.current = null;
-      pointerDragStartClientRef.current = null;
-      pointerDragLastTargetRef.current = null;
-      pointerDragMovedRef.current = false;
-      pointerCaptureRef.current = null;
-      activeContainer?.releasePointerCapture?.(event.pointerId);
-    };
-
-    const beginMouseDragTracking = (event: globalThis.MouseEvent): void => {
-      const activeContainer = getActiveContainer();
-      if (event.button !== 0 || !activeContainer?.contains(event.target as Node | null)) {
-        return;
-      }
-      mouseDragActiveRef.current = true;
-      pointerDragStartClientRef.current = {
-        pointerId: -1,
-        x: event.clientX,
-        y: event.clientY,
-      };
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      pointerDragStartRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-            }
-          : pointerDragStartRef.current;
-      pointerDragLastTargetRef.current =
-        target != null
-          ? {
-              x: target.x,
-              y: target.y,
-              coordinateSystem,
-            }
-          : pointerDragLastTargetRef.current;
-      pointerDragMovedRef.current = false;
-    };
-
-    const updateMouseDragTracking = (event: globalThis.MouseEvent): void => {
-      if (!mouseDragActiveRef.current || event.buttons !== 1) {
-        return;
-      }
-      const clientStart = pointerDragStartClientRef.current;
-      if (clientStart?.pointerId === -1) {
-        const deltaX = event.clientX - clientStart.x;
-        const deltaY = event.clientY - clientStart.y;
-        if (Math.hypot(deltaX, deltaY) > 3) {
-          pointerDragMovedRef.current = true;
-        }
-      }
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      if (!target) {
-        return;
-      }
-      pointerDragLastTargetRef.current = {
-        x: target.x,
-        y: target.y,
-        coordinateSystem,
-      };
-      if (!pointerDragStartRef.current) {
-        pointerDragStartRef.current = {
-          x: target.x,
-          y: target.y,
-          coordinateSystem,
-        };
-      }
-    };
-
-    const finishMouseDragTracking = (event: globalThis.MouseEvent): void => {
-      if (!mouseDragActiveRef.current) {
-        return;
-      }
-      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      let dragStart = pointerDragStartRef.current;
-      const clientStart = pointerDragStartClientRef.current;
-      if (pointerDragMovedRef.current && clientStart?.pointerId === -1) {
-        pendingClickDragRef.current = {
-          startX: clientStart.x,
-          startY: clientStart.y,
-          endX: event.clientX,
-          endY: event.clientY,
-          expiresAt: Date.now() + 600,
-        };
-      }
-      if (!dragStart && clientStart?.pointerId === -1) {
-        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
-        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
-          resolveInteractionPoints(startCoords);
-        dragStart =
-          startTarget != null
-            ? {
-                x: startTarget.x,
-                y: startTarget.y,
-                coordinateSystem: startCoordinateSystem,
-              }
-            : pointerDragLastTargetRef.current;
-      }
-      if (dragStart && pointerDragMovedRef.current && target) {
-        pendingClickDragRef.current = null;
-        suppressNextSyntheticClick();
-        void interactionRef.current.drag({
-          fromX: dragStart.x,
-          fromY: dragStart.y,
-          toX: target.x,
-          toY: target.y,
-          coordinateSystem,
-        });
-      }
-      mouseDragActiveRef.current = false;
-      pointerDragStartRef.current = null;
-      pointerDragStartClientRef.current = null;
-      pointerDragLastTargetRef.current = null;
-      pointerDragMovedRef.current = false;
-      pointerCaptureRef.current = null;
-    };
-
-    const attachListeners = (): void => {
-      // The stream element owns pointer capture. A window-level capture fallback
-      // races React pointer/mouse handlers and can downgrade drags into clicks.
-      return;
-      /* eslint-disable no-unreachable */
-      if (cancelled || cleanupListeners) {
-        return;
-      }
-      container = interactiveContainerRef.current;
-      if (!container) {
-        retryTimer = window.setTimeout(attachListeners, 100);
-        return;
-      }
-      window.addEventListener('pointerdown', beginDragTracking, true);
-      window.addEventListener('pointermove', updateDragTracking, true);
-      window.addEventListener('pointerup', finishDragTracking, true);
-      window.addEventListener('pointercancel', finishDragTracking, true);
-      window.addEventListener('mousedown', beginMouseDragTracking, true);
-      window.addEventListener('mousemove', updateMouseDragTracking, true);
-      window.addEventListener('mouseup', finishMouseDragTracking, true);
-      cleanupListeners = () => {
-        window.removeEventListener('pointerdown', beginDragTracking, true);
-        window.removeEventListener('pointermove', updateDragTracking, true);
-        window.removeEventListener('pointerup', finishDragTracking, true);
-        window.removeEventListener('pointercancel', finishDragTracking, true);
-        window.removeEventListener('mousedown', beginMouseDragTracking, true);
-        window.removeEventListener('mousemove', updateMouseDragTracking, true);
-        window.removeEventListener('mouseup', finishMouseDragTracking, true);
-      };
-      /* eslint-enable no-unreachable */
-    };
-
-    attachListeners();
-
-    return () => {
-      cancelled = true;
-      if (retryTimer != null) {
-        window.clearTimeout(retryTimer);
-      }
-      cleanupListeners?.();
-    };
-  }, [
-    convertToVideoCoordinates,
-    interactiveContainerRef,
-    isInteractive,
-    resolveInteractionPoints,
-    suppressNextSyntheticClick,
-    updateHoverFocus,
-  ]);
 
   const handleDoubleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -3683,14 +3362,14 @@ export const useWebRtcLiveStreamInteractions = ({
       preventDefaultIfAllowed(event);
       event.stopPropagation();
       suppressNextSyntheticClick();
-      if (suppressNextDoubleClickRef.current) {
+      if (streamType === 'desktop' || suppressNextDoubleClickRef.current) {
         suppressNextDoubleClickRef.current = false;
         return;
       }
       lastDesktopPrimaryClickRef.current = null;
       triggerInteractionClick(event.clientX, event.clientY, 'double', 'User double-click');
     },
-    [interaction.isReady, isInteractive, suppressNextSyntheticClick, triggerInteractionClick]
+    [interaction.isReady, isInteractive, streamType, suppressNextSyntheticClick, triggerInteractionClick]
   );
 
   const handleContextMenu = useCallback(
@@ -4570,12 +4249,10 @@ export const useWebRtcLiveStreamInteractions = ({
       handleTouchCancel();
       activeTouchPointerIdsRef.current = touchPointers;
       suppressRemoteTouchPointerUntilReleaseRef.current = hadTouch;
-      pendingClickDragRef.current = null;
       pointerDragStartRef.current = null;
       pointerDragStartClientRef.current = null;
       pointerDragLastTargetRef.current = null;
       mouseDragStartRef.current = null;
-      mouseDragActiveRef.current = false;
       pointerDragMovedRef.current = false;
       if (hadPress) suppressNextSyntheticClick();
       if (trackpadRafRef.current !== null) {
@@ -4617,10 +4294,9 @@ export const useWebRtcLiveStreamInteractions = ({
     };
 
     const handleWindowMouseUp = (event: globalThis.MouseEvent) => {
-      // Always try to release. If the element mouseup already ran this is a no-op.
-      // If it was missed (pointer left the video, overlay ate the event), this is
-      // the let-go that stops a stuck click-and-hold / window resize.
+      if (event.button !== 0 || isEventInsideInteractiveContainer(event)) return;
       releaseActiveRemoteMouseButton('window mouseup', event.clientX, event.clientY);
+      mouseDragStartRef.current = null;
     };
     const handleWindowPointerUp = (event: globalThis.PointerEvent) => {
       if (isEventInsideInteractiveContainer(event)) {
@@ -4677,9 +4353,7 @@ export const useWebRtcLiveStreamInteractions = ({
       pointerDragStartRef.current = null;
       pointerDragStartClientRef.current = null;
       pointerDragLastTargetRef.current = null;
-      pendingClickDragRef.current = null;
       mouseDragStartRef.current = null;
-      mouseDragActiveRef.current = false;
       mouseFallbackButtonDownRef.current = false;
       pointerDragMovedRef.current = false;
       releaseActiveRemoteMouseButton('stream interaction unmount');

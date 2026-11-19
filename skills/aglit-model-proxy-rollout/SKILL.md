@@ -76,3 +76,10 @@ check the native CLI error and the actual packaged worker before retrying login.
 - Trusted fingerprint from health output.
 - For grok.com bypass: session router/transport, `models_base_url` present/absent, env key presence, destination hosts, `provider_locked_proxy_credential_missing` `unavailableReasons`.
 - For Mike Grok OAuth: home path, issuer, JWT `exp`, whether a Dev-Box `~/.grok` copy was applied. Never dump `auth.json`.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

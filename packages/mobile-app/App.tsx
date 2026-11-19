@@ -144,6 +144,7 @@ import {
   requestMicrophonePermission,
 } from './notifications/mobilePushRegistration';
 import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection';
+import { revokeMobileEnrollment } from './remote-access/revokeMobileEnrollment';
 import { buildMobilePublicAuthHeaders } from './remote-access/mobilePublicAuthHeaders';
 import {
   mergeMobileWebSessionMaterial,
@@ -472,7 +473,19 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const [notificationEnrollmentRevision, setNotificationEnrollmentRevision] = useState(0);
   const [notificationSourceRevision, setNotificationSourceRevision] = useState(0);
   const [mobileSignInChallenge, setMobileSignInChallenge] = useState<MobileSignInChallenge | null>(null);
-  const closeMobileSignInChallenge = useCallback(() => setMobileSignInChallenge(null), []);
+  const closeMobileSignInChallenge = useCallback((challengeId: string) => {
+    setMobileSignInChallenge(current => current?.challengeId === challengeId ? null : current);
+  }, []);
+  const showMobileSignInChallenge = useCallback((data: Record<string, unknown>, openedNotification = false) => {
+    const challenge = readMobileSignInChallenge(data, nativeSessionScopeRef.current.accountId);
+    if (!challenge) return;
+    setMobileSignInChallenge(current => {
+      if (current?.userEmail === challenge.userEmail && Date.parse(current.expiresAt) > Date.now()) {
+        if (!openedNotification || current.challengeId === challenge.challengeId) return current;
+      }
+      return challenge;
+    });
+  }, []);
   const notificationResponsesInFlightRef = useRef(new Set<string>());
   const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
   const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
@@ -531,7 +544,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
   const initialScopedLaunchHydratedRef = useRef(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  useEffect(closeMobileSignInChallenge, [hasSession, userEmail, isSwitchingAccount, closeMobileSignInChallenge]);
+  useEffect(() => {
+    setMobileSignInChallenge(null);
+  }, [hasSession, userEmail, isSwitchingAccount]);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAppleAuthAvailable, setIsAppleAuthAvailable] = useState(false);
@@ -892,7 +907,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     return () => { disposed = true; };
   }, [hasSession, userEmail, remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired]);
 
-  const revokeNotificationRecipients = useCallback(async () => {
+  const clearNotificationAccount = useCallback(async (explicitSignOut: boolean) => {
     // Hold the account denied while sign-out waits for remote revocations. A
     // concurrent auth-refresh completion must not reactivate its old anchors.
     notificationRevokedAccountRef.current = userEmail?.trim().toLowerCase() ?? null;
@@ -902,10 +917,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       try { cleared = await clearMobileNotificationTrust(SharedKeychainModule); } catch {}
       // An older bridge may not expose the account marker. Removing its private
       // key is a secure fallback: queued pushes can no longer be decrypted.
-      if (!cleared && !await SharedKeychainModule?.deleteEncryptionKey()) {
+      if (explicitSignOut && !cleared && !await SharedKeychainModule?.deleteEncryptionKey()) {
         throw new Error('Unable to securely clear the native notification account');
       }
     }
+    if (!explicitSignOut) return;
     const recipient = notificationRecipientRef.current;
     if (!recipient || recipient.userEmail !== userEmail?.trim().toLowerCase()) return;
     const targets = new Map<string, { session: RemoteSessionRecord;
@@ -1020,7 +1036,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     isEmailLoginVisible,
     verificationCode,
   } = useAuthSession({
-    beforeClearAuthState: revokeNotificationRecipients,
+    beforeClearAuthState: clearNotificationAccount,
     accessTokenRef,
     setAccessTokenVersion,
     refreshTimeoutRef,
@@ -1728,7 +1744,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const keys = encryptionKeysRef.current;
       const signingKeys = signingKeysRef.current;
       if (!keys?.privateKeyBase64 || !keys.publicKeyBase64 || !signingKeys?.publicKeyBase64 || !scope.accountId) return false;
-      const scopeIsCurrent = () => nativeSessionScopeRef.current.scopeId === scope.scopeId &&
+      const scopeIsCurrent = () => !accountSwitchInFlightRef.current &&
+        notificationRevokedAccountRef.current !== scope.accountId &&
+        nativeSessionScopeRef.current.scopeId === scope.scopeId &&
         nativeSessionScopeRef.current.accountId === scope.accountId &&
         activeRemoteDeviceIdRef.current === snapshot.deviceId &&
         encryptionKeysRef.current?.privateKeyBase64 === keys.privateKeyBase64 &&
@@ -2329,9 +2347,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       const isDefaultTap = actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER ||
         actionIdentifier === 'view_notification';
       if (notificationData.type === 'sign_in_requested') {
-        if (isDefaultTap) setMobileSignInChallenge(readMobileSignInChallenge(
-          notificationData, nativeSessionScopeRef.current.accountId
-        ));
+        if (isDefaultTap) showMobileSignInChallenge(notificationData, true);
         return false;
       }
       const action = readMobileNotificationAction(
@@ -2626,9 +2642,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const receivedSubscription = Notifications.addNotificationReceivedListener(notification => {
       const trigger = notification.request.trigger as { payload?: Record<string, unknown> } | undefined;
       void decryptNotificationData({ ...notification.request.content.data, ...trigger?.payload }).then(data => {
-        if (data?.type === 'sign_in_requested') setMobileSignInChallenge(readMobileSignInChallenge(
-          data, nativeSessionScopeRef.current.accountId
-        ));
+        if (data?.type === 'sign_in_requested') showMobileSignInChallenge(data);
       });
     });
     for (const pending of pendingNotificationResponsesRef.current.values()) {
@@ -2655,6 +2669,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     remoteSessionByDevice,
     registeredRecipient,
     notificationSourceRevision,
+    showMobileSignInChallenge,
     remoteDevicesAccountId,
     notificationDeviceIdsKey,
     remoteAuthBootstrapReady,
@@ -3125,28 +3140,45 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     setIsSwitchingAccount(true);
     void (async () => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
-        try {
-          await invitationClient.invoke('/users/me/logout', {}, { signal: controller.signal });
-        } catch (failure) {
-          // An expired session is already signed out. Other failures must leave
-          // the current account in place until its revocation can be confirmed.
-          if (!(failure instanceof PublicApiClientError && failure.status === 401)) throw failure;
-        } finally {
-          clearTimeout(timeout);
+        const account = userEmail?.trim().toLowerCase() ?? null;
+        const deviceId = activeRemoteDeviceIdRef.current;
+        const session = deviceId ? remoteSessionByDeviceRef.current[deviceId] : null;
+        const signing = signingKeysRef.current;
+        const encryption = encryptionKeysRef.current;
+        let enrollmentPending = Boolean(account && signing?.privateKeyBase64 && encryption?.privateKeyBase64);
+        if (account && deviceId && session && signing?.privateKeyBase64 && encryption?.privateKeyBase64) {
+          try {
+            enrollmentPending = await revokeMobileEnrollment({
+              account, deviceId, session, signing, encryption,
+              runtimeOrigin: resolveRemoteRuntimeBaseUrlForDevice(deviceId),
+              bearerToken: accessTokenRef.current,
+              headers: buildAuthHeaders(),
+            });
+          } catch {
+            enrollmentPending = true;
+          }
         }
-        await clearAuthState();
+        const logoutTimeout = setTimeout(() => controller.abort(), 5000);
+        let accountLogoutUnconfirmed = false;
+        try { await invitationClient.invoke('/users/me/logout', {}, { signal: controller.signal }); }
+        catch (failure) {
+          accountLogoutUnconfirmed = !(failure instanceof PublicApiClientError && failure.status === 401);
+        } finally { clearTimeout(logoutTimeout); }
+        if (nativeSessionScopeRef.current.accountId !== account) return;
+        await clearAuthState(enrollmentPending
+          ? 'Signed out here. Team device revocation is pending or could not be confirmed.'
+          : accountLogoutUnconfirmed ? 'Signed out here. The account server could not confirm sign-out.' : undefined,
+          { explicitSignOut: true });
         setIsPublicLoginRequired(true);
       } catch {
         Alert.alert('Unable to switch accounts', 'Please check your connection and try again.');
       } finally {
-        clearTimeout(timeout);
         accountSwitchInFlightRef.current = false;
         setIsSwitchingAccount(false);
       }
     })();
-  }, [invitationClient, clearAuthState]);
+  }, [invitationClient, clearAuthState, userEmail, buildAuthHeaders]);
 
   const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
     if (invitation.conversation) {

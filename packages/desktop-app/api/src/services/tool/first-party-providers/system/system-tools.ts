@@ -1,3 +1,4 @@
+import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import { projectPreferences } from '../../../provider/project-preferences';
 import { projectPreferencePrincipal } from '../../../provider/project-preference-resolution';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
@@ -3381,11 +3382,19 @@ export class SystemToolsProvider {
       if (!agent) throw Error('Speech employee unavailable');
       const system = await this.systemSettingsService.getSettings();
       const session = readSessionConfig(sessionPath);
+      // Match chat admission: an explicit session provider inherits its agent's
+      // connection, while a device/system selection inherits device settings.
+      const connectionSettings = session?.modelConnectionSource === 'device' || session?.providerSource === 'system'
+        ? system.providerSettings : agent.providerSettings;
+      const useModelProxy = resolveModelProxyPreference({
+        session: session?.providerSettings?.useModelProxy, agent: connectionSettings?.useModelProxy,
+      });
       const { speakOnDevice } = await import('../../../voice/device-speech-service');
       await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
       const result = await speakOnDevice({
         storage, employeeId, sessionId, text: args.text.trim(),
-        settings: { ...system.providerSettings, ...agent.providerSettings, ...session?.providerSettings },
+        settings: { ...system.providerSettings, ...agent.providerSettings, ...session?.providerSettings,
+          useModelProxy, chatEndpointId: useModelProxy ? connectionSettings?.chatEndpointId : undefined },
         outputPath, signal: context.abortSignal ?? new AbortController().signal,
       });
       const sessionAssetUri = buildSessionAssetUri(`agents/${employeeId}/sessions/${sessionId}/${relativePath}`);

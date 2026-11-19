@@ -10,7 +10,7 @@ import {
 } from '@aglit-ai/crypto/device-identity';
 import { enrollmentData, verifyClientEnrollment,
   type RemoteClientEnrollment, type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
-import { readBrowserEnrollmentKeys, type BrowserEnrollmentKeys } from './browser-enrollment-keys';
+import { deleteBrowserEnrollmentKeys, readBrowserEnrollmentKeys, type BrowserEnrollmentKeys } from './browser-enrollment-keys';
 export { getOrCreateRemoteEnrollmentKeys, readBrowserEnrollmentKeys } from './browser-enrollment-keys';
 import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
@@ -26,6 +26,14 @@ function cachedEnrollments(account: string): RemoteClientEnrollment[] {
       try { enrollmentData(value); return value.account === account; } catch { return false; }
     }) : [];
   } catch { return []; }
+}
+
+export async function forgetSignedOutBrowserEnrollment(account: string, clientInstanceId: string): Promise<void> {
+  const normalized = account.trim().toLowerCase();
+  const retained = cachedEnrollments(normalized).filter(item => item.clientInstanceId !== clientInstanceId);
+  if (retained.length) localStorage.setItem(enrollmentKey(normalized), JSON.stringify(retained));
+  else localStorage.removeItem(enrollmentKey(normalized));
+  await deleteBrowserEnrollmentKeys(normalized, clientInstanceId);
 }
 
 export function hasRemoteClientEnrollment(deviceId: string, account: string | null | undefined): boolean {

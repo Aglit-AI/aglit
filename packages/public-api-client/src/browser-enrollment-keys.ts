@@ -48,3 +48,17 @@ export async function getOrCreateRemoteEnrollmentKeys(account: string, clientIns
     throw error;
   } finally { db.close(); }
 }
+
+/** Explicit account sign-out removes only the keys for the signed-out client. */
+export async function deleteBrowserEnrollmentKeys(account: string, clientInstanceId: string): Promise<void> {
+  const db = await open();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('clients', 'readwrite');
+      transaction.objectStore('clients').delete(identity(account, clientInstanceId));
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+      transaction.onerror = () => reject(transaction.error);
+    });
+  } finally { db.close(); }
+}

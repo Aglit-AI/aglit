@@ -36,3 +36,10 @@ alone does not update a WebView still loading the hosted console. Use the
 existing managed launcher and its explicit development renderer override; verify
 the changed shared UI in the native WebView. Do not treat an unrelated isolated
 Metro snapshot or the hosted production renderer as current-checkout proof.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

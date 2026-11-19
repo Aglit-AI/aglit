@@ -23,7 +23,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     listeners.push(() => window.removeEventListener(name, listener));
   };
   const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
-  type ReadModel = components['schemas']['PipelineReadModel'] & { runnerActivity?: PipelineRunnerActivityView[] };
+  type ReadModel = components['schemas']['PipelineReadModel'] & {
+    runnerActivity?: PipelineRunnerActivityView[];
+    refreshIncomplete?: boolean;
+  };
   type Run = components['schemas']['PipelineRun'];
   type Attempt = components['schemas']['PipelineStepAttempt'];
   type RunList = components['schemas']['PipelineRunList'];
@@ -43,7 +46,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const refreshButton = scope.querySelector<HTMLButtonElement>('#refresh')!;
   let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
   let runnerActivity: PipelineRunnerActivityView[] = [];
-  let accessRevision = 0, refreshAfterConnection = false;
+  let accessRevision = 0, refreshAfterConnection = false, refreshIncomplete = false;
+  let lastRefreshFinishedAt = 0;
   const reads = new Set<AbortController>();
   const proofUrls = new Set<string>();
   function clearProofUrls() { for (const url of proofUrls) URL.revokeObjectURL(url); proofUrls.clear(); }
@@ -596,7 +600,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; separator.hidden = !selected;
     description.textContent = selected?.description || ''; description.hidden = !selected?.description;
-    refreshButton.hidden = readAvailable || pending; refreshButton.textContent = 'Retry connection'; badge.hidden = !selected;
+    refreshButton.hidden = readAvailable && !refreshIncomplete; refreshButton.textContent = 'Retry connection'; badge.hidden = !selected;
     const newPipeline = scope.querySelector<HTMLButtonElement>('#new-pipeline');
     if (newPipeline) newPipeline.hidden = Boolean(selected);
     list.replaceChildren(); detail.replaceChildren();
@@ -678,10 +682,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         onProgress: value => applyReadModel(value as ReadModel),
       }) as ReadModel;
       if (!active || controller.signal.aborted) return;
+      refreshIncomplete = value.refreshIncomplete === true;
       applyReadModel(value);
-      sync.textContent = '';
+      sync.textContent = refreshIncomplete ? 'Some pipeline statuses are unavailable' : '';
     } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; runnerActivity = []; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
-    finally { reads.delete(controller); pending = false; refreshButton.disabled = false;
+    finally {
+      reads.delete(controller); pending = false; refreshButton.disabled = false;
+      lastRefreshFinishedAt = Date.now();
       if (refreshAfterConnection) { refreshAfterConnection = false; void refresh(); }
     }
   }
@@ -712,7 +719,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if ((event as PageTransitionEvent).persisted) render();
   }); navigate(); void refresh();
   const refreshTimer = window.setInterval(() => {
-    if (document.visibilityState !== 'hidden') void refresh();
+    if (document.visibilityState !== 'hidden' && Date.now() - lastRefreshFinishedAt >= 15000) void refresh();
   }, 15000);
   listen('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') void refresh();

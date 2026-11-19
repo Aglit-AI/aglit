@@ -36,7 +36,7 @@ export class CodexHistory {
   listAdmitted(options: {
     count: number;
     searchTerm?: string;
-    admit(summary: CodexHistorySummary): boolean | Promise<boolean>;
+    admit(summary: CodexHistorySummary, rolloutPath: unknown): boolean | Promise<boolean>;
     onPage(count: number): void | Promise<void>;
   }): Promise<{ summaries: CodexHistorySummary[]; exhausted: boolean }>;
   read(threadId: string, options?: CodexHistoryPage, deliveryMessages?: readonly Record<string, any>[]): Promise<{

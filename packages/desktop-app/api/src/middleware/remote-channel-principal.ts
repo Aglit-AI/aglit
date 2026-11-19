@@ -79,7 +79,17 @@ export function prepareRemoteChannelResponse(
       if (res.statusCode === 204 || res.statusCode === 205) res.statusCode = 200;
       const traceId = res.locals?.chatDetailTraceId;
       const startedAt = traceId ? Date.now() : 0;
+      const chatTiming = traceId && res.statusCode === 200 ? res.locals.compactChatTiming : undefined;
+      const sealStartedAt = chatTiming ? performance.now() : 0;
       const sealed = channel.sealResponse(payload, res.statusCode);
+      if (chatTiming) {
+        const sealFinishedAt = performance.now();
+        res.append('Server-Timing', [
+          `device_signed_admission;dur=${Math.round(chatTiming.admittedAt - chatTiming.startedAt)}`,
+          `device_chat_read;dur=${Math.round(sealStartedAt - chatTiming.admittedAt)}`,
+          `device_seal;dur=${Math.round(sealFinishedAt - sealStartedAt)}`,
+        ].join(', '));
+      }
       if (traceId && Date.now() - startedAt >= 250)
         console.log(`[ChatDetailLatency] trace=${traceId} event=encrypted encryptMs=${Date.now() - startedAt}`);
       headers(false);

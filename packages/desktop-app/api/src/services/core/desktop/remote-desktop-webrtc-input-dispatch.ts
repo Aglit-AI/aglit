@@ -57,6 +57,7 @@ type PointerButtonLatch = {
   y: number;
   clickType: 'left' | 'right';
   coordinateSystem?: WebRtcInputCoordinateSystem;
+  webrtcSessionId: string;
 };
 const pointerButtonLatches = new Map<string, PointerButtonLatch>();
 // SIGINT is a single bit: two Control+C deliveries closer than a human double-tap
@@ -745,8 +746,16 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
   }
 
   const pointerButtonKey = getOrderedInputDispatchKey(sessionId, message.target);
+  const nativeDesktop = message.target.streamType === 'desktop' && !message.target.registeredDeviceId;
+  const existingLatch = pointerButtonLatches.get(pointerButtonKey);
+  if (nativeDesktop && (message.type === 'mouseDrag' || message.type === 'mouseUp') &&
+      existingLatch?.webrtcSessionId !== message.target.webrtcSessionId) {
+    // A release or position without a press from this viewer can reach a
+    // different window after a reconnect or an input rejection.
+    return;
+  }
   let dispatchMessage = message;
-  if (message.type === 'mouseDrag' && !pointerButtonLatches.has(pointerButtonKey)) {
+  if (message.type === 'mouseDrag' && !existingLatch) {
     // A coalesced mouseDrag can outrun mouseUp. Keep the cursor following as a
     // plain move instead of dropping the sample (which froze the remote pointer).
     dispatchMessage = {
@@ -770,13 +779,13 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
         y: input.y,
         clickType: 'clickType' in input && input.clickType === 'right' ? 'right' : 'left',
         coordinateSystem: 'coordinateSystem' in input ? input.coordinateSystem : undefined,
+        webrtcSessionId: input.target.webrtcSessionId,
       };
     }
     return null;
   };
 
   try {
-    const existingLatch = pointerButtonLatches.get(pointerButtonKey);
     const shouldReleaseAtLatch =
       existingLatch != null &&
       (dispatchMessage.type === 'move' || message.type === 'mouseDown' || message.type === 'click');
@@ -1460,7 +1469,9 @@ const dispatchWebRtcInputSerialized = (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
-  if (UNORDERED_WEBRTC_INPUT_TYPES.has(message.type)) {
+  const serializedDesktopMotion = message.target.streamType === 'desktop' &&
+    !message.target.registeredDeviceId && (message.type === 'move' || message.type === 'mouseDrag');
+  if (!serializedDesktopMotion && UNORDERED_WEBRTC_INPUT_TYPES.has(message.type)) {
     return enqueueUnorderedWebRtcInput(employeeId, sessionId, message);
   }
 

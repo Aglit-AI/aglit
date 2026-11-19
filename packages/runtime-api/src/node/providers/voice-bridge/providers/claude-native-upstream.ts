@@ -52,6 +52,9 @@ export function createClaudeNativeUpstream(options: ClaudeNativeAccountTransport
         }
         return;
       }
+      // The native TTS stream finishes with playback_end; message_complete
+      // can describe only the submitted human text and is not an audio boundary.
+      if (frame.type === 'playback_end') { options.handlers.onSpeechEnd?.(); return; }
       if (frame.type !== 'message_complete') return;
       const data = frame.data as { sender?: string; content?: Array<Record<string, unknown>> } | undefined;
       if (!data || !Array.isArray(data.content)) return;

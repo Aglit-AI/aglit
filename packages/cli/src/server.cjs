@@ -6,9 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { createInterface } = require('node:readline/promises');
-const { deployLocalTest, localTestingEnabled, privateText } = require('./server-local-testing.cjs');
-const { initialize, readProfile, interactive, missingTarget } = require('./server-env.cjs');
-const { serverDeployment } = require('./server-deploy.cjs');
+const { initialize, readProfile, interactive } = require('./server-env.cjs');
 
 const { documentationHelp } = require('./ui.cjs');
 const usage = 'Use aglit server init|validate|check|start|deploy [ENV]. Run aglit server --help for examples.';
@@ -92,6 +90,7 @@ async function runLocal(action, file, config, values, authEnv) {
     const runtimeConfig = path.join(temp, 'server.json');
     writeNew(runtimeConfig, JSON.stringify(serverConfig));
     const args = [action, '--config', runtimeConfig, '--state-dir', state];
+    if (deployment?.provider === 'open-orange') args.push('--open-orange');
     if (authEnv !== undefined && !values['secrets-file']) {
       const privateSecrets = path.join(temp, 'auth.env');
       writeNew(privateSecrets, authEnv);
@@ -155,21 +154,20 @@ async function runServer(args, environment) {
     ? legacy : path.join(root, 'server', profile, '.env')));
   const filename = path.basename(file);
   const dotenv = filename === 'env.config' || filename === '.env' || filename.startsWith('.env.');
-  const localTesting = localTestingEnabled();
   if (action === 'init') {
-    if (dotenv) await initialize(file, localTesting);
+    if (dotenv) await initialize(file);
     else init(file);
     return 0;
   }
   const missingFile = !fs.existsSync(file);
-  if (missingFile && dotenv && interactive()) await initialize(file, localTesting);
+  if (missingFile && dotenv && interactive()) await initialize(file);
   if (!fs.existsSync(file)) throw Error('No server configuration at ' + file + '. Run aglit server init ' + profile + '.');
 
   let config, authEnv, env, missing = [];
   if (dotenv) {
     ({ config, authEnv, env, missing } = readProfile(file));
     if (env.AGLIT_MANAGED_RELEASE !== undefined) {
-      if (!['deploy', 'validate'].includes(action) || localTesting) {
+      if (!['deploy', 'validate'].includes(action)) {
         throw Error('Use validate or deploy for this managed server environment.');
       }
       const { prepareManagedRelease } = require('./server-managed.cjs');
@@ -178,11 +176,9 @@ async function runServer(args, environment) {
       if (action === 'deploy' && await confirmDeployment(values.apply)) await release.deploy();
       return 0;
     }
-    if (action === 'deploy') missing.push(...missingTarget(config, localTesting));
-    if (missing.length && interactive() && !missingFile) {
-      await initialize(file, localTesting);
-      ({ config, authEnv, env, missing } = readProfile(file));
-      if (action === 'deploy') missing.push(...missingTarget(config, localTesting));
+    if (missing.length && interactive() && !missingFile && action !== 'deploy') {
+      await initialize(file);
+      ({ config, authEnv, missing } = readProfile(file));
     }
     if (missing.length) throw Error('Finish ' + file + ': ' + missing.join('; ') + '.');
   } else {
@@ -190,22 +186,12 @@ async function runServer(args, environment) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('Server configuration must be an object.');
   }
 
-  if (action === 'deploy' || action === 'validate' && (localTesting || config.deployment?.provider && config.deployment.provider !== 'local')) {
-    const confirm = action === 'validate' ? async () => false : () => confirmDeployment(values.apply);
-    if (localTesting) {
-      const secretFile = path.join(path.dirname(file), 'auth.env');
-      await deployLocalTest(config, { file, authEnv: authEnv ?? (fs.existsSync(secretFile) ? privateText(secretFile) : ''), confirm });
-    } else {
-      const { deployment, runtimeVersion, ...settings } = config;
-      await serverDeployment(deployment, {
-        confirm, directory: path.dirname(file),
-        serverConfig: authEnv === undefined ? undefined : { settings, authEnv },
-      });
-    }
-    return 0;
+  const provider = config.deployment?.provider;
+  if (provider && !['local', 'open-orange'].includes(provider)) {
+    throw Error('Unsupported server target. Choose local or open-orange for self-hosting.');
   }
-  if (action === 'start' && config.deployment?.provider && config.deployment.provider !== 'local') {
-    throw Error('This profile is a deployment target. Run aglit server deploy ' + profile + '.');
+  if (action === 'deploy') {
+    throw Error('Use aglit server start ' + profile + ' for self-hosting. Deploy is reserved for managed releases.');
   }
   return runLocal(action === 'validate' ? 'check' : action, file, config, values, authEnv);
 }

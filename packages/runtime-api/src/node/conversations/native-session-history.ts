@@ -1,3 +1,4 @@
+import type { SessionConversation } from '@aglit-ai/types';
 import { employeeStoragePath } from '../identity/installed-employee-identity';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,7 @@ import type { HistoryStorage as FileStorageManager } from './history-runtime-bin
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveSessionPath } from './session-path-resolver';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from '../../../provider/codex-history-custody.cjs';
-import { createCodexHistoryIndexReader } from '../../../provider/codex-history-index.cjs';
+import { createCodexHistoryIndexReader, createCodexHistoryListProjection } from '../../../provider/codex-history-index.cjs';
 import { readNativeTaskCreationMessage } from './native-task-lifecycle';
 import { readRecentSessionTimelineEntries } from './session-timeline-log';
 
@@ -112,6 +113,25 @@ const canResumeNativeHistory = (scope: NativeSessionHistoryScope, ownsDelivery: 
   scope.deviceNative ? deviceNativeResumeSupported : ownsDelivery;
 const isRolloutInHome = (home: string, rollout: unknown): rollout is string =>
   typeof rollout === 'string' && path.normalize(rollout) === rollout && rollout.startsWith(home + path.sep);
+async function hasOriginalDeviceRollout(home: string, rollout: unknown): Promise<boolean> {
+  if (!isRolloutInHome(home, rollout)) return false;
+  try {
+    // Check each parent before descending so a symlink cannot redirect the scan
+    // to another home. The index is a selector and does not prove file custody.
+    const parents = path.relative(home, path.dirname(rollout));
+    let current = home;
+    for (const parent of parents ? parents.split(path.sep) : []) {
+      current = path.join(current, parent);
+      if (!(await fs.promises.lstat(current)).isDirectory()) return false;
+    }
+    const file = await fs.promises.lstat(rollout);
+    return file.isFile() && file.nlink === 1 && await fs.promises.realpath(rollout) === rollout;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+    throw error;
+  }
+}
+
 const sameBinding = (a: any, b: any) => ['version', 'originalDeviceId', 'employeeId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'].every(key => a?.[key] === b?.[key]);
 async function nativeHistoryOwner(storage: FileStorageManager, employeeId: string,
   profileRoot: string, originalDeviceId: string, config: Record<string, any> = {}) {
@@ -429,16 +449,8 @@ async function withNativeSessionHistory<T>(scope: NativeSessionHistoryScope, ope
         const result = await admittedOwner.request(method, params);
         if (method === 'thread/list' && Array.isArray(result?.data)) return { ...result,
           data: result.data.filter((thread: { path?: string }) => isRolloutInHome(scope.originalCodexHome, thread.path)) };
-        if (method === 'thread/read') {
-          const rollout = result?.thread?.path;
-          let canonicalRollout: string | undefined;
-          if (isRolloutInHome(scope.originalCodexHome, rollout)) {
-            try { canonicalRollout = fs.realpathSync(rollout); }
-            catch { /* The original rollout is unavailable. */ }
-          }
-          if (!canonicalRollout || canonicalRollout !== rollout)
-            throw scopeDenied('Original native thread is unavailable in this runtime');
-        }
+        if (method === 'thread/read' && !await hasOriginalDeviceRollout(scope.originalCodexHome, result?.thread?.path))
+          throw scopeDenied('Original native thread is unavailable in this runtime');
         return result;
       } };
     }
@@ -826,6 +838,40 @@ async function withLinkedTaskTitle(conversation: any): Promise<any> {
     taskTitle: title, titleSource: 'explicit' } };
 }
 
+// Reuse unchanged directory membership, then recheck each known session's
+// current metadata and home availability before reading its catalogue.
+const catalogueInventories = new Map<string, { revision: string; sources: string[] }>();
+const readIndexedCataloguePage = createCodexHistoryListProjection();
+
+async function catalogueDirectoryRevision(root: string): Promise<string | null> {
+  try {
+    const stat = await fs.promises.lstat(root, { bigint: true });
+    if (!stat.isDirectory() || await fs.promises.realpath(root) !== root) return null;
+    return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs].join(':');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function readCatalogueDirectory(root: string): Promise<string[]> {
+  const revision = await catalogueDirectoryRevision(root);
+  const previous = catalogueInventories.get(root);
+  if (revision && previous?.revision === revision) return previous.sources;
+  catalogueInventories.delete(root);
+  let entries: fs.Dirent[];
+  try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
+  const sources = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name))
+    .map(entry => entry.name);
+  if (revision && revision === await catalogueDirectoryRevision(root)) {
+    catalogueInventories.set(root, { revision, sources });
+    if (catalogueInventories.size > 4) catalogueInventories.delete(catalogueInventories.keys().next().value!);
+  }
+  return sources;
+}
+
 async function listNativeEmployeeConversations(storage: FileStorageManager, employeeId: string,
   options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string; allowPartial?: boolean; canReadSession?: (sessionId: string, employeeId: string) => boolean }): Promise<{ conversations: any[]; totalCount: number; totalCountExact: boolean; hasMore: boolean; partial: boolean; lastScanTime: Date }> {
   if (!safeId(employeeId) || !Number.isInteger(options.offset) || options.offset < 0 ||
@@ -838,24 +884,20 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   });
   options.signal?.throwIfAborted();
   const root = storage.getFullFilePath(['agents', employeeId, 'sessions'], { ensureParent: false });
-  let entries: fs.Dirent[];
-  try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') entries = []; else throw error; }
-  if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
   const sourceNames: string[] = [];
-  const sourceCandidates = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name));
+  const sourceCandidates = await readCatalogueDirectory(root);
   const discoveryBatchSize = 8;
   for (let offset = 0; offset < sourceCandidates.length; offset += discoveryBatchSize) {
     options.signal?.throwIfAborted();
     const candidates = sourceCandidates.slice(offset, offset + discoveryBatchSize);
-    const admitted = await Promise.all(candidates.map(async entry => {
-      const sessionDirectory = path.join(root, entry.name);
+    const admitted = await Promise.all(candidates.map(async sourceName => {
+      const sessionDirectory = path.join(root, sourceName);
       const config = await readConfigAsync(path.join(sessionDirectory, 'session-config.json'), options.signal);
       if (config?.nativeHistoryExecutionSourceSessionId === DEVICE_NATIVE_SOURCE) return null;
       const nativeHome = path.join(sessionDirectory, '.codex-home', '.codex');
       const hasHistory = await pathExistsAsync(path.join(nativeHome, 'sessions')) ||
         await pathExistsAsync(path.join(nativeHome, 'state_5.sqlite'));
-      return hasHistory ? entry.name : null;
+      return hasHistory ? sourceName : null;
     }));
     for (const source of admitted) if (source) sourceNames.push(source);
   }
@@ -874,19 +916,29 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
   const desired = options.offset + options.limit;
   const indexReader = createCodexHistoryIndexReader(options.signal);
   const readCatalogue = async <T>(scope: NativeSessionHistoryScope,
-    operation: (history: CodexHistory, owner: CodexHistoryOwner) => Promise<T>): Promise<T> => {
+    operation: (history: CodexHistory, readSelectedThread: (id: string) => ReturnType<CodexHistoryOwner['request']>) => Promise<T>): Promise<T> => {
     await scope.assertCurrent();
+    const readThread = (owner: CodexHistoryOwner, threadId: string) =>
+      owner.request('thread/read', { threadId, includeTurns: false });
     // Legacy homes without a native index still use the qualified import reader.
     // Indexed homes need no app-server startup, resume or writer lease to list.
     if (bindings.hasLiveHistoryOwner(scope.sourceSessionId, scope.employeeId, scope.originalCodexHome) ||
         !await pathExistsAsync(path.join(scope.originalCodexHome, 'state_5.sqlite')))
-      return withNativeSessionHistory(scope, operation);
-    const owner: CodexHistoryOwner = { ...scope, request: async (method, input) => {
-      await scope.assertCurrent();
-      const result = await indexReader.request(scope.originalCodexHome, method, input);
-      await scope.assertCurrent(); return result;
+      return withNativeSessionHistory(scope, (history, owner) => operation(history, id => readThread(owner, id)));
+    const projectionScope = [scope.profileRoot, scope.originalDeviceId, scope.employeeId, scope.accountNamespace];
+    const owner: CodexHistoryOwner = { ...scope, request: (method, input) => {
+      const load = () => indexReader.request(scope.originalCodexHome, method, input);
+      return scope.deviceNative ? load()
+        : readIndexedCataloguePage(projectionScope, scope.originalCodexHome, method, input, load, options.signal);
     } };
-    return operation(new CodexHistory(owner), owner);
+    // CodexHistory checks the current owner immediately before and after each indexed
+    // request. The direct single-thread lookup below needs the same checks explicitly.
+    return operation(new CodexHistory(owner), async id => {
+      await scope.assertCurrent();
+      const result = await readThread(owner, id);
+      await scope.assertCurrent();
+      return result;
+    });
   };
   const workers = await Promise.allSettled(Array.from({ length: Math.min(2, sourceNames.length) }, async () => {
     while (next < sourceNames.length) {
@@ -898,11 +950,14 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           options.signal?.throwIfAborted(); await admitted.assertCurrent(); options.signal?.throwIfAborted();
         } };
         const metadata = await readConfigAsync(path.join(scope.sessionPath, 'session-config.json'), options.signal) ?? {};
+        // The importer's native index can see the rollout before conversion is verified.
+        // Only the importer may establish the first binding for an external source.
+        if (metadata.externalProviderImport && !metadata.nativeCodexHistory) continue;
         const moved = typeof metadata.taskId === 'string' && bindings.isReassignedSourceChat?.(
           storage, metadata.taskId, { sessionId: scope.sourceSessionId,
             employeeId: scope.employeeId, deviceId: scope.originalDeviceId }
         );
-        output[index] = await readCatalogue(scope, async (history, owner) => {
+        output[index] = await readCatalogue(scope, async (history, readSelectedThread) => {
           let selectedBinding: CodexHistoryBinding | undefined;
           const { summaries, exhausted } = await history.listAdmitted({
             count: desired, searchTerm: options.searchTerm,
@@ -910,8 +965,9 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
               consumed += count;
               if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
             },
-            admit: async summary => {
+            admit: async (summary, rolloutPath) => {
               if (typeof summary.id !== 'string' || !safeId(summary.id)) throw Error('Native chat identity is unavailable');
+              if (scope.deviceNative && !await hasOriginalDeviceRollout(scope.originalCodexHome, rolloutPath)) return false;
               if (moved && metadata.nativeCodexHistory?.threadId === summary.id) return false;
               const pointer = await readConfigAsync(
                 storage.getFullFilePath(['sessions', summary.id, 'session-config.json'], { ensureParent: false }), options.signal
@@ -926,7 +982,7 @@ async function listNativeEmployeeConversations(storage: FileStorageManager, empl
           if (!exhausted) nativeHasMore = true;
           // A sole native thread is unambiguous; never choose the latest of forks.
           if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
-            const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
+            const result = await readSelectedThread(summaries[0].id);
             if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
             const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);
             selectedBinding = binding;
@@ -1034,12 +1090,19 @@ async function hydrateNativeConversation(storage: FileStorageManager, conversati
         },
       } : message;
     });
+    // Tool-heavy native item pages may contain replies with no corresponding input.
+    // Keep the original delivery message on the initial page without advancing its cursor.
+    const originalRequest = ownsDelivery && !options.messageCursor && offset === 0 &&
+      options.messageLimit > 0 && !messages.some(message => message.role === 'user')
+      ? conversation.messages?.find((message: SessionConversation['messages'][number]) =>
+          message.role === 'user' && message.hidden !== true)
+      : undefined;
     const creation = options.compactHistory ? null : await readNativeTaskCreationMessage(
       scope.sessionPath, scope.employeeId, conversation.id, !ownsDelivery
     );
     return { ...conversation, ...read.conversation, id: conversation.id,
       agentName: conversation.agentName || read.conversation.agentName,
-      messages: creation ? [creation, ...messages] : messages,
+      messages: [...(creation ? [creation] : []), ...(originalRequest ? [originalRequest] : []), ...messages],
       sessionContext: { ...conversation.sessionContext, ...read.conversation.sessionContext as Record<string, unknown>,
       nativeHistory: true, nativeHistoryReadOnly: readOnly, nativeThreadId: binding.threadId,
       totalMessages: read.hasMore ? undefined : options.messageCursor ? offset + messages.length : all.length,

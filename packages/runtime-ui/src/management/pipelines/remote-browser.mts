@@ -47,8 +47,9 @@ async function discover(): Promise<Catalog> {
 }
 async function loadCatalog(): Promise<Catalog> {
   const expectedEpoch = epoch, identity = client.scopeIdentity();
-  const result = await client.executeTool({ toolName: 'p1_employee', args: { action: 'list' }, persistExecution: false,
-    x_aglit_ai_tool_reason: 'Load pipeline employees', x_aglit_ai_risk_score: 0 });
+  const signal = AbortSignal.timeout(20000);
+  const result = await waitForRefresh(client.executeTool({ toolName: 'p1_employee', args: { action: 'list' },
+    persistExecution: false, signal, x_aglit_ai_tool_reason: 'Load pipeline employees', x_aglit_ai_risk_score: 0 }), signal);
   if (!result.success || result.isError || result.deferred || !result.data || result.data.action !== 'list')
     throw Error(result.error || 'Employee directory unavailable.');
   if (epoch !== expectedEpoch || identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
@@ -80,7 +81,7 @@ async function pipeline<T>(device: Device, action: string, args: Json = {}, sign
   const result = await client.executeTool({ toolName: 'p1_pipeline', args: { action, ...args },
     // deviceId selects the remote transport. The exact native owner uses its
     // existing authenticated tool bridge, with the employee selector preserved.
-    ...(nativeSelf ? {} : { deviceId: device.deviceId }), employeeId: device.employeeId, persistExecution: false,
+    ...(nativeSelf ? {} : { deviceId: device.deviceId }), employeeId: device.employeeId, persistExecution: false, signal,
     x_aglit_ai_tool_reason: 'Operate employee pipeline', x_aglit_ai_risk_score: 0 } as Parameters<typeof executeTool>[0]);
   signal?.throwIfAborted(); assertScope(device.deviceId, expectedEpoch);
   if (identity !== client.scopeIdentity()) throw Error('Employee access changed. Refresh to retry.');
@@ -219,9 +220,11 @@ async function aggregate(options?: RefreshOptions) {
   const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
   const selectedDeviceUnavailable = () => selectedDeviceId && client.connectionWarning?.(selectedDeviceId);
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
+  let refreshIncomplete = false;
   const failures: string[] = [];
   const activity: Array<PipelineRunnerActivityView & { ownerKey?: string }> = [];
   const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])],
+    refreshIncomplete: refreshIncomplete || failures.length > 0,
     runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
       .map(({ ownerKey, ...row }) => ({ ...row, packagePath: row.packagePath ?? (ownerKey ? owners.get(ownerKey)?.pipeline.packagePath : undefined) })) });
   const check = () => {
@@ -238,7 +241,9 @@ async function aggregate(options?: RefreshOptions) {
     try { current = await discover(); }
     catch (error) {
       check();
-      if (isEmployeeConnectionError(error) || selectedDeviceUnavailable()) received = true;
+      if (isEmployeeConnectionError(error) || selectedDeviceUnavailable()) {
+        received = true; refreshIncomplete = true;
+      }
       else failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.');
       publish(); return;
     }
@@ -295,6 +300,7 @@ async function aggregate(options?: RefreshOptions) {
           for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
         } catch (error) {
           if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
+          refreshIncomplete = true;
           if (!isEmployeeConnectionError(error) && !client.connectionWarning?.(device.deviceId))
             failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
           if ((error as { status?: number })?.status === 403) forgetDevice(device.deviceId, false);
@@ -309,8 +315,9 @@ async function aggregate(options?: RefreshOptions) {
   } catch (error) {
     if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
     if (!signal.aborted) throw error;
+    refreshIncomplete = true;
     if (selectedDeviceUnavailable()) received = true;
-    else if (!catalogReady) failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
+    else failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
   } finally {
     accepting = false; clearTimeout(timeout); controller.abort();
   }

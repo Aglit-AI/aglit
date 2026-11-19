@@ -26,3 +26,10 @@ Send a meaningful deduped update within the existing authorized scope. Use the o
 Agents and standups are encouraged to improve these instructions from observed results. Record a specific missed step, propose the smallest correction and create a new candidate version rather than silently rewriting a tested one. Use the existing task for an ordinary prompt/skill refinement, an isolated owned worktree for source changes, focused validation and the normal review/integration path. Preserve prior candidates and measured results. Keep private task evidence in the authorized runtime checkpoint, with only sanitized comparative findings in repository references.
 
 Choose an experiment only when capacity allows and it leaves time to dispatch real work. Evaluators produce plans and unsent drafts; one authoritative dispatcher acts. Trial candidates across comparable live windows and retain the better observed version; do not claim that a better draft proves better delivery. If instructions become verbose, replace the failed step or move detail into a reference instead of adding another wall of prompt text. Refer to [experiments.md](references/experiments.md) for adoption and rollback evidence.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

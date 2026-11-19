@@ -456,9 +456,8 @@ registering OAuth applications. For one local environment you can run
 `aglit server start` directly. The server requires Unix and Node 24. It uses an
 installed `aglit-server` or the exact version in `AGLIT_SERVER_VERSION`.
 
-The wizard first asks **local or cloud**. Local runs the server on this computer;
-cloud then asks for AWS, GCP, or Azure. It configures one OIDC provider per run, with
-experimental `tsidp`, Google, or custom OIDC presets. Existing additional
+The wizard offers the standalone server and OpenOrange. It configures one OIDC
+provider per run with experimental tsidp, Google or custom OIDC presets. Existing additional
 providers remain unchanged. Google fills its issuer automatically but requires
 your own registered Web OAuth client and secret.
 
@@ -485,13 +484,8 @@ For `local`, setup selects Tailscale first and fills its HTTPS hostname when the
 local client is connected. Existing HTTPS/VPN proxies and development-only
 loopback are also available. Login selects the experimental `tsidp` preset first
 for a new provider; Google and custom OIDC remain available. Existing ingress choices are retained when editing the same target.
-Cloud targets suggest existing HTTPS. AWS, GCP and Azure mean existing EKS, GKE
-and AKS clusters; `kubernetes` means another existing cluster. No cluster is
-provisioned. Every target runs a server; `local` means running it on the computer
-where the command is executed. `managed-release` is an internal release target,
-reserved for existing managed release profiles and is not
-offered by the setup wizard. Tailscale ingress and OIDC login are separate:
-setup never changes existing Serve routes or tailnet access policy.
+OpenOrange suggests existing HTTPS. Tailscale ingress and OIDC login are separate.
+The setup wizard preserves existing Serve routes and tailnet access policy.
 
 ```dotenv
 AGLIT_TARGET=local
@@ -513,27 +507,43 @@ existing reverse proxy or load balancer at the listener. The proxy must support
 WebSocket upgrades and streaming responses. Use `loopback` for HTTP development
 on the same computer.
 
-### Deploy a named environment
+### Run Aglit with OpenOrange
+
+Install OpenOrange on the server host and ensure the `orange` executable is on
+its PATH. Use OpenOrange 1.0.3 for the locally exercised setup.
 
 ```sh
 aglit server init company
 aglit server validate company
-aglit server deploy company
+aglit server start company
 ```
 
-`deploy` previews the destination and asks before applying. For unattended
-use, `--apply` authorizes application after the preview. The destination
-comes from the environment file:
+Select `open-orange` in the setup wizard. Set the server options in the private
+`.env` profile so the API can reach enrolled desktops directly. For example:
 
-- For `aws` (EKS), `gcp` (GKE), `azure` (AKS), or `kubernetes`, put
-  `context`, `namespace`, `storageClassName`, `image`, `proxyImage`,
-  `configMap`, and `authSecret` in the `AGLIT_DEPLOYMENT` JSON object. Use
-  digest-pinned images, an existing private ingress, and a retained disk class.
-  When you use a `.env` profile, the CLI writes its server settings and
-  OAuth secrets into the selected ConfigMap and Secret. For legacy JSON
-  profiles, provide those resources yourself with `server.json` on port
-  59090 and `auth.env`. The runtime uses one replica and retains its disk
-  when it restarts.
+```dotenv
+AGLIT_TARGET=open-orange
+AGLIT_SERVER_OPTIONS='{"deviceTransport":"tailscale","tailscaleDomain":"tail12345.ts.net"}'
+```
+
+In that example, the runner needs access to the desktops' registered HTTPS
+listeners on the tailnet. For a company VPN with managed device DNS, select the
+`public` transport and set `deviceApiOrigin` to your private HTTPS device hostname
+template. The built-in outbound relay and native APNs adapter require the
+standalone server.
+
+For local evaluation, leave `RIVET_ENDPOINT` unset. OpenOrange starts a local
+Rivet Engine and stores its data in the Aglit state directory. For a managed
+runner process, set `RIVET_ENDPOINT` to the organization's Rivet Engine HTTPS URL
+and inject its `RIVET_TOKEN` through the runner's secret store. Aglit starts both
+Workers together and serves the bundled Console. Use the same installation keys
+and OIDC settings on every runner connected to the same engine.
+
+Use a fresh state directory for OpenOrange. Migration from a standalone
+installation is a separate operation. See the
+[OpenOrange deployment guide](https://openorange.dev/docs/deploy/#self-host)
+for provisioning a private Rivet Engine. Aglit's OpenOrange path has been
+exercised locally. Cloud deployment and live desktop streaming require validation.
 
 ### Check or connect to your server
 

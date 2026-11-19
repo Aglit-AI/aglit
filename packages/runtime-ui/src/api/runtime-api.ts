@@ -427,7 +427,6 @@ const isEncryptedEnvelope = (payload: unknown) => remoteSecurity().isEncryptedEn
 const setServerEncryptionPublicKey = (serverPublicKeyBase64: string, verifiedIdentity = false) =>
   remoteSecurity().setServerEncryptionPublicKey(serverPublicKeyBase64, { verifiedIdentity });
 const tryGetDerivedAesKeyBase64 = () => remoteSecurity().tryGetDerivedAesKeyBase64();
-const clearEncryptionKey = () => remoteSecurity().clearEncryptionKey();
 const importAndStoreSigningKeyPair = (
   userEmail: string,
   privateKeyBase64: string,
@@ -1467,8 +1466,17 @@ let remoteSessionRepairInflightBindingKey: string | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
 let remoteSessionRepairFailure: {
   bindingKey: string;
+  reason?: string | null;
   retryAfter: number;
 } | null = null;
+
+const getRepairBindingKey = () =>
+  JSON.stringify([
+    getRemoteUserEmail()?.trim().toLowerCase(),
+    getRemoteDeviceId(),
+    getRemoteSessionClientId(),
+    (window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null,
+  ]);
 
 const REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS = 15_000;
 const REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS = 5 * 60_000;
@@ -1591,12 +1599,14 @@ const repairRemoteSessionAuth = async (
     return false;
   }
 
+  const account = getRemoteUserEmail()?.trim().toLowerCase();
   if (isMobileRemoteEmbedContext() && !fromNative) {
     const deviceId = getRemoteDeviceId();
     const clientId = getRemoteSessionClientId();
     const rejectedToken = getRemoteSessionToken();
     await requestMobileRemoteSessionMaterial(deviceId);
-    if (deviceId !== getRemoteDeviceId() || clientId !== getRemoteSessionClientId()) {
+    if (account !== getRemoteUserEmail()?.trim().toLowerCase() ||
+        deviceId !== getRemoteDeviceId() || clientId !== getRemoteSessionClientId()) {
       return false;
     }
     clearDerivedKeyCache();
@@ -1621,12 +1631,6 @@ const repairRemoteSessionAuth = async (
 
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
-  const getRepairBindingKey = () =>
-    JSON.stringify([
-      getRemoteDeviceId(),
-      getRemoteSessionClientId(),
-      (window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null,
-    ]);
   const repairBindingKey = getRepairBindingKey();
   const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
   if (
@@ -1736,6 +1740,12 @@ const repairRemoteSessionAuth = async (
 
     if (getRepairBindingKey() !== repairBindingKey) return false;
     const repaired = Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
+    const liveCredentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
+    // An ordinary verification may have completed while this older request was
+    // awaiting a challenge. Keep the verified replacement instead of reopening 2FA.
+    if (!repaired && liveCredentialSnapshot !== credentialSnapshot && hasCurrentRemoteSessionBinding()) {
+      return true;
+    }
     if (repaired) {
       const committedSessionId = result?.bootstrap?.sessionId ?? null;
       const committedSessionToken = result?.bootstrap?.sessionToken ?? null;
@@ -1769,6 +1779,7 @@ const repairRemoteSessionAuth = async (
     } else {
       remoteSessionRepairFailure = {
         bindingKey: repairBindingKey,
+        reason: authFailureReason,
         retryAfter:
           Date.now() +
           (authFailureReason === 'challenge_required'
@@ -1777,6 +1788,9 @@ const repairRemoteSessionAuth = async (
       };
       if (authFailureReason === 'challenge_required' && deviceId) {
         window.dispatchEvent(new CustomEvent('remoteSessionChallengeRequired', { detail: { deviceId } }));
+      } else if (authFailureReason === 'public_session_expired' || authFailureReason === 'csrf_invalid' ||
+                 authFailureReason === 'remote_session_forbidden') {
+        dispatchRemoteSessionAuthRequired('runtime-api', authFailureReason);
       }
     }
     return repaired;
@@ -1943,14 +1957,9 @@ const ensureRemoteSigningKeyForSession = async (
     return;
   }
 
-  console.warn('[RuntimeAPI] Clearing corrupt remote session without signing key', {
-    path,
-    before: await collectRemoteCryptoLogContext(),
-  });
-  clearRemoteSessionToken();
-  clearRemoteSessionId();
-  clearDerivedKeyCache();
-  dispatchRemoteSessionAuthRequired('runtime-api', 'missing_signing_key');
+  // A credential commit may still be publishing the replacement binding.
+  // Reject this request without discarding the current session or identity.
+  console.warn('[RuntimeAPI] Remote request signing key unavailable', { path });
   const error = new Error('Signing key missing - please re-authenticate');
   (error as any).status = 401;
   (error as any).body = { reason: 'missing_signing_key' };
@@ -2265,6 +2274,8 @@ const makeRequest = async <T>(
         tokenSnapshotPresent: Boolean(remoteSessionTokenForEncryptedPayload),
       });
     } catch (encryptError) {
+      assertRequestScope();
+      throwIfRequestAborted(options?.signal);
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
       if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
@@ -2286,10 +2297,9 @@ const makeRequest = async <T>(
           });
         }
       }
-      // Dispatch event to trigger re-auth flow
-      dispatchRemoteSessionAuthRequired('runtime-api', 'no_encryption_key');
-      // Throw an error that triggers re-auth
-      const error = new Error('Encryption key missing or invalid - please re-authenticate');
+      // The scoped bootstrap owns any explicit device challenge.
+      assertRequestScope();
+      const error = new Error('Could not establish encryption with this computer. Try again.');
       (error as any).status = 401;
       (error as any).body = { reason: 'no_encryption_key' };
       throw error;
@@ -2481,6 +2491,8 @@ const makeRequest = async <T>(
         canRepairRemoteChannelRead(method, parseError, remoteDecryptRecoveryAttempted)) &&
       typeof window !== 'undefined'
     ) {
+      assertRequestScope();
+      throwIfRequestAborted(options?.signal);
       if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'e2e_decrypt_failed', path).catch(
           error => {
@@ -2509,16 +2521,9 @@ const makeRequest = async <T>(
           });
         }
       }
-      // Avoid dispatching/throwing repeatedly while a repair is already in flight or
-      // this request chain already attempted recovery. The inflight dedupe + the
-      // attempted flag prevent repair storms; we still want the caller to see a
-      // terminal auth error for this particular request.
-      if (!remoteDecryptRecoveryAttempted) {
-        dispatchRemoteSessionAuthRequired('runtime-api', 'e2e_decrypt_failed');
-      }
       assertRequestScope();
       revokeRejectedChatRead();
-      const authError = new Error('Encryption key missing or invalid - please re-authenticate');
+      const authError = new Error('Could not read the encrypted response from this computer. Try again.');
       (authError as any).status = 401;
       (authError as any).body = { reason: 'e2e_decrypt_failed' };
       throw authError;
@@ -2599,9 +2604,9 @@ const makeRequest = async <T>(
     const isRemoteEncryptionBootstrapRepair =
       isRemoteSessionContext &&
       response.status === 401 &&
-      reason === 'no_encryption_key' &&
-      typeof parsedBody?.serverEncryptionPublicKey === 'string' &&
-      parsedBody.serverEncryptionPublicKey.trim().length > 0;
+      (reason === 'no_encryption_key' || reason === 'encryption_required');
+    const hasEncryptedErrorMessage = response.status === 401 &&
+      (messageToCheck.includes('_aglitEncrypted') || messageToCheck.includes('"algorithm":"AES-256-GCM"'));
     if (isRemoteEncryptionBootstrapRepair && !remoteDecryptRecoveryAttempted) {
       const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
         error => {
@@ -2648,10 +2653,6 @@ const makeRequest = async <T>(
         });
       }
     }
-    if (isRemoteDecryptFailure && remoteDecryptRecoveryAttempted && typeof window !== 'undefined') {
-      dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
-    }
-
     if (
       shouldRetryRemoteTunnelFailure(
         context,
@@ -2685,15 +2686,9 @@ const makeRequest = async <T>(
     }
 
     // Check if the error message contains an encrypted payload (key mismatch)
-    if (
-      response.status === 401 &&
-      (messageToCheck.includes('_aglitEncrypted') ||
-        messageToCheck.includes('"algorithm":"AES-256-GCM"'))
-    ) {
+    if (hasEncryptedErrorMessage) {
       console.warn('[RuntimeAPI] Error contains encrypted payload - encryption keys out of sync');
-      // Dispatch event to trigger re-auth flow
-      dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
-      errorMessage = 'Encryption keys out of sync - please re-authenticate';
+      errorMessage = 'Could not read the encrypted response from this computer. Try again.';
     }
 
     if (
@@ -2701,6 +2696,7 @@ const makeRequest = async <T>(
       response.status === 401 &&
       remoteSessionSetupReason &&
       isRuntimeRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
+      !isRemoteDecryptFailure && !isRemoteEncryptionBootstrapRepair && !hasEncryptedErrorMessage &&
       !remoteCredentialDriftRecoveryAttempted
     ) {
       const repaired = await repairRemoteSessionAuth(context, remoteSessionSetupReason, path).catch(
@@ -2733,8 +2729,9 @@ const makeRequest = async <T>(
       response.status === 401 &&
       remoteSessionSetupReason &&
       isRuntimeRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
-      typeof window !== 'undefined'
+      !isRemoteDecryptFailure && !isRemoteEncryptionBootstrapRepair && !hasEncryptedErrorMessage
     ) {
+      assertRequestScope();
       dispatchRemoteSessionAuthRequired('runtime-api', remoteSessionSetupReason);
     }
 
@@ -2943,7 +2940,8 @@ const makeRawRequest = async (
   const remoteCredentialDriftRecoveryAttempted =
     retryState?.remoteCredentialDriftRecoveryAttempted === true;
   const remoteTunnelRetryAttempt = retryState?.remoteTunnelRetryAttempt ?? 0;
-  const remoteTunnelRetryLimit = getRemoteTunnelRetryLimit(options);
+  const selfRevocation = isRemoteSessionContext && method === 'DELETE' && isEstablishedRemoteAuthPath(path);
+  const remoteTunnelRetryLimit = selfRevocation ? 0 : getRemoteTunnelRetryLimit(options);
 
   if (
     payload === undefined &&
@@ -2972,7 +2970,7 @@ const makeRawRequest = async (
   const willEncryptRemotePayload = shouldEncryptRemote && payload !== undefined;
 
   if (isRemoteSessionContext && !isPublicAuthPath(path)) {
-    await ensureFreshRemoteSessionBindingForRequest(context, path);
+    if (!selfRevocation) await ensureFreshRemoteSessionBindingForRequest(context, path);
     await waitForStableRemoteSessionCredentials(context, path, 'raw-before-protected-request');
   }
 
@@ -3021,8 +3019,10 @@ const makeRawRequest = async (
         (payload as { employeeId?: string }).employeeId = requestEmployeeId;
       }
     } catch (encryptError) {
+      assertRequestScope();
+      throwIfRequestAborted(options?.signal);
       console.warn('[RuntimeAPI] Failed to encrypt raw request payload:', encryptError);
-      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+      if (!selfRevocation && !remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
             console.warn(
@@ -3040,8 +3040,8 @@ const makeRawRequest = async (
           });
         }
       }
-      dispatchRemoteSessionAuthRequired('runtime-api', 'no_encryption_key');
-      const error = new Error('Encryption key missing or invalid - please re-authenticate');
+      assertRequestScope();
+      const error = new Error('Could not establish encryption with this computer. Try again.');
       (error as any).status = 401;
       (error as any).body = { reason: 'no_encryption_key' };
       throw error;
@@ -3118,6 +3118,7 @@ const makeRawRequest = async (
   if (
     response.status === 401 &&
     isRemoteSessionContext &&
+    !selfRevocation &&
     !remoteCredentialDriftRecoveryAttempted
   ) {
     const currentRemoteSessionToken = getRemoteSessionToken();
@@ -3168,7 +3169,7 @@ const makeRawRequest = async (
             ? parsedBody.error.message
             : '';
 
-    if (!remoteDecryptRecoveryAttempted) {
+    if (!selfRevocation && !remoteDecryptRecoveryAttempted) {
       const shouldRepair =
         response.status === 401 ||
         reason === 'client_key_mismatch' ||
@@ -3713,6 +3714,9 @@ export class RuntimeAPI {
       }
       return request();
     }
+    // A caller-owned cancellation must not abort a different coalesced reader
+    // or let a still-running transfer survive that caller's cancellation.
+    if (readPolicy?.signal) return request();
     // A bounded reader cannot join an older request with an unlimited lifetime.
     return coalesceChatRead(
       `${this.context}:${scopedPath}:${timeoutMs}`,
@@ -4290,6 +4294,13 @@ export class RuntimeAPI {
     }
 
     const source = options?.source ?? 'runtime-api';
+    const assertRequestScope = captureRemoteScope();
+    const repairEncryption = async (reason: string) => {
+      assertRequestScope();
+      const repaired = await repairRemoteSessionAuth(this.context, reason, '/auth/session').catch(() => false);
+      assertRequestScope();
+      return repaired;
+    };
     // Every remote device route uses the verified endpoint session, including
     // device-scoped mobile/workspace surfaces. Route classification is not crypto readiness.
     let sessionToken = getRemoteSessionToken();
@@ -4298,7 +4309,9 @@ export class RuntimeAPI {
       sessionToken = getRemoteSessionToken();
     }
     if (options?.requireSessionToken !== false && !sessionToken) {
-      dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
+      if (await repairEncryption('missing_session')) sessionToken = getRemoteSessionToken();
+    }
+    if (options?.requireSessionToken !== false && !sessionToken) {
       return {
         ready: false,
         e2eEnabled: false,
@@ -4332,7 +4345,6 @@ export class RuntimeAPI {
             status: response.status,
             source,
           });
-          dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
           return {
             ready: false,
             e2eEnabled: false,
@@ -4343,7 +4355,6 @@ export class RuntimeAPI {
         payload = await response.json().catch(() => null);
       } catch (error) {
         console.warn('[RuntimeAPI] Failed to sync remote encryption readiness:', error);
-        dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
         return {
           ready: false,
           e2eEnabled: false,
@@ -4360,7 +4371,6 @@ export class RuntimeAPI {
           hasServerKey: typeof payload?.serverEncryptionPublicKey === 'string',
           source,
         });
-        dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
         return {
           ready: false,
           e2eEnabled: false,
@@ -4407,13 +4417,14 @@ export class RuntimeAPI {
             clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
             serverKeyPrefix: serverStoredClientKey.slice(0, 20),
           });
-          dispatchRemoteSessionAuthRequired(source, 'client_key_mismatch');
-          return {
-            ready: false,
-            e2eEnabled: false,
-            aesKeyBase64: null,
-            reason: 'client_key_mismatch',
-          };
+          if (!await repairEncryption('client_key_mismatch')) {
+            return {
+              ready: false,
+              e2eEnabled: false,
+              aesKeyBase64: null,
+              reason: 'client_key_mismatch',
+            };
+          }
         }
       }
     }
@@ -4423,8 +4434,10 @@ export class RuntimeAPI {
       await requestMobileRemoteSessionMaterial();
       e2eEnabled = await isE2EEncryptionReady();
     }
+    if (!e2eEnabled && await repairEncryption('no_encryption_key')) {
+      e2eEnabled = await isE2EEncryptionReady();
+    }
     if (!e2eEnabled) {
-      dispatchRemoteSessionAuthRequired(source, 'no_encryption_key');
       return {
         ready: false,
         e2eEnabled: false,
@@ -5278,8 +5291,46 @@ export const runtimeAPI = {
     return getEncryptionKeyInfo();
   },
 
-  clearSecurityEncryptionKey(): ReturnType<typeof clearEncryptionKey> {
-    return clearEncryptionKey();
+  async revokeSecurityEnrollment(deviceId: string): Promise<{ teamDeliveryPending: boolean }> {
+    const assertScope = captureRemoteScope();
+    if (!getRemoteSessionToken() || getRemoteDeviceId() !== deviceId) {
+      throw new Error('Verified session required to revoke this browser enrollment.');
+    }
+    const response = await makeRawRequest('remote', 'DELETE',
+      appendQueryParamIfMissing('/auth/session', 'deviceId', deviceId), undefined, {
+        signal: AbortSignal.timeout(8000),
+        cache: 'no-store',
+      });
+    const receipt = response.ok ? await response.json() : null;
+    assertScope();
+    if (receipt?.revoked !== true || typeof receipt.teamDeliveryPending !== 'boolean') {
+      throw new Error('Remote enrollment revocation could not be confirmed.');
+    }
+    return { teamDeliveryPending: receipt.teamDeliveryPending };
+  },
+
+  beginSecuritySignOut(): () => void {
+    return remoteSecurity().beginSignOut();
+  },
+
+  clearSignedOutSecurityCredentials(): Promise<void> {
+    return remoteSecurity().clearCredentialState();
+  },
+
+  repairSecurityBinding(reason: string): Promise<boolean> {
+    return repairRemoteSessionAuth('remote', reason, '/auth/session');
+  },
+
+  async getSharedSecurityRepairFailureReason(): Promise<string | null> {
+    if (typeof window === 'undefined') return null;
+    const bindingKey = getRepairBindingKey();
+    if (remoteSessionRepairInflightBindingKey === bindingKey) {
+      await remoteSessionRepairInflight?.catch(() => false);
+    }
+    const failure = remoteSessionRepairFailure;
+    return failure?.bindingKey === bindingKey &&
+      getRepairBindingKey() === bindingKey &&
+      failure.retryAfter > Date.now() ? failure.reason ?? null : null;
   },
 
   captureSecurityScope(): () => void { return captureRemoteScope(); },

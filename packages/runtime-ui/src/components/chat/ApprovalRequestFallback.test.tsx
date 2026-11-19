@@ -23,9 +23,19 @@ it('summarizes native routing without rendering executable or protected payloads
   expect(container.textContent).not.toContain('typeText');
 });
 
+it('shows the requested title rather than the generic automation label', () => {
+  render(<ApprovalRequestFallback nativeComputer actionLabel="Run computer automation"
+    args={{ action: 'execute', title: 'Approve the Dev phone sign-in', app_id: 'ai.aglit.desktop.dev', window_id: 'approval-17', code: 'await app.click(15)' }} />);
+  expect(screen.getByText('Approve the Dev phone sign-in')).toBeTruthy();
+  expect(screen.queryByText('Run computer automation')).toBeNull();
+  expect(screen.queryByText('App or window not specified.')).toBeNull();
+  expect(screen.getByText('ai.aglit.desktop.dev')).toBeTruthy();
+  expect(screen.getByText('approval-17')).toBeTruthy();
+});
+
 it.each([undefined, 'device-17'])('shows a missing app target even with device routing (%s)', deviceId => {
   render(<ApprovalRequestFallback nativeComputer args={{ action: 'execute', device_id: deviceId, code: 'opaque' }} />);
   if (deviceId) expect(screen.getByText(deviceId)).toBeTruthy();
-  expect(screen.getByText('execute')).toBeTruthy();
-  expect(screen.getByText('No exact app or window target was supplied in this request.')).toBeTruthy();
+  expect(screen.getByText('Computer automation')).toBeTruthy();
+  expect(screen.getByText('App or window not specified.')).toBeTruthy();
 });

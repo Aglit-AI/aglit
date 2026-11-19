@@ -9,9 +9,11 @@ type CustomerDownloadButtonProps = {
   fallbackHref?: string;
 };
 
-/** Every enabled control opens the published native app store listing. */
 export function CustomerDownloadButton({ state, className, label, leadingIcon, fallbackHref }: CustomerDownloadButtonProps) {
   const content = <>{leadingIcon}{label ?? 'Download'}</>;
+  if (state.kind === 'guide') {
+    return <a href={state.url} className={className}>{content}</a>;
+  }
   if (state.kind === 'store') {
     return <a href={state.url} className={className}
       aria-label={label

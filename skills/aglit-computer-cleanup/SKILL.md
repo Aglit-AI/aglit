@@ -57,3 +57,10 @@ kernel disposition. Run the collector as the original Limited interactive user:
 an elevated SSH invocation created an Administrators-owned mutex file that its
 own private receipt reader correctly refused. Preserve old payloads and receipts;
 recover only the exact failed inspection's own closed mutex before rerunning.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

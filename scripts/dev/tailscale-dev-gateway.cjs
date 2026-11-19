@@ -12,6 +12,31 @@ const {X509Certificate} = require('node:crypto');
 const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 const {serveEnvironment} = require('./private-web-environment.cjs');
 
+const stagingProxyLimits = {finite: 48, assets: 16, events: 24, health: 4, upgrades: 16};
+const stagingAssetQueueLimit = 32;
+const stagingAssetWaitMs = 10_000;
+const stagingRendererAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
+const stagingWriteStallMs = 30_000;
+
+function pipeStagingResponse(body, response, cancel) {
+  let timer;
+  const clear = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  body.on('pause', () => {
+    if (!timer && !body.readableEnded && !response.destroyed) {
+      timer = setTimeout(cancel, stagingWriteStallMs);
+      timer.unref();
+    }
+  });
+  body.on('resume', clear);
+  body.once('end', clear);
+  response.once('close', clear);
+  response.once('finish', clear);
+  body.pipe(response);
+}
+
 const deviceConsolePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*)?\/?$/i;
 const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*\/?$/i;
 
@@ -150,6 +175,38 @@ function start(filename) {
     }
     return {host: '127.0.0.1', port: isMetroHost(hostname) ? config.metroPort : ['aglit.app', 'www.aglit.app', 'www.dev.aglit.ai'].includes(hostname) ? config.webPort : config.appPort};
   }
+  const stagingActive = {finite: 0, assets: 0, events: 0, health: 0, upgrades: 0};
+  const stagingAssetQueue = new Set();
+  function admitStaging(kind) {
+    if (stagingActive[kind] >= stagingProxyLimits[kind]) return null;
+    stagingActive[kind]++;
+    return () => {
+      stagingActive[kind]--;
+      if (kind === 'assets') {
+        stagingAssetQueue.values().next().value?.(admitStaging('assets'));
+      }
+    };
+  }
+  function queueStagingAsset(request, response, connect) {
+    if (stagingAssetQueue.size >= stagingAssetQueueLimit) return false;
+    const stream = response.stream;
+    const cancel = () => finish(null);
+    const timer = setTimeout(cancel, stagingAssetWaitMs);
+    timer.unref();
+    function finish(release) {
+      stagingAssetQueue.delete(finish);
+      clearTimeout(timer);
+      request.off('aborted', cancel);
+      response.off('close', cancel);
+      stream?.off('close', cancel);
+      connect(release);
+    }
+    stagingAssetQueue.add(finish);
+    request.once('aborted', cancel);
+    response.once('close', cancel);
+    stream?.once('close', cancel);
+    return true;
+  }
   // Multiplex module requests over HTTPS; WebSocket clients retain HTTP/1.1 upgrades.
   let diagnosticUntil = Date.now() + 10 * 60_000;
   let diagnosticRemaining = 100;
@@ -264,6 +321,12 @@ function start(filename) {
     if (metroBundle) forwardedHeaders.accept = 'application/javascript';
     let upstream;
     const requestPath = request.url.split('?')[0];
+    const stagingRequest = isStagingHost(requestedHost);
+    const health = ['GET', 'HEAD'].includes(request.method) && requestPath === '/health';
+    const rendererAsset = request.method === 'GET' && stagingRendererAsset.test(requestPath);
+    const events = /(?:^|,)\s*text\/event-stream(?:\s*[;,]|$)/i.test(String(request.headers.accept || ''));
+    const stagingKind = health ? 'health' : rendererAsset ? 'assets' : events ? 'events' : 'finite';
+    let release;
     const moduleRequest = /^\/remote-access\/(?:@|src\/|node_modules\/|assets\/)/.test(requestPath);
     // The Dev Worker can close idle sockets before the gateway reuses them.
     // Start handoff requests on fresh sockets instead of replaying a POST
@@ -272,7 +335,7 @@ function start(filename) {
       '/auth/session/sync', '/api/users/me/session-transfer', '/remote-access/api/auth',
       '/remote-access/api/auth/session'].includes(requestPath);
     const forward = (retry = false) => {
-    const current = http.request({...destination, agent: retry || browserHandoff ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
+    const current = http.request({...destination, agent: stagingRequest || retry || browserHandoff ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
@@ -351,6 +414,15 @@ function start(filename) {
       const compressible = request.method !== 'HEAD' && result.statusCode === 200 &&
         !result.headers['content-encoding'] && /(?:text\/(?!event-stream)|javascript|json|svg)/i.test(String(result.headers['content-type'] || ''));
       result.headers.vary = result.headers.vary ? `${result.headers.vary}, Accept-Encoding` : 'Accept-Encoding';
+      const sendBody = body => {
+        if (stagingRequest) {
+          pipeStagingResponse(body, response, () => {
+            current.destroy();
+            if (response.stream) response.stream.close(http2.constants.NGHTTP2_CANCEL);
+            else response.destroy();
+          });
+        } else body.pipe(response);
+      };
       if (compressible && acceptsGzip) {
         delete result.headers['content-length'];
         // A weak validator identifies unchanged content across encodings.
@@ -359,19 +431,20 @@ function start(filename) {
         const gzip = createGzip();
         gzip.on('error', () => response.destroy());
         response.on('close', () => gzip.destroy());
-        response.writeHead(result.statusCode, result.headers); responseBody.pipe(gzip).pipe(response);
+        response.writeHead(result.statusCode, result.headers); sendBody(responseBody.pipe(gzip));
       } else {
-        response.writeHead(result.statusCode, result.headers); responseBody.pipe(response);
+        response.writeHead(result.statusCode, result.headers); sendBody(responseBody);
       }
       result.on('error', () => response.destroy());
       if (responseBody !== result) responseBody.on('error', () => response.destroy());
     });
     upstream = current;
+    if (release) current.once('close', release);
     current.on('error', error => {
       if (request.aborted || response.destroyed) return;
       // Vite can close an idle keep-alive socket just as the gateway reuses it.
       // Retry only an unread module GET/HEAD, once, on a fresh connection.
-      if (!retry && moduleRequest && ['GET', 'HEAD'].includes(request.method) &&
+      if (!stagingRequest && !retry && moduleRequest && ['GET', 'HEAD'].includes(request.method) &&
           current.reusedSocket && error.code === 'ECONNRESET' && !response.headersSent &&
           !request.aborted && !response.destroyed) {
         forward(true);
@@ -398,8 +471,39 @@ function start(filename) {
     });
     if (retry) current.end(); else request.pipe(current);
     };
-    request.on('aborted', () => upstream?.destroy()); response.on('close', () => upstream?.destroy());
-    forward();
+    function connect(slot) {
+      if (request.aborted || response.destroyed) {
+        slot?.();
+        return;
+      }
+      if (stagingRequest && !slot) {
+        request.resume();
+        response.writeHead(503, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '2'});
+        response.end('Staging service busy. Retry shortly.');
+        return;
+      }
+      release = slot;
+      const cancelUpstream = () => upstream?.destroy();
+      request.once('aborted', cancelUpstream);
+      response.once('close', cancelUpstream);
+      if (stagingRequest) response.stream?.once('close', cancelUpstream);
+      try {
+        forward();
+      } catch (error) {
+        if (!stagingRequest) throw error;
+        if (upstream) upstream.destroy();
+        else release();
+        if (!response.destroyed && !response.headersSent) {
+          response.writeHead(502, {'cache-control': 'no-store'}).end('Staging service unavailable.');
+        }
+      }
+    }
+    const slot = stagingRequest ? admitStaging(stagingKind) : null;
+    // Only immutable renderer GETs may wait. A tool request is admitted or rejected now.
+    if (!stagingRequest || slot || stagingKind !== 'assets' ||
+        !queueStagingAsset(request, response, connect)) {
+      connect(slot);
+    }
   });
   server.on('upgrade', (request, socket, head) => {
     const destination = target(request);
@@ -408,6 +512,13 @@ function start(filename) {
     const browserAlias=/^console\.(dev|staging)\.aglit\.ai(?::443)?$/.test(String(host));
     const upstreamAuthority=browserAlias?host.replace(/^console\./,''):host;
     const pathname = request.url.split('?')[0];
+    const stagingRequest = isStagingHost(String(host).replace(/:443$/, ''));
+    const release = stagingRequest ? admitStaging('upgrades') : null;
+    if (stagingRequest && !release) {
+      socket.once('error', () => socket.destroy());
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     const hmr = isMetroHost(host?.replace(/:443$/, '')) && pathname === '/hot' ||
       isConsoleHost(host?.replace(/:443$/, '')) && pathname.includes('__vite_hmr');
     const started = performance.now();
@@ -428,6 +539,7 @@ function start(filename) {
       if (head.length) upstream.write(head);
       upstream.pipe(socket); socket.pipe(upstream);
     });
+    if (release) upstream.once('close', release);
     const close = () => {upstream.destroy();socket.destroy();};
     upstream.on('error', close); socket.on('error', close); socket.on('close', () => upstream.destroy());
   });

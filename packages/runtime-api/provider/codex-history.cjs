@@ -37,6 +37,14 @@ const date = seconds => {
   return new Date(seconds * 1000).toISOString();
 };
 
+const CATALOGUE_PREVIEW_LIMIT = 400;
+function cataloguePreview(preview) {
+  if (preview.length <= CATALOGUE_PREVIEW_LIMIT) return preview;
+  return preview.slice(0, CATALOGUE_PREVIEW_LIMIT - 1)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd() + '…';
+}
+
 /** Internal projection over an already authorized original-owner lease. No process or catalogue of its own. */
 class CodexHistory {
   constructor(owner) {
@@ -59,8 +67,10 @@ class CodexHistory {
     const visiblePreview = visibleUserMessage(rawPreview);
     // Native previews can be truncated inside a transport envelope. There is
     // no user text to recover from that fragment; don't expose it as a title.
-    const preview = /^(ATTACHMENT CONTEXT:|Message context \(attribution; manager authority is scoped\):)/.test(visiblePreview)
+    const projectedPreview = /^(ATTACHMENT CONTEXT:|Message context \(attribution; manager authority is scoped\):)/.test(visiblePreview)
       ? '' : visiblePreview;
+    // Catalogue rows show a snippet. Keep native names and full detail reads.
+    const preview = typeof archived === 'boolean' ? cataloguePreview(projectedPreview) : projectedPreview;
     return {
       id, employeeId: this.owner.employeeId, agentName: this.owner.agentName,
       title: typeof thread.name === 'string' && thread.name.trim() ? thread.name : preview,
@@ -73,15 +83,20 @@ class CodexHistory {
     };
   }
 
-  async list(options = {}) {
-    const { searchTerm, ...pagination } = options;
+  async #listThreads(input, searchTerm) {
     if (searchTerm !== undefined && (typeof searchTerm !== 'string' || !searchTerm.trim() || searchTerm.length > 1024))
       throw new Error('Invalid native history search');
-    const input = page(pagination);
     const response = await this.adapter.listThreads({ ...input, sortKey: 'updated_at', sortDirection: 'desc',
       ...(searchTerm !== undefined ? { searchTerm: searchTerm.trim() } : {}),
       sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'] });
     if (!Array.isArray(response?.data)) throw new Error('Invalid native thread page');
+    return response;
+  }
+
+  async list(options = {}) {
+    const { searchTerm, ...pagination } = options;
+    const input = page(pagination);
+    const response = await this.#listThreads(input, searchTerm);
     return {
       success: true, summaries: response.data.map(thread => this.summary(thread, input.archived)),
       nextCursor: response.nextCursor ?? null, hasMore: Boolean(response.nextCursor),
@@ -96,15 +111,28 @@ class CodexHistory {
       throw new Error('Invalid admitted native history page');
     const summaries = [], cursors = new Set();
     let cursor;
+    let encounteredRejectedRow = false;
     while (true) {
-      const page = await this.list({ limit: Math.min(50, count - summaries.length),
-        ...(cursor ? { cursor } : {}), ...(searchTerm !== undefined ? { searchTerm } : {}) });
-      await onPage(page.summaries.length);
-      for (const summary of page.summaries) if (await admit(summary)) summaries.push(summary);
-      if (!page.hasMore) return { summaries, exhausted: true };
-      if (summaries.length >= count) return { summaries, exhausted: false };
-      if (!page.nextCursor || cursors.has(page.nextCursor)) throw new Error('Invalid native history cursor');
-      cursor = page.nextCursor; cursors.add(cursor);
+      // Once a row is rejected, an almost-full result can scan one stale row
+      // per request. Read ahead in a bounded page while admitting the same order.
+      const remaining = count - summaries.length;
+      const limit = Math.min(50, Math.max(remaining, encounteredRejectedRow ? 16 : 0));
+      const input = page({ limit, cursor });
+      const response = await this.#listThreads(input, searchTerm);
+      await onPage(response.data.length);
+      for (const [index, thread] of response.data.entries()) {
+        const summary = this.summary(thread, input.archived);
+        if (await admit(summary, thread.path)) {
+          summaries.push(summary);
+          if (summaries.length === count)
+            return { summaries, exhausted: !response.nextCursor && index === response.data.length - 1 };
+        } else {
+          encounteredRejectedRow = true;
+        }
+      }
+      if (!response.nextCursor) return { summaries, exhausted: true };
+      if (cursors.has(response.nextCursor)) throw new Error('Invalid native history cursor');
+      cursor = response.nextCursor; cursors.add(cursor);
     }
   }
 

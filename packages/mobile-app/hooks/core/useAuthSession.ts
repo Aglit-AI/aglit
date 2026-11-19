@@ -1,3 +1,4 @@
+import type { RemoteSessionRecord } from '../../remote-access/deviceSessionSelection';
 import {subscribeMobileAccountServerSession} from '../../on-device-computer/accountServer';
 import { REFRESH_TOKEN_STORAGE_KEY, USER_EMAIL_STORAGE_KEY, OAUTH_PROVIDER_STORAGE_KEY, PUBLIC_SESSION_ID_STORAGE_KEY, CSRF_TOKEN_STORAGE_KEY, REMOTE_SESSION_TOKEN_STORAGE_KEY, REMOTE_SESSION_ID_STORAGE_KEY, REMOTE_SESSION_MAP_STORAGE_KEY, ACTIVE_REMOTE_DEVICE_STORAGE_KEY, SIGNING_KEYS_STORAGE_KEY, ENCRYPTION_KEYS_STORAGE_KEY, CLIENT_INSTANCE_STORAGE_KEY, X_OAUTH_REQUEST_STORAGE_KEY } from '../../config/mobileStorageKeys';
 import { injectMobileWebViewBridgeRepair } from '../../utils/mobileWebViewBridgeRepair';
@@ -204,11 +205,10 @@ export function useAuthSession(props: any) {
   }, [refreshTimeoutRef]);
 
   const clearAuthState = useCallback(
-    async (message?: string) => {
-      // Revoke account-bound endpoint notification keys while the signing and
-      // remote-session material are still available.
+    async (message?: string, options?: { explicitSignOut?: boolean }) => {
+      const explicitSignOut = options?.explicitSignOut === true;
       if (typeof beforeClearAuthState === 'function') {
-        await beforeClearAuthState();
+        await beforeClearAuthState(explicitSignOut);
       }
       webSessionSyncRequiresLoginRef.current = true;
       refreshTokenRef.current = null;
@@ -243,6 +243,22 @@ export function useAuthSession(props: any) {
       await SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(X_OAUTH_REQUEST_STORAGE_KEY);
+      if (explicitSignOut) {
+        const account = typeof userEmail === 'string' ? userEmail.trim().toLowerCase() : null;
+        const retained = Object.fromEntries(
+          Object.entries(remoteSessionByDeviceRef.current as Record<string, RemoteSessionRecord>)
+            .filter(([, session]) => session.verifiedAccountId && session.verifiedAccountId !== account)
+        );
+        remoteSessionByDeviceRef.current = retained;
+        setRemoteSessionByDevice(retained);
+        signingKeysRef.current = null;
+        encryptionKeysRef.current = null;
+        await Promise.all([
+          SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY),
+          SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY),
+          SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(retained)),
+        ]);
+      }
       oauthProviderRef.current = 'google';
       remoteSessionTokenRef.current = null;
       remoteSessionIdRef.current = null;
@@ -261,6 +277,11 @@ export function useAuthSession(props: any) {
       OAUTH_PROVIDER_STORAGE_KEY,
       pendingChatTargetRef,
       publicSessionIdRef,
+      userEmail,
+      signingKeysRef,
+      encryptionKeysRef,
+      remoteSessionByDeviceRef,
+      setRemoteSessionByDevice,
       refreshInFlightRef,
       refreshTokenRef,
       PUBLIC_SESSION_ID_STORAGE_KEY,

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../api/runtime-api';
@@ -6,6 +7,8 @@ import { runtimeAPI } from '../api/runtime-api';
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { SecureImage } from './shared/SecureMedia';
+import { VirtualList } from './shared/VirtualList';
+import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 
 const client = createDesktopPublicApiClient();
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
@@ -45,67 +48,30 @@ async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortS
 export function NotificationUpdates() {
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const [filter, setFilter] = useState<'participants' | 'all'>('all');
-  const [records, setRecords] = useState<PushNotificationAuditRecord[]>([]);
-  const [presentation, setPresentation] = useState<Record<string, RuntimeApi.GetChatNotificationPresentationOutput>>({});
-  const [loadedAccount, setLoadedAccount] = useState<string | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const generation = useRef(0);
-  const inFlight = useRef(false);
-  const pending = useRef<AbortController | null>(null);
-  const load = useCallback(async (before?: string) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    const current = ++generation.current;
-    const controller = new AbortController();
-    pending.current = controller;
-    setLoadedAccount(account);
-    setLoading(true);
-    setError('');
-    if (!before) { setRecords([]); setPresentation({}); setCursor(null); }
-    try {
+  const identity = useTaskQueryIdentity();
+  const history = useInfiniteQuery({
+    queryKey: ['notification-updates', identity.key, account, filter],
+    initialPageParam: undefined as string | undefined,
+    enabled: identity.ready && Boolean(account),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnMount: 'always',
+    queryFn: async ({ pageParam }) => {
       const page = await client.invoke('/users/me/push/notifications', {
-        limit: 25, scope: filter, ...(before ? { before } : {}),
+        limit: 25, scope: filter, ...(pageParam ? { before: pageParam } : {}),
       });
-      if (generation.current !== current) return;
       if (!page.success || !Array.isArray(page.notifications) ||
           !(page.nextCursor === null || typeof page.nextCursor === 'string'))
         throw new Error('Notification history could not be loaded.');
-      const incoming = page.notifications as PushNotificationAuditRecord[];
-      setRecords(previous => [...new Map([...(before ? previous : []), ...incoming].map(row => [row.id, row])).values()]);
-      setCursor(page.nextCursor);
-      const queue = incoming.filter(row => row.body === privatePushBody && row.attention?.eventId);
-      const readNext = async () => {
-        while (queue.length && !controller.signal.aborted) {
-          const row = queue.shift()!;
-          try {
-            const content = await loadPresentation(row, controller.signal);
-            if (content && generation.current === current) {
-              setPresentation(previous => ({ ...previous, [row.id]: content }));
-            }
-          } catch {
-            // An offline device or expired proof keeps its exact original-chat link.
-          }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(queue.length, 4) }, readNext));
-    } catch {
-      if (generation.current === current)
-        setError('Updates are temporarily unavailable. Try again.');
-    } finally {
-      if (generation.current === current) { inFlight.current = false; setLoading(false); }
-    }
-  }, [filter, account]);
-  useEffect(() => {
-    void load();
-    return () => {
-      generation.current++;
-      pending.current?.abort();
-      inFlight.current = false;
-    };
-  }, [load]);
-  const visible = loadedAccount === account ? records : [];
+      return { records: page.notifications as PushNotificationAuditRecord[], nextCursor: page.nextCursor as string | null };
+    },
+    getNextPageParam: page => page.nextCursor ?? undefined,
+  });
+  const visible = identity.ready && account
+    ? [...new Map((history.data?.pages.flatMap(page => page.records) ?? []).map(row => [row.id, row])).values()]
+    : [];
+  const loading = history.isFetching;
+  const error = history.error ? 'Updates are temporarily unavailable. Try again.' : '';
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -118,20 +84,35 @@ export function NotificationUpdates() {
             <option value="all">All notifications</option>
           </select>
         </label>
-        <button type="button" className={button} disabled={loading} onClick={() => void load()}>Refresh</button>
+        <button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Refresh</button>
       </div>
-      {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>{error}</p><button type="button" className={button} disabled={loading} onClick={() => void load(cursor ?? undefined)}>Try again</button></div>}
-      {loading && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
+      {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>{error}</p><button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Try again</button></div>}
+      {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
       {!loading && !error && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
-      <ol className="divide-y divide-neutral-200">
-        {visible.map(row => {
+      <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
+        {row => <NotificationRow row={row} identityKey={identity.key} />}
+      </VirtualList>
+      {history.hasNextPage && <button type="button" className={button} disabled={loading} onClick={() => void history.fetchNextPage()}>Load older updates</button>}
+    </div>
+  );
+}
+
+const NotificationRow = memo(function NotificationRow({ row, identityKey }: { row: PushNotificationAuditRecord; identityKey: string }) {
+  const presentation = useQuery({
+    queryKey: ['notification-presentation', identityKey, row.id, row.attention],
+    enabled: row.body === privatePushBody && Boolean(row.attention?.eventId),
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
+      (await loadPresentation(row, signal)) ?? null,
+  });
           const target = row.attention;
           const href = target ? buildEmployeeChatPath(target.employeeId, target) : null;
-          const details = presentation[row.id];
+          const details = presentation.data;
           const redacted = row.body === privatePushBody;
-          const title = details?.title || (redacted ? notificationTitle[row.type] : row.title);
-          const body = details?.body || (redacted ? '' : row.body);
-          const image = details?.imageAssetUri;
+          const title = details?.title ?? (redacted ? notificationTitle[row.type] : row.title);
+          const body = details?.body ?? (redacted ? '' : row.body);
+          const image = redacted ? details?.imageAssetUri : row.imageUrl;
           const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
             !/[?#]/.test(image)
             ? `${image}?deviceId=${encodeURIComponent(target.deviceId)}`
@@ -146,16 +127,11 @@ export function NotificationUpdates() {
               className="mt-2 max-h-60 max-w-full rounded-lg object-contain" />}
             {href && redacted && !details && <span className="mt-1 block text-sm text-neutral-600">Open original chat</span>}
           </>;
-          return <li key={row.id}>
+          return <div className="border-b border-neutral-200">
             {href ? (
               <a href={href} className="block rounded-lg px-2 py-3 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-500">
                 {content}
               </a>
             ) : <div className="px-2 py-3">{content}</div>}
-          </li>;
-        })}
-      </ol>
-      {cursor && <button type="button" className={button} disabled={loading} onClick={() => void load(cursor)}>Load older updates</button>}
-    </div>
-  );
-}
+          </div>;
+});

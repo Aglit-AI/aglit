@@ -40,6 +40,7 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
+import { VirtualList } from '../shared/VirtualList';
 import { TaskCardDetails } from './TaskCardDetails';
 import {
   type ParentTaskLabel,
@@ -1345,7 +1346,9 @@ export function TaskBoardPanel({
                     <span>{loading ? 'Loading' : 'Empty'}</span>
                   </div>
                 ) : (
-                  column.items.map(summary => {
+                  <VirtualList items={column.items} estimatedHeight={compactCards ? 220 : 300} gap={12}
+                    itemKey={summary => summary.id}>
+                  {summary => {
                     const conversation =
                       conversations[getChatSessionId(summary)] ?? conversations[summary.id];
                     const previewParts = getTaskCardPreviewParts(summary, conversation);
@@ -1566,7 +1569,8 @@ export function TaskBoardPanel({
                         ) : null}
                       </div>
                     );
-                  })
+                  }}
+                  </VirtualList>
                 )}
               </div>
             </div>

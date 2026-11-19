@@ -75,6 +75,7 @@ import { getAssetPath } from '../../utils/assets';
 import { isInternalAdminEmail } from '../../utils/internalAdmin';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { Dialog } from '../Dialog';
+import { DialogTabs } from '../DialogTabs';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
@@ -3138,31 +3139,14 @@ export const SettingsDialog = memo(function SettingsDialog({
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         headerIcon={<SettingsHeaderIcon className="h-[18px] w-[18px]" />}
       >
-        <div className="settings-section-shell grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
-          <nav
-            aria-label="Settings sections"
-            className="flex gap-1 overflow-x-auto border-b border-neutral-200 pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pr-3"
-          >
-            {settingsSectionItems.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveSettingsSectionId(id)}
-                aria-current={selectedSettingsSectionMeta?.id === id ? 'page' : undefined}
-                className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold ${
-                  selectedSettingsSectionMeta?.id === id
-                    ? 'bg-neutral-950 text-white'
-                    : 'text-neutral-600 hover:bg-neutral-100'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="whitespace-nowrap sm:whitespace-normal">{label}</span>
-                {id === 'account-teams' && teamConnectionWarning && <EmployeeConnectionWarning message={teamConnectionWarning} />}
-              </button>
-            ))}
-          </nav>
-          <section className="min-w-0">{renderActiveSettingsContent()}</section>
-        </div>
+        <DialogTabs label="Settings sections" value={selectedSettingsSectionMeta?.id ?? ''}
+          onChange={setActiveSettingsSectionId}
+          items={settingsSectionItems.map(({ id, label, Icon }) => ({
+            id, label: <>{label}{id === 'account-teams' && teamConnectionWarning && <EmployeeConnectionWarning message={teamConnectionWarning} />}</>,
+            icon: <Icon className="h-3.5 w-3.5 shrink-0" />,
+          }))}>
+          {renderActiveSettingsContent()}
+        </DialogTabs>
       </Dialog>
       <SettingsLoginDialog
         isOpen={isLoginDialogOpen}

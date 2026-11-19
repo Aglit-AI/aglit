@@ -20,3 +20,10 @@ For phone-facing proof, use [phone-focused v2](../../packages/root-workspace/ski
 - If capture or product access fails, record the exact observed error and leave acceptance open. Missing evidence is unverified, not failed. Preserve release holds; do not deploy to manufacture proof.
 
 The existing task checkpoint records the artifact, inspection result and precise remaining acceptance gate. Clean up only owned temporary captures/processes/tabs after saving proof; preserve other users' and employees' resources.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

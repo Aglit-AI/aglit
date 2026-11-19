@@ -342,3 +342,10 @@ checks. The original Limited interactive fixture passed the complete unchanged
 native queue guard after this correction; malformed requests and existing output
 paths must still reject before adoption or overwrite. Packaging, publication and
 actual employee runtime acceptance remain separate checks.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

@@ -330,3 +330,10 @@ TCC readback alone is insufficient: an already-running native helper can retain 
 Verify desktop control and extension browser control separately with original visible proof. Mike's native desktop worked through the Aglit model proxy while the extension returned `Codex auth token is unavailable` from the bundled OpenAI runtime. Model inference credentials do not automatically authenticate plugin service requests. Browser acceptance requires a supported native authentication path or the authenticated device relay plus an actual successful extension operation; enabled-extension metadata is not acceptance.
 
 An isolated outer `CODEX_HOME` does not establish a credential-free browser run. Inspect the preinstalled plugin's allowlisted MCP environment paths too: Agle's successful October 11 benchmark plugin explicitly set `CODEX_HOME=/Users/admin/.codex`, where a ChatGPT credential file predated the experiment. Check credential presence and auth method without printing tokens. Prove managed device-relay acceptance on a guest without a native credential file, using a fresh browser runtime and original screenshot evidence. Never seed dummy identities or synthetic site-policy responses to make that check pass.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

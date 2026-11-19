@@ -76,3 +76,10 @@ For Bambu, use Studio's existing paired printer view, register its live com.bamb
 When iOS asks for its passcode to enable XCTest UI Automation, use the original USB Mac’s existing protected bootstrap: `node packages/desktop-app/scripts/iphone/host-ios-device-client.js authorize-xctest <exact-udid>`. Supply the owner-provided four- or six-digit numeric device passcode through protected stdin only; never put it in argv, a shell history, ordinary tool arguments, logs or a repository. Read the exact-device retained credential instructions first. A Mac/Remote Desktop PIN is not an iPhone credential without the owner’s explicit confirmation.
 
 This is the credential-entry exception, not a second app-control transport. The helper verifies the owner-controlled original loopback bridge, trusted exact USB device and a fresh native screen. On-device English text must identify **Enter iPhone Passcode / XCTest / Enable UI Automation** before any HID input. It clears only that verified secure field, rechecks it, submits once without Return, and verifies the original driver through a real read. Images/OCR and credentials stay in memory. Unknown/localized prompts, unsupported passcodes and uncertain input fail closed; never retry a timed-out key or bypass the OS approval. Stop task-owned recordings before entering credentials. After approval, return to the authenticated Console browser viewer for the exact registered phone and actual voice testing. No new listener, device identity, persistent permission or shared bridge restart is required.
+
+## Aglit docs
+
+Before starting, skim [AGENTS.md](../../AGENTS.md) (map + hard rules) and the
+[docs topic map](../../docs/README.md). Find this skill's topic in
+[docs/INDEX.md](../../docs/INDEX.md) and check [memories](../../docs/agent-guidance/memories.md)
+for known pitfalls. Add new durable findings to memories, not to AGENTS.md.

@@ -8,10 +8,35 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+
+from android_native_cache import PROXY_REVISION, TARGETS, input_signature, load_cache, native_commands, store_cache
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGETS = {"arm64-v8a": "aarch64-linux-android", "armeabi-v7a": "armv7-linux-androideabi",
-           "x86_64": "x86_64-linux-android", "x86": "i686-linux-android"}
+
+def build_proxy(command, proxy, environment):
+    # Use Go's source overlay to add an Android-only cgo linker directive.
+    # The shared proxy builder is fingerprinted by retained iOS manifests.
+    flag = "-Wl,--pack-dyn-relocs=android"
+    source = proxy / f"CLIProxyAPI-{PROXY_REVISION}/cmd/aglit-mobile-embed"
+    proxy.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=proxy, prefix=".link-overlay-") as directory:
+        work = Path(directory)
+        linker_source = work / "aglit_android_link.go"
+        linker_source.write_text(f'package main\n\n// #cgo LDFLAGS: {flag}\nimport "C"\n')
+        overlay = work / "overlay.json"
+        overlay.write_text(json.dumps({"Replace": {
+            str(source / linker_source.name): str(linker_source),
+        }}))
+        go_flags = environment.get("GOFLAGS", "")
+        cgo_allow = environment.get("CGO_LDFLAGS_ALLOW")
+        subprocess.run(command, check=True, env={
+            **environment,
+            "GOFLAGS": f'{go_flags} -trimpath "-overlay={overlay}"',
+            "CGO_LDFLAGS_ALLOW": f"(?:{cgo_allow})|{flag}" if cgo_allow else flag,
+        })
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--build-dir", type=Path, required=True)
 parser.add_argument("--ndk", type=Path, required=True)
@@ -49,21 +74,23 @@ with (build / "build.lock").open("w") as lock:
     missing = [TARGETS[abi] for abi in abis if TARGETS[abi] not in installed]
     if missing:
         raise SystemExit("Provision Rust targets before building: rustup target add " + " ".join(missing))
-    from android_native_cache import input_signature, load_cache, store_cache, native_commands
     for abi in abis:
         proxy = build / "proxy" / abi
         commands = native_commands(ROOT, build, args.ndk, abi)
-        signature = input_signature(ROOT, build, args.ndk, environment, commands)
+        abi_environment = environment.copy()
+        if abi == "arm64-v8a":
+            abi_environment.update(CARGO_PROFILE_RELEASE_LTO="thin", CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1")
+        signature = input_signature(ROOT, build, args.ndk, abi_environment, commands)
         cached = load_cache(build, abi, signature)
         if not cached and os.environ.get("AGLIT_ANDROID_NATIVE_CACHE_ONLY") == "1":
             raise SystemExit("Verified completed native inputs required for cache-only validation: " + abi)
         if cached:
             print("[native-inputs] Verified completed native inputs for " + abi, flush=True)
         else:
-            for command in commands:
-                subprocess.run(command, check=True, env=environment)
+            subprocess.run(commands[0], check=True, env=abi_environment)
+            build_proxy(commands[1], proxy, environment)
             # Cargo can initialize its lock on the first successful preparation.
-            signature = input_signature(ROOT, build, args.ndk, environment, commands)
+            signature = input_signature(ROOT, build, args.ndk, abi_environment, commands)
             store_cache(build, abi, signature, {
                 "kind": "native-commands-completed",
                 "sourceCommit": os.environ.get("AGLIT_PACKAGE_CD_SOURCE_COMMIT"),
