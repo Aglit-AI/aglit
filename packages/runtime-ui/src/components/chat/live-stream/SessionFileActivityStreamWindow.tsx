@@ -203,7 +203,7 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {items.length > 0 ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-            <aside className="flex max-h-48 min-h-0 w-full shrink-0 flex-col overflow-hidden border-b border-black/10 bg-neutral-50 md:max-h-none md:h-full md:w-72 md:border-b-0 md:border-r md:border-black/10">
+            <aside className="flex max-h-48 min-h-0 w-full shrink-0 flex-col overflow-hidden border-b border-black/10 bg-neutral-50 md:max-h-none md:w-72 md:border-b-0 md:border-r md:border-black/10">
               <div className="shrink-0 px-3 py-2.5">
                 <div className="text-sm font-medium leading-5 text-black">Modified in this session</div>
                 <div className="mt-0.5 text-xs leading-4 text-black/50">
