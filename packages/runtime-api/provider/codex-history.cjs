@@ -37,6 +37,14 @@ const date = seconds => {
   return new Date(seconds * 1000).toISOString();
 };
 
+const CATALOGUE_PREVIEW_LIMIT = 400;
+function cataloguePreview(preview) {
+  if (preview.length <= CATALOGUE_PREVIEW_LIMIT) return preview;
+  return preview.slice(0, CATALOGUE_PREVIEW_LIMIT - 1)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd() + '…';
+}
+
 /** Internal projection over an already authorized original-owner lease. No process or catalogue of its own. */
 class CodexHistory {
   constructor(owner) {
@@ -59,8 +67,10 @@ class CodexHistory {
     const visiblePreview = visibleUserMessage(rawPreview);
     // Native previews can be truncated inside a transport envelope. There is
     // no user text to recover from that fragment; don't expose it as a title.
-    const preview = /^(ATTACHMENT CONTEXT:|Message context \(attribution; manager authority is scoped\):)/.test(visiblePreview)
+    const projectedPreview = /^(ATTACHMENT CONTEXT:|Message context \(attribution; manager authority is scoped\):)/.test(visiblePreview)
       ? '' : visiblePreview;
+    // Catalogue rows show a snippet. Keep native names and full detail reads.
+    const preview = typeof archived === 'boolean' ? cataloguePreview(projectedPreview) : projectedPreview;
     return {
       id, employeeId: this.owner.employeeId, agentName: this.owner.agentName,
       title: typeof thread.name === 'string' && thread.name.trim() ? thread.name : preview,
