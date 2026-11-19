@@ -69,7 +69,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
     });
     return connected;
   };
-  return new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
+  const service: ModelConnectionService = new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     state: (action,payload) => storage.modelConnections(action,payload),
     dispatchCredential: async (body, signal, readBinding) => {
       const binding = await readBinding();
@@ -86,7 +86,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local,
     teamPool: async connectionId => {
-      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId }); }
+      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId,
+        acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
       catch (error) {
         if (connectionId) throw error;
         return undefined;
@@ -97,4 +98,5 @@ export async function userModelConnections(storage: FileStorageManager, expected
       return requestRemoteModel({...privateAccountDeviceChannel(storage,endpoint),identity},path,body,signal,authentication);
     },
   });
+  return service;
 }
