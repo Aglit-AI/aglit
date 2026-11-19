@@ -13,6 +13,7 @@ import {
   ToolInput,
   VisualFrame,
   deriveStreamTitle,
+  getDefaultAppName,
 } from '@aglit-ai/types';
 
 import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
@@ -863,7 +864,7 @@ function FormattedToolRequestAndResponseComponent({
     const appNames = [...new Set(nativeTargets.map(target => target.name))];
     const nativeAppName = appNames.length ? appNames.join(', ') :
       toTrimmedString(previewStream?.appName) ?? toTrimmedString(previewMeta?.appName) ??
-      toTrimmedString(args.app_id);
+      (toTrimmedString(args.app_id) ? getDefaultAppName(String(args.app_id)) : undefined);
     const appIcon = isComputer
       ? (appNames.length === 1 ? nativeTargets.find(target => target.icon)?.icon ?? undefined : undefined)
       : toTrimmedString(previewMeta?.appIcon) ?? undefined;
@@ -916,6 +917,7 @@ function FormattedToolRequestAndResponseComponent({
           stderr={stderr}
           appIcon={appIcon}
           appIconFallback={appIconFallback}
+          targetApp={isComputer ? nativeAppName ?? 'Computer' : undefined}
           screenshotUrl={code ? undefined : frameSrc}
           title={displayName}
           actionLabel={actionLabel}
@@ -930,6 +932,7 @@ function FormattedToolRequestAndResponseComponent({
         reason={toTrimmedString(args.x_aglit_ai_tool_reason) ?? undefined}
         appIcon={appIcon}
         appIconFallback={appIconFallback}
+          targetApp={isComputer ? nativeAppName ?? 'Computer' : undefined}
         screenshotUrl={code ? undefined : frameSrc}
         title={displayName}
         actionLabel={actionLabel}
