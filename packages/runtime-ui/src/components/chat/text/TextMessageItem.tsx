@@ -20,11 +20,13 @@ import {
   FileText,
   ImageIcon,
   Music,
+  Maximize2,
   Paperclip,
   Play,
   Video,
 } from 'lucide-react';
 
+import { useAuth } from '../../../hooks/useAuth';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
@@ -33,7 +35,7 @@ import MarkdownRenderer, {
   getSessionMediaIdentitiesFromMarkdown,
   getSessionMediaIdentity,
 } from '../../MarkdownRenderer';
-import { ExpandableSecureImage, ExpandableSecureVideo } from '../../shared/ExpandableSecureMedia';
+import { ExpandableSecureImage, ExpandableSecureVideo, openExpandableMediaDialog } from '../../shared/ExpandableSecureMedia';
 import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
 import { FormattedToolRequestAndResponse, hasFormattedView } from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
@@ -610,23 +612,44 @@ const AttachmentList = ({
             attachment.url ??
             attachmentIdx;
 
+          if (renderKind === 'image') {
+            return (
+              <button
+                key={key}
+                type="button"
+                data-prevent-assistant-dialog
+                aria-label={`Expand preview: ${displayName}`}
+                disabled={!href}
+                onClick={event => {
+                  event.stopPropagation();
+                  if (href) openExpandableMediaDialog({ src: href, kind: 'image', title: displayName });
+                }}
+                className="flex w-full items-center gap-2 overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/60 disabled:opacity-50"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700/60 bg-slate-900">
+                  <SecureImage
+                    src={previewHref}
+                    alt=""
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                    fallback={<ImageIcon size={16} className="text-slate-300" />}
+                  />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{displayName}</span>
+                  {metaLabel ? (
+                    <span className="block truncate text-[10px] text-slate-400">{metaLabel}</span>
+                  ) : null}
+                </span>
+                <Maximize2 size={13} className="shrink-0 text-slate-400" />
+              </button>
+            );
+          }
+
           if (isPlayable) {
             const mediaBody = (() => {
               if (!href) {
                 return <div className="px-3 py-2 text-xs text-slate-400">Asset unavailable</div>;
-              }
-              if (renderKind === 'image') {
-                return (
-                  <ExpandableSecureImage
-                    src={href}
-                    alt={displayName}
-                    dialogTitle={displayName}
-                    containerClassName="w-full"
-                    className="aspect-video max-h-[360px] min-h-[160px] w-full rounded-b-xl object-contain bg-slate-950"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                );
               }
               if (renderKind === 'audio') {
                 return (
@@ -661,7 +684,7 @@ const AttachmentList = ({
             return (
               <details
                 key={key}
-                open={!collapseMedia && (renderKind === 'image' || renderKind === 'video')}
+                open={!collapseMedia && renderKind === 'video'}
                 data-prevent-assistant-dialog
                 className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 text-xs"
               >
@@ -847,12 +870,14 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
     .filter(Boolean)
     .join(' ');
 
+  const { user: knownUser } = useAuth();
   const requesterEmail = requesterEmailFromSession(session.sessionContext);
   const labelText = resolveMessageSenderLabel({
     message,
     isAssistantMessage,
     agentName: agentName || session.agentName,
     requesterEmail,
+    knownUser,
   });
 
   const messageMetadata =

@@ -49,6 +49,7 @@ export const resolveMessageSenderLabel = ({
   message,
   isAssistantMessage,
   agentName,
+  knownUser,
 }: {
   message: {
     id?: string;
@@ -58,9 +59,32 @@ export const resolveMessageSenderLabel = ({
   isAssistantMessage: boolean;
   agentName?: string | null;
   requesterEmail?: string | null;
+  knownUser?: { id?: string; email?: string | null; firstName?: string | null; lastName?: string | null } | null;
 }): string => {
   const speaker = getPersistedMessageSpeaker(message);
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
+  const author = message.metadata?.author as Record<string, unknown> | undefined;
+  if (!isAssistantMessage && author?.kind === 'user') {
+    const id = typeof author.id === 'string' ? author.id.trim() : '';
+    const email = typeof author.email === 'string' ? author.email.trim() : '';
+    const name = typeof author.displayName === 'string' ? author.displayName.trim() : '';
+    // Enrich only a retained sender identity that matches the known account.
+    // Never assign the viewer/requester to a message with no identified sender.
+    const matchesKnownUser = knownUser && (
+      (id && id === knownUser.id) ||
+      (knownUser.email && [id, email].some(value =>
+        value && value.toLowerCase() === knownUser.email!.trim().toLowerCase()))
+    );
+    if (name && name !== id && name !== email) return name;
+    if (matchesKnownUser) {
+      const knownName = [knownUser.firstName, knownUser.lastName].filter(Boolean).join(' ').trim();
+      if (knownName) return knownName;
+      if (knownUser.email?.trim()) return knownUser.email.trim();
+    }
+    if (name) return name;
+    if (email) return email;
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)) return id;
+  }
   if (speaker?.displayName) {
     return speaker.displayName;
   }
