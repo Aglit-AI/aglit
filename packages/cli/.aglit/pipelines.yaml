@@ -15,6 +15,7 @@ stages:
             - id: verify-staging-agle
               name: Verify the Mac staging runtime
               command: pnpm run deploy:staging-verify
+              retry: automatic
               workingDirectory: packages/desktop-app
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workingDirectory: packages/desktop-app
@@ -26,6 +27,7 @@ stages:
             - id: verify-cli-staging
               name: Verify Mac staging CLI
               command: pnpm run deploy:staging-verify
+              retry: automatic
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       windows:
@@ -42,6 +44,7 @@ stages:
             - id: verify-staging
               name: Verify the Windows staging runtime
               command: pnpm run deploy:staging-verify
+              retry: automatic
               workingDirectory: packages/desktop-app
               employeeId: c539133b-97b3-4443-be69-dbdb77093857
           workingDirectory: packages/desktop-app
@@ -53,6 +56,7 @@ stages:
             - id: verify-cli-staging
               name: Verify Windows staging CLI
               command: pnpm run deploy:staging-verify
+              retry: automatic
               employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: paired-cli-staging

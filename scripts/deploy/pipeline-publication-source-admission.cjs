@@ -162,7 +162,7 @@ function remoteStaging(input,assertSource){
   try{
    value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:nativePublicationReadTimeoutMs,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','pipe']}));
   }catch(error){
-   const reported=error.stderr?.trim();
+   const reported=error.stderr?.split(/\r?\n/).find(line=>nativePublicationReadFailures.has(line.trim()))?.trim();
    const reason=error.code==='ETIMEDOUT'?'read-timeout':
      nativePublicationReadFailures.has(reported)?reported:'read-failed';
    console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason}));
