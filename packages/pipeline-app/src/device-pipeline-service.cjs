@@ -884,7 +884,9 @@ function createDevicePipelineService(options = {}) {
     // every production hold and unresolved native owner.
     const admitted=run.commands.some(command=>command.attempts.some(attempt=>attempt.admissionSubmitted===true));
     const canSupersede=replaceFailed || !admitted || isIdleApprovalRun(run,value.gates) || isIdleUnavailableRun(run,value.gates,value.nodes);
-    if(newerSource && canSupersede && !automaticWorkRemaining() && !run.imported && !run.historicalOnly &&
+    // Let closed successes settle before allowing the next source to replace the run.
+    const completedSuccessfully=run.commands.every(command=>command.status==='succeeded'&&!unsettled(command)&&!command.retryAt);
+    if(newerSource && canSupersede && !completedSuccessfully && !automaticWorkRemaining() && !run.imported && !run.historicalOnly &&
       ![...run.nodes,...value.nodes].some(node=>!replaceFailed && node.manualApproval===true &&
         (isRunPromoted(run,node.key) || (value.gates[node.key]??node.enabledByDefault)!==false ||
          run.commands.find(command=>command.id===node.key)?.attempts.length ||
