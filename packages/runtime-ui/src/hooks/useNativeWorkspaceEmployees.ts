@@ -6,7 +6,7 @@ import { nativeWorkspaceAvailable, nativeWorkspaceResponse } from '../api/native
 import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { usePageStore } from '../stores/pageStore';
 
-type Computer = RegisteredDeviceDescriptor & { employeeId: string; local: boolean };
+type Computer = { deviceId: string; employeeId: string; name: string; local: boolean; devices: RegisteredDeviceDescriptor[] };
 let computers: Computer[] = [];
 let pending: Promise<void> | undefined;
 let discoveryNotice: string | null = null;
@@ -20,20 +20,14 @@ async function readComputers() {
   for (const entry of rows) {
     const row = entry as { employee_id?: string; device_id?: string; name?: string; registered_devices?: RegisteredDeviceDescriptor[] };
     if (typeof row.employee_id !== 'string' || typeof row.device_id !== 'string' || !row.device_id || typeof row.name !== 'string') continue;
-    const registered = row.registered_devices?.find(device => device.deviceId === row.device_id);
-    next.push({ ...(registered ?? { deviceId: row.device_id, displayName: row.name, kind: 'laptop' as const,
-      capabilities: ['screen_view', 'pointer_input', 'text_input'] as RegisteredDeviceDescriptor['capabilities'], availability: 'unknown' as const }),
+    next.push({ deviceId: row.device_id, name: row.name, devices: row.registered_devices ?? [],
       employeeId: row.employee_id, local: entry === value.self });
-  }
-  for (const unavailable of value.unavailable_devices ?? []) {
-    if (!unavailable.device_id || next.some(device => device.deviceId === unavailable.device_id)) continue;
-    next.push({ deviceId: unavailable.device_id, displayName: unavailable.device_name || 'Unavailable computer',
-      kind: 'laptop', capabilities: ['screen_view'], availability: 'offline', employeeId: '', local: false });
   }
   computers = [...new Map(next.map(computer => [computer.deviceId, computer])).values()];
   discoveryNotice = value.partial ? 'Some computers are temporarily unavailable.' : null;
 }
-export function useNativeWorkspaceDevices() {
+/** Employee discovery and workspace switching belong to the employee menu only. */
+export function useNativeWorkspaceEmployees() {
   const peer = useNativeWorkspaceStore(state => state.selected);
   const [devices, setDevices] = useState(computers);
   const [error, setError] = useState<string | null>(null);
