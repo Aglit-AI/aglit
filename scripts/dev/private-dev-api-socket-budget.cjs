@@ -10,7 +10,7 @@ const {execFileSync} = require('node:child_process');
 const PRIVATE_DEV_API_SOCKET_LIMIT = 4000;
 
 function processTree(rootPid) {
-  const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], {encoding: 'utf8', timeout: 5000})
+  const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], {encoding: 'utf8', timeout: 20_000})
     .trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
   const tree = new Set([rootPid]);
   for (let grew = true; grew;) {
