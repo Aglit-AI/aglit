@@ -27,6 +27,16 @@ Employee-selected and other-platform nodes still require their registered runtim
 the local runner never substitutes another machine. A discovered definition does
 not prove a successful build or deployment.
 
+The committed definitions own the active catalog. Changes to the definition
+itself trigger an update even when `watch` only selects package content. Removing a definition retires
+its queued steps, prevents new steps and retries, and hides the pipeline after
+all admitted work has confirmed closure. Existing executions are observed rather
+than cancelled or replayed; run history, logs and artifacts remain readable.
+Missing history or unresolved source custody stays visible for recovery. A file
+that is still present but invalid remains a configuration error, not a removal.
+Restoring a valid definition at the same path restores discovery automatically;
+there is no manual delete operation or permanent discovery tombstone.
+
 On October 31, the real monorepo fetch discovered CLI, Desktop, Host, Mobile,
 Model proxy, Public API, SDK, Store screenshots and Web with zero configuration
 errors. The local `ai.aglit.pipeline.repository-poll` LaunchAgent runs this

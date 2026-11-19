@@ -130,6 +130,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
   onClose,
   showControls = true,
   showAuditFramesByDefault = false,
+  auditAnnotation,
   hideWindowHeader = false,
   showDeviceSelector = true,
   lockStreamTarget = false,
@@ -523,6 +524,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
           onClose={onClose}
           showControls={showControls}
           showAuditFramesByDefault={showAuditFramesByDefault}
+          auditAnnotation={auditAnnotation}
           className={className}
           deviceId={deviceId}
           startFrame={selectedStartFrame ?? undefined}

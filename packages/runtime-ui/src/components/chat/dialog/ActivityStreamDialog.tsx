@@ -64,6 +64,17 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     () => (stream ? getLatestVisualFrameTimestamp(stream) : undefined),
     [stream]
   );
+  const auditAnnotation = useMemo(() => {
+    if (!audit || !auditExecution || isFileActivity) return undefined;
+    const reason = auditExecution.metadata?.toolReason ??
+      auditExecution.arguments?.x_aglit_ai_tool_reason;
+    return {
+      timestamp: startFrame ?? latestFrameTimestamp ?? resolveToolTimelineTimestamp(auditExecution),
+      reason: typeof reason === 'string' ? reason.trim() : undefined,
+      marker: <ToolExecutionPill tool={auditExecution} toolIndex={0}
+        onToolClick={() => setAuditSeekKey(key => key + 1)} />,
+    };
+  }, [audit, auditExecution, isFileActivity, latestFrameTimestamp, startFrame]);
 
   const handleFocus = useCallback(async () => {
     if (!stream || focusing) {
@@ -131,26 +142,13 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         onClose={onClose}
         showControls={false}
         showAuditFramesByDefault={audit}
+        auditAnnotation={auditAnnotation}
         hideWindowHeader
         borderless
         deviceId={deviceId}
         className="h-full min-h-0 w-full overflow-hidden rounded-none border-0 bg-black shadow-none"
       />
       </div>
-      {audit && auditExecution && !isFileActivity ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-neutral-200 bg-white px-4 py-2"
-          aria-label="Tool invocation on audit timeline">
-          <ToolExecutionPill
-            tool={auditExecution}
-            toolIndex={0}
-            onToolClick={() => setAuditSeekKey(key => key + 1)}
-          />
-          <span className="text-[10px] text-neutral-500">
-            Invoked {new Date(resolveToolTimelineTimestamp(auditExecution)).toLocaleString()}
-          </span>
-          <span className="w-full text-[10px] text-neutral-500">Select the tool to return to its saved frame.</span>
-        </div>
-      ) : null}
     </ChatSurfaceDialog>
   );
 });

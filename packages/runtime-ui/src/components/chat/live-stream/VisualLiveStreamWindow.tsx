@@ -300,6 +300,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   onClose,
   showControls = true,
   showAuditFramesByDefault = false,
+  auditAnnotation,
   onMouseEvent,
   onScrollEvent,
   onKeyEvent,
@@ -567,6 +568,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const filteredFrames = useMemo(() => {
     return selectFilteredVisualFrames(visualFrames, frameToActionMap, annotations, showAllFrames);
   }, [visualFrames, frameToActionMap, showAllFrames, annotations]);
+
+  const auditFrameIndex = useMemo(() => {
+    if (!auditAnnotation || filteredFrames.length === 0) return -1;
+    let closestIndex = 0;
+    for (let index = 1; index < filteredFrames.length; index += 1) {
+      if (Math.abs(filteredFrames[index].timestamp - auditAnnotation.timestamp) <
+          Math.abs(filteredFrames[closestIndex].timestamp - auditAnnotation.timestamp)) {
+        closestIndex = index;
+      }
+    }
+    return closestIndex;
+  }, [auditAnnotation, filteredFrames]);
 
   // Find the starting frame index based on startFrame prop (timestamp in ms)
   const resolveStartFrameIndex = useCallback((): number | null => {
@@ -1916,6 +1929,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         )}
       </div>
 
+      {!isPreview && auditAnnotation ? (
+        <div className="flex shrink-0 items-center justify-center bg-black px-4 pb-3 pt-1"
+          aria-label="Tool invocation on audit timeline">
+          {auditAnnotation.marker}
+        </div>
+      ) : null}
+
       {/* Frame timeline (full variant only, with multiple frames) */}
       {showTimeline && (
         <div className="flex-shrink-0 border-t border-neutral-200 bg-white">
@@ -1923,7 +1943,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           <div
             ref={frameStripRef}
             onScroll={handleFrameStripScroll}
-            className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-neutral-100"
+            className="flex items-end gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-neutral-100"
           >
             {filteredFrames.map((frame, idx) => {
               const frameAssetPath = getVisualFrameAssetPath(frame);
@@ -1935,6 +1955,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               // Get original index in visualFrames for action lookup
               const originalFrameIndex = visualFrames.findIndex(f => f === frame);
               const frameAction = frameToActionMap.get(originalFrameIndex);
+              const frameReason = auditAnnotation
+                ? ((idx === auditFrameIndex ? auditAnnotation.reason : undefined) || frameAction?.toolReason?.trim())
+                : undefined;
 
               return (
                 <div
@@ -1945,7 +1968,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     setAutoScrollFrames(false);
                     onChangeStartFrame?.(frame.timestamp);
                   }}
-                  className={`flex-shrink-0 cursor-pointer transition-all ${
+                  className={`flex flex-shrink-0 cursor-pointer flex-col items-center transition-all ${frameReason ? 'w-24' : ''} ${
                     isActive
                       ? 'scale-105 opacity-100'
                       : 'opacity-60 hover:opacity-100 hover:scale-105'
@@ -1955,6 +1978,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">
                     {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
+                  {frameReason ? (
+                    <div className="mb-1 line-clamp-2 w-24 text-center text-[9px] leading-3 text-neutral-600"
+                      title={frameReason} data-audit-frame-reason={originalFrameIndex}>
+                      {frameReason}
+                    </div>
+                  ) : null}
                   <div
                     className={`relative rounded border bg-black ${
                       isActive ? 'border-neutral-950 ring-1 ring-neutral-950' : 'border-neutral-300'

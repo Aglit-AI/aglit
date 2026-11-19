@@ -1,5 +1,5 @@
-import { useEscapeToClose } from '@/hooks/useEscapeToClose';
-import { useTypedTranslation } from '@/i18n';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
+import { useTypedTranslation } from '../i18n';
 
 import React, { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
