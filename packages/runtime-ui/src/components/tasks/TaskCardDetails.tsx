@@ -1,5 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
+import { ExpandableText } from '../shared/ExpandableText';
 import { sanitizeTaskPresentationText } from './taskPresentation';
 
 /** Show the persisted task description, never a monitor or generated chat preview. */
@@ -13,11 +14,10 @@ export function TaskCardDetails({ summary }: { summary: P1ChatConversationSummar
     return null;
   }
   return (
-    <p
-      className="mt-1 line-clamp-2 break-words text-xs font-normal leading-5 text-neutral-500"
-      title={description}
-    >
-      {description}
-    </p>
+    <ExpandableText
+      text={description}
+      title="Task description"
+      className="mt-1 text-xs font-normal leading-5 text-neutral-500"
+    />
   );
 }

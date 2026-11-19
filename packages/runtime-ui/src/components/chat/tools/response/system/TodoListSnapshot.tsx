@@ -1,6 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
+import { ExpandableText } from '@/components/shared/ExpandableText';
 
 import { CheckCircle2, Circle, CircleDot, XCircle } from 'lucide-react';
 
@@ -99,26 +100,20 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
         <StatusIcon />
       </div>
       <div className="flex-1 min-w-0">
-        <p
-          className={`text-[10px] leading-relaxed break-words ${
+        <ExpandableText
+          text={item.content || t('toolResponse.noContent')}
+          title="To-do"
+          className={`text-[10px] leading-relaxed ${
             item.status === 'completed' || item.status === 'cancelled'
               ? 'text-muted-foreground'
               : 'text-foreground'
           }`}
-        >
-          {item.content || (
-            <span className="italic text-muted-foreground">{t('toolResponse.noContent')}</span>
-          )}
-        </p>
+        />
         {item.status === 'completed' && item.completionSummary ? (
-          <p className="mt-0.5 text-[9px] leading-relaxed text-neutral-600 dark:text-neutral-400">
-            {item.completionSummary}
-          </p>
+          <ExpandableText text={item.completionSummary} title="To-do completion" className="mt-0.5 text-[9px] leading-relaxed text-neutral-600 dark:text-neutral-400" />
         ) : null}
         {item.status === 'cancelled' && item.cancelledReason && (
-          <p className="mt-0.5 text-[9px] italic text-muted-foreground">
-            {t('toolResponse.reason')}: {item.cancelledReason}
-          </p>
+          <ExpandableText text={`${t('toolResponse.reason')}: ${item.cancelledReason}`} title="To-do cancellation" className="mt-0.5 text-[9px] italic text-muted-foreground" />
         )}
       </div>
       {item.status === 'completed' ? null : (

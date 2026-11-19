@@ -8,6 +8,7 @@ import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { SecureImage } from './shared/SecureMedia';
 import { VirtualList } from './shared/VirtualList';
+import { ExpandableText } from './shared/ExpandableText';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 
 const client = createDesktopPublicApiClient();
@@ -122,16 +123,19 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey }: { ro
               <h3 className="min-w-0 break-words text-sm font-semibold text-neutral-950">{title || 'Notification'}</h3>
               <time className="text-xs text-neutral-500" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
             </div>
-            {body && <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-neutral-600">{body}</p>}
+            {body && <ExpandableText text={body} title={title || 'Notification'} className="mt-1 text-sm leading-6 text-neutral-600">
+              {href && <a href={href} className="mt-4 inline-block text-sm font-medium underline">Open original chat</a>}
+            </ExpandableText>}
             {imageSrc && <SecureImage src={imageSrc} alt="Notification proof" loading="lazy"
               className="mt-2 max-h-60 max-w-full rounded-lg object-contain" />}
             {href && redacted && !details && <span className="mt-1 block text-sm text-neutral-600">Open original chat</span>}
           </>;
           return <div className="border-b border-neutral-200">
             {href ? (
-              <a href={href} className="block rounded-lg px-2 py-3 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-500">
+              <div className="rounded-lg px-2 py-3">
                 {content}
-              </a>
+                <a href={href} className="mt-2 inline-block text-xs font-medium text-neutral-600 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500">Open original chat</a>
+              </div>
             ) : <div className="px-2 py-3">{content}</div>}
           </div>;
 });
