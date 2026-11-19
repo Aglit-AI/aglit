@@ -3443,6 +3443,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
         const detailTool = {
           ...hydratedTool,
+          metadata: {
+            ...hydratedTool.metadata,
+            // A single-record fetch omits the native actions grouped in the timeline.
+            nativeActionExecutions:
+              tool.metadata?.nativeActionExecutions ?? hydratedTool.metadata?.nativeActionExecutions,
+          },
           result: hydratedTool.fullToolData?.response ?? hydratedTool.result,
         };
         setSelectedTool(prev =>
