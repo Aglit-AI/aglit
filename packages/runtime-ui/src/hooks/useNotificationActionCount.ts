@@ -1,10 +1,12 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { requestScopedRemoteRaw } from '../api/scoped-remote-request';
 import { oversightKey, type OversightItem } from '../components/approvalOversightModel';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { readActiveChatSnapshot } from '../utils/activeChatSnapshot';
 
 /** Use the authorized action inventory for the badge and the Notifications dialog. */
 export function useNotificationActionCount(deviceId?: string | null, employeeId?: string | null) {
@@ -24,17 +26,43 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
   ));
   const targets: Array<{ sessionId: string; employeeId?: string }> = JSON.parse(targetsKey);
   const query = useQuery({
-    queryKey: ['notification-action-count', account, deviceId, employeeId, targetsKey],
-    enabled: Boolean(account && deviceId && targets.length),
+    queryKey: ['notification-action-count', account, deviceId, employeeId],
+    // Discover requests even when the local stream missed the first pending flag.
+    enabled: Boolean(account && deviceId),
     retry: false,
     // More than one request can arrive while the session's pending flag stays true.
     // Reconcile with the original inventory without requiring the dialog to open.
     refetchInterval: 15_000,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const items = new Map<string, OversightItem>();
       let incomplete = false;
       if (!deviceId) return { count: 0, items: [], incomplete };
-      for (const target of targets) {
+      const discovered = new Map(targets.map(target => [target.sessionId, target]));
+      try {
+        const url = new URL(runtimeAPI.getActiveSessionsStreamUrl(null, { deviceId }), window.location.origin);
+        const response = await requestScopedRemoteRaw({ deviceId }, url.pathname + url.search, {
+          method: 'GET',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+          headers: { Accept: 'text/event-stream' },
+        });
+        // Read one authorized snapshot and release the stream. Provider liveness
+        // must not decide whether a pending approval or clarification is counted.
+        const sessions = await readActiveChatSnapshot(response, async event => event, session =>
+          Boolean(session.hasPendingApproval || session.awaitingUserMessage ||
+            session.pausedAction?.status === 'pending'));
+        // A fresh snapshot owns absence too. Old client-only/native-thread rows
+        // must not keep querying chats that are no longer pending.
+        discovered.clear();
+        for (const session of sessions) {
+          if (session.sessionId && session.employeeId &&
+              (!employeeId || session.employeeId === employeeId)) {
+            discovered.set(session.sessionId, { sessionId: session.sessionId, employeeId: session.employeeId });
+          }
+        }
+      } catch {
+        incomplete = true;
+      }
+      for (const target of discovered.values()) {
         if (!target.employeeId) {
           incomplete = true;
           continue;
@@ -55,15 +83,22 @@ export function useNotificationActionCount(deviceId?: string | null, employeeId?
     },
   });
   const refresh = query.refetch;
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!account || !deviceId || !targets.length) return;
-    // Session snapshots can add requests without changing the first pending action.
-    const timer = setTimeout(() => { void refresh(); }, 500);
-    return () => clearTimeout(timer);
-  }, [account, deviceId, targetsKey, eventRevision, refresh]);
+    if (!account || !deviceId || refreshTimer.current !== null) return;
+    // Throttle: continuous stream events must not postpone reconciliation forever.
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      void refresh({ cancelRefetch: false });
+    }, 2_000);
+  }, [account, deviceId, employeeId, targetsKey, eventRevision, refresh]);
+  useEffect(() => () => {
+    if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
+    refreshTimer.current = null;
+  }, [account, deviceId, employeeId]);
   return {
     // A failed chat read must not hide requests verified in the other chats.
-    count: targets.length ? query.data?.count : 0,
+    count: query.data?.count,
     items: query.data?.items ?? [],
     incomplete: query.data?.incomplete === true || query.isError,
     loading: query.isFetching,

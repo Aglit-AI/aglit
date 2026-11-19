@@ -12,7 +12,9 @@ export function isWorkingChat(session: ActiveSession): boolean {
 /** Read only the authoritative initial frame, then release the stream. */
 export async function readActiveChatSnapshot(
   response: Response,
-  decode: (event: unknown) => Promise<unknown>
+  decode: (event: unknown) => Promise<unknown>,
+  include: (session: ActiveSession) => boolean = session =>
+    Boolean(session.hasPendingApproval || isWorkingChat(session))
 ): Promise<ActiveSession[]> {
   if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream'))
     throw new Error(`Active chat snapshot unavailable (${response.status})`);
@@ -33,7 +35,7 @@ export async function readActiveChatSnapshot(
           .map(line => line.slice(5).trimStart()).join('\n');
         if (!data) continue;
         const event = await decode(JSON.parse(data)) as { type?: string; sessions?: ActiveSession[] };
-        if (event?.type === 'sessions' && Array.isArray(event.sessions)) return event.sessions.filter(session => session.hasPendingApproval || isWorkingChat(session));
+        if (event?.type === 'sessions' && Array.isArray(event.sessions)) return event.sessions.filter(include);
       }
     }
   } finally {
