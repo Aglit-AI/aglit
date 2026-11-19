@@ -39,6 +39,8 @@ _TEAM = {'package/src/setup-team.cjs'}
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _TEAM,)
 _SERVER = {'package/src/server.cjs', 'package/src/server-deploy.cjs', 'package/src/server-kubernetes.cjs', 'package/src/server-local-testing.cjs', 'package/src/server-env.cjs', 'package/src/server-managed.cjs', 'package/src/server-tsidp.cjs'}
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _SERVER,)
+_SETUP_REPAIR = {'package/src/setup-repair.cjs'}
+MEMBER_COHORTS += (MEMBER_COHORTS[-2] | _SETUP_REPAIR, MEMBER_COHORTS[-1] | _SETUP_REPAIR)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 
