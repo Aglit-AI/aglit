@@ -758,7 +758,9 @@ function ToolDetailDialogComponent({
               }`}
               title={resolvePresentation({ execution: childTool }).actionTitle}
             >
-              <ToolPillDisplay tool={childTool} maxLabelLength={56} />
+              {childTool.metadata?.source === 'open_automation' ? (
+                <span>{String(childTool.metadata.nativeTool ?? 'Device action').replaceAll('_', ' ')}{childTool.isError ? ' (failed)' : ''}</span>
+              ) : <ToolPillDisplay tool={childTool} maxLabelLength={56} />}
             </button>
           );
         })}
