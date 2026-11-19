@@ -45,7 +45,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-list': ['local_only'], 'models-setup': ['connection_id', 'provider', 'model_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    'register-local-device': [], enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId'], 'register-team': ['teamId', 'sourceTeamId', 'deviceId', 'accountEmail'], 'enroll-team': ['teamId', 'codes'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
@@ -107,7 +107,6 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action === 'permissions' && input.permission !== undefined && !['screen-recording', 'accessibility', 'chrome-profile-access'].includes(input.permission))
     throw Error('Unknown permission setup step');
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');
-  if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))
     throw new Error('Invalid team ID');
   if (input.action === 'register-team' &&
