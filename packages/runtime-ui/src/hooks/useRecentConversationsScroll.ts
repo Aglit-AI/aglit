@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-// Keep unopened recents and the panel on the same cacheable request size.
-export const RECENT_CONVERSATIONS_PAGE_SIZE = 20;
+export { RECENT_CONVERSATIONS_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 
 /** Follow the actual list node, including replacement after leaving search. */
 export function useRecentConversationsScroll(
@@ -17,22 +16,18 @@ export function useRecentConversationsScroll(
     const check = (userScrolled = false) => {
       const { scrollTop, scrollHeight, clientHeight } = element;
       if (clientHeight <= 0) return;
-      // Fetch well before the user reaches the end, including offscreen rows.
-      if (scrollHeight - scrollTop - clientHeight <= Math.max(800, clientHeight * 2)) {
+      // Fill a list that fits inside its viewport, or load the next page at
+      // the end. scrollTop may be fractional even when the list is at the end.
+      if (scrollHeight - clientHeight <= Math.ceil(scrollTop)) {
         onLoadMore(userScrolled);
       }
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const onScroll = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => check(true), 80);
-    };
+    const onScroll = () => check(true);
     element.addEventListener('scroll', onScroll, { passive: true });
     const frame = requestAnimationFrame(() => check());
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => check());
     observer?.observe(element);
     return () => {
-      clearTimeout(timer);
       cancelAnimationFrame(frame);
       observer?.disconnect();
       element.removeEventListener('scroll', onScroll);
