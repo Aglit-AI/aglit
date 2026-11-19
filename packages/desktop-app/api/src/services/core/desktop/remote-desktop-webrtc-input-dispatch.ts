@@ -1137,8 +1137,10 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       }
 
       const t = await resolveDesktopInputTarget(message.target);
-      if (t.windowId !== null) {
-        await desktopService.focusWindow(t.appId, t.windowId, t.ownerName);
+      if (message.target.streamType !== 'desktop' &&
+          (t.windowId === null || t.processId === null ||
+            !await desktopService.focusWindow(t.appId, t.windowId, t.ownerName, t.processId))) {
+        throw new Error('The original app window could not be focused.');
       }
 
       const quoted = destPath.includes(' ') ? `"${destPath}"` : destPath;
@@ -1182,7 +1184,9 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
           MAC_TYPE_DISPATCH_OPTIONS
         );
       } else {
-        await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+        if (!await desktopService.focusWindow(target.appId, target.windowId, target.ownerName, target.processId)) {
+          throw new Error('The original app window could not be focused.');
+        }
         await desktopService.type(message.text);
       }
     }
@@ -1249,7 +1253,9 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
           );
         }
       } else {
-        await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+        if (!await desktopService.focusWindow(target.appId, target.windowId, target.ownerName, target.processId)) {
+          throw new Error('The original app window could not be focused.');
+        }
         for (let index = 0; index < repeat; index += 1) {
           await desktopService.sendKeyAction({
             keys: [message.key.trim().toLowerCase()],

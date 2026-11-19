@@ -22,13 +22,13 @@ import {
 } from 'react';
 
 import type { ImageHighlightingAnnotation, LiveStream, ToolAnnotation } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, deriveStreamTitle, parseNativeWindowReference } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, MessageCircle } from 'lucide-react';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
-import { p1_browser_useTools, p1_computer_useTools } from '../../../generated/tool-client';
+import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import {
@@ -49,7 +49,6 @@ import { useBufferedImageSwap } from './useBufferedImageSwap';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import { selectFilteredVisualFrames } from './visualFrameFilter';
 import {
-  extractNumericId,
   hasVisualStreamInteractionContext,
   resolveBrowserStreamTarget,
   resolveDesktopDisplayId,
@@ -1510,87 +1509,20 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Handle focus button click - brings the window/app/tab to the foreground
   const handleFocusWindow = useCallback(async () => {
-    if (!appId) {
-      return;
-    }
-
-    if (appId === WELL_KNOWN_APP_IDS.DESKTOP) return;
-
     try {
-      if (captureTransport === 'native-screenshot-frames' && streamId) {
-        const focus = streamType === 'browser' ? p1_browser_useTools.browser : p1_computer_useTools.computer;
-        const result = await focus({ action: 'focus', stream_id: streamId },
-          'Focus native stream target from Console', {
-            employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
-            source: 'user', userInitiated: true, userHidden: true,
-          });
-        if (!result.success) throw new Error('Native stream focus failed.');
-        return;
-      }
-      if (isExtensionBrowserStream) {
-        if (browserTabId == null) {
-          return;
-        }
-        const options = { employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
-          source: 'user' as const, userInitiated: true, userHidden: true };
-        const target = `focusTab_${Date.now()}`;
-        await p1_browser_useTools.browser({action:'execute',
-          code:`var ${target} = await cua.getTab(${JSON.stringify(String(browserTabId))},{browser:"chrome"});`,
-          title:'Bind exact browser tab for focus'}, 'Bind exact browser tab from Console', options);
-        await p1_browser_useTools.browser({action:'execute',code:`await ${target}.markHandoff();`,
-          title:'Keep existing focus tab available'}, 'Preserve existing focus tab from Console', options);
-        const captured = await p1_browser_useTools.browser({action:'capture',target_variable:target},
-          'Verify exact native browser focus target from Console', options);
-        if (!captured.success || !captured.data?.streamId) throw new Error('Native tab focus binding failed.');
-        await p1_browser_useTools.browser({action:'focus',stream_id:captured.data.streamId},
-          'Focus exact browser tab from Console', options);
-        return;
-      }
-      const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
-      if (numericWindowId == null) {
-        return;
-      }
-      const options = { employeeId: employeeId ?? undefined, sessionId: sessionId ?? undefined,
-        source: 'user' as const, userInitiated: true, userHidden: true };
-      const target = `focusApp_${Date.now()}`;
-      await p1_computer_useTools.computer({action:'execute',
-        code:`var ${target} = await cua.getApp(${JSON.stringify(appId)});`,
-        title:'Bind app for exact window focus'}, 'Bind app focus target from Console', options);
-      const captured = await p1_computer_useTools.computer({action:'capture',target_variable:target},
-        'Verify exact native app focus target from Console', options);
-      if (!captured.success || !captured.data?.streamId || String(captured.data?.windowId) !== String(numericWindowId)) {
-        throw new Error('Native app binding does not match the requested window.');
-      }
-      await p1_computer_useTools.computer({action:'focus',stream_id:captured.data.streamId},
-        'Focus exact window from Console', options);
-
+      const focused = await focusLiveStreamPreviewTarget({ stream: event, employeeId, sessionId, deviceId });
+      if (!focused) throw new Error('The original window or tab is unavailable.');
     } catch (error) {
       console.error('[VisualLiveStreamWindow] Failed to focus window:', error);
     }
-  }, [
-    appId,
-    appName,
-    windowName,
-    streamId,
-    employeeId,
-    sessionId,
-    isExtensionBrowserStream,
-    browserTabId,
-    browserInteractionWindowId,
-    windowId,
-    desktopDisplayId,
-    captureTransport,
-    streamType,
-  ]);
+  }, [event, employeeId, sessionId, deviceId]);
 
-  // Determine if focus button should be shown
-  // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(
     sessionId &&
     employeeId &&
     appId !== WELL_KNOWN_APP_IDS.DESKTOP &&
     ((isExtensionBrowserStream && browserTabId != null) ||
-      extractNumericId(windowId, { prefix: 'window' }) != null)
+      Boolean(parseNativeWindowReference(windowId)))
   );
   const handleOpenChat = useCallback(() => {
     if (onOpenChat) {

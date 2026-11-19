@@ -1,3 +1,4 @@
+import { parseNativeWindowId, type NativeWindowId } from '@aglit-ai/types';
 import { createHash } from 'crypto';
 import { observeOpenAutomationCapture } from '../open-automation-evidence';
 import {
@@ -7,7 +8,7 @@ import {
 export function resolveUniqueNativeAppWindow(appId: string, windows: Array<{
   id: number; appId: string; title: string; ownerName: string;
   bounds: { width: number; height: number };
-}>, capturedWindowName?: string): { windowId: string; windowName: string } | null {
+}>, capturedWindowName?: string): { windowId: NativeWindowId; windowName: string } | null {
   const matching = windows.filter(window => window.appId === appId &&
     (!capturedWindowName || window.title === capturedWindowName) &&
     Number.isSafeInteger(window.id) && window.id > 0 &&
@@ -15,7 +16,8 @@ export function resolveUniqueNativeAppWindow(appId: string, windows: Array<{
   const distinct = new Map(matching.map(window => [window.id, window]));
   if (distinct.size !== 1) return null;
   const window = [...distinct.values()][0];
-  return { windowId: String(window.id), windowName: window.title || window.ownerName };
+  const windowId = parseNativeWindowId(window.id);
+  return windowId ? { windowId, windowName: window.title || window.ownerName } : null;
 }
 
 /** Mac selectors need a unique OS window; Windows receipts already identify
@@ -36,7 +38,7 @@ export class CodexCuaService {
     const target = {
       key: `cua:${appId}`, streamId: `codex-app-${appId}`, streamType: 'app' as const,
       appId, appName: nativeString(surface.appName) ?? appId,
-      windowId: `codex-app-${appId}`, windowName: 'Native CUA app snapshot', canFocus: false,
+      windowName: 'Native CUA app snapshot', canFocus: false as const,
     };
     const images = Array.isArray(result.content)
       ? result.content.map(nativeRecord).filter(c => c.type === 'image') : [];
@@ -52,11 +54,12 @@ export class CodexCuaService {
     const value = nativeRecord(result._meta)['aglit/windowsNativeCapture'];
     if (value == null) return null;
     const receipt = nativeRecord(value), window = nativeRecord(receipt.window);
+    const windowId = parseNativeWindowId(window.id);
     const invalid = (): CodexNativeObservation => ({ targets: [],
       diagnostic: 'Native Windows capture has no unique matching original frame.' });
     if (Object.keys(receipt).sort().join(',') !== 'mimeType,sha256,version,window' || receipt.version !== 1 ||
         Object.keys(window).some(key => !['id', 'app', 'title'].includes(key)) ||
-        !Number.isSafeInteger(window.id) || Number(window.id) <= 0 ||
+        typeof window.id !== 'number' || !windowId ||
         typeof window.app !== 'string' || !window.app.trim() || window.app.length > 1024 ||
         /[\x00-\x1f\x7f]/.test(window.app) ||
         window.title !== undefined && (typeof window.title !== 'string' || window.title.length > 500) ||
@@ -73,7 +76,7 @@ export class CodexCuaService {
     const target = {
       key: 'windows:' + window.app + ':' + window.id,
       streamId: 'codex-window-' + window.id, streamType: 'app' as const,
-      appId: window.app, appName: window.app, windowId: String(window.id),
+      appId: window.app, appName: window.app, windowId,
       windowName: typeof window.title === 'string' ? window.title : 'Windows app',
       nativeWindowIdentity: true as const, canFocus: false,
     };

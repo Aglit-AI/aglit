@@ -1,3 +1,4 @@
+import { parseNativeWindowId } from '@aglit-ai/types';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
@@ -29,6 +30,9 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
   const computer = request.toolName === 'p1_computer_use';
   const args = request.args as Record<string, any>;
   const action = identifier(args.action);
+  if (computer && action === 'focus' && typeof args.stream_id === 'string' && !parseNativeWindowId(args.window_id)) {
+    throw new Error('Native stream focus requires the exact window_id from capture.');
+  }
   if ((!browser && !computer) || (action && directActions.has(action) && (action !== 'focus' || typeof args.stream_id === 'string'))) return invoke(request);
   if (!action) throw new Error('Native custom control requires an action.');
   const supported = browser
@@ -42,6 +46,8 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
   if (browser && !['navigate', 'open_tab', 'list_tabs', 'list_browsers', 'list', 'list_history'].includes(action) && !targetId) throw new Error('Native browser action requires an exact tabId.');
   let appId = identifier(args.appId);
   const windowId = identifier(args.windowId);
+  const focusWindowId = computer && action === 'focus' ? parseNativeWindowId(args.windowId) : undefined;
+  if (computer && action === 'focus' && !focusWindowId) throw new Error('Native app focus requires an exact windowId.');
   if (computer && !['list', 'list_apps', 'resolve_app'].includes(action) && !appId && !windowId) throw new Error('Native app action requires an exact appId or windowId.');
   if (computer && windowId && (!/^\d+$/.test(windowId) || !Number.isSafeInteger(Number(windowId)))) throw new Error('Invalid native window ID.');
   // Validate mutation arguments before initializing or selecting a target.
@@ -56,7 +62,7 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
       : `await ${target}.typeText(${browser ? 'null,' : ''}${literal(args.text)});`;
   }
   if (['type', 'type_text'].includes(action)) {
-    if (!(browser && args.selector) && (args.clear || args.clear_before_type || args.clearBeforeType)) operation = `await ${target}.pressKey(${browser ? 'null,' : ''}cua.computer.target === "mac" ? "super+a" : "ctrl+a"); ` + operation;
+    if (args.clear || args.clear_before_type || args.clearBeforeType) operation = `await ${target}.pressKey(${browser ? 'null,' : ''}cua.computer.target === "mac" ? "super+a" : "ctrl+a"); ` + operation;
     if (args.submit || args.submit_command || args.submitCommand) operation += ` await ${target}.pressKey(${browser ? 'null,' : ''}"Return");`;
   }
   if (['key', 'press_key'].includes(action)) {
@@ -197,9 +203,11 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
   const value = readValue(response);
   const proof = await nativeInvoke({ ...request, args: { action: 'capture', target_variable: target } });
   const metadata = unwrap(proof) ?? {};
-  if (action === 'focus') {
-    if (typeof metadata.streamId !== 'string') throw new Error('Native focus requires a verified exact stream target.');
-    await nativeInvoke({ ...request, args: { action: 'focus', stream_id: metadata.streamId } });
+  if (focusWindowId) {
+    if (typeof metadata.streamId !== 'string' || metadata.windowId !== focusWindowId) {
+      throw new Error('Native focus requires the saved stream and exact window ID from the same capture.');
+    }
+    await nativeInvoke({ ...request, args: { action: 'focus', stream_id: metadata.streamId, window_id: focusWindowId } });
   }
   const localProof = saveProof(proof) ?? metadata.imageAssetUri;
   return wrap(proof, { ...value, windowId: metadata.windowId, screenshotPath: localProof, capturePath: localProof,
