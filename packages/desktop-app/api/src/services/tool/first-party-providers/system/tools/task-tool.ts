@@ -106,6 +106,7 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     cycle_start_dates?: string[];
     category?: string;
+    empty_if_project_unavailable?: boolean;
     autoApproveTools?: boolean;
     _nativeConsoleAuthority?: CustomerGuestConsolePrincipal;
     _contextEmployeeId?: string;
@@ -2181,6 +2182,12 @@ this.notifyTaskCreated(
     if (projectId && projectId !== 'unassigned') {
       const project = await this.resolveAccessibleTask(projectId, args);
       if (!project || project.kind !== 'project') {
+        if (args.empty_if_project_unavailable === true) {
+          return this.createSuccessResult(
+            { success: true, action: 'list', tasks: [], total: 0, hasMore: false },
+            this.formatListSummary([], { total: 0, hasMore: false })
+          );
+        }
         return this.createErrorResult(`Project not found or inaccessible: ${projectId}`);
       }
       projectId = project.id;

@@ -325,7 +325,7 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
 }
 
 const TASK_LIST_PAGE_SIZE = 20;
-type TaskListFilterSupport = { cycles: boolean; category: boolean };
+type TaskListFilterSupport = { cycles: boolean; category: boolean; projectScope: boolean };
 type TaskListContinuation = { cursor: string; filters?: TaskListFilterSupport };
 
 export function useTasks(options?: {
@@ -339,6 +339,7 @@ export function useTasks(options?: {
   includeCycleless?: boolean;
   cycleStartDates?: readonly string[];
   category?: string;
+  projectId?: string;
   search?: string;
   rangeStart?: string;
   rangeEnd?: string;
@@ -355,6 +356,7 @@ export function useTasks(options?: {
   const loadingMoreRef = useRef(false);
   const search = options?.search?.trim().toLowerCase() || undefined;
   const category = options?.category?.trim() || undefined;
+  const projectId = options?.projectId?.trim() || undefined;
   const cycleStartDates = options?.cycleStartDates;
   const live = options?.live === true;
   const employeeId =
@@ -393,7 +395,7 @@ export function useTasks(options?: {
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceAuthReady || !identity.principal || !employeeId) return null;
-    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || cycleStartDates || category || search || options?.rangeStart || options?.rangeEnd || options?.kind)
+    if (employeeScopes.length > 0 || options?.scopeDeviceIds || options?.cycleStartDate || cycleStartDates || category || projectId || search || options?.rangeStart || options?.rangeEnd || options?.kind)
       return null;
     if (!remoteWorkspaceContext && !deviceId) return null;
     return loadPersistedRemoteTasks(deviceId, employeeId, identity.principal);
@@ -407,6 +409,7 @@ export function useTasks(options?: {
     options?.cycleStartDate,
     cycleStartDates,
     category,
+    projectId,
     search,
     remoteWorkspaceContext,
     options?.rangeStart,
@@ -440,6 +443,7 @@ export function useTasks(options?: {
     options?.includeCycleless === true,
     cycleStartDates ?? null,
     category ?? null,
+    projectId ?? null,
     search ?? null,
   ];
   const executionScope = (scope: TaskEmployeeScope) => ({
@@ -447,7 +451,7 @@ export function useTasks(options?: {
     ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
   });
   const readFilterSupport = async (scope: TaskEmployeeScope) => {
-    if (!cycleStartDates && !category) return undefined;
+    if (!cycleStartDates && !category && (!projectId || projectId === 'unassigned')) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId];
     return queryClient.getQueryData<TaskListFilterSupport>(key) ??
       queryClient.fetchQuery({
@@ -466,7 +470,11 @@ export function useTasks(options?: {
           const properties = input && 'properties' in input ? input.properties : undefined;
           const supports = (field: string) =>
             !!properties && typeof properties === 'object' && Object.prototype.hasOwnProperty.call(properties, field);
-          return { cycles: supports('cycle_start_dates'), category: supports('category') };
+          return {
+            cycles: supports('cycle_start_dates'),
+            category: supports('category'),
+            projectScope: supports('empty_if_project_unavailable'),
+          };
         },
       });
   };
@@ -490,6 +498,12 @@ export function useTasks(options?: {
         } : {}),
         ...(capabilities?.cycles && cycleStartDates ? { cycle_start_dates: [...cycleStartDates] } : {}),
         ...(capabilities?.category && category ? { category } : {}),
+        ...(projectId && (projectId === 'unassigned' || capabilities?.projectScope)
+          ? {
+              project_id: projectId,
+              ...(capabilities?.projectScope ? { empty_if_project_unavailable: true } : {}),
+            }
+          : {}),
         ...(search ? { search } : {}),
         ...(cursor ? { cursor } : {}),
       },
@@ -616,6 +630,7 @@ export function useTasks(options?: {
             !options?.cycleStartDate &&
             !cycleStartDates &&
             !category &&
+            !projectId &&
             !search &&
             employeeScopes.length === 0 &&
             (remoteWorkspaceContext || devId)

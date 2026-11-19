@@ -50,6 +50,9 @@ $defs:
       project_id:
         type: string
         description: Filter tasks by canonical parent project task ID. Use unassigned for tasks without a project.
+      empty_if_project_unavailable:
+        type: boolean
+        description: Return an empty page if the selected project is unavailable in this authorized task scope.
       category:
         type: string
         minLength: 1

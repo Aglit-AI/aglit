@@ -2589,6 +2589,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     cycleStartDate: queryCycle,
     cycleStartDates: !selectedCycles.includes('all') && selectedWeeks.length > 1 ? selectedCycles : undefined,
     category: selectedTaskTag !== 'all' ? selectedTaskTag : undefined,
+    projectId: selectedProjectId !== 'all' ? selectedProjectId : undefined,
     search: taskQuerySearch,
     includeCycleless: Boolean(queryCycle && queryCycle !== 'backlog' && selectedCycles.includes('backlog')),
     kind: 'task',
