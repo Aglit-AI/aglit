@@ -15,7 +15,7 @@ function originalIndex(home) {
   return file;
 }
 
-function readIndex(home, method, input) {
+function readIndex(home, method, input, rolloutRoots = []) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(originalIndex(home), { readOnly: true });
   try {
@@ -30,9 +30,15 @@ function readIndex(home, method, input) {
       updatedAt: row.updated_at, name: row.name, preview: row.preview });
     // The OS user's index can also contain rollouts owned by other Aglit profiles.
     // Scope both selectors before returning rows or counting them against a page.
-    const prefix = home + path.sep;
-    const inHome = 'substr(rollout_path, 1, length(?)) = ? AND instr(rollout_path, ?) = 0';
-    const homeValues = [prefix, prefix, path.sep + '..' + path.sep];
+    if (!Array.isArray(rolloutRoots) || rolloutRoots.length > 2) throw Error('Bounded admitted native profiles required');
+    const roots = [home, ...rolloutRoots];
+    for (const root of roots) {
+      if (typeof root !== 'string' || !path.isAbsolute(root) || fs.realpathSync(root) !== root ||
+          !fs.lstatSync(root).isDirectory() || process.getuid && fs.lstatSync(root).uid !== process.getuid())
+        throw Error('Original native profile owner required');
+    }
+    const inHome = '(' + roots.map(() => '(substr(rollout_path, 1, length(?)) = ? AND instr(rollout_path, ?) = 0)').join(' OR ') + ')';
+    const homeValues = roots.flatMap(root => [root + path.sep, root + path.sep, path.sep + '..' + path.sep]);
     if (method === 'thread/read') {
       const row = db.prepare(`SELECT ${projection} FROM threads WHERE id = ? AND ${inHome}`).get(input.threadId, ...homeValues);
       if (!row) throw Error('Original native thread unavailable');
@@ -67,8 +73,8 @@ function readIndex(home, method, input) {
 }
 
 {
-  parentPort.on('message', ({ id, home, method, input }) => {
-    try { parentPort.postMessage({ id, result: readIndex(home, method, input) }); }
+  parentPort.on('message', ({ id, home, method, input, rolloutRoots }) => {
+    try { parentPort.postMessage({ id, result: readIndex(home, method, input, rolloutRoots) }); }
     catch (error) { parentPort.postMessage({ id, error: error.message }); }
   });
 }

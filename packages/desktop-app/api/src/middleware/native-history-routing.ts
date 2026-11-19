@@ -52,7 +52,10 @@ export async function normalizeNativeHistorySelectors(req: Request, storage: Fil
       const native = await resolveNativeSessionHistory(storage, id, authorizedEmployeeId,
         { readOnly: operationId === 'getChat' });
       if (!native) continue;
-      await assertNativeHistoryRequestAccess(req, storage, native.scope);
+      await assertNativeHistoryRequestAccess(req, storage, {
+        employeeId: native.scope.catalogueEmployeeId ?? native.scope.employeeId,
+        sourceSessionId: native.scope.sourceSessionId,
+      });
       await native.scope.assertCurrent();
       if (operationId !== 'getChat' && !isNativeHistoryDeliveryTarget(native.scope, native.binding))
         throw new NativeHistoryAccessError('This native fork is read-only because another thread owns its delivery alias');

@@ -17,7 +17,7 @@ function createCodexHistoryIndexReader(signal) {
   const abort = () => { void close(); };
   signal?.addEventListener('abort', abort, { once: true });
   return {
-    request(home, method, input) {
+    request(home, method, input, rolloutRoots) {
       signal?.throwIfAborted();
       if (closed) return Promise.reject(Error('Native index reader closed'));
       if (!worker) {
@@ -36,7 +36,7 @@ function createCodexHistoryIndexReader(signal) {
         const id = ++nextId;
         const timer = setTimeout(() => { void close(); }, 10000); timer.unref();
         pending.set(id, { resolve, reject, timer });
-        worker.postMessage({ id, home, method, input });
+        worker.postMessage({ id, home, method, input, rolloutRoots });
       });
     }, close,
   };
