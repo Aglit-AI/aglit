@@ -18,8 +18,10 @@ export function StreamEdgeBackdrop({ video, sourceKey }: {
       if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
       const bounds = canvas.getBoundingClientRect();
       // Decorative color only: a tiny, once-per-second copy, never exported or read back.
-      canvas.width = 96;
-      canvas.height = Math.max(1, Math.min(192, Math.round(96 * bounds.height / bounds.width)));
+      // Fit within the tiny buffer while preserving even tall phone viewports.
+      const bufferScale = Math.min(96 / bounds.width, 192 / bounds.height);
+      canvas.width = Math.max(1, Math.round(bounds.width * bufferScale));
+      canvas.height = Math.max(1, Math.round(bounds.height * bufferScale));
       const width = canvas.width;
       const height = canvas.height;
       const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
