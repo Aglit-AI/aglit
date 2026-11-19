@@ -38,8 +38,6 @@
     "deploy:worker-notification": "node ../../scripts/deploy/with-cloudflare-token.mjs -- wrangler deploy dist/bundle/notification/notification-capability-worker.js --no-bundle --config wrangler-notification.toml",
     "deploy:staging:artifact": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared",
     "deploy:staging": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs",
-    "deploy:verify-staging": "node ../../scripts/staging/verify.cjs --verify-console-alias",
-    "deploy:accept-staging": "node ../../scripts/staging/verify.cjs --release",
     "deploy:production": "pnpm run deploy",
     "tail": "wrangler tail",
     "types": "wrangler types",

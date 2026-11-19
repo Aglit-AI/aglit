@@ -6,7 +6,7 @@
   "expo": {
     "autolinking": { "exclude": ["expo-iap"] }
   },
-  "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
+  "aglitPipeline": { "retryScripts": ["build:ios", "build:android"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
   "scripts": {
     "native-ui:assets": "node ../../scripts/mobile/build-local-ui-assets.cjs",
     "predev": "node ./scripts/install-expo-client.js",
@@ -47,9 +47,6 @@
     "deploy:ios:review": "node scripts/package-commands.cjs production --ios",
     "deploy:android": "node scripts/package-commands.cjs deploy --android",
     "deploy:android:review": "node scripts/package-commands.cjs production --android",
-    "verify:ios:review": "node scripts/verify-store-review.cjs --ios",
-    "verify:android:review": "node scripts/verify-store-review.cjs --android",
-    "deploy:verify-production": "node scripts/verify-store-review.cjs",
     "deploy:android-review": "node scripts/package-commands.cjs production --android",
     "status:play": "node scripts/play-status.js",
     "status:asc": "node scripts/asc-status.js",

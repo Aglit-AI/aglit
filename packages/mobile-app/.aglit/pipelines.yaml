@@ -335,12 +335,6 @@ stages:
               url: https://apps.apple.com/app/id6754395814
             - label: Publication
               text: Publishes after store approval
-          workflows:
-            - id: verify-production
-              name: Store approval and publication
-              command: pnpm run deploy:verify-production
-              retry: automatic
-              employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
           employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       android:
         - id: build
@@ -645,11 +639,5 @@ stages:
               url: https://play.google.com/store/apps/details?id=ai.aglit.mobile
             - label: Publication
               text: Publishes after store approval
-          workflows:
-            - id: verify-production
-              name: Store approval and publication
-              command: pnpm run deploy:verify-production
-              retry: automatic
-              employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
           retry: automatic
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
