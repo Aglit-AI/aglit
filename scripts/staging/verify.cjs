@@ -64,9 +64,7 @@ async function verifyRenderer(origin,files,readOrigin=fetch){
  }
 }
 async function verify(){
- // --release requires the agent acceptance report; --release-after-readiness closes the
- // candidate lease once these readiness checks pass (agent acceptance is disabled).
- const release=process.argv.includes('--release')||process.argv.includes('--release-after-readiness');
+ const release=process.argv.includes('--release');
  const artifact=path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/artifact');
  const expected=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const head=execFileSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../..'),encoding:'utf8'}).trim();

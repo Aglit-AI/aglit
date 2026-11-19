@@ -148,19 +148,19 @@ function candidateOutcome(stateRoot,previous,next){
    'Original Staging work has no confirmed closure');
   if(stage)rows[stage].push(record);
  }
- const attempts=rows.acceptance.length?rows.acceptance:rows.readiness;
+ const attempts=[...rows.acceptance,...rows.readiness];
  if(!attempts.length){
   need(uuid.test(installation.sourceDeviceId)&&uuid.test(current.sourceAttemptId));
   return {controllerId:installation.sourceDeviceId,installedAttemptId:installation.sourceAttemptId,nextAttemptId:current.sourceAttemptId};
  }
+ // Every workflow receipt above already has confirmed closure. The candidate is
+ // released once its workflows have reported, whether they passed or failed.
  attempts.sort((a,b)=>Date.parse(b.value.completedAt)-Date.parse(a.value.completedAt));
- const [latest,prior]=attempts;
- need(latest?.value.status==='failed'&&latest.value.kind===(rows.acceptance.length?'agent':'command')&&
-  Date.parse(latest.value.completedAt)>Date.parse(prior?.value.completedAt??producer.completedAt)&&
-  !rows.acceptance.some(record=>record.value.status==='succeeded'),
-  'Original Staging acceptance or readiness has no confirmed failure');
- return {kind:'staging-candidate-failure-v1',producer:previous,receiptId:latest.value.id,
-  nodeKey:latest.value.nodeKey,receiptSha256:latest.sha256,completedAt:latest.value.completedAt};
+ const [latest]=attempts;
+ need(['succeeded','failed'].includes(latest?.value.status)&&Date.parse(latest.value.completedAt)>Date.parse(producer.completedAt),
+  'Original Staging workflows have not reported an outcome');
+ return {kind:'staging-candidate-reported-v1',producer:previous,receiptId:latest.value.id,
+  nodeKey:latest.value.nodeKey,receiptSha256:latest.sha256,completedAt:latest.value.completedAt,outcome:latest.value.status};
 }
 function supersededCandidate(stateRoot,previous,next,installedAttemptId,nextAttemptId){
  requireReplacement(previous,next);
@@ -249,22 +249,22 @@ function createCustody({hardwareUuid,processIdentity}={}){
   need(hex.test(leaseSha256)&&!fs.existsSync(path.join(state,'transfer.lock')),'Transfer custody must close before candidate recovery');
   const candidate=installedCandidate(state),previous=candidate.binding.producer;
   requireReplacement(previous,next);
-  const failed=proof?.kind==='staging-candidate-failure-v1'&&
+  const reported=['staging-candidate-reported-v1','staging-candidate-failure-v1'].includes(proof?.kind)&&
    ['staging-readiness','staging-acceptance'].includes(proof.nodeKey)&&uuid.test(proof.receiptId);
   const superseded=proof?.kind==='staging-candidate-superseded-v1'&&/^[a-f0-9]{40}$/.test(proof.supersededBy);
-  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&(failed||superseded)&&
+  need(previous.runId!==next.runId&&candidate.leaseSha256===leaseSha256&&(reported||superseded)&&
    same(proof.producer,previous)&&hex.test(proof.receiptSha256)&&Number.isFinite(Date.parse(proof.completedAt)),
    'Matching original Staging candidate outcome required');
   const archive=path.join(state,'closed-candidates');directory(archive,true);
   const lease=path.join(state,'candidate.lock'),closed=path.join(archive,leaseSha256);
  directory(closed,true);syncDirectory(archive);
  const journal=path.join(closed,'disposition.json');
-  const result={version:1,disposition:failed?'superseded-with-failed-acceptance':'superseded-with-closed-run',leaseSha256,
+  const result={version:1,disposition:reported?'closed-after-workflows-reported':'superseded-with-closed-run',leaseSha256,
    artifactSha256:candidate.binding.artifactSha256,liveSlot:candidate.slot,transferOwner:candidate.binding.owner,proof};
   try{exclusive(journal,result);}catch(e){if(e.code!=='EEXIST'||!same(read(journal).value,result))throw e;}
   need(candidateHash(state)===leaseSha256&&!fs.existsSync(path.join(state,'transfer.lock')),'Staging custody changed before recovery');
   fs.renameSync(lease,path.join(closed,'lease'));syncDirectory(closed);syncDirectory(state);
-  return {leaseSha256,status:failed?'failed-candidate-closed':'superseded-candidate-closed',nodeKey:proof.nodeKey};
+  return {leaseSha256,status:reported?'reported-candidate-closed':'superseded-candidate-closed',nodeKey:proof.nodeKey};
  }
  function reserve(state,value){
   host(state);binding(value);need(value.receiverHardwareUuid===hardwareUuid());
