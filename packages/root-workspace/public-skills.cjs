@@ -10,7 +10,7 @@ const definitions = [
     ['references/safe-replay.md', 'safe-replay', 'Reconcile shared dev-swarm history safely'],
     ['references/pipeline-conventions.md', 'pipeline-conventions', 'Configure and register a pipeline'],
   ] },
-  { directory: 'aglit-connect-devices', id: 'aglit_connect_devices', name: 'Connect devices with Aglit', description: 'Connect original computers, discover phone/simulator input and verify device access through existing authenticated adapters.', tags: ['device', 'enrollment', 'connection', 'simulator'], references: [
+  { directory: 'aglit-connect-devices', id: 'aglit_connect_devices', name: 'Connect devices with Aglit', description: 'Set up and repair original computers, desktop/browser permissions and device control through existing authenticated adapters.', tags: ['device', 'enrollment', 'connection', 'simulator', 'desktop', 'browser', 'permissions'], references: [
     ['references/setup-readiness.md', 'setup-readiness', 'Check and repair desktop and browser readiness'],
     ['references/connection-guide.md', 'connection-guide', 'Connect an original computer'],
     ['references/cli-management.md', 'cli-management', 'Manage existing employee access and work'],
