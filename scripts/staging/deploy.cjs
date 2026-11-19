@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
-const {privateJson,hasLegacyServerState,ORIGIN}=require('./runtime.cjs');
+const {privateJson,stagingServerRuntime,ORIGIN}=require('./runtime.cjs');
 const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 function target(){
@@ -98,7 +98,7 @@ function readOnTarget(selected,script){
  const [executable,args]=targetCommand(selected,script);
  return execFileSync(executable,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:1024*1024}).trim();
 }
-async function confirmInstallAfterDisconnect(selected,binding,hash){
+async function confirmInstallAfterDisconnect(selected,binding,hash,serverRuntime){
  const script=quote(selected.nodeBinary)+' -e '+quote(receiverScript('installed',[binding.owner,hash]));
  const deadline=Date.now()+120000;
  do{
@@ -109,7 +109,7 @@ async function confirmInstallAfterDisconnect(selected,binding,hash){
     const response=await fetch(ORIGIN+'/__aglit_staging_revision',{redirect:'error',signal:AbortSignal.timeout(5000)});
     if(response.ok){
      const revision=await response.json();
-     if(revision.serverRuntime==='open-orange'&&revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
+     if(revision.serverRuntime===serverRuntime&&revision.sourceSha===binding.sourceSha&&revision.artifactSha256===binding.artifactSha256)return true;
     }
    }
   }catch{/* The original endpoint may still be restarting. */}
@@ -167,9 +167,9 @@ async function deploy(reuseOnly=false){
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
  const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
  const runtimeState="const fs=require('node:fs'),path=require('node:path');"+
-  "console.log(("+hasLegacyServerState.toString()+")(path.join(require('node:os').homedir(),'.aglit-ai/staging')));";
- if(JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)))!==false)
-  throw Error('Staging needs its Miniflare state migrated to OpenOrange before deployment');
+  "console.log(("+stagingServerRuntime.toString()+")(path.join(require('node:os').homedir(),'.aglit-ai/staging')));";
+ const serverRuntime=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
+ if(!['miniflare','open-orange'].includes(serverRuntime))throw Error('Original Staging storage engine required');
  const artifact=await require('./prepare.cjs').prepare({reuseOnly});
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const owner=require('node:crypto').randomUUID(),binding={version:1,owner,receiverHardwareUuid:receiver.hardwareUuid,sourceSha:source.sourceSha,artifactSha256:transfer.sha(fs.readFileSync(path.join(artifact,'manifest.json'))),producer:transfer.currentProducer(source.sourceSha)};
@@ -206,11 +206,11 @@ async function deploy(reuseOnly=false){
      "{detached:true,stdio:['ignore',log,log]});fs.closeSync(log);"+
      "child.once('spawn',()=>child.unref());";
     onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(detached)+' '+install+' '+quote(owner)+' '+quote(bindingHash));
-    if(!await confirmInstallAfterDisconnect(selected,binding,bindingHash))
+    if(!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime))
      throw Error('The original detached Staging install is unconfirmed; inspect the receiver install log.');
    }else onTarget(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash));
   }catch(error){
-   if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash))throw error;
+   if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime))throw error;
    console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
   }
  }catch(error){

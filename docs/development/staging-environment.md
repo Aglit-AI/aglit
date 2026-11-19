@@ -14,11 +14,11 @@ This setup does not unenroll existing devices, remove accounts or interrupt curr
 
 ## Pipeline progression
 
-The Public API Build feeds Staging and a separate Production stage. Production starts disabled and requires explicit approval. Staging calls the shared `aglit server deploy staging` command from the frozen Pipeline checkout. The Pipeline prints the managed host and private Tailscale plan, authorizes the unattended apply, and invokes the existing prepared-artifact installer. It verifies source, the running OpenOrange runtime and health, then runs browser account and device acceptance and closes the staging candidate lease. The integrated staging deployment serves the website and Console and installs the TLS ingress from the same audited server package. It validates the existing TLS configuration before switching the launchd service and checks the candidate through HTTPS before recording installation. `deploy:staging` no longer aliases the production Cloudflare deploy command.
+The Public API Build feeds Staging and a separate Production stage. Production starts disabled and requires explicit approval. Staging calls the shared `aglit server deploy staging` command from the frozen Pipeline checkout. The Pipeline prints the managed host and private Tailscale plan, authorizes the unattended apply, and invokes the existing prepared-artifact installer. It verifies source, the running storage engine and health, then runs browser account and device acceptance and closes the staging candidate lease. The integrated staging deployment serves the website and Console and installs the TLS ingress from the same audited server package. It validates the existing TLS configuration before switching the launchd service and checks the candidate through HTTPS before recording installation. `deploy:staging` no longer aliases the production Cloudflare deploy command.
 
 The staging preparation command verifies clean, integrated source using the existing release-source guard, then builds the actual `@aglit-ai/server` qualification package with its isolated public-source build, exact package allowlist and credential/privacy audit. It separately builds a production-mode trusted renderer with the staging API origin. Version-2 artifact metadata binds the exact source, audited server archive, renderer and wrapper hashes. The original worker-build receipt remains available for Public API builds, but does not substitute for server package provenance. Production assets are preserved. Generated artifacts use fixed folders under `~/.aglit-ai/pipelines/public-api-staging`.
 
-Milly (`TAILNET_IP`) runs the staging API and its private HTTPS gateway. Other Pipeline runners upload the compiled candidate over the device connection selected in their Staging target configuration. The API, OpenOrange engine and TLS listeners bind to loopback under macOS launchd. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and private routing. Milly's Tailscale Serve forwards tailnet TCP 443 to the staging-only TLS listener. Agle runs Dev and its phone Metro service. The private DNS resolver on Eglit serves both zones with distinct addresses. See [private environment DNS](private-environment-dns.md).
+Milly (`TAILNET_IP`) runs the staging API and its private HTTPS gateway. Other Pipeline runners upload the compiled candidate over the device connection selected in their Staging target configuration. The API, storage engine and TLS listeners bind to loopback under macOS launchd. The notification-capability worker runs as a second in-process service bound to `NOTIFICATION_CAPABILITIES`, with the same staged identity and private routing. Milly's Tailscale Serve forwards tailnet TCP 443 to the staging-only TLS listener. Agle runs Dev and its phone Metro service. The private DNS resolver on Eglit serves both zones with distinct addresses. See [private environment DNS](private-environment-dns.md).
 
 A device-local transfer lock serializes uploads; a candidate lease remains held through acceptance so another build cannot replace the candidate under its tests. Each transfer uploads into its own directory. Before acquiring a new lock, the next deployment on the original runner archives a failed transfer when both endpoints confirm that it exited before slot writes, or when the original failed producer and receiver fence confirm its installer cannot start. Any delayed upload still targets its original directory. A new run can also archive the previous candidate lease when the original runner confirms a terminal readiness or acceptance failure for the exact installed artifact. If a newer revision superseded the run before either check started, the original controller must confirm the old run closed and both checks were skipped before admission. The failure records and active release stay in place during recovery. A run with missing receipts or unconfirmed closure keeps its lock. Successful source-bound acceptance closes its own lease.
 
@@ -56,17 +56,17 @@ The actual server selects explicit self-hosted deployment policy, `ENVIRONMENT=s
 
 ### First OpenOrange deployment
 
-New Staging candidates always start the installed server with OpenOrange 1.0.3.
-The installer pins OpenOrange in the same private installation slot as the
-audited server archive. The revision endpoint identifies the required runtime
-after its health check succeeds.
+New installations use OpenOrange 1.0.3. An existing Miniflare installation
+continues to use its original store across deployments. The installation receipt
+binds the selected engine to the candidate. The revision endpoint reports that
+engine after readiness succeeds.
 
-The existing Miniflare installation has a different storage format. Deployment
-stops before preparing or uploading a candidate if the target still has that
-store. Preserve the original installation keys, state and rollback release.
-Import and verify persisted state offline before attempting the first OpenOrange
-deployment. The installer never deletes the old store or substitutes an empty
-installation.
+Before switching an existing installation to OpenOrange, import and verify
+persisted state offline. Preserve the installation keys, legacy store and
+rollback release. With the service stopped, keep the verified legacy backup
+outside the active state directory before the first OpenOrange deployment.
+Deployment refuses to start if both storage engines are present in the active
+directory.
 
 ### Reinstall on the original host
 

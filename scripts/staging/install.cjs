@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest,
- requireOpenOrangeState,installedOpenOrange,OPEN_ORANGE_VERSION}=require('./runtime.cjs');
+ stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION}=require('./runtime.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -110,7 +110,7 @@ function readIngress(port, hostname, requestPath) {
  });
 }
 
-async function waitForIngress(port, sourceSha, artifactSha256) {
+async function waitForIngress(port, sourceSha, artifactSha256, serverRuntime) {
  const deadline=Date.now()+15000;
  while (Date.now() < deadline) {
   try {
@@ -119,18 +119,18 @@ async function waitForIngress(port, sourceSha, artifactSha256) {
     readIngress(port,'console.'+new URL(ORIGIN).hostname,'/health'),
    ]);
    const served=JSON.parse(revision);
-   if (served.serverRuntime === 'open-orange' && served.sourceSha === sourceSha && served.artifactSha256 === artifactSha256) return;
+   if (served.serverRuntime === serverRuntime && served.sourceSha === sourceSha && served.artifactSha256 === artifactSha256) return;
   } catch {/* launchd may still be starting the original listener. */}
   await new Promise(resolve=>setTimeout(resolve,500));
  }
  throw Error('Packaged Staging ingress did not serve the candidate on both TLS authorities');
 }
-async function completeWhenReady(port,sourceSha,artifactSha256,complete){
+async function completeWhenReady(port,sourceSha,artifactSha256,complete,serverRuntime='open-orange'){
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
   let ready=false;
   try{const response=await fetch('http://127.0.0.1:'+port+'/__aglit_staging_revision',{signal:AbortSignal.timeout(2000)});const result=await response.json();
-   ready=response.ok&&result.serverRuntime==='open-orange'&&result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256;
+   ready=response.ok&&result.serverRuntime===serverRuntime&&result.sourceSha===sourceSha&&result.artifactSha256===artifactSha256;
   }catch{/* Only health transport/response failures are retryable here. */}
   if(ready){await complete();return true;}
   await new Promise(resolve=>setTimeout(resolve,500));
@@ -142,7 +142,8 @@ async function install(){
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
- requireOpenOrangeState(state);
+ const serverRuntime=stagingServerRuntime(state);
+ const useOpenOrange=serverRuntime==='open-orange';
  const artifact=manifestAt(__dirname);
  const args=process.argv.slice(2);if(args.length!==2)throw Error('Explicit original transfer owner and binding digest required');
  const custody=require('./transfer-custody.cjs').createCustody();
@@ -176,8 +177,8 @@ async function install(){
  const userConfig=path.join(installRoot,'user.npmrc'),globalConfig=path.join(installRoot,'global.npmrc');
  fs.writeFileSync(userConfig,'',{mode:0o600});fs.writeFileSync(globalConfig,'',{mode:0o600});
  const environment={HOME:os.homedir(),PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',NPM_CONFIG_USERCONFIG:userConfig,NPM_CONFIG_GLOBALCONFIG:globalConfig,NPM_CONFIG_CACHE:path.join(os.homedir(),'.npm'),NO_COLOR:'1'};
- execFileSync(npm,['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz'),'open-orange@'+OPEN_ORANGE_VERSION],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
- installedOpenOrange(installRoot);
+ execFileSync(npm,['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=true',path.join(next,'server.tgz'),...(useOpenOrange?['open-orange@'+OPEN_ORANGE_VERSION]:[])],{cwd:installRoot,env:environment,stdio:'inherit',timeout:600000});
+ if(useOpenOrange)installedOpenOrange(installRoot);
  const installed=path.join(installRoot,'node_modules/@aglit-ai/server');
  if(fs.realpathSync(installed)!==installed||JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).name!=='@aglit-ai/server')throw Error('Actual installed server package required');
  const members=execFileSync('/usr/bin/tar',['-tzf',path.join(next,'server.tgz')],{encoding:'utf8',maxBuffer:1024*1024}).trim().split('\n');
@@ -192,9 +193,9 @@ async function install(){
  }
  const classification=JSON.parse(fs.readFileSync(path.join(installed,'dist/build-classification.json'),'utf8'));
  if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
- fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,qualificationOnly:true}),{mode:0o600});
+ fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,serverRuntime,qualificationOnly:true}),{mode:0o600});
  const cli=path.join(installed,'dist/cli.cjs');
- execFileSync(process.execPath,[cli,'check','--open-orange','--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
+ execFileSync(process.execPath,[cli,'check',...(useOpenOrange?['--open-orange']:[]),'--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
 
  const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
  const gateway=privateJson(gatewayFile);
@@ -210,9 +211,9 @@ async function install(){
   else run(['bootstrap',domain,plist]);
   const ready=await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{
    ingress.activate();
-   await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256);
+   await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256,serverRuntime);
    custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256);
-  });
+  },serverRuntime);
   if (!ready) throw Error('Staging candidate did not become ready');
  } catch (error) {
   const failures=[];
