@@ -5,7 +5,11 @@ const active=repair=>!!repair&&['admitting','running','interrupted'].includes(re
 const text=(value,max)=>typeof value==='string'&&!!value.trim()&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value);
 function parseRepairResult(result,context){
  if(!result||result.truncated||typeof result.message!=='string'||result.message.length>32768)throw Error('Repair result unavailable');
- const value=JSON.parse(result.message);
+ let value=JSON.parse(result.message);
+ if(value?.kind==='aglit-workflow-result-v1'){
+  if(value.status!=='succeeded'||value.sourceCommit!==context.sourceCommit||typeof value.response!=='string')throw Error('Repair workflow outcome differs');
+  value=JSON.parse(value.response);
+ }
  if(!value||Object.keys(value).sort().join(',')!==schema.required.slice().sort().join(',')||value.kind!==schema.properties.kind.const||value.sourceCommit!==context.sourceCommit||value.commandId!==context.commandId||
   !schema.properties.outcome.enum.includes(value.outcome)||typeof value.retrySafe!=='boolean'||!text(value.summary,2000)||!Array.isArray(value.evidence)||value.evidence.length>8||value.evidence.some(item=>!text(item,2048))||
   value.retrySafe&&(value.outcome!=='repaired'||!value.evidence.length))throw Error('Repair result differs from its original execution');
