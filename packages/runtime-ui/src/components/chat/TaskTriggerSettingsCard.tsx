@@ -174,7 +174,7 @@ export function TaskTriggerSettingsView({
 
   const nextRun =
     task.nextRunAt && hasFutureTaskRun(task.nextRunAt, now)
-      ? `${formatNextRunLocalTime(task.nextRunAt)} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`
+      ? formatNextRunLocalTime(task.nextRunAt)
       : null;
   const summary =
     activeTriggers.some(trigger => trigger.type === 'time')
