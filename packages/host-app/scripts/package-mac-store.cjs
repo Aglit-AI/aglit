@@ -63,6 +63,7 @@ function cleanupUploadedWork(work,candidate,observed){
 }
 async function macAppStore({source,nativeAdmission},buildOnly){
  need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{64}$/.test(nativeAdmission?.identity||''));
+ if(buildOnly&&require('./mac-store-release-allocation.cjs').sourceIdentity(root))await require('./mac-store-release-allocation.cjs').allocate(root,source,nativeAdmission);
  const {pin,original,value}=readMacStoreRelease(root);
  const profileSnapshot=readProfile(value.profile),profile=profileSnapshot.bytes;
  const key=files.read(value.appStoreConnect.keyPath);need(key);
