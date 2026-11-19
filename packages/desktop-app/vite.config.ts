@@ -840,6 +840,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         '@aglit-ai/types/pipeline-native-execution': path.resolve(__dirname, '../types/src/pipeline-native-execution.ts'),
         '@aglit-ai/types/device-control': path.resolve(__dirname, '../types/src/device-control.ts'),
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
+        '@aglit-ai/types/managed-message-hints.json': path.resolve(__dirname, '../types/src/managed-message-hints.json'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases
         '@/shared': path.resolve(__dirname, 'shared'),
