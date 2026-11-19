@@ -1,4 +1,5 @@
 import { AgentHintCard, toolReminderText } from './AgentHintCard';
+import { getNativeActionExecutions } from '../shared/nativeActionExecutions';
 import {
   Fragment,
   type ReactNode,
@@ -3453,7 +3454,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         };
         setSelectedTool(prev =>
           prev && typeof prev.id === 'string' && prev.id.trim() === toolExecutionId
-            ? detailTool
+            ? {
+                ...detailTool,
+                metadata: {
+                  ...prev.metadata,
+                  ...detailTool.metadata,
+                  // Hydration can finish after newer native receipts reached the dialog.
+                  nativeActionExecutions: [...new Map([
+                    ...getNativeActionExecutions(detailTool),
+                    ...getNativeActionExecutions(prev),
+                  ].map(child => [child.id, child])).values()],
+                },
+              }
             : prev
         );
       } catch (error) {

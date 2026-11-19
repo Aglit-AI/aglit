@@ -3,7 +3,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
-import { type ReactNode, memo, useContext, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import {
@@ -213,9 +213,21 @@ function ToolDetailDialogComponent({
     return rootPresentation.approvalRequest;
   }, [explicitApprovalRequest, rootPresentation.approvalRequest]);
   const fallbackToolReason = rootPresentation.reason;
+  const nativeActionHistory = useRef<{ id: string | undefined; actions: ToolExecutionRecord[] }>({
+    id: undefined, actions: [],
+  });
   const executeToolsChildren = useMemo(() => {
+    if (nativeActionHistory.current.id !== execution?.id) {
+      nativeActionHistory.current = { id: execution?.id, actions: [] };
+    }
     if (execution) {
-      const nativeActions = getNativeActionExecutions(execution);
+      // Compact refreshes and single-record hydration do not include sibling
+      // receipts. Keep the actions already shown for this invocation.
+      const nativeActions = [...new Map([
+        ...nativeActionHistory.current.actions,
+        ...getNativeActionExecutions(execution),
+      ].map(child => [child.id, child])).values()];
+      nativeActionHistory.current.actions = nativeActions;
       if (nativeActions.length) return [execution, ...nativeActions];
       return buildExecuteToolsChildren(
         execution,

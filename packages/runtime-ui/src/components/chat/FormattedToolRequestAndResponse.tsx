@@ -947,8 +947,11 @@ function FormattedToolRequestAndResponseComponent({
     return <PipelinePreview args={argsRecord} result={result} response={showResponse} isError={execution.isError} />;
   }
   if (execution.metadata?.source === 'open_automation' && argsRecord.action === 'native_action') {
-    const frameSrc = previewFrame && typeof previewFrame.path === 'string'
-      ? resolveSessionAssetSrc([previewFrame.path]) : extractScreenshotUrl(result, previewMeta);
+    const recordedFrame = resolveToolPreviewFrame({
+      normalizedToolId, args: argsRecord, metadata: previewMeta, streams: [],
+    }).frame;
+    const frameSrc = recordedFrame && typeof recordedFrame.path === 'string'
+      ? resolveSessionAssetSrc([recordedFrame.path]) : extractScreenshotUrl(result, previewMeta);
     return <NativeActionPreview execution={execution} response={showResponse} frameSrc={frameSrc} />;
   }
   const standardVisualAction = argsRecord.action;
