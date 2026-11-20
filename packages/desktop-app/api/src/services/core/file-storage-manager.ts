@@ -252,12 +252,14 @@ export class FileStorageManager implements StorageInterface {
     }
   }
 
-  /**
-   * Delete a key from the database
-   * @param database Database name (becomes filename: {database}.json)
-   * @param key Key to delete from the database
-   * @returns Promise resolving when complete
-   */
+  /** Atomic legacy import: preserve existing values and deletion tombstones. */
+  async putIfAbsent<T>(database: string, key: string, value: T): Promise<void> {
+    const namespace = this.normalizeDatabaseName(database);
+    if (!this.usesSqlite(namespace)) throw new Error('Atomic import requires SQLite storage');
+    await this.getSqliteBackend().putIfAbsent(namespace, key, value);
+    this.recentValues.delete(`${namespace}\0${key}`);
+  }
+
   async delete(database: string, key: string): Promise<void> {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);

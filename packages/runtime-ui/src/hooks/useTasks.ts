@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
-import { taskKeys, toTimestamp, sortTasksByActivity, shouldRetryTaskList } from './taskQueryHelpers';
+import { taskKeys, toTimestamp, sortTasksByActivity, isTransientTaskLoadError, taskLoadError, taskLoadRecovery } from './taskQueryHelpers';
 import {
   useMutation,
   useQueries,
@@ -316,6 +316,7 @@ function combineTaskQueries(results: UseQueryResult<Task[], Error>[]) {
             {
               scopeIndex,
               error: result.error,
+              hasData: result.data !== undefined,
               retry: () => result.refetch({ cancelRefetch: false }),
             },
           ]
@@ -465,7 +466,7 @@ export function useTasks(options?: {
             x_aglit_ai_tool_reason: 'Read the original device task-list filter schema',
             x_aglit_ai_risk_score: 0,
           });
-          if (!schema.success) throw new Error(schema.error || 'Task filter schema unavailable');
+          if (!schema.success) throw taskLoadError(schema, 'Task filter schema unavailable');
           const input = schema.data?.toolName === 'p1_task' ? schema.data.inputSchema : undefined;
           const properties = input && 'properties' in input ? input.properties : undefined;
           const supports = (field: string) =>
@@ -557,7 +558,7 @@ export function useTasks(options?: {
                   error: result.error || 'Failed to list tasks',
                 });
               }
-              throw new Error(result.error || 'Failed to list tasks');
+              throw taskLoadError(result, 'Failed to list tasks');
             }
 
             const page = result.data as {
@@ -650,12 +651,10 @@ export function useTasks(options?: {
       enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
       // Task lists are read-only. Recover brief tunnel failures instead of leaving
       // every employee in an error state until the user presses Retry.
-      retry: shouldRetryTaskList,
-      retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
+      ...taskLoadRecovery,
       staleTime: Infinity,
       ...(!search ? { gcTime: Infinity } : {}),
       refetchOnMount: 'always' as const,
-      refetchInterval: false,
       // Provide persisted data (if any) so remote workspace UIs render previous tasks list
       // right away on mount/refresh instead of starting empty/loading. Query will still
       // fetch fresh in background per staleTime/lifecycle.
@@ -720,10 +719,12 @@ export function useTasks(options?: {
     fetchNextPage,
     isFetchingNextPage: loadingMore,
     nextPageError: pageError,
-    errors: result.errors.map(error => ({
-      ...error,
-      scope: scopesToLoad[error.scopeIndex],
-    })),
+    errors: result.errors
+      .filter(({ hasData, error }) => !hasData || !isTransientTaskLoadError(error))
+      .map(error => ({
+        ...error,
+        scope: scopesToLoad[error.scopeIndex],
+      })),
   };
   return remoteWorkspaceAuthReady
     ? scopedResult

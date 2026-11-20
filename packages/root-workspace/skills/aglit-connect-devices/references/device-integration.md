@@ -43,7 +43,7 @@ For iPhone, connect it to its original control Mac, unlock it, and complete the 
 
 For Android, connect to the intended original host and complete USB debugging authorization for that host. The adapter needs the exact authorized ADB serial. Use installed Android platform tools and the runtime's capture/video setup guidance; do not expose ADB over the network or substitute an emulator's port. If a phone is unauthorized or offline, resolve that state on the original device before attaching it.
 
-Refresh discovery after setup and read back the resulting capabilities. Use `p1_iphone` or another native tool only if its installed schema supports that exact target; a physical-phone selector must not receive a simulator UDID. Otherwise use the registered viewer. Preserve other tasks' phone reservations and accounts.
+Refresh discovery after setup and read back the resulting capabilities. The standalone `p1_iphone` and `p1_android` agent tools are retired, including legacy aliases. Use the matching installed Aglit CLI's documented `console` sign-in flow, open Devices in the authenticated Console, select the exact registered phone, expand its viewer, and control it with `p1_browser_use`. Keep native capture/input behind that viewer and verify its live image before input. Preserve other tasks' phone reservations and accounts.
 
 ## Simulators and emulators
 

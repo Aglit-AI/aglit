@@ -41,6 +41,20 @@ function validateBuild(built, packageName, platform) {
   const names = assetNames(built.version, platform, packageName, built.aglitDesktopEnvironment);
   need(built.assets.length === names.length && built.assets.every((row, i) => row && Object.keys(row).sort().join(',') === 'name,sha256,size' && row.name === names[i] && Number.isSafeInteger(row.size) && row.size > 0 && /^[a-f0-9]{64}$/.test(row.sha256)), 'Exact native package asset receipt required');
 }
+function validatePreviousBuild(built, packageName, platform) {
+  try { validateBuild(built, packageName, platform); return; }
+  catch (error) {
+    if (packageName !== 'desktop-app' || platform !== 'mac' || built?.assets?.length !== 3) throw error;
+  }
+  // Retained selectors can predate the Desktop Mac ZIP-only contract. Preserve
+  // their exact bytes for custody; this compatibility is never used to publish.
+  validateBuild({ ...built, assets: built.assets.slice(1) }, packageName, platform);
+  const installer = built.assets[0];
+  need(installer && Object.keys(installer).sort().join(',') === 'name,sha256,size' &&
+    installer.name === built.assets[1].name.replace(/\.zip$/, '.dmg') &&
+    Number.isSafeInteger(installer.size) && installer.size > 0 &&
+    /^[a-f0-9]{64}$/.test(installer.sha256), 'Exact previous native package installer receipt required');
+}
 async function assets(directory, version, packageName, platform, environment=selectedEnvironment(packageName)) {
   identity(packageName, platform);
   const held = await files.holdAssets(directory, assetNames(version, platform, packageName, environment), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
@@ -71,7 +85,7 @@ async function begin(options) {
   files.directory(sourceRoot); files.directory(home);
   need(stateFile === module.exports.stateFile(sourceRoot,packageName) && sourceHead(sourceRoot) === source, 'Original selected package source required');
   files.canonical(stateFile); const previous = files.read(stateFile);
-  if (previous) validateBuild(JSON.parse(previous.bytes), packageName, platform);
+  if (previous) validatePreviousBuild(JSON.parse(previous.bytes), packageName, platform);
   const resourceJobId = process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
   need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
   const sourceAdmission = sourcePolicy?.buildAdmission(sourceRoot, packageName, platform) ?? null;

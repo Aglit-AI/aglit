@@ -285,7 +285,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
       );
     return (
       <div className={className}>
-        <FileTextContent content={textContent} filePath={filePath} heightClassName={maxHeightClassName} />
+        <FileTextContent content={textContent} filePath={filePath} language={kind === 'markdown' ? 'markdown' : undefined} heightClassName={maxHeightClassName} />
       </div>
     );
   }

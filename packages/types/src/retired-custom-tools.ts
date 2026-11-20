@@ -8,6 +8,8 @@ export const RETIRED_CUSTOM_TOOL_IDS = [
   'custom_p1_vm', 'local_p1_vm',
   'p1_code', 'custom_p1_code', 'local_p1_code',
   'p1_codex_browser', 'p1_codex_computer',
+  'p1_iphone', 'custom_p1_iphone', 'local_p1_iphone',
+  'p1_android', 'custom_p1_android', 'local_p1_android',
 ] as const;
 
 const retiredCustomTools = new Set<string>(RETIRED_CUSTOM_TOOL_IDS);
@@ -17,6 +19,9 @@ export function isRetiredCustomTool(toolId: unknown): boolean {
 
 /** Shared rejection text for retired built-ins and installed legacy copies. */
 export function retiredCustomToolMessage(toolId: string): string {
+  if (/^(?:(?:custom|local)_)?p1_(?:iphone|android)$/.test(toolId.trim())) {
+    return 'This phone tool is retired. Use the matching installed Aglit CLI Console sign-in flow, open Devices, select the registered phone, and control its expanded viewer with p1_browser_use.';
+  }
   if (['p1_codex_browser', 'p1_codex_computer'].includes(toolId.trim())) {
     return 'This automation tool is retired. Use p1_browser_use for Chrome or p1_computer_use for native apps.';
   }

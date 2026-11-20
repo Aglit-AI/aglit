@@ -26,7 +26,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
 import { createDesktopPublicApiClient } from '../../utils/public-api-client';
 import { publishChatAttention } from './chat-attention-events';
-import { notificationProofAssetUri } from './notification-presentation-journal';
+import { initializeNotificationPresentations, notificationProofAssetUri, persistNotificationPresentation } from './notification-presentation-journal';
 
 const STORAGE_NAMESPACE = 'push-devices';
 const NOTIFICATION_ACTION_NAMESPACE = 'notification-actions';
@@ -464,6 +464,9 @@ export class PushNotificationService {
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject(RemoteSessionService) private remoteSessionService: RemoteSessionService
   ) {
+    void initializeNotificationPresentations(storageManager).catch(error => {
+      console.warn('[PushNotificationService] Notification content import failed:', error);
+    });
     console.log('🔔 [PushNotificationService] Initialized');
     subscribeMobileSignInNotifications(remoteSessionService, (payload, sensitive, options) =>
       this.sendToUser(null, payload, sensitive, options));
@@ -705,6 +708,9 @@ export class PushNotificationService {
       })),
       error: truncateAuditText(params.error),
     };
+    void persistNotificationPresentation(this.storageManager, record).catch(error => {
+      console.warn('[PushNotificationService] Failed to persist notification content:', error);
+    });
     void this.appendNotificationAuditRecord(record).catch(error => {
       console.warn('[PushNotificationService] Failed to append notification audit log:', error);
     });
@@ -1263,6 +1269,11 @@ export class PushNotificationService {
   ): Promise<ChatAttentionData | null> {
     const attention = await publishChatAttention(payload, sensitivePayload, recipientEmails);
     if (attention && recipientEmails.length) {
+      // Commit private contents before account history can make this event visible.
+      await persistNotificationPresentation(this.storageManager, {
+        mode: 'relay', timestamp: attention.createdAt,
+        recipients: [...recipientEmails], presentation: attention,
+      });
       try {
         const { RemoteAccessService } = await import('./remote-access-service');
         const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();

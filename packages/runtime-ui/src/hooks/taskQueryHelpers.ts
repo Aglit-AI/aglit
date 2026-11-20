@@ -14,12 +14,29 @@ export const taskKeys = {
   runs: (taskId: string) => [...taskKeys.all, 'runs', taskId] as const,
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
 };
-export const shouldRetryTaskList = (failureCount: number, error: unknown): boolean => {
-  if (failureCount >= 2) return false;
+export const isTransientTaskLoadError = (error: unknown): boolean => {
+  if (error instanceof Error && 'httpStatus' in error && typeof error.httpStatus === 'number') {
+    return [408, 429, 500, 502, 503, 504].includes(error.httpStatus);
+  }
   const message = error instanceof Error ? error.message : String(error);
-  if (/unauthorized|forbidden|authentication|permission|access denied|401|403/i.test(message))
+  if (/unauthorized|forbidden|authentication|permission|access denied|\b(?:401|403)\b/i.test(message))
     return false;
-  return /timeout|timed out|network|failed to fetch|fetch failed|502|503|504|tunnel.*(?:unreachable|unavailable)/i.test(message);
+  return /timeout|timed out|network|failed to fetch|fetch failed|load failed|\b(?:408|429|500|502|503|504)\b|(?:tunnel|service|device)[ _-]+(?:unreachable|unavailable)|temporarily unavailable/i.test(message);
+};
+
+export const taskLoadError = (
+  result: { error?: string; httpStatus?: number },
+  fallback: string
+): Error => Object.assign(new Error(result.error || fallback), { httpStatus: result.httpStatus });
+
+export const shouldRetryTaskList = (failureCount: number, error: unknown): boolean =>
+  failureCount < 2 && isTransientTaskLoadError(error);
+
+export const taskLoadRecovery = {
+  retry: shouldRetryTaskList,
+  retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
+  refetchInterval: (query: { state: { error: unknown } }): number | false =>
+    isTransientTaskLoadError(query.state.error) ? 15_000 : false,
 };
 
 export const toTimestamp = (value: unknown): number => {

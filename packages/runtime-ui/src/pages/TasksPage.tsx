@@ -2361,11 +2361,11 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
         employeeId: taskEmployeeId,
       }
     : undefined;
-  const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.ready);
-  const openProjectChatMutation = useOpenProjectChat(taskMutationScope, employeeDirectory.ready);
-  const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.ready);
-  const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.ready);
-  const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.ready);
+  const createTaskMutation = useCreateTask(taskMutationScope, employeeDirectory.mutationsReady);
+  const openProjectChatMutation = useOpenProjectChat(taskMutationScope, employeeDirectory.mutationsReady);
+  const updateTaskMutation = useUpdateTask(taskMutationScope, employeeDirectory.mutationsReady);
+  const cancelTaskMutation = useCancelTask(taskMutationScope, employeeDirectory.mutationsReady);
+  const runTaskMutation = useRunTask(taskMutationScope, employeeDirectory.mutationsReady);
   const { success: showSuccess, error: showError } = useToast();
   const taskWorkspace = remoteHeaderDevices.find(device => device.deviceId === taskDeviceId);
   const taskEmployeeName = employeeDirectory.sourceEmployee?.name ||
@@ -2857,7 +2857,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     !hasTaskRows &&
     (!remoteScopedAgentReady ||
       (!employeeDirectory.ready && !employeeDirectory.error) ||
-      (shouldLoadTasks && (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
+      (shouldLoadTasks && (tasksQuery.isLoading || sessionTasksLoading)));
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
@@ -3645,7 +3645,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
                       projectId={project.id}
                       projectName={project.name}
                       color={project.projectColor}
-                      disabled={!employeeDirectory.ready || updateTaskMutation.isPending}
+                      disabled={!employeeDirectory.mutationsReady || updateTaskMutation.isPending}
                       onSave={(projectId, projectColor) =>
                         updateTaskMutation.mutateAsync({
                           taskId: projectId,

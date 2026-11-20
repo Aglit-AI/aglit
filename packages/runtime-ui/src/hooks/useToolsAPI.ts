@@ -40,6 +40,7 @@ export interface ToolExecutionResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
+  httpStatus?: number;
   isError?: boolean;
   deferred?: boolean;
   raw?: unknown;
@@ -460,9 +461,12 @@ export async function executeTool<
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const httpStatus = error instanceof Error && 'status' in error && typeof error.status === 'number'
+      ? error.status : undefined;
     return {
       success: false,
       error: message,
+      ...(httpStatus === undefined ? {} : { httpStatus }),
       isError: true,
     };
   }

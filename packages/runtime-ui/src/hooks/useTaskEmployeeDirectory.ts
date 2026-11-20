@@ -8,6 +8,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { executeTool } from './useToolsAPI';
 import { useTaskQueryIdentity } from './useTaskQueryIdentity';
+import { isTransientTaskLoadError, taskLoadError, taskLoadRecovery } from './taskQueryHelpers';
 
 export type TaskCollectionScope = {
   deviceId: string;
@@ -54,7 +55,7 @@ async function loadDirectory(scope: TaskCollectionScope) {
     x_aglit_ai_risk_score: 0,
   });
   if (!result.success || !result.data || result.data.action !== 'list') {
-    throw new Error(result.error || 'Could not load task employees');
+    throw taskLoadError(result, 'Could not load task employees');
   }
   return taskDirectoryFromResponse(result.data);
 }
@@ -77,7 +78,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     queryFn: () => loadDirectory(scope),
     enabled: ready,
     staleTime: 60_000,
-    retry: false,
+    ...taskLoadRecovery,
   });
   const manager = source.data?.manager;
   const collectionScope = manager
@@ -91,10 +92,13 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     queryFn: () => loadDirectory(collectionScope),
     enabled: ready && Boolean(manager),
     staleTime: 60_000,
-    retry: false,
+    ...taskLoadRecovery,
   });
   const directory = manager ? managerDirectory.data : source.data;
-  const error = source.error || (manager ? managerDirectory.error : null);
+  const sourceError = source.data && isTransientTaskLoadError(source.error) ? null : source.error;
+  const managerError = managerDirectory.data && isTransientTaskLoadError(managerDirectory.error)
+    ? null : managerDirectory.error;
+  const error = sourceError || (manager ? managerError : null);
   const owner = directory?.self;
   const employees = directory
     ? Array.from(new Map(
@@ -108,6 +112,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
     employees,
     sourceEmployee: source.data?.self,
     ready: !enabled || Boolean(ready && directory && !error),
+    mutationsReady: !enabled || Boolean(ready && directory && !source.error && !(manager && managerDirectory.error)),
     tasksReady: !enabled || ready,
     sourceScope: scope,
     error,
