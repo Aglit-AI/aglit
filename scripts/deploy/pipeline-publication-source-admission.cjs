@@ -191,7 +191,8 @@ function remoteStaging(input,assertSource){
    const reported=error.stderr?.split(/\r?\n/).find(line=>nativePublicationReadFailures.has(line.trim()))?.trim();
    const reason=error.code==='ETIMEDOUT'?'read-timeout':
      nativePublicationReadFailures.has(reported)?reported:'read-failed';
-   console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason}));
+   const detail=error.stderr?.split(/\r?\n/).find(line=>line.startsWith('detail: '))?.slice(8);
+   console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason,...(detail?{detail}:{})}));
    need(false);
   }
   need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
@@ -221,12 +222,12 @@ async function readNativePublication(){
  const read=()=>control(input.configPath,'pipelines-cli-acceptance',{run_id:input.runId,source:input.source});
  let value;
  try{value=await read();}catch(error){
-  if(!publicationTransportUnavailable(error))throw Error('control-rejected');
+  if(!publicationTransportUnavailable(error))throw controlRejected(error);
   // Only replay this read. A fresh authenticated reply still has to match the
   // original projection, active run, native supervisor and frozen source.
   await pause(nativePublicationReadRetryDelayMs);
   files.unchanged(input.configPath,held);
-  try{value=await read();}catch(retryError){throw Error(publicationTransportUnavailable(retryError)?'transport-unavailable':'control-rejected');}
+  try{value=await read();}catch(retryError){throw publicationTransportUnavailable(retryError)?Error('transport-unavailable'):controlRejected(retryError);}
  }
  files.unchanged(input.configPath,held);
  try{
@@ -234,6 +235,11 @@ async function readNativePublication(){
   require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').validatePublication(value.projection,value.projection.workflow);
  }catch{throw Error('invalid-projection');}
  process.stdout.write(JSON.stringify(value));
+}
+function controlRejected(error){
+ const rejected=Error('control-rejected');
+ rejected.detail=String(error?.message??error).replace(/[\r\n]+/g,' ').slice(0,300);
+ return rejected;
 }
 function publicationTransportUnavailable(error){
  const message=error?.message??'';
@@ -258,6 +264,6 @@ function supervisedStaging(input){
 module.exports={hasPipelineContext,supervisedStaging,admitPipelinePublication,isAdmittedPipelinePublication,assertClosedPublisherAttempts};
 
 if(require.main===module&&process.argv[2]==='--read-native-publication')readNativePublication().catch(error=>{
- if(nativePublicationReadFailures.has(error.message))process.stderr.write(error.message+'\n');
+ if(nativePublicationReadFailures.has(error.message))process.stderr.write(error.message+'\n'+(error.detail?'detail: '+error.detail+'\n':''));
  process.exitCode=1;
 });
