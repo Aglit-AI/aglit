@@ -98,6 +98,8 @@ export interface LiveStreamWindowBaseProps {
   allowPreviewWebRtc?: boolean;
   /** Callback when window is closed */
   onClose?: () => void;
+  /** Dismiss audit layers after opening the owning device's live stage. */
+  onLiveOpened?: () => void;
   /** Whether to show window control buttons */
   showControls?: boolean;
   /** Show the captured action-frame timeline when a replay surface first opens. */

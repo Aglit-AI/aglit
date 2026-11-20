@@ -18,12 +18,10 @@ export function NativeActionPreview({ execution, response, frameSrc }: {
   const target = [metadata?.tabName, metadata?.windowName, metadata?.appName]
     .find(value => typeof value === 'string' && value.trim());
   return (
-    <div className="min-w-0 space-y-2 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-neutral-800">
+    <div className="min-w-0 space-y-2 text-[11px] leading-relaxed text-neutral-800">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{label}</span>
-        {response ? <span className={execution.isError ? 'text-rose-700' : 'text-neutral-500'}>
-          {execution.isError ? 'Failed' : 'Completed'}
-        </span> : null}
+        {response && execution.isError ? <span className="text-rose-700">Failed</span> : null}
       </div>
       {typeof target === 'string' ? <p className="break-words text-neutral-500">{target}</p> : null}
       {response && summary ? <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap break-words font-sans">{summary}</pre> : null}

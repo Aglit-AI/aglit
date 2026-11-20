@@ -3,6 +3,28 @@ import { buildEmployeeChatPath, type LiveStream } from '@aglit-ai/types';
 import { getPublicAppOrigin } from '../../../config/service-endpoints';
 import { openExternalUrl } from '../../../utils/externalLinks';
 
+/** Reveal the chat's existing device stage, or reuse the owning device's viewer. */
+export function openLiveStreamDesktop(
+  stream: LiveStream,
+  scope: { employeeId?: string | null; sessionId?: string | null; deviceId?: string | null }
+): boolean {
+  if (typeof window === 'undefined') return false;
+  const sessionId = stream.sessionId || scope.sessionId;
+  if (sessionId) {
+    const selection = new CustomEvent(`aglit-session-event-${sessionId}`, {
+      cancelable: true,
+      detail: { type: 'live_stream_expand', streamId: stream.streamId, targetSessionId: sessionId,
+        targetDeviceId: getRegisteredDeviceStreamId(stream) || scope.deviceId },
+    });
+    window.dispatchEvent(selection);
+    if (selection.defaultPrevented) return true;
+  }
+  return openRegisteredDeviceStream({
+    ...stream,
+    registeredDeviceId: getRegisteredDeviceStreamId(stream) || scope.deviceId,
+  }, scope.employeeId);
+}
+
 export function getRegisteredDeviceStreamId(stream: Pick<LiveStream, 'streamId' | 'registeredDeviceId'> | null | undefined): string | undefined {
   return stream?.registeredDeviceId?.trim() ||
     (stream?.streamId?.startsWith('device:') ? stream.streamId.slice('device:'.length).trim() || undefined : undefined);

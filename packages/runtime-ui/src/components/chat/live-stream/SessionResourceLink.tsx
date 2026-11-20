@@ -12,15 +12,12 @@ import {
 import { snapshotToLiveStreamEvent } from '../dialog/chatDialogStateLiveStreams';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { parseSessionResourceUri } from './sessionResourceUri';
+import { openRegisteredDeviceStream } from './registeredDeviceStreamNavigation';
 
 const TerminalMirroringDialog = lazy(() =>
   import('../dialog/TerminalMirroringDialog').then(module => ({
     default: module.TerminalMirroringDialog,
   }))
-);
-
-const ActivityStreamDialog = lazy(() =>
-  import('../dialog/ActivityStreamDialog').then(module => ({ default: module.ActivityStreamDialog }))
 );
 
 export interface SessionResourceScope {
@@ -41,10 +38,6 @@ export function SessionResourceLink({
   const busy = useRef(false);
   const [status, setStatus] = useState('');
   const [terminalTarget, setTerminalTarget] = useState<{
-    scope: SessionResourceScope;
-    stream: LiveStream;
-  } | null>(null);
-  const [visualTarget, setVisualTarget] = useState<{
     scope: SessionResourceScope;
     stream: LiveStream;
   } | null>(null);
@@ -161,10 +154,19 @@ export function SessionResourceLink({
       // Complete exact-target activation before opening the viewer. Changing the
       // outer route here can unmount this link and discard its pending action.
       if (!isDesktopStream(stream)) {
-        const focused = await focusLiveStreamPreviewTarget({ stream, ...targetScope });
+        const focused = await focusLiveStreamPreviewTarget({ stream, ...targetScope, reveal: false });
         if (!focused) throw new Error('Saved target is unavailable.');
       }
-      setVisualTarget({ scope: targetScope, stream });
+      const selection = new CustomEvent(`aglit-session-event-${scope.sessionId}`, {
+        cancelable: true,
+        detail: { type: 'live_stream_expand', streamId: stream.streamId, targetSessionId: targetScope.sessionId,
+          targetDeviceId: targetScope.deviceId },
+      });
+      window.dispatchEvent(selection);
+      if (!selection.defaultPrevented && !openRegisteredDeviceStream({
+        ...stream,
+        registeredDeviceId: stream.registeredDeviceId || targetScope.deviceId,
+      }, targetScope.employeeId)) throw new Error('The owning device is unavailable.');
       setStatus('');
     } catch {
       setStatus('Could not focus this saved target. It may have closed or disconnected.');
@@ -210,19 +212,6 @@ export function SessionResourceLink({
             availableTerminalStreams={[terminalTarget.stream]}
             onClose={() => setTerminalTarget(null)}
             useUniversalWindowedSizing
-          />
-        </Suspense>
-      ) : null}
-      {visualTarget ? (
-        <Suspense fallback={<span role="status">Opening live stream…</span>}>
-          <ActivityStreamDialog
-            isOpen
-            audit={false}
-            stream={visualTarget.stream}
-            sessionId={visualTarget.scope.sessionId}
-            employeeId={visualTarget.scope.employeeId}
-            deviceId={visualTarget.scope.deviceId}
-            onClose={() => setVisualTarget(null)}
           />
         </Suspense>
       ) : null}

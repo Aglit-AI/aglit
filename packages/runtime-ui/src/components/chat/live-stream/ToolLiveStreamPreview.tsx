@@ -12,8 +12,6 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
-import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
-import { getVisualStreamType } from './useVisualStreamInteraction';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
@@ -630,32 +628,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
   }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
 
-  const visualStreamType = liveStreamEntry
-    ? getVisualStreamType(liveStreamEntry.appId ?? '', liveStreamEntry.type)
-    : null;
-  const openVisualTarget = () => {
-    const targetSessionId = liveStreamEntry?.sessionId ?? preferredSessionId;
-    if (!liveStreamEntry || !targetSessionId || !['browser', 'app', 'desktop'].includes(visualStreamType ?? '')) return false;
-    const event = new CustomEvent(`aglit-session-event-${targetSessionId}`, {
-      cancelable: true,
-      detail: { type: 'live_stream_thumbnail_open', streamId: liveStreamEntry.streamId },
-    });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  };
-  const activateSavedTarget = liveStreamEntry &&
-    (visualStreamType === 'browser' || visualStreamType === 'app')
-    ? async () => {
-        const focused = await focusLiveStreamPreviewTarget({
-          stream: liveStreamEntry,
-          employeeId: liveStreamEntry.employeeId,
-          sessionId: liveStreamEntry.sessionId ?? preferredSessionId,
-          deviceId: liveStreamEntry.registeredDeviceId,
-        });
-        if (!focused) throw new Error('Saved target is unavailable.');
-      }
-    : undefined;
-
   if (isFilePreviewStream && liveStreamEntry?.frames?.some(frame => frame?.type === 'file')) {
     return (
       <Suspense fallback={null}>
@@ -736,7 +708,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           </div>
         ) : loadedFrameSrc ? (
           <div className={`relative h-full w-full overflow-hidden bg-zinc-100 [&>button]:h-full [&>button]:w-full ${liveStreamEntry?.targetAvailability === 'unavailable' ? 'grayscale opacity-50' : ''}`}>
-            {liveStreamEntry?.targetAvailability === 'available' ? <span role="status" aria-label="Live" title="Live" className="pointer-events-none absolute right-2 top-2 z-20 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-slate-950/70" /> : null}
             <ExpandableSecureImage
               key={visualTargetKey ?? loadedFrameSrc}
               src={loadedFrameSrc}
@@ -744,8 +715,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               retainPreviousImageFor={visualTargetKey}
               alt={t('liveStream.preview.imageAlt')}
               dialogTitle={title}
-              onActivate={activateSavedTarget}
-              onOpen={openVisualTarget}
               className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
@@ -783,8 +752,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             src={proofImageSrc}
             alt={t('liveStream.preview.imageAlt')}
             dialogTitle={title}
-            onOpen={openVisualTarget}
-            onActivate={activateSavedTarget}
             containerClassName={liveStreamEntry?.targetAvailability === 'unavailable' ? 'grayscale opacity-50' : undefined}
             className="h-full w-full select-none object-contain"
             style={maxHeight ? { maxHeight } : undefined}

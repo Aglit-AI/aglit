@@ -10,19 +10,19 @@ import { resolveToolTimelineTimestamp } from '../timelineModel';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 
-type ActivityStreamDialogProps = {
+type StreamAuditDialogProps = {
   isOpen: boolean;
   stream: LiveStream | null;
   sessionId?: string | null;
   employeeId?: string | null;
   deviceId?: string | null;
   interactionBlocked?: boolean;
-  audit?: boolean;
   /** Saved tool evidence to select instead of the latest frame. */
   startFrame?: number;
   auditCaption?: string;
   auditExecution?: ToolExecutionRecord | null;
   onClose: () => void;
+  onLiveOpened?: () => void;
 };
 
 const getLatestVisualFrameTimestamp = (stream: LiveStream): number | undefined => {
@@ -35,23 +35,29 @@ const getLatestVisualFrameTimestamp = (stream: LiveStream): number | undefined =
   return undefined;
 };
 
-export const ActivityStreamDialog = memo(function ActivityStreamDialog({
+/** Saved evidence only; live desktop selection belongs to the mounted chat stage. */
+export const StreamAuditDialog = memo(function StreamAuditDialog({
   isOpen,
   stream,
   sessionId,
   employeeId,
   deviceId,
   interactionBlocked = false,
-  audit = true,
   startFrame,
   auditCaption,
   auditExecution,
   onClose,
-}: ActivityStreamDialogProps) {
+  onLiveOpened,
+}: StreamAuditDialogProps) {
   const [focusing, setFocusing] = useState(false);
   const [focusError, setFocusError] = useState<string | null>(null);
   const [auditSeekKey, setAuditSeekKey] = useState(0);
   const isFileActivity = stream?.appId === WELL_KNOWN_APP_IDS.FILE;
+  const scopedStream = useMemo(() => stream ? {
+    ...stream,
+    employeeId: stream.employeeId ?? employeeId ?? undefined,
+    sessionId: stream.sessionId ?? sessionId ?? undefined,
+  } : null, [employeeId, sessionId, stream]);
   const isEndedNativeStream = stream?.captureTransport === 'native-screenshot-frames' &&
     (stream.status === 'ended' || stream.status === 'error');
   const title = isFileActivity ? 'Files' :
@@ -65,7 +71,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
     [stream]
   );
   const auditAnnotation = useMemo(() => {
-    if (!audit || !auditExecution || isFileActivity) return undefined;
+    if (!auditExecution || isFileActivity) return undefined;
     const reason = auditExecution.metadata?.toolReason ??
       auditExecution.arguments?.x_aglit_ai_tool_reason;
     return {
@@ -74,7 +80,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       marker: <ToolExecutionPill tool={auditExecution} toolIndex={0}
         onToolClick={() => setAuditSeekKey(key => key + 1)} />,
     };
-  }, [audit, auditExecution, isFileActivity, latestFrameTimestamp, startFrame]);
+  }, [auditExecution, isFileActivity, latestFrameTimestamp, startFrame]);
 
   const handleFocus = useCallback(async () => {
     if (!stream || focusing) {
@@ -88,19 +94,19 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         employeeId: stream.employeeId ?? employeeId,
         sessionId: stream.sessionId ?? sessionId,
         deviceId,
-        reveal: audit,
+        reveal: true,
       });
       if (!focused) throw new Error('Saved target is unavailable.');
-      if (audit) onClose();
+      onClose();
     } catch (error) {
       setFocusError('Unable to focus this target. It may have closed.');
-      console.warn('[ActivityStreamDialog] Failed to focus stream target:', error);
+      console.warn('[StreamAuditDialog] Failed to focus stream target:', error);
     } finally {
       setFocusing(false);
     }
-  }, [audit, employeeId, deviceId, focusing, onClose, sessionId, stream]);
+  }, [employeeId, deviceId, focusing, onClose, sessionId, stream]);
 
-  if (!stream) {
+  if (!stream || !scopedStream) {
     return null;
   }
 
@@ -109,7 +115,6 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
-      fullScreen={!audit}
       headerExtra={!isFileActivity && !isEndedNativeStream && stream.windowId ? (
         <button
           type="button"
@@ -132,18 +137,19 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <LiveStreamWindow
         key={`${stream.streamId}-${auditSeekKey}`}
-        event={stream}
+        event={scopedStream}
         interactionBlocked={interactionBlocked}
-        suppressInteractionBlockedNotice={audit}
+        suppressInteractionBlockedNotice
         attachmentSessionId={sessionId ?? stream.sessionId}
         signalingSessionId={sessionId ?? stream.sessionId}
         variant="full"
         isFullscreenOverride={isMobileNativeRuntimeView()}
         onToggleFullscreen={isMobileNativeRuntimeView() ? onClose : undefined}
-        startFrame={audit ? startFrame ?? latestFrameTimestamp : undefined}
+        startFrame={startFrame ?? latestFrameTimestamp}
         onClose={onClose}
+        onLiveOpened={onLiveOpened ?? onClose}
         showControls={false}
-        showAuditFramesByDefault={audit}
+        showAuditFramesByDefault
         auditAnnotation={auditAnnotation}
         hideWindowHeader
         borderless

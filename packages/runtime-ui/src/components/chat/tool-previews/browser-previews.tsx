@@ -48,11 +48,8 @@ const JavaScriptPreviewInner = ({
           appIconFallback ?? <Globe size={12} />
         )
       }
-      status={
-        actionLabel ? (
-          <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
-        ) : undefined
-      }
+      actionLabel={actionLabel}
+      hasSelfDescribingBody={Boolean(code)}
       reason={reason}
       screenshotUrl={screenshotUrl}
     >
@@ -94,11 +91,8 @@ export const BrowserJavaScriptResponsePreview = memo(
     return (
       <ScreenshotPreview
         title={title ?? t('toolPreviews.browser.executeJavaScript')}
-        status={
-          actionLabel ? (
-            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
-          ) : undefined
-        }
+        actionLabel={actionLabel}
+        hasSelfDescribingBody={Boolean(code || stdout || stderr)}
         icon={
           appIcon ? (
             <ToolPillIcon

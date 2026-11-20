@@ -240,7 +240,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
 
   if (kind === 'image') {
     return (
-      <div className={containerClass}>
+      <div className={containerClass} data-file-preview-image>
         <SecureImage src={sourceUrl} alt="" className={mediaClass} />
       </div>
     );
