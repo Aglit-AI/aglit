@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
-const PACKET_SHA256 = 'c79679f78949a373a29f851da4f849c170b20b9103ce4d5026579f9e9c598351';
+const PACKET_SHA256 = '9682b40148fa42d7b855c4e8d39af385bc4cb5b10e53a77f6dc342a6d1886e3b';
 const MAX_HEADER = 32 * 1024 ** 2;
 const MAX_LOCK = 4 * 1024 ** 2;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -73,6 +73,14 @@ function canonicalHeader(header) {
     JSON.stringify(value) === text); // rejects duplicate keys/noncanonical writer metadata
   return sha(header);
 }
+function iconPins(productName) {
+  const channel = productName === undefined ? 'production' :
+    productName === 'Aglit Computer Use (Dev)' ? 'dev' :
+    productName === 'Aglit Computer Use (Staging)' ? 'staging' : null;
+  need(channel !== null);
+  const branding = packet.branding;
+  return [branding.channelIcons[channel], {bytes: branding.iconBytes, sha256: branding.iconSha256}];
+}
 async function proveWindowsElectronInternal(input) {
   closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit', 'brandingIcon', ...(input.expectedProductName===undefined?[]:['expectedProductName'])]);
   need(input.expectedProductName===undefined||['Aglit Computer Use (Dev)','Aglit Computer Use (Staging)'].includes(input.expectedProductName));
@@ -80,7 +88,8 @@ async function proveWindowsElectronInternal(input) {
   need(Buffer.isBuffer(input.candidate) && input.candidate.length >= packet.electron.memberBytes && input.candidate.length <= packet.branding.maximumCandidateBytes &&
     Buffer.isBuffer(input.officialExe) && input.officialExe.length === packet.electron.memberBytes &&
     sha(input.officialExe) === packet.electron.memberSha256);
-  need(Buffer.isBuffer(input.brandingIcon) && input.brandingIcon.length === packet.branding.iconBytes && sha(input.brandingIcon) === packet.branding.iconSha256);
+  need(Buffer.isBuffer(input.brandingIcon) && iconPins(input.expectedProductName).some(pin =>
+    input.brandingIcon.length === pin.bytes && sha(input.brandingIcon) === pin.sha256));
   sourceBinding(input.sourceLock, input.builderPatch);
   const modules = verifiedModules(input.moduleSources);
   const headerSha256 = canonicalHeader(input.asarHeader);
@@ -205,7 +214,7 @@ async function commandLine() {
     metadata.officialExeBytes === packet.electron.memberBytes && Number.isSafeInteger(metadata.asarHeaderBytes) &&
     metadata.asarHeaderBytes > 0 && metadata.asarHeaderBytes <= MAX_HEADER &&
     Number.isSafeInteger(metadata.sourceLockBytes) && metadata.sourceLockBytes > 0 && metadata.sourceLockBytes <= MAX_LOCK &&
-    metadata.builderPatchBytes === packet.builderPatch.bytes && metadata.brandingIconBytes === packet.branding.iconBytes);
+    metadata.builderPatchBytes === packet.builderPatch.bytes && iconPins(metadata.expectedProductName).some(pin => pin.bytes === metadata.brandingIconBytes));
   closed(metadata.moduleSources, packet.modules.map(row => row.id));
   const moduleSources = Object.create(null);
   for (const row of packet.modules) {

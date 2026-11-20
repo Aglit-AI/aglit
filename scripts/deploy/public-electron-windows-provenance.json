@@ -342,6 +342,20 @@
     "iconSource": "assets/icons/icon.ico",
     "iconBytes": 69490,
     "iconSha256": "8a7a47d7906a72424a00a6970ad4863f40331164541251d8dc537a4933beed2e",
+    "channelIcons": {
+      "production": {
+        "bytes": 24666,
+        "sha256": "2e91522202d07ce1775889ba82eb80bdbf1bdc99211fa4b014345c5cdadd7769"
+      },
+      "dev": {
+        "bytes": 27654,
+        "sha256": "93043315831c27ec56188329a677411f4f55f59250b67173d7b146a4ee22de6a"
+      },
+      "staging": {
+        "bytes": 32926,
+        "sha256": "53e182c390a307373f385139b27a6f69721aa100acc4483bc7e07415d66fd7a1"
+      }
+    },
     "productNames": ["Aglit Mini Computer", "Aglit Computer Use"],
     "major": 5,
     "minor": 0,
