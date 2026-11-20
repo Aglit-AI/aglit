@@ -20,7 +20,7 @@ import urllib.request
 from urllib.parse import urlsplit
 import zipfile
 
-PACKET_SHA256 = 'c79679f78949a373a29f851da4f849c170b20b9103ce4d5026579f9e9c598351'
+PACKET_SHA256 = '9682b40148fa42d7b855c4e8d39af385bc4cb5b10e53a77f6dc342a6d1886e3b'
 MAX_HEADER = 32 * 1024**2
 MAX_LOCK = 4 * 1024**2
 
@@ -211,8 +211,13 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
     _need(type(source_lock) is bytes and 0 < len(source_lock) <= MAX_LOCK and
           type(builder_patch) is bytes and len(builder_patch) == packet()['builderPatch']['bytes'] and
           hashlib.sha256(builder_patch).hexdigest() == packet()['builderPatch']['sha256'])
-    _need(type(branding_icon) is bytes and len(branding_icon) == packet()['branding']['iconBytes'] and
-          hashlib.sha256(branding_icon).hexdigest() == packet()['branding']['iconSha256'])
+    channels = {None: 'production', 'Aglit Computer Use (Dev)': 'dev', 'Aglit Computer Use (Staging)': 'staging'}
+    _need(expected_product_name in channels and type(branding_icon) is bytes)
+    branding = packet()['branding']
+    pins = (branding['channelIcons'][channels[expected_product_name]],
+            {'bytes': branding['iconBytes'], 'sha256': branding['iconSha256']})
+    _need(any(len(branding_icon) == pin['bytes'] and hashlib.sha256(branding_icon).hexdigest() == pin['sha256']
+              for pin in pins))
     lock, patch = source_lock, builder_patch
     official, modules = public_inputs()
     metadata = {'version': 2, 'sourceCommit': source_commit, 'candidateBytes': length,

@@ -38,7 +38,8 @@ export function initializeMiniComputerCli(interruptedChats: ReturnType<typeof re
   };};
   const recovery=createComputerUseUpdateChatRecovery(storage);
   recovery.start(interruptedChats);
-  app.once('before-quit',recovery.stop);
+  app.on('before-quit', recovery.beforeQuit);
+  app.once('will-quit', recovery.stop);
   const update = createComputerUseUpdateControl({
     root:runtime.root,profile:runtime.profile,installation:runtime.installation,pid:process.pid,status,
     drain:getRuntimeDrainStatus,checkpointChats:recovery.checkpoint,

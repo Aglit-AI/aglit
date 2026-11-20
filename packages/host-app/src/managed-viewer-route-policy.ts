@@ -2,8 +2,8 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "c00a3d2e90ec634eaa0c930ee1d39dd9c9654ab310808206455fc26eac051bd4",
-  "packages/types/schema/runtime-api.openapi.yaml": "c3a95967a8fa8a2f928addf9263b000e18f9dc9e6fe22df50e977dc575683c74",
-  "packages/types/schema/remote-api.openapi.yaml": "caa22805f92bf12baaa0b090cde4703922284be8895452e68ff5d244474785a2",
+  "packages/types/schema/runtime-api.openapi.yaml": "3a1b80c36568dbcff421b56162c991950f88023970495dd7b1169266981570f9",
+  "packages/types/schema/remote-api.openapi.yaml": "16ccaee1d449c0368df461aba008335badf91a2158955ffe987ad1a72810b69f",
   "scripts/sync/sync-runtime-api.js": "c583e51da48faa1e00c3bb210d800212265739b771965f778fbfe84fc471a3da",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
@@ -488,6 +488,16 @@ const routes = [
     "operationId": "stopCodexVoiceCall",
     "method": "POST",
     "expressPath": "/chats/:sessionId/voice/stop",
+    "params": [
+      "sessionId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
+  {
+    "operationId": "acknowledgeFollowUpSuggestions",
+    "method": "POST",
+    "expressPath": "/chats/:sessionId/follow-up-suggestions/displayed",
     "params": [
       "sessionId"
     ],

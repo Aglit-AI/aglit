@@ -13,6 +13,7 @@ MAX_HANDLER = 256 * 1024
 class ArtifactContract:
     def __init__(self, package, platform, source, need):
         self.enabled = package == 'desktop-app'
+        self.expected_archives = 1 if platform == 'mac' else 2
         self.asar = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar'
         self.source, self.need = source, need
         self.handler, self.copies, self.archives, self.observation = None, 0, 0, None
@@ -61,9 +62,8 @@ class ArtifactContract:
     def verify(self):
         if not self.enabled:
             return
-        # Existing native installer/ZIP equality establishes two independently
-        # scanned physical copies. Do not accept a missing or extra module.
-        self.need(self.handler is not None and self.copies == self.archives == 2, 'native-elicitation-module')
+        self.need(self.handler is not None and self.copies == self.archives == self.expected_archives,
+                  'native-elicitation-module')
         env = {key: os.environ[key] for key in ('PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
                'AGLIT_NATIVE_ELICITATION_TYPESCRIPT') if key in os.environ}
         node = shutil.which('node')

@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
@@ -576,6 +576,54 @@
       "matchOffset": 97,
       "matchBytes": 37,
       "matchSha256": "d062ab0bffaa9476b454115040d73376353a1eed05eb1c2b70ea19a8df48cfc9"
+    },
+    {
+      "role": "npm-runtime-diagnostic-parts-unavailable",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "      need(false, 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');",
+      "sourceSnippetSha256": "af7468e9ea2f5d5570249e947e8afa942bc096fad39f0be07785d628012e072c",
+      "context": "O(!1,\"NPM_RUNTIME_QUALIFICATION_UNAVAILABLE\")",
+      "contextSha256": "7c69c51b5ea2270ee3a66dadab3003ec22aa702312562346404106bcbd4f3e87",
+      "matchOffset": 6,
+      "matchBytes": 37,
+      "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "npm-runtime-diagnostic-archives-unavailable",
+      "category": "access-token",
+      "sourcePath": "scripts/deploy/npm-runtime-readiness.cjs",
+      "sourceSnippet": "    need(availability.every(Boolean), 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE');",
+      "sourceSnippetSha256": "94c7e98010d7834d4b4e05ff79d5a953f22ee1e2d208a5c9a2b0e5702bafcfbd",
+      "context": "O(c.every(Boolean),\"NPM_RUNTIME_QUALIFICATION_UNAVAILABLE\")",
+      "contextSha256": "12d0794f5a79c1f0a7f0148631cbbb70a255d514f5c47d2ea6eb0dd98a45d582",
+      "matchOffset": 20,
+      "matchBytes": 37,
+      "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "enterprise-sales-link-label",
+      "category": "email-address",
+      "sourcePath": "packages/root-workspace/skills/agentic-dev-swarm/SKILL.md",
+      "sourceSnippet": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "sourceSnippetSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "context": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "contextSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "matchOffset": 41,
+      "matchBytes": 14,
+      "matchSha256": "576350bbf710ae231252665444bb6b4b401d5a3693b5cb08160241edc5ce9abc"
+    },
+    {
+      "role": "enterprise-sales-mailto-target",
+      "category": "email-address",
+      "sourcePath": "packages/root-workspace/skills/agentic-dev-swarm/SKILL.md",
+      "sourceSnippet": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "sourceSnippetSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "context": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "contextSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "matchOffset": 64,
+      "matchBytes": 14,
+      "matchSha256": "576350bbf710ae231252665444bb6b4b401d5a3693b5cb08160241edc5ce9abc"
     }
   ]
 }

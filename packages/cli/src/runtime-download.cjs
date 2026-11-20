@@ -280,13 +280,27 @@ async function stageRegistryPackages(directory, manifests, signal) {
   }
 }
 
+// Per-platform production packages use the same exact OS and CPU binding as
+// Staging and carry only their own qualified production runtime pin.
+function isPlatformProductionCli(manifest, platform = process.platform, arch = process.arch) {
+  if (!['darwin-arm64', 'win32-x64'].includes(platform + '-' + arch)) return false;
+  const key = platform + '-' + arch;
+  return typeof manifest?.version === 'string' &&
+    /^\d+\.\d+\.\d+-production\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$/.test(manifest.version) &&
+    manifest.version.endsWith('.' + key) && manifest.os?.length === 1 && manifest.os[0] === platform &&
+    manifest.cpu?.length === 1 && manifest.cpu[0] === arch &&
+    manifest.bin?.aglit === 'bin/aglit.cjs' && Object.keys(manifest.bin).length === 1 &&
+    Object.keys(manifest.aglitDesktopRuntimeVersions || {}).join(',') === key &&
+    new RegExp('^\\d+\\.\\d+\\.\\d+-runtime\\.' + key + '$').test(manifest.aglitDesktopRuntimeVersions[key]);
+}
+
 async function bootstrapCli(root, environment) {
   need(['production', 'staging'].includes(environment) &&
     (process.platform === 'darwin' && process.arch === 'arm64' ||
      process.platform === 'win32' && process.arch === 'x64'), 'Aglit requires an Apple silicon Mac or a Windows x64 PC');
   const tag = environment === 'staging' ? 'staging' : 'latest';
   const endpoint = 'https://registry.npmjs.org/@aglit-ai%2fcli/';
-  const versions = environment === 'staging' ? [tag, tag + '-' + process.platform + '-' + process.arch] : [tag];
+  const versions = [tag, tag + '-' + process.platform + '-' + process.arch];
   const manifests = await Promise.all(versions.map(async selector => {
     const response = await fetch(endpoint + selector, {redirect: 'error', signal: AbortSignal.timeout(15000)});
     if (response.status === 404 && selector !== tag) return null;
@@ -297,7 +311,8 @@ async function bootstrapCli(root, environment) {
     .reduce((order, piece, index) => order || piece - Number(b.version.split(/[.-]/)[index]), 0);
   const command = environment === 'staging' ? 'aglit-staging' : 'aglit';
   const release = manifests.filter(value => value?.aglitCliVendorBundle === 1 && value.name === '@aglit-ai/cli' &&
-    /^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|\d+))?)?$/.test(value.version) &&
+    (/^\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|\d+))?)?$/.test(value.version) ||
+      environment === 'production' && isPlatformProductionCli(value)) &&
     (environment === 'staging') === value.version.includes('-staging.') &&
     (value.bin?.[command] === 'bin/aglit.cjs' || environment === 'staging' && value.bin?.aglit === 'bin/aglit.cjs') &&
     value.os?.includes(process.platform) && value.cpu?.includes(process.arch)).sort((a, b) => versionOrder(b, a))[0];
@@ -335,7 +350,7 @@ async function bootstrapCli(root, environment) {
   process.exitCode = result.status ?? 1;
 }
 
-Object.assign(module.exports, {registryArchive, stageRegistryPackages});
+Object.assign(module.exports, {registryArchive, stageRegistryPackages, isPlatformProductionCli});
 if (require.main === module) bootstrapCli(process.argv[2], process.argv[3]).catch(error => {
   process.stderr.write(error.message + '\n');
   process.exitCode = 1;

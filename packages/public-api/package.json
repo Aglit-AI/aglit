@@ -36,7 +36,7 @@
     "deploy:wrangler": "pnpm run deploy",
     "deploy:worker-third-party-api": "node ../../scripts/deploy/with-cloudflare-token.mjs -- wrangler deploy dist/bundle/third-party-api/third-party-api-worker.js --no-bundle --config wrangler-third-party-api.toml",
     "deploy:worker-notification": "node ../../scripts/deploy/with-cloudflare-token.mjs -- wrangler deploy dist/bundle/notification/notification-capability-worker.js --no-bundle --config wrangler-notification.toml",
-    "deploy:staging:artifact": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared",
+    "deploy:staging:artifact": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared --shared-open-orange",
     "deploy:staging": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs",
     "deploy:production": "pnpm run deploy",
     "tail": "wrangler tail",

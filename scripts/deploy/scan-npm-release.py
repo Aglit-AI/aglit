@@ -143,7 +143,7 @@ def main():
                          'npm-text-member-required')
         manifest = json.loads(archive.extractfile('package/package.json').read())
         scanner.need(manifest.get('name') == '@aglit-ai/cli'
-                     and re.fullmatch(r'\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|0|[1-9]\d{0,2}))?)?', manifest.get('version', ''))
+                     and re.fullmatch(r'\d+\.\d+\.\d+(?:-staging\.[a-f0-9]{12}(?:\.(?:darwin-arm64|win32-x64|0|[1-9]\d{0,2}))?|-production\.[a-f0-9]{12}\.(?:darwin-arm64|win32-x64))?', manifest.get('version', ''))
                      and not any(key.startswith('_') for key in manifest)
                      and not any(key in manifest for key in ('scripts', 'author', 'contributors', 'maintainers')),
                      'npm-public-manifest')
@@ -200,6 +200,18 @@ def main():
                          and type(manifest.get('aglitDesktopRuntimeVersions')) is dict
                          and set(manifest['aglitDesktopRuntimeVersions']) == {target[1]},
                          'npm-staging-platform-binding')
+        production = re.search(r'-production\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
+        if production:
+            # One platform's production CLI carries only that platform's production runtime.
+            key = production[1]
+            os_name, architecture = key.split('-')
+            pins = manifest.get('aglitDesktopRuntimeVersions')
+            scanner.need(manifest.get('bin') == {'aglit': 'bin/aglit.cjs'}
+                         and manifest.get('os') == [os_name] and manifest.get('cpu') == [architecture]
+                         and type(pins) is dict and set(pins) == {key} and type(pins[key]) is str
+                         and re.fullmatch(r'\d+\.\d+\.\d+-runtime\.' + re.escape(key), pins[key])
+                         and 'aglitDesktopRuntimeEnvironments' not in manifest,
+                         'npm-production-platform-binding')
         end = max(m.offset_data + (m.size + 511) // 512 * 512 for m in entries)
         scanner.need(len(raw) - end >= 1024 and not any(raw[end:]), 'npm-tar-trailing-data')
     normalized = raw.decode('utf8', 'replace').casefold().encode('utf8')

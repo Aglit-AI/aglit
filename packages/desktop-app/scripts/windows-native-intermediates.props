@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup Condition="'$(AglitNativeIntermediateRoot)' != ''">
+    <IntDir>$(AglitNativeIntermediateRoot)\$(MSBuildProjectName)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+</Project>

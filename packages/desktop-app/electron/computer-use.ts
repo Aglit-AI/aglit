@@ -272,7 +272,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   const updateChatRecovery = createComputerUseUpdateChatRecovery(storage);
   updateChatRecovery.start(interruptedChats);
-  app.once('before-quit', updateChatRecovery.stop);
+  app.on('before-quit', updateChatRecovery.beforeQuit);
+  app.once('will-quit', updateChatRecovery.stop);
   const updateControl = createComputerUseUpdateControl({
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus,

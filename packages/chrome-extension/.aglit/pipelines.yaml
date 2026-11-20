@@ -2,7 +2,9 @@ version: 1
 name: Chrome extension
 description: Upload the admitted extension, submit for Chrome review, and publish automatically when Google approves.
 stages:
-  - id: prepare
+  # This is the unattended submission stage; the former preparation-only
+  # stage's saved pause must not carry over to the authorized CD workflow.
+  - id: submit-and-publish
     manualApproval: false
     name: Submit and publish on approval
     command: pnpm run submission:deploy

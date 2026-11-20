@@ -179,8 +179,10 @@ async function main() {
       const cachedReceipt = receiptFiles.read(state);
       if (cachedReceipt) {
         const cached = JSON.parse(cachedReceipt.bytes);
-        receiptCustody.validateBuild(cached, 'desktop-app', platform);
-        if (cached.source === source && cached.version === version && cached.continuous === continuous &&
+        // A receipt from an older asset contract (e.g. with the retired DMG) is a stale cache, not a reuse.
+        let currentContract = true;
+        try { receiptCustody.validateBuild(cached, 'desktop-app', platform); } catch { currentContract = false; }
+        if (currentContract && cached.source === source && cached.version === version && cached.continuous === continuous &&
             cached.windowsSigningPolicy === windowsSigningPolicy &&
             JSON.stringify(cached.aglitDesktopEnvironment) === JSON.stringify(environment)) {
           receiptCustody.sourceHead(root);

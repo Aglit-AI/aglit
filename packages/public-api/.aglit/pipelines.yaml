@@ -8,6 +8,7 @@ stages:
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: staging
     name: Staging
+    text: Deploy one source-bound candidate to the configured OpenOrange clients sharing the private device-hosted engine.
     command: node ../cli/bin/aglit.cjs server deploy staging --apply
     metadata:
       - label: Staging website
