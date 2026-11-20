@@ -23,7 +23,6 @@ function verifyMacBundle(bundle, environment) {
   const requirement = '=identifier "' + id + '" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"';
   return [
     ['/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', requirement, bundle]],
-    ['/usr/bin/xcrun', ['stapler', 'validate', bundle]],
   ].every(([program, args]) => spawnSync(program, args, {stdio: 'ignore', timeout: 30000}).status === 0);
 }
 

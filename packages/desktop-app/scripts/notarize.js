@@ -45,10 +45,9 @@ exports.default = async function notarizing(context) {
     signingKeychain = signing.CSC_KEYCHAIN;
     privateDesktopSigning = true;
   }
-  if (publicDesktopRelease && (process.env.APPLE_SKIP_NOTARIZE === '1' ||
-      (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' && !privateDesktopSigning) ||
+  if (publicDesktopRelease && ((process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false' && !privateDesktopSigning) ||
       process.env.SKIP_CODE_SIGNING === '1')) {
-    throw new Error('Public Mac Desktop releases require signing and notarization');
+    throw new Error('Public Mac Desktop releases require Developer ID signing');
   }
 
   if ((process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || privateDesktopSigning) &&
@@ -62,6 +61,14 @@ exports.default = async function notarizing(context) {
     } catch {
       throw new Error('Native signing provenance failed');
     }
+  }
+
+  // Desktop is installed by the CLI, which macOS does not quarantine, so
+  // Gatekeeper never asks for a ticket. Signing keeps TCC permissions stable.
+  if (publicDesktopRelease) {
+    verifyDesktopSignature(path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`));
+    log('Signed Desktop release; notarization is not used for CLI installs');
+    return;
   }
 
   // Skip if explicitly disabled
@@ -224,6 +231,14 @@ async function submitNotarization(appPath, credentials) {
   }
 
   throw new Error('Notarization failed after all retry attempts.');
+}
+
+function verifyDesktopSignature(appPath) {
+  const { spawnSync } = require('child_process');
+  const requirement = '=anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8"';
+  const verified = spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, appPath],
+    { encoding: 'utf8', timeout: 300000, maxBuffer: 1024 * 1024 });
+  if (verified.error || verified.status !== 0) throw new Error('Desktop Developer ID signature verification failed');
 }
 
 exports.notarizeDmg = async function notarizeDmg(dmgPath) {
