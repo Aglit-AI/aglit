@@ -2049,14 +2049,14 @@ export class ChatHistoryService {
         ? Math.max(1, Math.floor(options.candidateLimit))
         : undefined;
 
-    if (!candidateLimit && employeeId) {
+    if (!includeHidden && !candidateLimit && employeeId) {
       const cached = lightweight
         ? this.sessionMetadataCache.byAgentLightweight.get(employeeId)
         : this.sessionMetadataCache.byAgent.get(employeeId);
       if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
         return cached.data;
       }
-    } else if (!candidateLimit) {
+    } else if (!includeHidden && !candidateLimit) {
       const cached = lightweight
         ? this.sessionMetadataCache.allAgentsLightweight
         : this.sessionMetadataCache.allAgents;
@@ -2094,6 +2094,10 @@ export class ChatHistoryService {
           typeof sessionConfig?.employeeId === 'string' && sessionConfig.employeeId.trim().length > 0
             ? sessionConfig.employeeId.trim()
             : fallbackEmployeeId?.trim() || '';
+        // CLI promotions require a durable approval record. Keep a tool-only
+        // promotion out of ordinary history until someone actually chats there.
+        if (!includeHidden && sessionConfig?.context === 'CLI Pipeline promotion' &&
+            sessionConfig.hiddenUntilUserMessage === true && sessionConfig.userInitiated !== true) return null;
         if (!resolvedEmployeeId || (employeeId && resolvedEmployeeId !== employeeId)) {
           return null;
         }
@@ -2189,13 +2193,13 @@ export class ChatHistoryService {
     }
     const result = [...metadataByIdentity.values()];
 
-    if (!candidateLimit && employeeId) {
+    if (!includeHidden && !candidateLimit && employeeId) {
       if (lightweight) {
         this.sessionMetadataCache.byAgentLightweight.set(employeeId, { data: result, timestamp: now });
       } else {
         this.sessionMetadataCache.byAgent.set(employeeId, { data: result, timestamp: now });
       }
-    } else if (!candidateLimit) {
+    } else if (!includeHidden && !candidateLimit) {
       if (lightweight) {
         this.sessionMetadataCache.allAgentsLightweight = { data: result, timestamp: now };
       } else {
@@ -5528,6 +5532,12 @@ ${toolsList}
           coverImageAssetUri: coverImageAssetUri ?? null,
           providerSettings: {
             chatProvider: normalizedProvider,
+            ...(sessionConfig?.providerSettings?.chatEndpointId
+              ? { chatEndpointId: sessionConfig.providerSettings.chatEndpointId }
+              : {}),
+            ...(typeof sessionConfig?.providerSettings?.useModelProxy === 'boolean'
+              ? { useModelProxy: sessionConfig.providerSettings.useModelProxy }
+              : {}),
             ...(sessionConfig?.providerSettings?.reasoningEffort
               ? { reasoningEffort: sessionConfig.providerSettings.reasoningEffort }
               : {}),
@@ -6437,6 +6447,7 @@ export async function updateSessionTitle(
 export interface SessionProviderSettingsPayload {
   chatProvider?: ProviderModelSettings['chatProvider'] | null;
   chatModel?: string | null;
+  chatEndpointId?: string;
   useModelProxy?: boolean;
   reasoningEffort?: ProviderModelSettings['reasoningEffort'] | null;
   visionProvider?: ProviderModelSettings['visionProvider'] | null;
@@ -6445,9 +6456,11 @@ export interface SessionProviderSettingsPayload {
 
 export async function updateSessionProviderSettings(
   sessionPath: string,
-  providerSettings: SessionProviderSettingsPayload
+  providerSettings: SessionProviderSettingsPayload,
+  options: { requireSaved?: boolean } = {}
 ): Promise<SessionProviderSettingsPayload> {
   if (!sessionPath) {
+    if (options.requireSaved) throw new Error('Chat session is missing.');
     return providerSettings;
   }
 
@@ -6455,7 +6468,10 @@ export async function updateSessionProviderSettings(
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
     // A state patch never establishes a chat. Only its creator persists the owner.
     const existing = await readExistingSessionConfig(configPath);
-    if (!existing) return providerSettings;
+    if (!existing) {
+      if (options.requireSaved) throw new Error('Chat settings do not exist yet.');
+      return providerSettings;
+    }
     let config: SessionConfigPayload = existing;
 
     const currentProviderSettings =
@@ -6471,6 +6487,14 @@ export async function updateSessionProviderSettings(
     if (typeof providerSettings.useModelProxy === 'boolean') {
       nextProviderSettings.useModelProxy = providerSettings.useModelProxy;
     }
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'chatEndpointId')) {
+      if (providerSettings.chatEndpointId) {
+        nextProviderSettings.chatEndpointId = providerSettings.chatEndpointId;
+      } else {
+        delete nextProviderSettings.chatEndpointId;
+        if (typeof providerSettings.useModelProxy !== 'boolean') delete nextProviderSettings.useModelProxy;
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'reasoningEffort')) {
       nextProviderSettings.reasoningEffort = providerSettings.reasoningEffort ?? null;
       config.reasoningEffortOverride = providerSettings.reasoningEffort ?? null;
@@ -6485,7 +6509,7 @@ export async function updateSessionProviderSettings(
     const now = new Date().toISOString();
     config.providerSettings = nextProviderSettings as ProviderModelSettings;
     config.providerSource = 'session';
-    config.visionProviderSource = 'session';
+    if ('visionProvider' in providerSettings || 'visionModel' in providerSettings) config.visionProviderSource = 'session';
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;
@@ -6496,6 +6520,7 @@ export async function updateSessionProviderSettings(
     console.log(`✅ [SessionConfig] Updated provider settings for ${sessionPath}`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session provider settings:', error);
+    if (options.requireSaved) throw error;
   }
 
   return providerSettings;

@@ -15,7 +15,14 @@ export class SessionTodoService extends TodoRuntime {
       readSync: key => fs.readFileSync(key, 'utf8'),
       write: async (key, serialized) => {
         await fs.promises.mkdir(path.dirname(key), { recursive: true });
-        await fs.promises.writeFile(key, serialized, 'utf8');
+        const temporaryPath = `${key}.${randomUUID()}.tmp`;
+        try {
+          await fs.promises.writeFile(temporaryPath, serialized, 'utf8');
+          await fs.promises.rename(temporaryPath, key);
+        } catch (error) {
+          await fs.promises.rm(temporaryPath, { force: true }).catch(() => {});
+          throw error;
+        }
       },
     }, randomUUID);
   }

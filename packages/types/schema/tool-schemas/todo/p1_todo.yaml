@@ -110,6 +110,10 @@ $defs:
       todoId:
         type: string
         description: ID of the todo to mark.
+      manualCompletion:
+        type: boolean
+        const: true
+        description: Reserved for an authenticated human marking a todo complete in the app. Agents must supply validated evidence instead.
       proof:
         type: object
         description: >-
@@ -208,6 +212,8 @@ $defs:
       - required:
           - cancelledType
           - cancelledReason
+      - required:
+          - manualCompletion
     additionalProperties: false
   TodoViewInput:
     type: object

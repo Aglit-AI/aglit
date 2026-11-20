@@ -1771,7 +1771,8 @@ export class ChatTool extends ChatInvocationTool {
       typeof args.chat_model === 'string' && args.chat_model.trim().length > 0
         ? args.chat_model.trim()
         : null;
-    const model = explicitModel ?? agentConfig.providerSettings?.chatModel ?? null;
+    const savedProviderSettings = readSessionConfig(sessionPath)?.providerSettings;
+    const model = explicitModel ?? savedProviderSettings?.chatModel ?? agentConfig.providerSettings?.chatModel ?? null;
     const sessionProvider = normalizeProviderInput(
       readSessionConfig(sessionPath)?.providerSettings?.chatProvider
     );
@@ -4194,11 +4195,12 @@ export class ChatTool extends ChatInvocationTool {
       chatProvider: normalizedChatProvider ?? undefined,
       chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
       ...(typeof updates.useModelProxy === 'boolean' ? { useModelProxy: updates.useModelProxy } : {}),
-      ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort')
+      ...(typeof updates.chatEndpointId === 'string' ? { chatEndpointId: updates.chatEndpointId.trim() } : {}),
+      ...(Object.prototype.hasOwnProperty.call(updates, 'reasoningEffort') || typeof updates.chatEndpointId === 'string'
         ? { reasoningEffort: normalizeReasoningEffortInput(updates.reasoningEffort) ?? undefined }
         : {}),
-      visionProvider: normalizedVisionProvider ?? undefined,
-      visionModel: normalizeModelValue(updates.visionModel) ?? undefined,
+      ...('visionProvider' in updates ? { visionProvider: normalizedVisionProvider ?? undefined } : {}),
+      ...('visionModel' in updates ? { visionModel: normalizeModelValue(updates.visionModel) ?? undefined } : {}),
     };
 
     const resolvedSession = this.resolveExistingSession(employeeId, sessionId);
@@ -4210,7 +4212,7 @@ export class ChatTool extends ChatInvocationTool {
     const { sessionPath } = resolvedSession;
 
     try {
-      await updateSessionProviderSettings(sessionPath, cleanedSettings);
+      await updateSessionProviderSettings(sessionPath, cleanedSettings, { requireSaved: true });
 
       return {
         content: [

@@ -1730,6 +1730,57 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       handler: createChatViewedUpdateHandler(container.resolve(FileStorageManager)),
     },
     {
+      path: '/:sessionId/follow-up-suggestions/displayed',
+      method: 'POST',
+      handler: async (req, res) => {
+        const { sessionId } = req.params;
+        const { employeeId, revision } = req.body ?? {};
+        if (typeof employeeId !== 'string' || typeof revision !== 'string' ||
+            !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(employeeId) ||
+            !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId) ||
+            !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(revision)) {
+          return res.status(400).json({ error: 'Invalid suggestion acknowledgement' });
+        }
+        const native = customerGuestConsoleReceipt(req);
+        const remote = (req as RemoteAccessRequest).authorizedSessionEventScope;
+        const { getLocalSessionDeviceId } = await import('@aglit-ai/runtime-api/node/conversations/session-config-utils');
+        const deviceId = getLocalSessionDeviceId();
+        try {
+          if (native) {
+            await native.assertCurrent();
+            if (!native.canReadSession(sessionId, employeeId)) throw new Error('Chat access denied');
+          } else if (remote) {
+            if (remote.deviceId !== deviceId || !remote.canAccessAttention?.({ sessionId, employeeId, recipientEmails: [] })) {
+              throw new Error('Chat access denied');
+            }
+          } else {
+            const { isAuthenticatedLocalSdkRequest } = await import('../services/sdk/local-sdk-authorization');
+            if (!isAuthenticatedLocalSdkRequest(req)) throw new Error('Chat access denied');
+          }
+          const { assertCanonicalChatScope } = await import('@aglit-ai/runtime-api/node/conversations/canonical-chat-scope');
+          if (!deviceId) throw new Error('Original device required');
+          assertCanonicalChatScope({ userDataPath: storageManager.userDataPath, sessionId,
+            authorizedEmployeeId: employeeId, authorizedDeviceId: deviceId, requirePersistedScope: true });
+        } catch {
+          return res.status(403).json({ error: 'Original authenticated chat required' });
+        }
+        const { clearDisplayedFollowUpSuggestions } = await import('../services/tool/first-party-providers/system/follow-up-suggestions');
+        try {
+          const conversation = await chatHistoryService.getConversationById(sessionId, employeeId, {
+            includeMessages: false, includeToolExecutions: false,
+          });
+          if (!conversation?.sessionPath || conversation.employeeId !== employeeId) {
+            return res.status(404).json({ error: 'Conversation not found' });
+          }
+          await clearDisplayedFollowUpSuggestions(conversation.sessionPath, revision);
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('[ChatSuggestions] Acknowledgement failed', error);
+          return res.status(503).json({ error: 'Suggestion acknowledgement unavailable' });
+        }
+      },
+    },
+    {
       path: '/:sessionId',
       method: 'GET',
       handler: getChatHandler,

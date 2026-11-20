@@ -1,6 +1,7 @@
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
+import { manualTodoActor } from '../chat/todo-manual-completion';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { getAuthenticatedRemoteChannel } from '../../middleware/remote-channel-principal';
@@ -2075,6 +2076,12 @@ export class EmployeeToolExecution {
               ? (req as any).userEmail.trim()
               : '';
         const executionContext = {
+          [manualTodoActor]: toolName === 'p1_todo' && args.__userInitiated === true &&
+            _meta.source === 'user' && !isAuthenticatedLocalSdkRequest(req) &&
+            (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))) &&
+            /^[^\s@]+@[^\s@]+$/u.test(authenticatedSenderEmail) && authenticatedSenderEmail.length <= 254 &&
+            authenticatedSenderEmail.toLowerCase() !== 'api-key@aglit.ai'
+              ? authenticatedSenderEmail : undefined,
           // Only the native approval resolution above may authorize credential consumption.
           approvedExecution: approvalStatusForMetadata === 'approved',
           employeeTaskDelegation: undefined,

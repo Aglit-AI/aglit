@@ -82,7 +82,7 @@ export const useChatTodo = ({
   queuedTodoRefreshInflight,
 }: UseChatTodoParams) => {
   const refreshQueuedMessages = useCallback(
-    async (targetSessionId?: string, options?: { force?: boolean }) => {
+    async (targetSessionId?: string, options?: { force?: boolean; afterMutation?: boolean }) => {
       const activeSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
       const effectiveEmployeeId = currentSession?.employeeId ?? employeeId ?? null;
@@ -109,6 +109,10 @@ export const useChatTodo = ({
 
       const refreshKey = `${effectiveEmployeeId}:${activeSessionId}`;
       const forceRefresh = options?.force === true;
+      if (options?.afterMutation) {
+        queuedTodoRefreshCache.delete(refreshKey);
+        queuedTodoRefreshInflight.delete(refreshKey);
+      }
       for (const [key, snapshot] of queuedTodoRefreshCache.entries()) {
         if (Date.now() - snapshot.fetchedAt > QUEUED_TODO_CACHE_MAX_AGE_MS) {
           queuedTodoRefreshCache.delete(key);
@@ -131,7 +135,7 @@ export const useChatTodo = ({
       try {
         let inflight = queuedTodoRefreshInflight.get(refreshKey);
         if (!inflight) {
-          inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
+          const request: Promise<QueuedTodoSnapshot | null> = (async () => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'Load session todos from Console', {
               employeeId: effectiveEmployeeId,
               sessionId: activeSessionId,
@@ -162,11 +166,17 @@ export const useChatTodo = ({
                 typeof pendingCount === 'number' ? pendingCount : computeRemainingCount(todos),
               fetchedAt: Date.now(),
             };
+            if (queuedTodoRefreshInflight.get(refreshKey) !== request) return null;
+            const updatedCache = queuedTodoRefreshCache.get(refreshKey);
+            if (updatedCache && updatedCache !== cachedSnapshot) return updatedCache;
             queuedTodoRefreshCache.set(refreshKey, snapshot);
             return snapshot;
           })().finally(() => {
-            queuedTodoRefreshInflight.delete(refreshKey);
+            if (queuedTodoRefreshInflight.get(refreshKey) === request) {
+              queuedTodoRefreshInflight.delete(refreshKey);
+            }
           });
+          inflight = request;
           queuedTodoRefreshInflight.set(refreshKey, inflight);
         }
         const snapshot = await inflight;

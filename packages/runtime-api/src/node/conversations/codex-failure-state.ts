@@ -14,7 +14,7 @@ export function recordCodexFailureEvent(sessionPath: string, event: any): void {
   if (event?.type !== 'turn.failed' && event?.type !== 'error') return;
   const error = JSON.stringify(event.error ?? event.message ?? '');
   const kind: FailureKind | null = /token_expired|authentication|signing in|sign in|token.*expired|device_not_allowed|device is not enabled/i.test(error)
-    ? 'auth' : /\b429\b|too many requests|rate limit|quota|usage limit|purchase more credits|try again at|exceeded retry limit/i.test(error)
+    ? 'auth' : /\b429\b|too many requests|rate limit|quota|usage limit|purchase more credits|try again at/i.test(error)
       ? 'quota' : null;
   if (!kind) return;
   const file = statePath(sessionPath);
@@ -22,12 +22,19 @@ export function recordCodexFailureEvent(sessionPath: string, event: any): void {
   replaceJsonFileDurablySync(file, JSON.stringify({ kind, at: Date.now() }) + '\n');
 }
 
-export function hasRecentCodexFailure(sessionPath: string, kind: FailureKind, maxAgeMs: number): boolean {
+export function codexFailureCooldownRemaining(sessionPath: string, maxAgeMs: number, kind?: FailureKind): number {
   try {
     const state = JSON.parse(fs.readFileSync(statePath(sessionPath), 'utf8'));
-    return state.kind === kind && Number.isFinite(state.at) && state.at <= Date.now() && Date.now() - state.at < maxAgeMs;
+    const now = Date.now();
+    if (!['auth', 'quota'].includes(state.kind) || (kind && state.kind !== kind) ||
+        !Number.isFinite(state.at) || state.at > now) return 0;
+    return Math.max(0, state.at + maxAgeMs - now);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
     throw error;
   }
+}
+
+export function hasRecentCodexFailure(sessionPath: string, kind: FailureKind, maxAgeMs: number): boolean {
+  return codexFailureCooldownRemaining(sessionPath, maxAgeMs, kind) > 0;
 }

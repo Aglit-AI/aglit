@@ -47,7 +47,6 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import {
   AnchoredDialog,
   anchoredDialogPrimaryButtonClassName,
-  anchoredDialogSecondaryButtonClassName,
 } from '../../AnchoredDialog';
 import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
 import {
@@ -56,7 +55,7 @@ import {
 } from '../FormattedToolRequestAndResponse';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 
-const TODOS_PER_PAGE = 12;
+const TODO_BATCH_SIZE = 12;
 const EMPTY_TOOL_EXECUTIONS: ToolExecutionRecord[] = [];
 const glassSurfaceClassName =
   'relative overflow-hidden rounded-[18px] border border-neutral-200 bg-white shadow-[0_10px_30px_-24px_rgba(15,23,42,0.32)]';
@@ -338,7 +337,7 @@ const TodoItemCard = memo(function TodoItemCard({
               </div>
             )}
           </div>
-          {item.status === 'completed' && item.proof && !isManualUserCompletionProof && (
+          {item.status === 'completed' && item.proof && (!isManualUserCompletionProof || proofFrameSrc) && (
             <div className="w-full overflow-hidden border-t border-neutral-200 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
               <div
                 {...(canExpandProofStream ? { role: 'button', tabIndex: 0 } : {})}
@@ -358,7 +357,7 @@ const TodoItemCard = memo(function TodoItemCard({
                   <div className={`${glassInsetClassName} overflow-hidden`}>
                     <ExpandableSecureImage
                       src={proofFrameSrc}
-                      alt={`${proofLabel} screenshot proof`}
+                      alt={isManualUserCompletionProof ? item.proof.description || proofLabel : `${proofLabel} screenshot proof`}
                       dialogTitle={item.content}
                       containerClassName="w-full"
                       className="block h-auto w-full object-contain"
@@ -463,19 +462,19 @@ export const TodoListDialog = memo(function TodoListDialog({
 
   const [newTodoContent, setNewTodoContent] = useState('');
   const [isAddingTodo, setIsAddingTodo] = useState(false);
-  const [currentPage, setCurrentPage] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(TODO_BATCH_SIZE);
   const [selectedToolExecution, setSelectedToolExecution] = useState<ToolExecutionRecord | null>(
     null
   );
   const addTodoInputRef = useRef<HTMLInputElement>(null);
   const todoListRef = useRef<HTMLDivElement>(null);
+  const olderTodosRef = useRef<HTMLDivElement>(null);
+  const initializedListRef = useRef<HTMLDivElement | null>(null);
+  const prependScrollRef = useRef<{ top: number; height: number } | null>(null);
 
   useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    setCurrentPage(0);
-  }, [isOpen]);
+    setVisibleCount(TODO_BATCH_SIZE);
+  }, [isOpen, sessionId]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -492,46 +491,36 @@ export const TodoListDialog = memo(function TodoListDialog({
     };
   }, [isOpen]);
 
-  useEffect(() => {
-    const total = todos?.length ?? 0;
-    const totalPages = Math.max(1, Math.ceil(total / TODOS_PER_PAGE));
-    setCurrentPage(prev => Math.min(prev, totalPages - 1));
-  }, [todos?.length]);
+  const totalTodos = todos?.length ?? 0;
+  const hasOlderTodos = totalTodos > visibleCount;
+  const visibleTodos = useMemo(() => todos?.slice(-visibleCount) ?? [], [todos, visibleCount]);
 
-  const pagination = useMemo(() => {
-    const allTodos = todos ?? [];
-    const total = allTodos.length;
-    const totalPages = Math.max(1, Math.ceil(total / TODOS_PER_PAGE));
-    const safePage = Math.min(Math.max(0, currentPage), totalPages - 1);
-    const end = total - safePage * TODOS_PER_PAGE;
-    const start = Math.max(0, end - TODOS_PER_PAGE);
-    return {
-      items: allTodos.slice(start, end),
-      total,
-      totalPages,
-      page: safePage,
-      start,
-      end,
-    };
-  }, [todos, currentPage]);
-
-  const visibleTodos = pagination.items;
-
-  // Scroll to newest page bottom, older pages top.
   useLayoutEffect(() => {
-    if (isOpen && todoListRef.current) {
-      const node = todoListRef.current;
-      requestAnimationFrame(() => {
-        const targetTop = pagination.page === 0 ? node.scrollHeight : 0;
-        node.scrollTo({
-          top: targetTop,
-          behavior: 'auto',
-        });
-      });
+    const list = todoListRef.current;
+    const previousScroll = prependScrollRef.current;
+    prependScrollRef.current = null;
+    if (!list || initializedListRef.current !== list) {
+      initializedListRef.current = list;
+      if (list) list.scrollTop = list.scrollHeight;
+    } else if (previousScroll) {
+      list.scrollTop = previousScroll.top + list.scrollHeight - previousScroll.height;
     }
-  }, [isOpen, visibleTodos.length, pagination.page]);
+  }, [isOpen, sessionId, visibleCount, totalTodos]);
 
-  const hasQueuedMessages = Array.isArray(todos) && todos.length > 0;
+  useEffect(() => {
+    const list = todoListRef.current;
+    const sentinel = olderTodosRef.current;
+    if (!isOpen || !list || !sentinel || !hasOlderTodos) return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting || prependScrollRef.current) return;
+      observer.disconnect();
+      prependScrollRef.current = { top: list.scrollTop, height: list.scrollHeight };
+      setVisibleCount(visibleCount + TODO_BATCH_SIZE);
+    }, { root: list, rootMargin: '64px 0px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [isOpen, sessionId, hasOlderTodos, visibleCount]);
 
   /** Find live stream for a proof based on the tool execution's windowId */
   const getProofStream = useCallback(
@@ -688,23 +677,6 @@ export const TodoListDialog = memo(function TodoListDialog({
     [getProofStream, getProofTimestamp, sessionId]
   );
 
-  // Memoize summary statistics
-  const todoSummary = useMemo(() => {
-    if (!todos || todos.length === 0) {
-      return { total: 0, completed: 0, cancelled: 0, pending: 0, inProgress: 0, resolved: 0 };
-    }
-    const total = todos.length;
-    const completed = todos.filter(i => i.status === 'completed').length;
-    const cancelled = todos.filter(i => i.status === 'cancelled').length;
-    const pending = todos.filter(i => i.status === 'pending').length;
-    const inProgress = todos.filter(
-      i => i.status === 'in_progress' || i.status === 'processing'
-    ).length;
-    return { total, completed, cancelled, pending, inProgress, resolved: completed + cancelled };
-  }, [todos]);
-
-  const canPageToOlder = pagination.page < pagination.totalPages - 1;
-  const canPageToNewer = pagination.page > 0;
   const handleViewToolExecution = useCallback(
     (executionId: string) => {
       const execution = effectiveToolExecutions.find(entry => entry.id === executionId) ?? null;
@@ -737,21 +709,6 @@ export const TodoListDialog = memo(function TodoListDialog({
             description={t('chat.todoListDescription')}
             widthClassName="w-full"
             compact={true}
-            headerExtra={
-              hasQueuedMessages ? (
-                <div className="flex flex-wrap gap-1.5">
-                  <span className={glassBadgeClassName}>{todoSummary.total}</span>
-                  <span
-                    className={`${glassBadgeClassName} border-emerald-200 bg-emerald-50 text-emerald-700`}
-                  >
-                    {`${todoSummary.completed} ${t('chat.todoStatus.done')}`}
-                  </span>
-                  <span className={`${glassBadgeClassName} border-sky-200 bg-sky-50 text-sky-700`}>
-                    {`${todoSummary.pending + todoSummary.inProgress} ${t('chat.todoStatus.inProgress')}`}
-                  </span>
-                </div>
-              ) : null
-            }
             bodyClassName="px-3 py-3 sm:px-4 sm:py-4"
             footerClassName="px-3 py-3 sm:px-4 sm:py-4"
             footer={
@@ -789,77 +746,35 @@ export const TodoListDialog = memo(function TodoListDialog({
               ) : null
             }
           >
-            <div className="flex min-h-0 max-h-[54vh] flex-col">
-              {hasQueuedMessages ? (
-                <div
-                  className={`${glassSurfaceClassName} flex min-h-[144px] flex-1 flex-col bg-neutral-50/70`}
-                >
-                  <div
-                    ref={todoListRef}
-                    className="relative min-h-0 grow overflow-y-scroll overscroll-contain"
-                  >
-                    <div className="space-y-2 p-2.5">
-                      {visibleTodos.map(item => (
-                        <TodoItemCard
-                          key={item.id}
-                          item={item}
-                          proofStream={proofStreamsMap.get(item.id) ?? null}
-                          proofExecution={proofExecutionsMap.get(item.id) ?? null}
-                          onViewProof={handleViewProof}
-                          onViewToolExecution={handleViewToolExecution}
-                          onCancelTodo={onCancelTodo}
-                          onMarkTodoDone={onMarkTodoDone}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  <div className="relative border-t border-neutral-200 bg-white/80 px-2.5 py-2 text-[10px] text-neutral-500">
-                    <div className="flex items-center justify-between gap-2">
-                      <span>
-                        {t('chat.todoSummary', {
-                          total: todoSummary.total,
-                          resolved: todoSummary.resolved,
-                          completed: todoSummary.completed,
-                          cancelled: todoSummary.cancelled,
-                          remaining: todoSummary.pending + todoSummary.inProgress,
-                        })}
-                      </span>
-                      {pagination.totalPages > 1 && (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCurrentPage(page => Math.min(page + 1, pagination.totalPages - 1))
-                            }
-                            disabled={!canPageToOlder}
-                            className={`${anchoredDialogSecondaryButtonClassName} px-2 py-1 text-[10px]`}
-                          >
-                            Older
-                          </button>
-                          <span className="text-[10px] text-neutral-400">
-                            {pagination.start + 1}-{pagination.end} / {pagination.total}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setCurrentPage(page => Math.max(page - 1, 0))}
-                            disabled={!canPageToNewer}
-                            className={`${anchoredDialogSecondaryButtonClassName} px-2 py-1 text-[10px]`}
-                          >
-                            Newer
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+            {totalTodos > 0 ? (
+              <div
+                key={sessionId}
+                ref={todoListRef}
+                className="relative max-h-[54vh] overflow-y-auto overscroll-contain [overflow-anchor:none]"
+              >
+                {hasOlderTodos && (
+                  <div ref={olderTodosRef} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px" />
+                )}
+                <div className="space-y-2">
+                  {visibleTodos.map(item => (
+                    <TodoItemCard
+                      key={item.id}
+                      item={item}
+                      proofStream={proofStreamsMap.get(item.id) ?? null}
+                      proofExecution={proofExecutionsMap.get(item.id) ?? null}
+                      onViewProof={handleViewProof}
+                      onViewToolExecution={handleViewToolExecution}
+                      onCancelTodo={onCancelTodo}
+                      onMarkTodoDone={onMarkTodoDone}
+                    />
+                  ))}
                 </div>
-              ) : (
-                <div
-                  className={`${glassSurfaceClassName} px-3 py-8 text-center text-[11px] text-neutral-500`}
-                >
-                  <div className="relative">{t('chat.noTasksYet')}</div>
-                </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="px-3 py-8 text-center text-[11px] text-neutral-500">
+                {t('chat.noTasksYet')}
+              </div>
+            )}
           </AnchoredDialog>
         </div>
       </div>
