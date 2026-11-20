@@ -1,5 +1,5 @@
 import type { CallToolResult } from '@aglit-ai/types';
-import { DEFAULT_AGENT_HINTS, resolveAgentHints, type AgentHint } from '@aglit-ai/types';
+import { DEFAULT_AGENT_HINTS, resolveAgentHints, matchesAgentHintCondition, type AgentHint } from '@aglit-ai/types';
 
 const REMINDER_PROBABILITY = 0.2;
 
@@ -35,7 +35,8 @@ export const attachTodoProgressHints = (
 ): CallToolResult => {
   const checkpoint = isTodoCompletionCheckpoint(options.toolId, options.action);
   const selected = resolveAgentHints(options.hints).filter((hint, index) => {
-    if (!hint.enabled || hint.trigger === 'message_send') return false;
+    if (!hint.enabled || hint.trigger === 'message_send' ||
+      !matchesAgentHintCondition(hint, options.hasUnresolvedTodos)) return false;
     if (hint.id === 'live-stream-thumbnail') {
       const hasFocusableThumbnail = result.structuredContent?.focusSupported === true &&
         typeof result.structuredContent.imageAssetUri === 'string';

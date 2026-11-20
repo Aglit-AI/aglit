@@ -24,7 +24,7 @@ import {
 import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { MAX_REQUEST_ATTACHMENT_BYTES, persistRequestAttachments } from './request-attachments';
 import { queueProviderFollowUp } from './queue-provider-follow-up';
-import { withMessageSenderContext } from '../chat/message-sender-context';
+import { withMessageSenderContext, hasUnresolvedSessionTodos } from '../chat/message-sender-context';
 import { resolveAuthenticatedMessageAuthor } from '../chat/authenticated-message-author';
 import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
@@ -344,27 +344,6 @@ function resumeProviderSession(
   message?: string
 ): ReturnType<typeof resumePausedSession> {
   return resumePausedSession(sessionId, message);
-}
-
-function hasUnresolvedSessionTodos(sessionPath: string): boolean {
-  try {
-    const todoPath = path.join(sessionPath, 'todo-list.json');
-    if (!fs.existsSync(todoPath)) {
-      return false;
-    }
-    const parsed = JSON.parse(fs.readFileSync(todoPath, 'utf-8')) as {
-      items?: Array<{ status?: unknown }>;
-    };
-    if (!Array.isArray(parsed.items)) {
-      return false;
-    }
-    return parsed.items.some(item => {
-      const status = typeof item?.status === 'string' ? item.status.trim().toLowerCase() : '';
-      return status !== 'completed' && status !== 'done' && status !== 'cancelled';
-    });
-  } catch {
-    return false;
-  }
 }
 
 function resolveSuccessfulSystemToolInvocation(
@@ -1792,9 +1771,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const messageHints = !hidden && !suppressUserMessageLog && authenticatedUserAuthor
         ? (await employeeManagementService.getAgent(employeeId, { skipProviderHydration: true }))?.hints
         : undefined;
-      const attributeHumanMessage = (message: string): string =>
+      const attributeHumanMessage = (message: string, attributedSessionId: string): string =>
         !hidden && !suppressUserMessageLog && authenticatedUserAuthor
-          ? withMessageSenderContext(message, authenticatedUserAuthor, null, undefined, false, messageHints)
+          ? withMessageSenderContext(message, authenticatedUserAuthor, null, undefined, false, messageHints,
+              hasUnresolvedSessionTodos(resolveSessionPath(storageManager, { employeeId, sessionId: attributedSessionId })))
           : message;
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
@@ -1991,7 +1971,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
           targetSessionId,
-          attributeHumanMessage(prefixedQuery),
+          attributeHumanMessage(prefixedQuery, targetSessionId),
           { displayMessage: userQuery }
         );
         if (delivered) {
@@ -2009,7 +1989,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // If the prewarm invocation is still active but its receiver isn't registered yet,
         // queue the message for immediate delivery.
         if (awaitingOnDisk) {
-          pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(prefixedQuery), {
+          pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(prefixedQuery, targetSessionId), {
             displayMessage: userQuery,
           });
           await updateSessionPrewarmState(sessionPath, {
@@ -2099,7 +2079,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             });
           },
           deliver: message =>
-            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(message), {
+            pendingUserMessageService.queue(targetSessionId, attributeHumanMessage(message, targetSessionId), {
               displayMessage: trimmedQuery,
               idempotencyKey: userTurnId,
             }),
@@ -2391,7 +2371,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   if (!hasPendingMessage) {
                     pendingUserMessageService.queue(
                       sessionId,
-                      attributeHumanMessage(trimmedQuery),
+                      attributeHumanMessage(trimmedQuery, sessionId),
                       {
                         displayMessage: trimmedQuery,
                         source: 'tool_rejection_reason',
@@ -4312,7 +4292,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const rawUserQuery = nativeVoicePreparation ? '' : voiceMode
         ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
-      let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery);
+      let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery, sessionId);
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
       const effectivePrompt = buildAttemptPrompt();
