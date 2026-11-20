@@ -55,7 +55,11 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
       (process.platform === 'darwin' && (directory.uid !== process.getuid() ||
         (directory.mode & 0o022)))) throw new Error('Owned canonical host build directory required');
   const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
-  const inheritedPipeline = inheritsPipelineBuild() || inheritsPackageBuild();
+  // The Windows native package job already wraps this process in both canonical queues.
+  // Keep their actual owners visible to compile.cjs when it verifies the process ancestry.
+  const packageBuild = inheritsPackageBuild();
+  const inheritedPipeline = (process.platform !== 'win32' || !packageBuild) &&
+    (packageBuild || inheritsPipelineBuild());
   const inheritedWindowsQueues = process.platform === 'win32' && !inheritedPipeline &&
     (process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID !== undefined ||
       ['AGLIT_LOW_RESOURCE_LEASE_HELD', 'AGLIT_LOW_RESOURCE_ACTIVE'].some(name =>
