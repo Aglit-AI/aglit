@@ -155,6 +155,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (attempt.logRef === null) {
       if (typeof attempt.resultPreview === 'string') {
         const saved = element('details');
+        saved.open = openLogs.has(key);
+        saved.ontoggle = () => { if (saved.open) openLogs.add(key); else openLogs.delete(key); };
         append(saved, element('summary', 'View logs'), element('pre', attempt.resultPreview, 'mono'));
         append(panel, saved);
       }
