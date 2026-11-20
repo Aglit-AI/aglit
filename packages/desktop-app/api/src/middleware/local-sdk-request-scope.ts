@@ -115,6 +115,20 @@ export async function admitLocalSdkRequestScope(req:Request,res:Response,operati
   const nativeDesktopPresentation=['listEmployeeStreamDevices','startDesktopLiveStream','stopDesktopLiveStream','getSessionLiveStreams','getLiveStreamState'].includes(operationId)&&
     desktopPresentationIds.has(params.sessionId);
 
+  // Registered capture is published by the original native host for an existing
+  // signaling session. Its presentation ID is synthetic, not a persisted chat.
+  const isOriginalRegisteredCapture = (sessionId: string): boolean => {
+    if (!['getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame'].includes(operationId) ||
+        sessionId !== params.sessionId || !desktopPresentationIds.has(sessionId) ||
+        typeof params.webrtcSessionId !== 'string') return false;
+    const rtc = container.resolve(RemoteDesktopWebRtcService).getSession(params.webrtcSessionId);
+    return Boolean(rtc && rtc.chatSessionId === sessionId && rtc.employeeId === receipt.employeeId &&
+      typeof rtc.target?.registeredDeviceId === 'string' &&
+      registeredDeviceAllowed(rtc.target.registeredDeviceId) &&
+      rtc.target.primaryLaptopDeviceId === deviceId &&
+      typeof inventoryPartition === 'string' && rtc.target.attachmentOwnerKey === inventoryPartition);
+  };
+
   const snapshot=JSON.stringify(local?configuration:installed);
   const canReadTask = (task: Task): boolean =>
     getTaskDefinitionEmployeeId(task) === receipt.employeeId;
@@ -292,6 +306,7 @@ export async function admitLocalSdkRequestScope(req:Request,res:Response,operati
       selectedRtc.employeeId===receipt.employeeId;
     for(const sessionId of sessions){
       if(nativeDevicePreview&&sessionId==='device-latest-frame')continue;
+      if(isOriginalRegisteredCapture(sessionId))continue;
       if(sessionId===desktopSessionId&&(nativeConnect||nativeRtc)||nativeDesktopPresentation&&sessionId===params.sessionId)continue;
       assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
         authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
@@ -347,6 +362,7 @@ export async function admitLocalSdkRequestScope(req:Request,res:Response,operati
     canReadTask,
     canReadSession:(sessionId:string,employeeId:string)=>{
       if(employeeId!==receipt.employeeId)return false;
+      if(isOriginalRegisteredCapture(sessionId))return true;
       if(nativeDesktopPresentation&&sessionId===params.sessionId)return true;
       try{assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedEmployeeId:receipt.employeeId,requirePersistedScope:true,authorizedDeviceId:deviceId});return true;}catch{return false;}
     }});
