@@ -207,7 +207,8 @@ aglit repos rename ./website --name "Company website"
 aglit repos remove ./website
 ```
 
-**Aglit Drive** is backed by `~/aglit-ai/`. Copy a folder directly into
+**Aglit Drive** uses `~/aglit-ai/` in Production, `~/aglit-ai-dev/` in Dev, and
+`~/aglit-ai-staging/` in Staging. Copy a folder directly into
 the drive to register it for sync, or use `aglit repos register DIRECTORY`
 to sync an existing folder in place. `aglit repos init` can create a new
 directory. Both commands use the current directory if you omit the path.

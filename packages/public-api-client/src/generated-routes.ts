@@ -459,6 +459,36 @@ export interface GeneratedPublicApiRoutes {
   "computerNames": Record<string, string>;
 };
   };
+  '/team/membership': {
+    input: {
+  "action": "leave" | "decline";
+  "teamId": string;
+  "expectedRevision": number;
+};
+    output: {
+  "teamId": string;
+  "status": string;
+};
+  };
+  '/team/retire': {
+    input: {
+  "teamId": string;
+  "expectedRevision": number;
+};
+    output: {
+  "teamId": string;
+  "status": string;
+};
+  };
+  '/team/retirement': {
+    input: {
+  "deviceId": string;
+};
+    output: {
+  "deviceId": string;
+  "teamId": string | null;
+};
+  };
   '/team/setup': {
     input: components['schemas']['AccountTeamSetup'];
     output: components['schemas']['TeamManagementTeam'];
@@ -1662,6 +1692,30 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["teamId"],
+  },
+  '/team/membership': {
+    pathTemplate: '/team/membership',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","teamId","expectedRevision"],
+  },
+  '/team/retire': {
+    pathTemplate: '/team/retire',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["teamId","expectedRevision"],
+  },
+  '/team/retirement': {
+    pathTemplate: '/team/retirement',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/team/setup': {
     pathTemplate: '/team/setup',

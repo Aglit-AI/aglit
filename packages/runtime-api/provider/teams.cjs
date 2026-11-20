@@ -19,11 +19,15 @@ function createTeamAccessClient(request) {
     },
   };
 }
+function isPersonalTeam(team) {
+  return team.kind === 'personal' || (team.kind === undefined && team.teamId.startsWith('personal:'));
+}
 function formatTeamDisplayName(name, ownerEmail) {
   const owner = typeof ownerEmail === 'string' ? ownerEmail.trim() : '';
   return owner ? `${owner}'s ${name.trim()}` : name.trim();
 }
-module.exports = { createTeamAccessClient, formatTeamDisplayName };
+const noApprovalDevicesMessage = 'No trusted computer could receive the approval request. Bring a trusted computer online and retry. If every original computer is permanently gone, create a new team on a newly registered computer. A team admin can retire the old team once its data is no longer needed.';
+module.exports = { createTeamAccessClient, isPersonalTeam, formatTeamDisplayName, noApprovalDevicesMessage };
 
 /** One physical code authorizes this client. Existing team trust authorizes
  * peers; the issuer broadcasts, and the client carries its signed grant offline.
@@ -47,7 +51,7 @@ function createTeamEnrollmentClient(adapter) {
           try { await adapter.requestCode?.(proposal, peer.deviceId); requested.push(peer.deviceId); }
           catch { /* Offline computers do not block approval on an available peer. */ }
         });
-        if (!requested.length) throw Error('No trusted computers are online. Retry when one returns.');
+        if (!requested.length) throw Error(noApprovalDevicesMessage);
         const next = { approvals: [], activated: [], requested };
         await adapter.save?.(next);
         return { ...next, pending: [], complete: false };

@@ -19,7 +19,10 @@ function storeDirectory() {
  return process.env.AGLIT_DEPLOY_SECRETS_DIR || path.join(os.homedir(), '.aglit-ai', 'deploy', 'secrets');
 }
 function assertOutsideSyncedDrive(directory) {
- for (const root of [path.join(os.homedir(), 'aglit-ai'), path.join(os.homedir(), '.aglit-ai', 'drive')]) {
+ const roots = ['', '-dev', '-staging'].flatMap(suffix => [
+  path.join(os.homedir(), 'aglit-ai' + suffix), path.join(os.homedir(), '.aglit-ai', 'drive' + suffix),
+ ]);
+ for (const root of roots) {
   const relative = path.relative(root.toLowerCase(), path.resolve(directory).toLowerCase());
   if (!relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
    fail('DEPLOYER_FILE_IN_SYNC');

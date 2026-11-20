@@ -53,7 +53,6 @@ if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || install
       receipt.profile !== profile || (receipt.environment || 'production') !== environment.name ||
       !same(fs.realpathSync(receipt.executable), fs.realpathSync(process.execPath)))
     throw new Error('Computer Use installation identity differs');
-  if (!same(fs.realpathSync(profile), profile) || fs.lstatSync(profile).isSymbolicLink()) throw new Error('Original Computer Use profile required');
   if (identity) {
     // The CLI checks the publisher before installation. Reconstructing an OS
     // login-item launch must additionally reject a differently branded payload.
@@ -82,6 +81,8 @@ if (!process.argv.includes('--aglit-mini-computer-cli') && (requested || install
     process.env.AGLIT_CLI_ENVIRONMENT = identity.environment;
   }
   if (development) Object.assign(process.env, require('../shared/computer-use-development.cjs').resolveComputerUseDevelopmentNativeEnvironment());
+  require('../shared/retired-computer-reset.cjs').finish(root, profile, development ? 'dev' : environment.name);
+  if (!same(fs.realpathSync(profile), profile) || fs.lstatSync(profile).isSymbolicLink()) throw new Error('Original Computer Use profile required');
   if (!requested) process.argv.push('--computer-use');
   const portsFile = path.join(root, 'runtime-ports.json');
   const scopedPorts = identity ? [identity.apiPort, identity.apiPort + 1, identity.apiPort + 2, identity.apiPort + 3, identity.apiPort + 4] : null;

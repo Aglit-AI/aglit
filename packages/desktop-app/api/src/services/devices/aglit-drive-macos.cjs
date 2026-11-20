@@ -13,7 +13,7 @@ function resolvedPath(url) {
 }
 function existing(url) { return resolvedPath(url) === ObjC.unwrap(target.URLByResolvingSymlinksInPath.path); }
 function install(directory) {
- const filename = directory + '/Aglit Drive';
+ const filename = directory + '/' + ObjC.unwrap(env.objectForKey('AGLIT_DRIVE_LABEL'));
  const url = $.NSURL.fileURLWithPath(filename);
  const present = fm.fileExistsAtPath(filename);
  if (present && existing(url)) return {status:'ready',shortcut:filename,action:'unchanged'};

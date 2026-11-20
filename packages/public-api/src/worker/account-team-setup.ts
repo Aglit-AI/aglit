@@ -53,8 +53,8 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     if (existing?.ownerUserId && existing.ownerUserId !== actor.userId) throw new TeamPolicyError('Account team owner required');
   }
   if (new Set([...(existing?.deviceIds ?? []), ...body.deviceIds as string[]]).size > 50) throw new TeamPolicyError('Team computer limit reached', 409);
-  const team: TeamDefinition = {
-    kind: 'managed', ownerUserId: actor.userId, teamId: (body.teamId as string | undefined) ?? body.requestId,
+  let team: TeamDefinition = {
+    kind: 'managed', ownerUserId: actor.userId, teamId: (body.teamId as string | undefined) ?? crypto.randomUUID(),
     teamName: body.teamName.trim(), companyId,
     managerDeviceId: existing?.managerDeviceId ?? manager.deviceId, managerEmployeeId: existing?.managerEmployeeId ?? employeeId, managerName: existing?.managerName ?? manager.deviceName,
     managerEmail: existing?.managerEmail ?? manager.agentEmailBoxes?.[0]?.emailAlias ?? actor.email,
@@ -63,8 +63,14 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     deviceEmployeeIds: { ...existing?.deviceEmployeeIds, [manager.deviceId]: employeeId },
     initialAdmins: existing?.initialAdmins ?? existingPolicy?.members.filter(member => member.status === 'accepted' && member.role === 'team_admin').map(member => member.email) ?? [actor.email],
   };
-  try { await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team, requirePersonal: body.teamId === undefined }); }
+  try {
+    const [registered] = await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team, requirePersonal: body.teamId === undefined });
+    if (!registered) throw Error('Team setup unavailable');
+    team = registered;
+  }
   catch (error) {
+    if (error instanceof Error && /Team setup request (identity conflict|was retired)/.test(error.message))
+      throw new TeamPolicyError(error.message, 409);
     if (error instanceof Error && error.message.includes('Team name already exists for this owner'))
       throw new TeamPolicyError('A team with this name already exists for this owner', 409);
     if (error instanceof Error && error.message.includes('Computer is no longer assigned to Personal Team'))

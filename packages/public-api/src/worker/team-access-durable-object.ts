@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import { DurableObject } from 'cloudflare:workers';
-import type { TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, type TeamDefinition } from './team-access-catalog';
+import type { TeamAccessEnv } from './team-access-state';
 import { AccountTeamDirectory, type TeamDirectoryOperation } from './account-team-directory';
 import {
   TeamAccessState,
@@ -15,6 +16,17 @@ import {
 export class TeamAccessDurableObject extends DurableObject {
   private readonly accountDirectory = new AccountTeamDirectory(this.ctx as unknown as ConstructorParameters<typeof AccountTeamDirectory>[0]);
   directory(operation: TeamDirectoryOperation) { return this.accountDirectory.run(operation); }
+  retiredEnrollment(ownerId: string, deviceId: string) { return this.accountDirectory.retiredEnrollment(ownerId, deviceId); }
+  async alarm() {
+    const record = await this.ctx.storage.get<{ teamId: string; actor: { userId: string; email: string } }>('pending-directory-retirement');
+    if (!record) return;
+    // Keep a recovery attempt scheduled even if the directory is unavailable
+    // longer than the platform's automatic alarm retry window.
+    await this.ctx.storage.setAlarm(Date.now() + 60000);
+    await accountTeamDirectory(this.env as TeamAccessEnv, {action: 'retire', ...record});
+    await this.ctx.storage.delete('pending-directory-retirement');
+    await this.ctx.storage.deleteAlarm();
+  }
   async existingPolicy() { return this.ctx.storage.get('policy'); }
   // The Workers RPC base and the original policy use different declaration packages
   // for the same runtime context. Keep that compatibility adaptation at this boundary.

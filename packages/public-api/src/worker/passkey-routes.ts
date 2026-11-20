@@ -2,6 +2,7 @@ import { ACCOUNT_PASSKEY_WEB_ORIGINS } from '@aglit-ai/types';
 import type { Context, Next } from 'hono';
 import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest } from '../services/passkey-service';
 import type { AuthorizationService, AuthSession } from '../services/authorization-service';
+import { provisionLoginTeam } from './team-access-catalog';
 import { passkeyPage } from './passkey-page';
 const ticketPattern = /^([a-f0-9]{64})\.([a-f0-9-]{36})\.([a-f0-9-]{36})$/;
 const PREFIX = '/api/users/auth/passkeys/';
@@ -68,6 +69,8 @@ export async function gatePasskeyLogin(c: Context, next: Next) {
     // Do not release cookies, provider tokens, user metadata or an unverified session.
     c.res = new Response(response.body, { status: response.status, headers: response.headers });
     c.res.headers.delete('Set-Cookie');
+  } else if (path !== '/refresh-token') {
+    await provisionLoginTeam(c.env, session);
   }
 }
 export async function handlePasskeyPublic(c: Context) {
@@ -97,6 +100,7 @@ export async function handlePasskeyPublic(c: Context) {
   if (mode === 'login') {
     const session = await auth(c).validateSession(payload.sessionId as string, { allowUnverifiedPasskey: true, throwOnUnavailable: true });
     if (!session || accountPasskeyId(session.email) !== accountId) return c.json({ error: 'Session expired. Sign in again.' }, 401);
+    await provisionLoginTeam(c.env, session);
     session.passkeyVersion = version;
     session.passkeyVerifiedAt = new Date().toISOString();
     payload.sessionId = auth(c).toSessionCookieValue(session);

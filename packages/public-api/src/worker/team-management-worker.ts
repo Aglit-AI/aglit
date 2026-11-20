@@ -1,6 +1,7 @@
+import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { accountTeamDirectory, accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
+import { accountTeamDirectory, accountTeams, retiredEnrollment, teamDefinition, type TeamDefinition } from './team-access-catalog';
 import {
   isIndividualEmail, MAX_TEAM_POOL_ACCOUNTS, requestTeamAccountPool, requestTeamPolicy, requestTeamTaskIds, TeamPolicyError,
   type TeamAccessEnv, type TeamAccountPoolReference, type TeamPolicyView,
@@ -20,7 +21,8 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
   const policy = await requestTeamPolicy<TeamPolicyView>(env, team, { action: 'view', email });
   const taskIds = await requestTeamTaskIds(env, team, { action: 'read', email });
   return {
-    companyId: team.companyId, canManage: policy.canManage,
+    companyId: team.companyId, kind: team.kind ?? 'managed', canManage: policy.canManage,
+    canLeave: !policy.canManage,
     emailDeliveryAvailable: hasGmailSendCredentials(env),
     canManageDevices: policy.canManage && team.ownerUserId === userId,
     ...(team.managerDeviceId ? { managerDeviceId: team.managerDeviceId } : {}),
@@ -28,7 +30,7 @@ async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, 
     taskIds: { prefix: taskIds.prefix, nextNumber: taskIds.nextNumber, revision: taskIds.revision },
     agents: team.deviceIds.map(deviceId => ({ deviceId,
       name: team.deviceNames?.[deviceId] ?? deviceId })),
-    members: policy.members.map(member => ({ scope: 'team', email: member.email, role: member.role, status: member.status,
+    members: policy.members.map(member => ({ scope: 'team', isSelf: member.email === email, email: member.email, role: member.role, status: member.status,
       ...(member.invitedBy ? { invitedBy: member.invitedBy } : {}),
       ...(member.acceptedAt ? { acceptedAt: member.acceptedAt } : {}),
       ...(member.delivery ? { delivery: member.delivery } : {}),
@@ -166,13 +168,64 @@ teamManagementApp.post('/api/team/enrollment', async c => {
     const identities = await Promise.all(team.deviceIds.slice(offset, offset + 4)
       .map(deviceId => enrolledComputerIdentity(c.env, deviceId, { requireEnabled: true })));
     for (const identity of identities) {
-      if (!identity || identity.ownerUserId !== team.ownerUserId) return c.json({ error: 'Computer identity unavailable' }, 503);
+      // This endpoint discovers candidates for client pairing. Native devices authenticate
+      // the actual issuer and enforce the approved roster for security changes.
+      if (!identity || identity.ownerUserId !== team.ownerUserId) continue;
       computers.push({ deviceId: identity.deviceId, publicKey: createPublicKey(identity.publicKey)
         .export({ type: 'spki', format: 'der' }).toString('base64') });
     }
   }
+  if (!computers.length) return c.json({ error: noApprovalDevicesMessage }, 503);
   return c.json({ proposal: { teamId: team.teamId, requestId: crypto.randomUUID(), computers },
     computerNames: team.deviceNames ?? {} });
+});
+teamManagementApp.get('/api/team/retirement', async c => {
+  const actor = getTeamManagementActor(c)!;
+  const deviceId = c.req.query('deviceId');
+  if (!deviceId || !/^[a-z0-9][a-z0-9-]{0,127}$/.test(deviceId)) return c.json({ error: 'Invalid computer identity' }, 400);
+  const teamId = await retiredEnrollment(c.env, actor.userId, deviceId);
+  c.header('Cache-Control', 'private, no-store');
+  return c.json({ deviceId, teamId });
+});
+teamManagementApp.post('/api/team/retire', async c => {
+  if (c.req.header('Origin') !== new URL(c.req.url).origin)
+    return c.json({ error: 'Same-origin team deletion required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 512) return c.json({ error: 'Invalid team deletion' }, 400);
+  let body: {teamId?: unknown; expectedRevision?: unknown};
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid team deletion' }, 400); }
+  if (!body || Object.keys(body).sort().join(',') !== 'expectedRevision,teamId' ||
+      !validTeamPoolIdentity(body.teamId) || !validTeamPoolRevision(body.expectedRevision))
+    return c.json({ error: 'Invalid team deletion' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const team = await teamDefinition(c.env, body.teamId);
+  if (team) {
+    await requestTeamPolicy(c.env, team, { action: 'retire', email: actor.email, actorUserId: actor.userId, expectedRevision: body.expectedRevision });
+    await accountTeamDirectory(c.env, { action: 'retire', teamId: team.teamId, actor });
+  }
+  return c.json({ teamId: body.teamId, status: 'absent' as const });
+});
+teamManagementApp.post('/api/team/membership', async c => {
+  const origin = c.req.header('Origin');
+  const auth = (c as import('hono').Context).get('authContext') as { source?: string };
+  if ((origin || auth.source === 'session') && origin !== new URL(c.req.url).origin)
+    return c.json({ error: 'Same-origin membership change required' }, 403);
+  const text = await c.req.text();
+  if (text.length > 1024) return c.json({ error: 'Invalid membership change' }, 400);
+  let body: Record<string, unknown> | null;
+  try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid membership change' }, 400); }
+  if (!body || Object.keys(body).sort().join(',') !== 'action,expectedRevision,teamId' ||
+      (body.action !== 'leave' && body.action !== 'decline') ||
+      typeof body.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(body.teamId) ||
+      !Number.isSafeInteger(body.expectedRevision) || Number(body.expectedRevision) < 0)
+    return c.json({ error: 'Invalid membership change' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const team = await teamDefinition(c.env, body.teamId);
+  if (!team) return c.json({ error: 'Team scope unavailable' }, 403);
+  await requestTeamPolicy(c.env, team, { action: body.action, email: actor.email, expectedRevision: Number(body.expectedRevision) });
+  const { syncTeamNotificationMembership } = await import('./team-notification-recipient-policy');
+  await syncTeamNotificationMembership(c.env, team, actor.email);
+  return c.json({ teamId: team.teamId, status: 'revoked' });
 });
 teamManagementApp.post('/api/team/access', async c => {
   if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin access update required' }, 403);

@@ -139,7 +139,10 @@ export function startClientKeyRevocationRetries(storage: FileStorageManager,
   let work: Promise<unknown> | null = null;
   const run = () => {
     if (stopped || work) return;
-    work = retryClientKeyRevocations(storage, deviceId, sessions)
+    work = Promise.allSettled([
+      retryClientKeyRevocations(storage, deviceId, sessions),
+      import('./team-enrollment-broadcast').then(module => module.retryEnrollmentDelivery(storage, deviceId)),
+    ])
       .then(async () => { const { retryTeamSecurity } = await import('./team-security'); await retryTeamSecurity(storage, await deviceId()); })
       .catch(() => { console.warn('[DeviceTrust] Pending revocation retry unavailable'); })
       .finally(() => { work = null; });

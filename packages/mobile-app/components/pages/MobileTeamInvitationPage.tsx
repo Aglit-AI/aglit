@@ -11,11 +11,12 @@ type Props = {
   email: string | null;
   client: ReturnType<typeof createMobilePublicApiClient>;
   onSignIn: () => void;
+  onDecline: () => void;
   onContinue: (invitation: Invitation) => Promise<void>;
 };
 
 /** User-global API only: invitees need no employee/device session to join. */
-export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onContinue }: Props) {
+export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onDecline, onContinue }: Props) {
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [busy, setBusy] = useState(true);
   const [rejected, setRejected] = useState(false);
@@ -83,7 +84,7 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onCo
             onPress={() => void (invitation.status === 'accepted' ? continueWithTeam() : accept())}>
             <Text style={styles.buttonText}>{busy ? 'Please wait…' : invitation.status === 'accepted' ? `Continue with ${invitation.managerName}` : 'Accept invitation'}</Text>
           </TouchableOpacity>
-          {invitation.status === 'pending' ? <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void reject()}><Text style={styles.link}>Reject invitation</Text></TouchableOpacity> : null}
+          {invitation.canDecline ? <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void reject()}><Text style={styles.link}>Reject invitation</Text></TouchableOpacity> : null}
         </> : rejected ? <Text style={styles.description}>Invitation rejected.</Text> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={onSignIn}>

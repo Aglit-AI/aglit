@@ -3507,7 +3507,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </View>}
     {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
-        email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn} onContinue={continueFromInvitation} />
+        email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn} onDecline={pendingInvitation.clear} onContinue={continueFromInvitation} />
     </View>}
   </View>;
 }

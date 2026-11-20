@@ -4,7 +4,7 @@ import {
 } from '@aglit-ai/public-api-client/browser-device-identity';
 import { commitNativeRemoteBootstrap, getNativeRemoteBootstrapKeys, getNativeRemoteDeviceId, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { createRemoteBootstrapNonce, openPublicApiSecurityBootstrapResponse, readPublicApiSecurityBootstrapPayload } from '@aglit-ai/public-api-client/browser-remote-session-manager';
-import { formatTeamDisplayName } from '@aglit-ai/runtime-api/provider/teams';
+import { formatTeamDisplayName, noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE } from '@aglit-ai/types';
 import { getRemoteDeviceId, getRemoteSessionClientId, getRemoteUserEmail } from '../config/api';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -133,7 +133,7 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
     const grouped = [...new Map(challenges.map(challenge => [challenge.challengeId, challenge])).values()];
     if (!grouped.length) {
       if (!inventory) throw Error('Could not load your Aglit devices. Try again.');
-      throw Error('No devices could receive the approval request. Try again.');
+      throw Error(noApprovalDevicesMessage);
     }
     if (!reset) return grouped;
     const refreshed: DeviceApprovalChallenge[] = [];
