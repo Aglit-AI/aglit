@@ -41,6 +41,10 @@ export const DEFAULT_AGENT_HINTS: readonly AgentHint[] = [
     id: 'live-stream-thumbnail', title: 'Show a focusable stream thumbnail', enabled: true,
     text: LIVE_STREAM_THUMBNAIL_GUIDANCE,
   },
+  {
+    id: 'follow-up-suggestions', title: 'Refresh follow-up suggestions', enabled: true, trigger: 'periodic',
+    text: 'Before your final reply, use p1_system action="set_follow_up_suggestions" to replace the previous suggestions with useful next steps, or an empty list if there are none. Do not create a todo for this reminder. Suggest cleanup only for unused resources owned by this task; preserve shared resources, active work and handoffs.',
+  },
   ...managedMessageHints as AgentHint[],
 ];
 

@@ -45,6 +45,10 @@ export const attachTodoProgressHints = (
         options.action === 'execute' &&
         !hasFocusableThumbnail;
     }
+    if (hint.id === 'follow-up-suggestions') {
+      return !(options.toolId === 'p1_system' && options.action === 'set_follow_up_suggestions') &&
+        Math.random() < REMINDER_PROBABILITY;
+    }
     const builtin = DEFAULT_AGENT_HINTS.some(value => value.id === hint.id);
     if (builtin && !checkpoint && !options.hasUnresolvedTodos) return false;
     return checkpoint || (index === 0 ? todoRandomValue : index === 1 ? proofRandomValue : Math.random()) < REMINDER_PROBABILITY;

@@ -1,7 +1,6 @@
 import * as path from 'node:path';
 import { ensureSessionConfigFile, patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
-export const FOLLOW_UP_TODO = 'Suggest useful next steps with p1_system action="set_follow_up_suggestions" before your final reply. Replace the prior suggestions; use an empty list if there are no useful follow-ups. Only suggest resource cleanup when this chat still has unused task-owned browsers, terminals, or apps to clean up. For example, "Looks good. Clean up your unused resources." is example wording, not a required suggestion. Choose wording that fits the actual remaining resources and omit cleanup when none remain. Preserve shared resources, active work and handoffs.';
 
 export async function replaceFollowUpSuggestions(
   sessionPath: string,
