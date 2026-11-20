@@ -156,22 +156,28 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     const list = menuListRef.current;
     if (!anchor || !menu || !list) return;
 
+    const viewport = window.visualViewport;
     let anchorRect = anchor.getBoundingClientRect();
     const updatePosition = (rect: DOMRect) => {
       anchorRect = rect;
       const { clientWidth, clientHeight } = document.documentElement;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportHeight = viewport?.height ?? clientHeight;
+      const viewportBottom = viewportTop + viewportHeight;
+      menu.style.setProperty('--employee-selector-viewport-top', `${viewportTop}px`);
+      menu.style.setProperty('--employee-selector-viewport-height', `${viewportHeight}px`);
       const edge = 16;
       const gap = 10;
-      const top = Math.max(edge, rect.bottom + gap);
-      const bottom = Math.max(edge, clientHeight - rect.top + gap);
-      const spaceBelow = Math.max(0, clientHeight - top - edge);
-      const spaceAbove = Math.max(0, clientHeight - bottom - edge);
+      const top = Math.max(viewportTop + edge, rect.bottom + gap);
+      const aboveBottom = Math.min(viewportBottom - edge, rect.top - gap);
+      const spaceBelow = Math.max(0, viewportBottom - top - edge);
+      const spaceAbove = Math.max(0, aboveBottom - viewportTop - edge);
       const preferredHeight = Math.min(480, menu.offsetHeight + list.scrollHeight - list.clientHeight);
       const openAbove = preferredHeight > spaceBelow && spaceAbove > spaceBelow;
       setMenuPosition({
         left: Math.max(edge, Math.min(rect.left, clientWidth - menu.offsetWidth - edge)),
         top: openAbove ? undefined : top,
-        bottom: openAbove ? bottom : undefined,
+        bottom: openAbove ? clientHeight - aboveBottom : undefined,
         maxHeight: Math.min(480, openAbove ? spaceAbove : spaceBelow),
       });
     };
@@ -191,10 +197,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     const observer = new ResizeObserver(update);
     observer.observe(menu);
     window.addEventListener('resize', update);
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
     return () => {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', update);
+      viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', update);
     };
   }, [isOpen]);
 
@@ -384,6 +394,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             if (openingSelectorRefresh) {
               return;
             }
+            const focusedElement = document.activeElement;
+            if ((mobileNativeRuntimeBridge() || window.matchMedia('(pointer: coarse)').matches) &&
+                focusedElement instanceof HTMLElement &&
+                (focusedElement.isContentEditable || focusedElement.matches('input, textarea'))) {
+              focusedElement.blur();
+            }
             const hasCachedEmployeeOptions =
               employeeOptions.length > 0 ||
               lastNonEmptyEmployeeOptionsRef.current.length > 0;
@@ -435,7 +451,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             ref={menuRef}
             style={{ ...menuPosition, zIndex: 100150 }}
             data-employee-selector-dialog="true"
-            className={`fixed w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-neutral-200 bg-neutral-50 p-2 text-neutral-950 shadow-lg max-sm:!inset-0 max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-neutral-50 max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
+            className={`fixed w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[24px] border border-neutral-200 bg-neutral-50 p-2 text-neutral-950 shadow-lg max-sm:!inset-x-0 max-sm:!bottom-auto max-sm:!top-[var(--employee-selector-viewport-top,0px)] max-sm:!h-[var(--employee-selector-viewport-height,100dvh)] max-sm:!max-h-none max-sm:!w-screen max-sm:!max-w-none max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-neutral-50 max-sm:!p-0 ${isOpen ? 'flex' : 'hidden'}`}
             onPointerDown={event => event.stopPropagation()}
             onPointerUp={event => event.stopPropagation()}
             onClick={event => event.stopPropagation()}

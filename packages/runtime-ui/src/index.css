@@ -4880,11 +4880,11 @@ html[data-aglit-mobile-layout='true'].aglit-mobile-webview-embed .aglit-new-chat
 /* The native WebView stays a phone surface after rotating to landscape. */
 html.aglit-mobile-webview-embed [data-employee-selector-dialog='true'] {
   position: fixed !important;
-  inset: 0 !important;
+  inset: var(--employee-selector-viewport-top, 0px) 0 auto !important;
   width: 100vw !important;
   max-width: none !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
+  height: var(--employee-selector-viewport-height, 100dvh) !important;
+  max-height: none !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
