@@ -75,7 +75,13 @@ import {
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageItem } from './TextMessageItem';
 import { TimelineRows } from './TimelineRows';
-import { getChatCardKind, groupChatCards, isAgentOutputCard } from './chatCardModel';
+import {
+  getChatCardKind,
+  groupChatCards,
+  isAgentOutputCard,
+  isStandaloneActivityCard,
+  keepAgentActivityTogether,
+} from './chatCardModel';
 import { isBackgroundChatFailure } from '@aglit-ai/runtime-api/provider/conversation-history';
 import {
   resolveCompletedTodoProofItem,
@@ -1403,7 +1409,7 @@ export function buildTimelineItems(
           ? bucketTools.filter(tool => resolveToolTimestamp(tool) > lastFinalMs)
           : [];
       const existingAssistantIndex = items.findIndex(item => {
-        if (item.type !== 'message' || item.data?.role !== 'assistant') {
+        if (item.type !== 'message' || item.data?.role !== 'assistant' || isStandaloneActivityCard(item)) {
           return false;
         }
         const metadata =
@@ -1413,8 +1419,7 @@ export function buildTimelineItems(
         if (
           metadata?.fromSpeakTool === true ||
           metadata?.fromRespondToUserTool === true ||
-          metadata?.fromRequestClarificationTool === true ||
-          metadata?.fromTodoCompletedTool === true
+          metadata?.fromRequestClarificationTool === true
         ) {
           return false;
         }
@@ -1508,7 +1513,7 @@ export function buildTimelineItems(
     }, null) ?? null;
   const lastAssistantEntry =
     items.reduce<TextChatTimelineItem | null>((latest, item) => {
-      if (item.type !== 'message' || item.data?.role !== 'assistant') {
+      if (item.type !== 'message' || item.data?.role !== 'assistant' || isStandaloneActivityCard(item)) {
         return latest;
       }
       if (!latest || item.timestamp.getTime() > latest.timestamp.getTime()) {
@@ -2723,7 +2728,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }, reassignmentHistory).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     // Questions are durable assistant messages. Keep their original position
     // while waiting and after the user answers; only the reply controls expire.
-    const collapsed = timeline;
+    const collapsed = keepAgentActivityTogether(timeline);
     if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
     // Mini-chats use the same current thinking card as full chat. Only older
     // reasoning is hidden; activity never gets a separate status/footer card.
@@ -2759,7 +2764,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
       const item = displayItems[i];
-      if (item.type === 'message' && item.data?.role === 'assistant') {
+      if (item.type === 'message' && item.data?.role === 'assistant' && !isStandaloneActivityCard(item)) {
         return item.data as SessionConversation['messages'][number];
       }
     }
@@ -3857,7 +3862,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       !isActivelyStreaming &&
       !effectiveShowHiddenMessages &&
       !hasToolActivity;
-    const followingItem = displayItems[index + 1];
+    let followingIndex = index + 1;
+    while (followingIndex < displayItems.length && isStandaloneActivityCard(displayItems[followingIndex])) {
+      followingIndex += 1;
+    }
+    const followingItem = displayItems[followingIndex];
     const compactReasoningDurationMs =
       getChatCardKind(messageData) === 'thought' && followingItem
         ? Math.max(0, followingItem.timestamp.getTime() - item.timestamp.getTime())
@@ -4081,7 +4090,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const lastAssistantIndex = displayItems.reduce<number>(
     (lastIndex, item, index) =>
-      item.type === 'message' && item.data?.role === 'assistant' ? index : lastIndex,
+      item.type === 'message' && item.data?.role === 'assistant' && !isStandaloneActivityCard(item)
+        ? index
+        : lastIndex,
     -1
   );
   const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
@@ -4104,7 +4115,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const latestRenderedAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i -= 1) {
       const item = displayItems[i];
-      if (item.type === 'message' && item.data?.role === 'assistant') {
+      if (item.type === 'message' && item.data?.role === 'assistant' && !isStandaloneActivityCard(item)) {
         return item.data as AssistantChainMessage;
       }
     }
