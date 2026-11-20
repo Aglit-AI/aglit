@@ -1029,6 +1029,19 @@ export function WebChatDock({
       motion.lastLeft = scrollContainer.scrollLeft;
       dockViewport.setScrolling(false);
       persistDockScrollLeft(scrollContainer.scrollLeft, accountScopeKey);
+      if (chatRevealRequest.highlight && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        const highlightId = 'mini-chat-reveal-highlight';
+        requestedTarget.getAnimations?.().find(animation => animation.id === highlightId)?.cancel();
+        const existingShadow = window.getComputedStyle(requestedTarget).boxShadow;
+        const baseShadow = existingShadow && existingShadow !== 'none' ? `, ${existingShadow}` : '';
+        requestedTarget.animate?.(
+          [
+            { boxShadow: `0 0 14px 3px rgba(0, 0, 0, 0.20)${baseShadow}` },
+            { boxShadow: `0 0 14px 3px rgba(0, 0, 0, 0)${baseShadow}` },
+          ],
+          { id: highlightId, duration: 650, easing: 'ease-out' }
+        );
+      }
       acknowledgeChatReveal(chatRevealRequest);
       return;
     }

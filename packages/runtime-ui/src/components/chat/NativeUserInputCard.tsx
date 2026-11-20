@@ -6,17 +6,19 @@ import { canReplyToNativeInput } from './nativeUserInputReply';
 type Props = {
   request: NativeUserInputRequest;
   onAnswer: (answers: NativeUserInputAnswers) => Promise<void>;
+  answerInPlace?: boolean;
 };
 
 /** One compact presentation for every native request. */
-export function NativeUserInputCard({ request, onAnswer }: Props) {
+export function NativeUserInputCard({ request, onAnswer, answerInPlace = false }: Props) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const questionId = useId();
-  const chatReply = canReplyToNativeInput(request);
+  const chatReply = !answerInPlace && canReplyToNativeInput(request);
+  const hasPrivateAnswer = request.questions.some(question => question.isSecret);
   const complete = request.questions.every(question => answers[question.id]?.trim());
 
   const submit = (values: Record<string, string>) => {
@@ -65,6 +67,11 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
               <input type={question.isSecret ? 'password' : 'text'} autoComplete="off" disabled={sending}
                 className="mt-1 min-h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base text-neutral-950"
                 value={question.options?.some(option => option.label === answers[question.id]) ? '' : answers[question.id] ?? ''}
+                onKeyDown={event => {
+                  if (!answerInPlace || event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                  event.preventDefault();
+                  if (!event.repeat) submit(answers);
+                }}
                 onChange={event => setAnswers(previous => ({ ...previous, [question.id]: event.target.value }))} />
             </label>
           ) : null}
@@ -72,7 +79,7 @@ export function NativeUserInputCard({ request, onAnswer }: Props) {
       ))}
       {!chatReply ? <button type="button" disabled={!complete || sending} onClick={() => submit(answers)}
         className="min-h-8 rounded-lg bg-neutral-950 px-3 py-1 text-xs font-medium text-white disabled:opacity-40">
-        {sending ? 'Sending answer…' : 'Send private answer'}
+        {sending ? 'Sending answer…' : hasPrivateAnswer ? 'Send private answer' : 'Send answer'}
       </button> : <p className="text-[11px] leading-4 opacity-70">
         {sending ? 'Sending answer…' : request.questions.some(question => question.options?.length)
           ? request.questions.length > 1 ? 'Choose an answer for each question, or reply in chat.' : 'Or reply in chat.'

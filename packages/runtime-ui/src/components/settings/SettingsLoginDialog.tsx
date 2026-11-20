@@ -7,6 +7,10 @@ import { Dialog } from '../Dialog';
 import {useLoginProviders} from '../../../../host-setup-shared/src/account-server/useLoginProviders';
 import {getPublicAppOrigin} from '../../config/service-endpoints';
 import {AccountServerSettings} from './AccountServerSettings';
+import {CompanyEmailLoginDialog as BrowserEmailLoginDialog} from '../CompanyEmailLoginDialog';
+import {isElectronDesktopContext} from '../../config/app-execution-context';
+import {browserAccountServerController} from '../../config/browserAccountServer';
+import {useAuth} from '../../hooks/useAuth';
 
 interface SettingsLoginDialogProps {
   isOpen: boolean;
@@ -38,6 +42,9 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   const { t } = useTypedTranslation();
   const origin = getPublicAppOrigin();
   const options = useLoginProviders(origin, isOpen);
+  const {checkAuth} = useAuth();
+  const browserScope = window as Window & {__AGLIT_MOBILE_CLIENT__?: unknown; __AGLIT_BROWSER_NATIVE_SCOPE__?: unknown};
+  const browserEmail = !isElectronDesktopContext() && !browserScope.__AGLIT_MOBILE_CLIENT__ && !browserScope.__AGLIT_BROWSER_NATIVE_SCOPE__;
   const enabled = (provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft') =>
     !enabledProviders || enabledProviders.includes(provider);
   const showMicrosoftSignIn = true;
@@ -53,6 +60,15 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
     return () => { active = false; };
   }, [isOpen, onEmailSignIn]);
 
+  if (isOpen && emailOpen && browserEmail) {
+    return <Dialog isOpen zIndex={zIndex} variant="chromeless" maxWidth="sm"
+      onClose={() => setEmailOpen(false)}>
+      <BrowserEmailLoginDialog isOpen userGlobal onSuccess={() => {
+        setEmailOpen(false);
+        void checkAuth();
+      }} />
+    </Dialog>;
+  }
   if (isOpen && emailOpen && window.electronAPI?.devEmailSignIn) {
     const signIn = window.electronAPI.devEmailSignIn;
     return (
@@ -64,8 +80,14 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           emailPromptText="Enter your email to receive a one-time verification code."
           emailPlaceholder="name@example.com"
           showCloseButton
-          onRequestCode={email => signIn({ email })}
-          onVerifyCode={(email, code) => signIn({ email, code })}
+          onRequestCode={async email => {
+            const result = await signIn({ email });
+            return result.ok ? {ok:true} : {ok:false,message:result.message || 'Unable to send code.'};
+          }}
+          onVerifyCode={async (email, code) => {
+            const result = await signIn({ email, code });
+            return result.ok ? {ok:true} : {ok:false,message:result.message || 'Invalid or expired verification code.'};
+          }}
           onClose={() => setEmailOpen(false)}
           onSuccess={() => {
             setEmailOpen(false);
@@ -101,8 +123,11 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
         {options.error ? <p role="alert" className="text-sm text-red-700">{options.error} <button type="button" onClick={options.reload}>Retry</button></p> : null}
         {options.providers.map(provider => <Fragment key={provider.id}>
         {provider.protocol === 'oidc' ? <AccountServerSettings loginOnly serverOrigin={origin} providerId={provider.id}/> : null}
-        {provider.id === 'email' && provider.protocol === 'native' && emailAvailable && onEmailSignIn ? (
-          <button type="button" onClick={() => setEmailOpen(true)}
+        {provider.id === 'email' && provider.protocol === 'native' && options.discovery?.capabilities?.email?.enabled && (browserEmail || emailAvailable && onEmailSignIn) ? (
+          <button type="button" onClick={() => void startSignIn(async () => {
+            if (browserEmail) await browserAccountServerController().run({action:'set_account_server',server_url:origin});
+            setEmailOpen(true);
+          })}
             className="w-full rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold">
             Email
           </button>

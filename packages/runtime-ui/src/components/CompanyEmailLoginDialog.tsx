@@ -1,4 +1,6 @@
 import { isStandaloneServer } from '../config/standaloneServer';
+import { browserAccountServerOrigin, saveBrowserAccountServerSession } from '../config/browserAccountServer';
+import type { NativeAccountSession } from '../../../host-setup-shared/src/account-server/controller';
 import { AccountServerSettings } from './settings/AccountServerSettings';
 import { privateDevAccountValue } from '../../../types/src/private-dev-account';
 import { type ReactNode, memo, useCallback, useMemo, useRef } from 'react';
@@ -165,13 +167,11 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   contextPanel = null,
   userGlobal = false,
 }: CompanyEmailLoginDialogProps) {
+  const selectedAccountOrigin = useMemo(() => browserAccountServerOrigin(), []);
+  const publicApiOrigin = useMemo(() => selectedAccountOrigin ?? resolveCanonicalPublicAppOrigin(), [selectedAccountOrigin]);
   const publicApiClient = useMemo(
-    () =>
-      createPublicApiClient({
-        baseUrl: resolveCanonicalPublicAppOrigin(),
-        credentials: 'include',
-      }),
-    []
+    () => createPublicApiClient({baseUrl: publicApiOrigin, credentials: selectedAccountOrigin ? 'omit' : 'include'}),
+    [publicApiOrigin, selectedAccountOrigin]
   );
   const trackEvent = useCallback((eventName: string, payload?: Record<string, unknown>) => {
     analyticsService.trackEvent(eventName, {
@@ -207,6 +207,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
 
 
       try {
+        if (selectedAccountOrigin && browserAccountServerOrigin() !== selectedAccountOrigin) throw Error('Account server changed.');
         const native = (window as Window & {
           electronAPI?: { devEmailSignIn?: NativeEmailSignIn };
         }).electronAPI?.devEmailSignIn;
@@ -229,7 +230,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         };
       }
     },
-    []
+    [publicApiClient, selectedAccountOrigin]
   );
 
   const verifyEmailCode = useCallback(
@@ -245,6 +246,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
 
 
       try {
+        if (selectedAccountOrigin && browserAccountServerOrigin() !== selectedAccountOrigin) throw Error('Account server changed.');
         const native = nativeEmailSignIn.current;
         if (native) {
           const result = await native({ email: normalizedEmail, code });
@@ -257,10 +259,16 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           email: normalizedEmail,
           code,
         });
-        writeCurrentOriginSessionCookies({
-          sessionId: typeof verifyPayload.sessionId === 'string' ? verifyPayload.sessionId : null,
-          csrfToken: typeof verifyPayload.csrfToken === 'string' ? verifyPayload.csrfToken : null,
-        });
+        if (selectedAccountOrigin) {
+          const accountSession = verifyPayload as unknown as NativeAccountSession;
+          if (accountSession.user?.email !== normalizedEmail) throw Error('Account response did not match the verified email.');
+          saveBrowserAccountServerSession(selectedAccountOrigin, accountSession);
+        } else {
+          writeCurrentOriginSessionCookies({
+            sessionId: typeof verifyPayload.sessionId === 'string' ? verifyPayload.sessionId : null,
+            csrfToken: typeof verifyPayload.csrfToken === 'string' ? verifyPayload.csrfToken : null,
+          });
+        }
         if (typeof verifyPayload.sessionId === 'string') {
           setPublicChatAuthSessionId(verifyPayload.sessionId);
         }
@@ -359,6 +367,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     [
       deviceId,
       resolvedCompanyName,
+      publicApiClient,
+      selectedAccountOrigin,
     ]
   );
 

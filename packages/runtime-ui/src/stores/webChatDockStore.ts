@@ -114,7 +114,7 @@ const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
 
 type WebChatDockState = {
   accountScopeKey: string | null;
-  chatRevealRequest: { identityKey: string } | null;
+  chatRevealRequest: { identityKey: string; highlight?: boolean } | null;
   acknowledgeChatReveal: (request: { identityKey: string }) => void;
   setAccountScope: (accountScopeKey: string | null) => void;
   chats: MiniChatDescriptor[];
@@ -128,7 +128,7 @@ type WebChatDockState = {
   refreshViewedUpdate: (chat: MiniChatDescriptor) => Promise<RuntimeApi.ChatViewedUpdateState>;
   viewChatUpdate: (chat: MiniChatDescriptor) => Promise<boolean>;
 
-  openChat: (chat: MiniChatDescriptor, options?: { authenticatedOwner?: boolean }) => void;
+  openChat: (chat: MiniChatDescriptor, options?: { authenticatedOwner?: boolean; highlight?: boolean }) => void;
   openChats: (chats: MiniChatDescriptor[]) => void;
   openAttentionChat: (
     chat: MiniChatDescriptor,
@@ -517,7 +517,13 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const chats = mergeOpenedDockChat(state.chats, next, options?.authenticatedOwner === true);
       persistChats(chats, state.accountScopeKey);
       // Opening is an explicit navigation request even when the saved order is unchanged.
-      return { chats, chatRevealRequest: { identityKey: miniChatIdentityKey(next) } };
+      return {
+        chats,
+        chatRevealRequest: {
+          identityKey: miniChatIdentityKey(next),
+          ...(options?.highlight ? { highlight: true } : {}),
+        },
+      };
     });
   },
   openChats: candidates =>
@@ -592,7 +598,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       outcome = 'opened';
       return {
         chats,
-        ...(attention.reveal ? { chatRevealRequest: { identityKey: miniChatIdentityKey(next) } } : {}),
+        ...(attention.reveal ? { chatRevealRequest: { identityKey: miniChatIdentityKey(next), highlight: true } } : {}),
       };
     });
     return outcome;
@@ -643,7 +649,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       persistChats(chats, state.accountScopeKey);
       return { chats,
         ...(state.chatRevealRequest?.identityKey === miniChatIdentityKey(previous)
-          ? { chatRevealRequest: { identityKey: miniChatIdentityKey(replacement) } } : {}),
+          ? { chatRevealRequest: { ...state.chatRevealRequest, identityKey: miniChatIdentityKey(replacement) } } : {}),
       };
     }),
   closeChat: async (sessionId, descriptor) => {

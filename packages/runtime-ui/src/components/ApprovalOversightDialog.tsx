@@ -30,11 +30,9 @@ export interface ApprovalOversightDialogProps {
   onClose: () => void;
   items: readonly OversightItem[];
   teamInvitations?: ReturnType<typeof useTeamInvitations>;
-  loadingChats?: boolean;
   notice?: string;
   onDecision: (row: OversightApproval, action: 'approve' | 'reject', reason?: string) => Promise<OversightResult>;
   onResolved: (row: OversightItem) => void;
-  onRefresh: () => void;
 }
 
 const button = 'min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 disabled:opacity-50';
@@ -69,7 +67,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
         const action = pendingApprovalItems(chat, scope)
           .find(item => item.approval.id === id &&
             (kind === 'approval' ? isNativeApprovalPausedAction(item.approval) : item.approval.type === 'manual'));
-        if (!action) throw new Error('This request is no longer pending. Refresh to check for new requests.');
+        if (!action) throw new Error('This request is no longer pending. Reopen Notifications to check for new requests.');
         setPending(action.approval);
       })
       .catch(failure => {
@@ -124,7 +122,7 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 }
 
 export function ApprovalOversightDialog({
-  isOpen, onClose, items, teamInvitations, notice, loadingChats, onDecision, onResolved, onRefresh,
+  isOpen, onClose, items, teamInvitations, notice, onDecision, onResolved,
 }: ApprovalOversightDialogProps) {
   const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -143,7 +141,7 @@ export function ApprovalOversightDialog({
     setInvitationBusy(teamId);
     setInvitationError('');
     try { await teamInvitations.decide(teamId, action); }
-    catch { setInvitationError('Unable to resolve this invitation. Refresh and try again.'); }
+    catch { setInvitationError('Unable to resolve this invitation. Reopen Notifications and try again.'); }
     finally { inFlight.current = false; setInvitationBusy(null); }
   };
 
@@ -236,12 +234,6 @@ export function ApprovalOversightDialog({
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           </>
         ) : !notice && !invitations.length && !teamInvitations?.loading && !teamInvitations?.error && <p className="py-6 text-sm text-neutral-600">Nothing needs attention.</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={button} disabled={Boolean(busy || sendingReply || loadingChats)} onClick={() => {
-            setError('');
-            onRefresh();
-          }}>Refresh</button>
-        </div>
         {notice && <p role="status" className="text-xs text-neutral-500">{notice}</p>}
       </div>
       </DialogTabs>

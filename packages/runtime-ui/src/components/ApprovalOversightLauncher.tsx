@@ -53,13 +53,11 @@ export function ApprovalOversightLauncher({
         notice={
           !deviceId
             ? 'Select a connected computer to review requests.'
-            : incomplete ? 'Some requests could not be loaded. Refresh to try again.'
+            : incomplete ? 'Some requests could not be loaded. Reopen Notifications to try again.'
               : loading && !items.length ? 'Loading requests…' : ''
         }
-        loadingChats={loading}
         onDecision={(row, action, reason) => runtimeAPI.decideApprovalOversight(row, action, reason)}
         onResolved={() => void refresh()}
-        onRefresh={() => { void refresh(); void teamInvitations.refresh(); }}
       />}
     </>
   );

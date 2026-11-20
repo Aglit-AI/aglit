@@ -822,6 +822,23 @@ export interface GeneratedPublicApiRoutes {
 };
     output: unknown;
   };
+  '/auth/providers/:providerId/link': {
+    input: {
+  "providerId": string;
+} | {
+  "providerId": string;
+} & {
+  "confirm": boolean;
+};
+    output: {
+  "displayName": string;
+  "email": string;
+  "csrfToken": string;
+} | {
+  "redirectUrl": string;
+  "native": boolean;
+};
+  };
   '/auth/providers/:providerId/start': {
     input: {
   "providerId": string;
@@ -2068,6 +2085,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'root',
     responseKind: 'void',
+    requestBodyKeys: null,
+  },
+  '/auth/providers/:providerId/link': {
+    pathTemplate: '/auth/providers/:providerId/link',
+    method: 'GET',
+    methods: ["GET","POST"],
+    target: 'root',
+    responseKind: 'json',
     requestBodyKeys: null,
   },
   '/auth/providers/:providerId/start': {

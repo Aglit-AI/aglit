@@ -6,6 +6,7 @@ import { accountPasskeyPolicy, type PasskeyEnv } from '../services/passkey-servi
 import { accountLoginAllowed } from '../worker/account-login-access';
 import { deploymentPolicy, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from './deployment';
 import { AuthProviderError, type AccountAuthIdentity } from './provider-spi';
+import { linkedFederatedUser } from './federated-account-link';
 
 export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & {
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?:string;
@@ -28,14 +29,15 @@ export async function completeFederatedLogin(
   if (policy.loginDomains.length && !policy.loginDomains.includes(domain)) throw new AuthProviderError('login_domain_not_allowed', 403);
   const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
   const internalId = 'oidc_' + subjectId;
+  const linked = await linkedFederatedUser(env, identity);
   const byEmail = await users.getUserByEmail(email);
-  if (byEmail && byEmail.id !== internalId) throw new AuthProviderError('explicit_account_link_required', 409);
-  let user = await env.USER_REGISTRY.get('user:' + internalId) ? (await users.getUser(internalId)).user : null;
+  if (!linked && byEmail && byEmail.id !== internalId) throw new AuthProviderError('explicit_account_link_required', 409);
+  let user = linked ?? (await env.USER_REGISTRY.get('user:' + internalId) ? (await users.getUser(internalId)).user : null);
   if (!user) {
     if (!selfHostedIdentityProvisioningAllowed(env, email, identity.emailVerified === true) && !await accountLoginAllowed(env, email))
       throw new AuthProviderError('invitation_required', 403);
     user = (await users.createUser({ email, firstName: identity.firstName ?? '', lastName: identity.lastName ?? '', provider: 'oidc' }, 'oidc', subjectId)).user;
-  } else if (user.provider !== 'oidc' || user.id !== internalId) {
+  } else if (!linked && (user.provider !== 'oidc' || user.id !== internalId)) {
     throw new AuthProviderError('invalid_federated_account');
   } else if (user.email !== email) {
     // Local second factors and membership may still be bound to the prior
