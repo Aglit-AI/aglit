@@ -82,9 +82,10 @@ export function createNativePipelineExecutionAdapter(options: {
         path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
         deviceId: sourceDeviceId, privateKey: identity.privateKey, targetDeviceId: binding.targetDeviceId,
         targetPublicKey: owner.keys.get(binding.targetDeviceId)!, targetEmployeeId: ownerPipelineEmployeeId(binding.targetDeviceId),
-        // A busy runner can take tens of seconds to acknowledge the durable
-        // request. The caller must be able to recover that same receipt.
-        timeoutMs: ['admissions', 'cancellations', 'receipts'].includes(operation) ? 60_000 : 8_000 });
+        // A busy controller can take tens of seconds to answer. Every pipeline
+        // operation is durable or a read the caller can repeat; only the
+        // interactive log view keeps a short wait.
+        timeoutMs: operation === 'logs' ? 8_000 : 60_000 });
     }
     throw Error('Account-owned native pipeline binding required');
   }
