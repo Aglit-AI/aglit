@@ -411,10 +411,7 @@ async function main() {
   if(supervised){
     const live=authority.supervisedStaging({root,packageName:'cli',platform:'mac',source:revision});
     pairedDesktopPipeline = !live.branch && live.pairedDesktop === true;
-    // A standalone Mac run uses the stage identity from the authenticated
-    // publication receipt to select the platform-only Staging tag.
-    const standaloneMac = !live.branch && !live.pairedDesktop && live.nodeKey === 'publish-mac-staging-cli';
-    const macBranch = standaloneMac || live.branch === 'staging-mac' || live.branch === 'mac';
+    const macBranch = live.branch === 'staging-mac' || live.branch === 'mac';
     const windowsBranch = live.branch === 'staging-windows' || live.branch === 'windows';
     if (macBranch || windowsBranch) {
       need(advancePlatform === undefined && stagingIteration === undefined, 'RELEASE_STAGING_PLATFORM');
