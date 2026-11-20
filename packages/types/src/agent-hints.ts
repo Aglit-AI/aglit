@@ -1,6 +1,7 @@
 import managedMessageHints from './managed-message-hints.json';
 
 export type AgentHintTrigger = 'periodic' | 'message_send';
+export type AgentHintCondition = 'always' | 'pending_todos';
 
 /** Persistent reminders delivered at a configured lifecycle trigger. */
 export interface AgentHint {
@@ -10,6 +11,14 @@ export interface AgentHint {
   enabled: boolean;
   /** Legacy hints default to periodic tool-result delivery. */
   trigger?: AgentHintTrigger;
+  /** Omitted conditions preserve existing delivery behavior. */
+  condition?: AgentHintCondition;
+}
+
+/** Conditions are deliberately limited to these built-in checks. */
+export function matchesAgentHintCondition(hint: AgentHint, hasUnresolvedTodos: boolean): boolean {
+  return hint.condition === undefined || hint.condition === 'always' ||
+    (hint.condition === 'pending_todos' && hasUnresolvedTodos);
 }
 
 export const LIVE_STREAM_THUMBNAIL_GUIDANCE =
@@ -47,16 +56,18 @@ export function validateAgentHints(value: unknown): asserts value is AgentHint[]
   if (!Array.isArray(value) || value.length > 50) throw Error('Hints must be a list of at most 50 reminders.');
   const ids = new Set<string>();
   for (const hint of value) {
-    if (!hint || typeof hint !== 'object' || Object.keys(hint).some(key => !['id', 'title', 'text', 'enabled', 'trigger'].includes(key)) ||
+    if (!hint || typeof hint !== 'object' || Object.keys(hint).some(key => !['id', 'title', 'text', 'enabled', 'trigger', 'condition'].includes(key)) ||
       typeof hint.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(hint.id) || ids.has(hint.id) ||
       typeof hint.title !== 'string' || !hint.title.trim() || hint.title.length > 120 ||
       typeof hint.text !== 'string' || !hint.text.trim() || hint.text.length > 10000 || typeof hint.enabled !== 'boolean' ||
-      (hint.trigger !== undefined && !['periodic', 'message_send'].includes(hint.trigger))) {
+      (hint.trigger !== undefined && !['periodic', 'message_send'].includes(hint.trigger)) ||
+      (hint.condition !== undefined && !['always', 'pending_todos'].includes(hint.condition))) {
       throw Error('Each hint needs a unique ID, a title, reminder text and an enabled setting.');
     }
     const managed = DEFAULT_AGENT_HINTS.find(value => value.id === hint.id);
     if (managed && (hint.title !== managed.title || hint.text !== managed.text || hint.enabled !== managed.enabled ||
-      (hint.trigger ?? 'periodic') !== (managed.trigger ?? 'periodic'))) {
+      (hint.trigger ?? 'periodic') !== (managed.trigger ?? 'periodic') ||
+      (hint.condition ?? 'always') !== (managed.condition ?? 'always'))) {
       throw Error('Managed hints are read-only. Add a custom hint for your own guidance.');
     }
     ids.add(hint.id);

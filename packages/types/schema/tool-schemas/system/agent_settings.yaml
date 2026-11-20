@@ -21,6 +21,7 @@ $defs:
             text: {type: string, minLength: 1, maxLength: 10000}
             enabled: {type: boolean}
             trigger: {type: string, enum: [periodic, message_send], default: periodic, description: 'Periodically with tool results, or on each authenticated user message.'}
+            condition: {type: string, enum: [always, pending_todos], default: always, description: 'Deliver always, or only while the current conversation has unresolved todos.'}
       name: {type: string}
       voice_gender: {type: string, enum: [female, male]}
       system_prompt: {type: string, maxLength: 16000}

@@ -8,8 +8,8 @@ export {
   buildChatSessionPath, buildNativeChatSessionLink, readChatSessionTarget,
 } from './employee-chat-path';
 export type { ChatSessionTarget } from './employee-chat-path';
-export { DEFAULT_AGENT_HINTS, LIVE_STREAM_THUMBNAIL_GUIDANCE, resolveAgentHints, validateAgentHints } from './agent-hints';
-export type { AgentHint } from './agent-hints';
+export { DEFAULT_AGENT_HINTS, LIVE_STREAM_THUMBNAIL_GUIDANCE, resolveAgentHints, validateAgentHints, matchesAgentHintCondition } from './agent-hints';
+export type { AgentHint, AgentHintTrigger, AgentHintCondition } from './agent-hints';
 export { buildTaskChatRouteLink } from './task-chat-route-link';
 export {
   selectEmployeeRealtimeVoice,

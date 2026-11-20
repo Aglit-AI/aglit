@@ -3,6 +3,7 @@ import { listPendingRequests } from './pending-requests-tool';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
   withMessageSenderContext,
+  hasUnresolvedSessionTodos,
 } from '../../../../chat/message-sender-context';
 import { resolveAuthenticatedMessageAuthor } from '../../../../chat/authenticated-message-author';
 import {
@@ -440,7 +441,8 @@ export class ChatTool extends ChatInvocationTool {
       sessionPath ? this.readSessionRequestedByEmail(sessionPath) : null,
       senderEmail,
       getTaskContinuationAuthor(context)?.role === 'manager',
-      author?.kind === 'user' ? (await this.agentService.getAgent(employeeId, { skipProviderHydration: true }))?.hints : undefined
+      author?.kind === 'user' ? (await this.agentService.getAgent(employeeId, { skipProviderHydration: true }))?.hints : undefined,
+      hasUnresolvedSessionTodos(sessionPath)
     );
   }
 
