@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react';
+
 import { ChevronLeft, ChevronRight, XCircle } from 'lucide-react';
 
 import { CodePreview } from '../live-stream/CodePreview';
@@ -22,6 +24,36 @@ export function JavaScriptConsolePreview({
   targetApp?: string;
 }) {
   const isTimelinePreview = useIsTimelineToolPreview();
+  const transcriptRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!isTimelinePreview || !transcript) return;
+
+    const codeBlocks = [...transcript.querySelectorAll<HTMLElement>('[data-code-preview]')];
+    const measureOverflow = () => {
+      transcript.style.maskImage = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop > 1
+        ? 'linear-gradient(to bottom, black calc(100% - 16px), transparent)'
+        : '';
+      for (const block of codeBlocks) {
+        block.style.maskImage = block.scrollWidth - block.clientWidth > 1
+          ? 'linear-gradient(to right, black calc(100% - 24px), transparent)'
+          : '';
+      }
+    };
+    measureOverflow();
+    const observer = new ResizeObserver(measureOverflow);
+    observer.observe(transcript);
+    codeBlocks.forEach(block => observer.observe(block));
+    transcript.addEventListener('scroll', measureOverflow, { passive: true });
+    return () => {
+      observer.disconnect();
+      transcript.removeEventListener('scroll', measureOverflow);
+      transcript.style.maskImage = '';
+      codeBlocks.forEach(block => { block.style.maskImage = ''; });
+    };
+  }, [isTimelinePreview, code, stdout, stderr, completed, emptyLabel]);
+
   return (
     <div className="min-w-0 overflow-hidden rounded-md border border-neutral-300 bg-white text-neutral-900" data-javascript-console>
       <div className="flex items-center justify-between border-b border-neutral-200 bg-neutral-50 px-3 text-[11px]">
@@ -31,7 +63,7 @@ export function JavaScriptConsolePreview({
           <span className="font-mono">JavaScript</span>
         </span>
       </div>
-      <div className="overflow-auto overscroll-contain" style={{ maxHeight: isTimelinePreview ? 88 : 200 }}
+      <div ref={transcriptRef} className="overflow-auto overscroll-contain" style={{ maxHeight: isTimelinePreview ? 88 : 200 }}
         tabIndex={0} role="region" aria-label="JavaScript console transcript">
         {code ? (
           <div className="flex min-w-0 items-start py-1.5" aria-label="JavaScript input">

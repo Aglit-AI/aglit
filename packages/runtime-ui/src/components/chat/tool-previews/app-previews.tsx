@@ -7,11 +7,6 @@ import { AppWindow } from 'lucide-react';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
 
-const renderActionStatus = (actionLabel?: string) =>
-  actionLabel ? (
-    <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
-  ) : undefined;
-
 const renderAppIcon = (appIcon: string | undefined, fallback: ReactNode) =>
   appIcon ? (
     <ToolPillIcon
@@ -40,7 +35,7 @@ export const AppViewPreview = memo(
       <ScreenshotPreview
         title={appName ?? displayName ?? t('toolPreviews.app.viewApp')}
         icon={renderAppIcon(appIcon, <AppWindow size={12} />)}
-        status={renderActionStatus(actionLabel)}
+        actionLabel={actionLabel}
         reason={reason}
         screenshotUrl={screenshotUrl}
       />
@@ -76,7 +71,7 @@ export const AppOpenRequestPreview = memo(
       <ScreenshotPreview
         title={appName ?? displayName ?? t('toolPreviews.app.openApplication')}
         icon={renderAppIcon(appIcon, <AppWindow size={12} />)}
-        status={renderActionStatus(actionLabel)}
+        actionLabel={actionLabel}
         reason={reason}
       >
         <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 px-4 py-3 text-sm text-black">
@@ -242,7 +237,7 @@ export const AppOpenResponsePreview = memo(
       <ScreenshotPreview
         title={appName ?? displayName ?? title}
         icon={renderAppIcon(appIcon ?? streamIcon ?? undefined, <AppWindow size={12} />)}
-        status={renderActionStatus(actionLabel)}
+        actionLabel={actionLabel}
         screenshotUrl={previewSource ?? undefined}
       >
         {summary && (

@@ -41,6 +41,9 @@ export function TimelinePreviewViewport({
           viewport.scrollTop = followLatest && overflow !== 'hidden' ? viewport.scrollHeight : 0;
         }
       }
+      content.style.maskImage = content.scrollHeight - content.clientHeight - content.scrollTop > 2
+        ? 'linear-gradient(to bottom, black calc(100% - 16px), transparent)'
+        : '';
     };
     let frame: number | null = null;
     const scheduleFollow = () => {
@@ -88,16 +91,7 @@ export function TimelinePreviewViewport({
           className="absolute inset-0 cursor-zoom-in rounded border-0 bg-transparent p-0 shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
           onClick={event => {
             event.stopPropagation();
-            const images = contentRef.current?.querySelectorAll<HTMLButtonElement>(
-              'button[data-expandable-image]'
-            );
-            const image = event.detail === 0 ? images?.[0] : Array.from(images ?? []).find(button => {
-              const rect = button.getBoundingClientRect();
-              return event.clientX >= rect.left && event.clientX < rect.right &&
-                event.clientY >= rect.top && event.clientY < rect.bottom;
-            });
-            if (image) image.click();
-            else if (onOpen) onOpen(execution);
+            if (onOpen) onOpen(execution);
             else setIsOpen(true);
           }}
         />

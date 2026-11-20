@@ -9,6 +9,8 @@ interface ScreenshotPreviewProps {
   title: string;
   icon: ReactNode;
   status?: ReactNode;
+  actionLabel?: string;
+  hasSelfDescribingBody?: boolean;
   description?: ReactNode;
   reason?: ReactNode;
   children?: ReactNode;
@@ -20,6 +22,8 @@ export const ScreenshotPreview = memo(
     title,
     icon,
     status,
+    actionLabel,
+    hasSelfDescribingBody = false,
     description,
     reason,
     children,
@@ -30,6 +34,10 @@ export const ScreenshotPreview = memo(
     const screenshotRef = useRef<HTMLDivElement>(null);
     const [hasEnteredPrefetchRange, setHasEnteredPrefetchRange] = useState(false);
     const shouldLoadScreenshot = !isTimelinePreview || hasEnteredPrefetchRange;
+    const hasScreenshot = Boolean(screenshotUrl && !imageError);
+    const actionCaption = actionLabel && !hasScreenshot && !hasSelfDescribingBody ? (
+      <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+    ) : undefined;
 
     useEffect(() => {
       const node = screenshotRef.current;
@@ -57,8 +65,8 @@ export const ScreenshotPreview = memo(
 
     return (
       <div className="space-y-2 text-foreground">
-        {(!isTimelinePreview || !screenshotUrl || imageError) ? (
-          <ToolPreviewHeader icon={icon} title={title} status={status} reason={reason} />
+        {(!isTimelinePreview || (!hasScreenshot && !hasSelfDescribingBody)) ? (
+          <ToolPreviewHeader icon={icon} title={title} status={status ?? actionCaption} reason={reason} />
         ) : null}
         {!isTimelinePreview && description ? (
           <div className="text-xs text-muted-foreground">{description}</div>
