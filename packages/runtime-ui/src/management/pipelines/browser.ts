@@ -651,7 +651,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         return panel;
       }
       if (!openedNotifiedAttempts.has(key)) {
-        openedNotifiedAttempts.add(key); openResults.add(key); openProofs.add(key);
+        openedNotifiedAttempts.add(key); openLogs.add(key); openResults.add(key); openProofs.add(key);
       }
       const step = saved.steps.find(item => item.id === attempt.stepId);
       const card = stageCard(step ? stepName(step) : 'Workflow', attemptStatus(attempt), 'Original workflow attempt');
