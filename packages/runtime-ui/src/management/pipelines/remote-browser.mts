@@ -21,6 +21,8 @@ const host = window as unknown as { aglitPipelineBrowserStart?: () => void; agli
 let account: string | null = null, epoch = 0, catalog: Catalog | null = null;
 let pendingCatalog: Promise<Catalog> | null = null;
 const views = new Map<string, Json>();
+type Activity = PipelineRunnerActivityView & { ownerKey?: string };
+const deviceActivity = new Map<string, Activity[]>();
 const owners = new Map<string, { device: Device; pipeline: Json }>();
 const runs = new Map<string, { device: Device; pipeline: Json; run: Json }>();
 const attempts = new Map<string, { device: Device; pipeline: Json; run: Json; command: Json }>();
@@ -34,6 +36,7 @@ function forgetDevice(deviceId: string, invalidateOtherDevices = true) {
     if (invalidateOtherDevices) epoch++;
     catalog = { ...catalog, devices: catalog.devices.filter(device => device.deviceId !== deviceId) };
   }
+  deviceActivity.delete(deviceId);
   for (const [key, value] of owners) if (value.device.deviceId === deviceId) { owners.delete(key); views.delete(key); }
   for (const [key, value] of runs) if (value.device.deviceId === deviceId) runs.delete(key);
   for (const [key, value] of attempts) if (value.device.deviceId === deviceId) attempts.delete(key);
@@ -72,7 +75,7 @@ async function loadCatalog(): Promise<Catalog> {
   const next: Catalog = { devices: [...devices.values()].sort((a, b) => a.deviceId.localeCompare(b.deviceId)),
     ...(nativeSelf ? { nativeSelf } : {}) };
   const changed = account !== identity || JSON.stringify(catalog) !== JSON.stringify(next);
-  if (changed) { epoch++; owners.clear(); runs.clear(); attempts.clear(); views.clear(); }
+  if (changed) { epoch++; owners.clear(); runs.clear(); attempts.clear(); views.clear(); deviceActivity.clear(); }
   account = identity; catalog = next; return next;
 }
 async function pipeline<T>(device: Device, action: string, args: Json = {}, signal?: AbortSignal): Promise<T> {
@@ -221,12 +224,9 @@ async function aggregate(options?: RefreshOptions) {
   const selectedDeviceId = extractRemoteDeviceRouteParams(location.pathname)?.deviceId;
   const selectedDeviceUnavailable = () => selectedDeviceId && client.connectionWarning?.(selectedDeviceId);
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
-  let refreshIncomplete = false;
   const failures: string[] = [];
-  const activity: Array<PipelineRunnerActivityView & { ownerKey?: string }> = [];
   const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])],
-    refreshIncomplete: refreshIncomplete || failures.length > 0,
-    runnerActivity: [...activity].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
+    runnerActivity: (catalogReady ? [...deviceActivity.values()].flat() : []).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100)
       .map(({ ownerKey, ...row }) => ({ ...row, packagePath: row.packagePath ?? (ownerKey ? owners.get(ownerKey)?.pipeline.packagePath : undefined) })) });
   const check = () => {
     signal.throwIfAborted();
@@ -242,8 +242,11 @@ async function aggregate(options?: RefreshOptions) {
     try { current = await discover(); }
     catch (error) {
       check();
-      if (isEmployeeConnectionError(error) || selectedDeviceUnavailable()) {
-        received = true; refreshIncomplete = true;
+      if ([401, 403].includes((error as {status?: number})?.status ?? 0) || account !== client.scopeIdentity()) {
+        catalogReady = false; received = true;
+        for (const device of catalog?.devices ?? []) forgetDevice(device.deviceId, false);
+      } else if (isEmployeeConnectionError(error) || selectedDeviceUnavailable()) {
+        catalogReady = account === client.scopeIdentity(); received = true;
       }
       else failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.');
       publish(); return;
@@ -252,8 +255,6 @@ async function aggregate(options?: RefreshOptions) {
     if (!accepting) return;
     if (initialAccount !== null && initialAccount !== account) throw Error('Employee access changed. Refresh to read current pipelines.');
     aggregateEpoch = epoch; catalogReady = true; received = true;
-    // Retained device results remain unknown until this refresh reads them again.
-    for (const [key, view] of views) views.set(key, { ...view, available: false, status: 'unknown', reportedAt: null });
     publish();
     const queue = [...current.devices].sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId));
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
@@ -263,6 +264,7 @@ async function aggregate(options?: RefreshOptions) {
           const result = await pipeline<Json>(device, 'list', {}, signal);
           check();
           if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
+          const activity: Activity[] = [];
           if (result.permissions?.manage === true && Array.isArray(result.runnerActivity)) {
             for (const row of result.runnerActivity.slice(0, 84)) {
               if (row?.deviceId !== device.deviceId || typeof row.id !== 'string' || typeof row.nodeKey !== 'string' ||
@@ -279,6 +281,7 @@ async function aggregate(options?: RefreshOptions) {
                 closureConfirmed: row.closureConfirmed === true });
             }
           }
+          deviceActivity.set(device.deviceId, activity);
           const present = new Set<string>();
           for (const pipeline of result.pipelines) {
             const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
@@ -301,10 +304,9 @@ async function aggregate(options?: RefreshOptions) {
           for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
         } catch (error) {
           if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
-          refreshIncomplete = true;
           if (!isEmployeeConnectionError(error) && !client.connectionWarning?.(device.deviceId))
             failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
-          if ((error as { status?: number })?.status === 403) forgetDevice(device.deviceId, false);
+          if ([401, 403].includes((error as {status?: number})?.status ?? 0)) forgetDevice(device.deviceId, false);
         }
         publish();
       }
@@ -316,9 +318,8 @@ async function aggregate(options?: RefreshOptions) {
   } catch (error) {
     if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
     if (!signal.aborted) throw error;
-    refreshIncomplete = true;
-    if (selectedDeviceUnavailable()) received = true;
-    else failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
+    catalogReady = account === client.scopeIdentity();
+    received = true;
   } finally {
     accepting = false; clearTimeout(timeout); controller.abort();
   }
