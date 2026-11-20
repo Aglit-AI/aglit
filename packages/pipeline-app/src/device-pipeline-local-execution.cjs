@@ -151,10 +151,28 @@ async function discoveredNativeInputs(){
  }
  return inputs;
 }
+// The runner's folders and files are private to its user. A missing pipelines
+// folder is created private (with any missing parents). On macOS and Linux an
+// existing folder is tightened to the owner. On Windows an existing folder that
+// inherits wider access is reported, not rewritten: removing inheritance
+// re-permissions every build file below it, which takes hours on a busy runner.
+async function privatePipelinesRoot(){
+ const root=pipelinesRoot();
+ if(!fs.existsSync(root)){await files.privateDirectory(root,true);return;}
+ if(process.platform==='win32'){
+  try{await require('../../../scripts/deploy/pipeline-windows-private.cjs').admitPrivateDirectoryAsync(root);}
+  catch{console.warn('[Pipelines] '+root+' inherits access from its parent folder. Controllers older than this release need it private to read execution.json; make it private once with icacls /inheritance:r.');}
+  return;
+ }
+ const stat=fs.lstatSync(root);
+ need(stat.isDirectory()&&!stat.isSymbolicLink()&&(typeof process.getuid!=='function'||stat.uid===process.getuid()),'The pipelines folder must be a directory owned by this runner user');
+ if(stat.mode&0o077)fs.chmodSync(root,0o700);
+}
 /** Write this runner's execution configuration if it has none. Returns true when it wrote one. */
 async function ensureLocalPipelineExecution({repositoryUrl,stateDirectory}){
  if(fs.existsSync(configPath()))return false;
  repositoryIdentity(repositoryUrl);need(absolute(stateDirectory),'Absolute Pipeline state directory required');
+ await privatePipelinesRoot();
  const operatorConfigRoot=path.join(pipelinesRoot(),'operator');await files.privateDirectory(operatorConfigRoot,true);
  const value={version:1,repositoryUrl,nodeExecutable:standaloneNode(),operatorConfigRoot,stateDirectory,nativeInputs:await discoveredNativeInputs()};
  // The pipelines folder need not be private (Windows profiles inherit
