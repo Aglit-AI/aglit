@@ -21,7 +21,9 @@ function fixture(t,options={}){
   if(route.startsWith('/v1/apps/'+appId+'?'))return {data:{type:'apps',id:appId,attributes:{bundleId:options.wrongApp?'wrong.bundle':bundleId}}};
   assert(route.startsWith('/v1/apps/'+appId+'/appStoreVersions?'));
   const query=new URLSearchParams(route.split('?')[1]);
-  assert.equal(query.get('filter[platform]'),'MAC_OS');assert.equal(query.get('filter[versionString]'),candidate.version);
+  assert.equal(query.get('filter[platform]'),'MAC_OS');
+  if(query.has('filter[appStoreState]'))return {data:[]};
+  assert.equal(query.get('filter[versionString]'),candidate.version);
   reads++;if(options.readFailure)throw Object.assign(Error('Apple500'),{httpStatus:500});
   const data=options.duplicates?[row(),row()]:rows;
   return {data,links:options.paginated?{next:'https://api.appstoreconnect.apple.com/v1/next'}:{},meta:{paging:{total:data.length}}};

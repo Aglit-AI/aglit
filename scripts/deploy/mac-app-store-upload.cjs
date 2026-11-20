@@ -61,6 +61,25 @@ async function prepareStoreVersion({candidate,directory,account,request,verify})
  if(row){if(intent)return finish(row);need(!receipt);return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};}
  need(!intent&&!receipt); // Unknown previous POST is status-only, never replayed.
  need(!files.read(path.join(directory,'upload-intent.json'))); // An uncertain upload is never repaired by creating another version.
+ // Apple permits a new Store version after the current version is available
+ // for distribution. Leave the original submission and mutation receipts intact.
+ const blockingStates=['WAITING_FOR_REVIEW','IN_REVIEW','PENDING_APPLE_RELEASE','PENDING_DEVELOPER_RELEASE','PROCESSING_FOR_APP_STORE'];
+ await verify();
+ const query=new URLSearchParams({'filter[platform]':'MAC_OS','filter[appStoreState]':blockingStates.join(','),
+  'fields[appStoreVersions]':'versionString,platform,appStoreState',limit:'2'});
+ const inventory=await request('/v1/apps/'+appId+'/appStoreVersions?'+query);
+ await verify();
+ need(Array.isArray(inventory?.data)&&inventory.data.length<=1&&!inventory.links?.next);
+ const current=inventory.data[0];
+ if(current){
+  const attributes=current.attributes;
+  need(current.type==='appStoreVersions'&&id(current.id)&&attributes?.platform==='MAC_OS'&&
+   /^\d+(?:\.\d+){0,2}$/.test(attributes.versionString)&&blockingStates.includes(attributes.appStoreState));
+  if(attributes.versionString!==candidate.version){
+   const message='Mac App Store '+attributes.versionString+' is '+attributes.appStoreState+'. Waiting to prepare '+candidate.version+'.';
+   throw Object.assign(Error(message),{code:'MAC_STORE_VERSION_PENDING'});
+  }
+ }
  row=await observe(); // Fresh zero rows and artifact custody before intent.
  if(row)return {versionId:row.id,releaseType:row.attributes.releaseType,reused:true};
  await verify();
