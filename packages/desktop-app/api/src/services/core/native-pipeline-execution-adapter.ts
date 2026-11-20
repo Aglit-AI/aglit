@@ -152,8 +152,11 @@ export function createNativePipelineExecutionAdapter(options: {
         .map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
     return { reference, binding, admission };
   }
-  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
-    const employee = await selectedEmployee(input.node);
+  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;receiptReadyId?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
+    // A verified receipt-ready event already identifies the bound runner. A
+    // read of that receipt must survive changes in employee availability.
+    const announcedReceipt = !input.cancelBeforeStart && input.node.platform ? input.receiptReadyId : undefined;
+    const employee = announcedReceipt ? null : await selectedEmployee(input.node);
     const platform = await platformFor(input.node, employee);
     const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
     if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
@@ -168,6 +171,7 @@ export function createNativePipelineExecutionAdapter(options: {
     const admission = parsePipelineNativeAdmission({ ...selector, pipelineId:input.pipelineId, sourceCommit:input.sourceCommit, configRevision:input.configRevision, ...execution });
     const receipt = validateReceipt(await request(binding, input.cancelBeforeStart ? 'cancellations' : 'receipts',
       input.cancelBeforeStart ? admission : selector), admission, binding);
+    if (announcedReceipt && receipt.id !== announcedReceipt) throw Error('Original native receipt event identity differs');
     return { ...admission, receiptId:receipt.id, platform, binding };
   }
   return {
