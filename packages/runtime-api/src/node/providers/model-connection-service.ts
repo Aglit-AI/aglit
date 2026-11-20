@@ -356,7 +356,6 @@ export class ModelConnectionService {
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined);
-    if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
     const candidates = serving || chosen?.startsWith('local:') || localSelection.status === 'selected'
@@ -453,10 +452,10 @@ export class ModelConnectionService {
   private async readLocalCredential(model: string, requestId: string | undefined, connectionId: string | undefined, configuredLocalCodex: boolean) {
     // Only local native execution can use an exact-model read. Remote credential
     // requests still pass through the original device's publication checks.
-    const state = await this.state();
+    const preferred = connectionId ?? (await this.state()).preferred_connection_id;
     const local = await this.local(connectionId, configuredLocalCodex ? model : undefined);
     const selection = selectModelConnection(local.filter(value => (value.expiresAt ?? Infinity) > Date.now()),
-      connectionId ?? (state.preferred_connection_id?.startsWith('local:') ? state.preferred_connection_id : null), model);
+      connectionId ?? (preferred?.startsWith('local:') ? preferred : null), model);
     if (selection.status !== 'selected') throw unavailable();
     const connection = local.find(value => value.id === selection.connection_id);
     if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();
