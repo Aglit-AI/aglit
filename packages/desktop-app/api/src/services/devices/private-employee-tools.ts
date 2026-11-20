@@ -4,11 +4,10 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { EmployeeManagementService } from '../agent/employee-management-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { currentModelOwner } from '../provider/user-model-connections';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
-import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
+import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam, type EnrolledAccountDevice } from '../remote/personal-device-enrollment';
-import { issueClientEnrollment, type EnrollmentTeam } from '../remote/remote-client-enrollment';
+import type { EnrollmentTeam } from '../remote/remote-client-enrollment';
 import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { readReassignmentProject } from './task-reassignment-project';
@@ -23,24 +22,10 @@ async function request(storage: FileStorageManager, device: Device, employeeId: 
   operation: 'listAgents' | 'executeAgentTool', body: unknown, signal?: AbortSignal, team?: EnrollmentTeam | null) {
   if (typeof device.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(device.publicKeyFingerprint))
     throw Error('Registered device identity fingerprint is unavailable');
-  const response = await requestPrivateDevice({
-    endpoint: { device_id: device.deviceId, identity_fingerprint: device.publicKeyFingerprint },
-    origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
-    identity: () => currentModelOwner(storage),
-    enrollment: async client => {
-      const owner = await currentModelOwner(storage);
-      const trusted = team === undefined ? await personalDeviceEnrollmentTeam(storage, getLocalSessionDeviceId()) : team;
-      if (!trusted?.computers.some(peer => peer.deviceId === device.deviceId)) return null;
-      return issueClientEnrollment({profile: storage.userDataPath, deviceId: getLocalSessionDeviceId(),
-        account: owner.email, team: trusted, ...client, signingKeyAlgorithm: 'RSA-SHA256'});
-    },
-    assertDevice: async id => {
-      // This operation is pinned to the freshly read enrolled device/key pair.
-      // The private channel verifies the peer's proof against that exact key.
-      if (id !== device.deviceId) throw Error('Private device changed');
-    },
-    ...(employeeId ? { routeParameters: { employeeId } } : {}),
-  }, operation, body, signal);
+  const endpoint = { device_id: device.deviceId, identity_fingerprint: device.publicKeyFingerprint };
+  const channel = privateAccountDeviceChannel(storage, endpoint, employeeId ? { employeeId } : undefined,
+    team === undefined ? undefined : async () => team, team ? [device] : undefined);
+  const response = await requestPrivateDevice(channel, operation, body, signal);
   if (!response.ok) throw Error(`Private employee request denied (HTTP ${response.status})`);
   const value: unknown = await response.json();
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid private employee response');

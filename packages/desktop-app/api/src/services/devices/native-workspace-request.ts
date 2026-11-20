@@ -2,9 +2,8 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { currentModelOwner } from '../provider/user-model-connections';
 import { requestPrivateDevice } from '../provider/remote-model-connection-client';
-import { readEnrolledAccountDevices, personalDeviceEnrollmentTeam } from '../remote/personal-device-enrollment';
-import { issueClientEnrollment } from '../remote/remote-client-enrollment';
-import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
+import { readEnrolledAccountDevices } from '../remote/personal-device-enrollment';
+import { privateAccountDeviceChannel } from '../remote/private-account-device-channel';
 import { prepareNativeRuntimeOperation } from './native-runtime-operation';
 
 // Routing metadata only. Every operation retains the signed/encrypted peer's
@@ -40,8 +39,8 @@ export async function requestNativeWorkspace(storage: FileStorageManager, input:
   if (!peer || typeof peer.publicKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(peer.publicKeyFingerprint))
     throw Error('Enrolled peer identity required');
   return requestPrivateDevice({
-    endpoint: { device_id: target, identity_fingerprint: peer.publicKeyFingerprint },
-    origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
+    ...privateAccountDeviceChannel(storage, { device_id: target, identity_fingerprint: peer.publicKeyFingerprint },
+      undefined, undefined, devices),
     identity: async () => {
       const owner = await currentModelOwner(storage);
       if (owner.ownerId !== originalOwner.ownerId || owner.sessionId !== originalOwner.sessionId || owner.email !== originalOwner.email)
@@ -53,13 +52,6 @@ export async function requestNativeWorkspace(storage: FileStorageManager, input:
       const current = (await nativeRoster(storage)).find(device => device.deviceId === deviceId);
       if (deviceId !== target || current?.publicKeyFingerprint !== peer.publicKeyFingerprint)
         throw Error('Native peer enrollment changed');
-    },
-    enrollment: async client => {
-      const owner = await currentModelOwner(storage);
-      const team = await personalDeviceEnrollmentTeam(storage, originalDevice, devices);
-      if (!team?.computers.some(device => device.deviceId === target)) return null;
-      return issueClientEnrollment({ profile: storage.userDataPath, deviceId: originalDevice,
-        account: owner.email, team, ...client, signingKeyAlgorithm: 'RSA-SHA256' });
     },
   }, 'nativeRuntimeRequest', undefined, signal);
 }
