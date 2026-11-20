@@ -69,6 +69,8 @@ interface DialogProps {
   contentScrollable?: boolean;
   /** Expand to the full viewport in compact/mobile layouts. */
   fullScreenOnCompact?: boolean;
+  /** Fill the viewport at every breakpoint. */
+  fullScreen?: boolean;
   /** Native utility windows use a dialog header rather than mobile Back navigation. */
   compactNavigation?: boolean;
 }
@@ -96,6 +98,7 @@ export const Dialog = memo(function Dialog({
   footerClassName,
   contentScrollable = true,
   fullScreenOnCompact = false,
+  fullScreen = false,
   compactNavigation = true,
 }: DialogProps) {
   const { t } = useTypedTranslation();
@@ -156,7 +159,7 @@ export const Dialog = memo(function Dialog({
   const isNarrow = viewportSize.width < 640;
   const mobileEmbed = isMobileWebViewEmbed();
   const mobilePage = (isNarrow && compactNavigation) || mobileEmbed;
-  const compactFullscreen = mobilePage || (isCompact && fullScreenOnCompact);
+  const compactFullscreen = fullScreen || mobilePage || (isCompact && fullScreenOnCompact);
   const mobileSheet = false;
   const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
     () => ({ isCompact, isMobilePage: mobilePage }),

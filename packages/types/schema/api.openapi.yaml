@@ -3947,6 +3947,10 @@ components:
       type: object
       required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, employeeId]
       properties:
+        targetAvailability:
+          type: string
+          enum: [available, unavailable]
+          description: Last verified native target availability, independent of capture status. Omitted means unknown.
         captureTransport:
           type: string
           enum: [native-screenshot-frames]

@@ -10,6 +10,7 @@ export async function openStreamAuditTarget({
   deviceId,
   onFocused,
   onOpenAudit,
+  onFocusError,
 }: {
   stream: LiveStream;
   employeeId?: string | null;
@@ -17,7 +18,12 @@ export async function openStreamAuditTarget({
   deviceId?: string | null;
   onFocused: () => void;
   onOpenAudit: () => void;
+  onFocusError?: (message: string) => void;
 }): Promise<void> {
+  if (stream.targetAvailability === 'unavailable') {
+    onOpenAudit();
+    return;
+  }
   if (stream.type && stream.type !== 'app' && stream.type !== 'browser') {
     onOpenAudit();
     return;
@@ -35,5 +41,5 @@ export async function openStreamAuditTarget({
     reveal: false,
   }).catch(() => false);
   if (focused) onFocused();
-  else onOpenAudit();
+  else onFocusError?.('Unable to focus this target. Reconnect the device and try again.');
 }

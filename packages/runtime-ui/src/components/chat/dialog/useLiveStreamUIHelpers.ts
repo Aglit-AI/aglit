@@ -375,6 +375,7 @@ export type CollapsedPreviewClickAction =
   | 'none';
 
 export function shouldOpenCollapsedPreviewHistory(stream: LiveStream): boolean {
+  if (stream.targetAvailability === 'unavailable') return true;
   // Capture completion does not mean a browser tab or app window has closed.
   // Exact target activation still enforces the original session's ownership.
   return (

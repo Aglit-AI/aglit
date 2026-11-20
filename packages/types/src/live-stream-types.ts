@@ -959,6 +959,8 @@ export function parseNativeWindowReference(value: unknown): NativeWindowId | und
  * Display title is derived as: "AppName: WindowName" (or just AppName if same)
  */
 export interface LiveStream {
+  /** Last verified target presence; capture completion alone does not close a target. */
+  targetAvailability?: 'available' | 'unavailable';
   /** Native image frames use the frame viewer, without legacy video/input routing. */
   captureTransport?: 'native-screenshot-frames';
   /** Unique stream identifier */

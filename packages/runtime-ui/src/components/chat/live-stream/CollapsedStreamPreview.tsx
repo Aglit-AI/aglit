@@ -424,7 +424,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     () => resolveStreamToolPresentation(displayEntry?.streamId ?? streamId, toolExecutions ?? []),
     [displayEntry?.streamId, streamId, toolExecutions]
   );
-  const rawClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
+  const targetAvailability = displayEntry?.targetAvailability;
+  const rawClosedPreview = targetAvailability === 'unavailable' ||
+    (targetAvailability === undefined && (displayEntry?.status === 'ended' || displayEntry?.status === 'error'));
   // Brief status reversals during hydration should not flash the controls on and off.
   const [closedPreviewKey, setClosedPreviewKey] = useState<string | null>(
     rawClosedPreview ? stableCacheKey : null
@@ -451,9 +453,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const resolvedPreviewDisplayName = desktopDeviceName || normalizeCollapsedPreviewDisplayName(nativeBrowserDevice?.displayName) || (previewImageSrc
     ? normalizeCollapsedPreviewDisplayName(displayName)
     : getCollapsedPreviewDisplayName(displayEntry, displayName));
-  const previewDisplayName = isClosedPreview && displayEntry && isBrowserPreviewStream(displayEntry)
-    ? `${resolvedPreviewDisplayName ?? 'Browser'} · Ended`
-    : resolvedPreviewDisplayName;
+  const previewDisplayName = resolvedPreviewDisplayName;
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
@@ -464,6 +464,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
         <StreamPreviewThumbnailFrame
           label={previewDisplayName}
+          availability={targetAvailability}
           icon={
             <CollapsedPreviewIconBox>
               <Files className="h-full w-full shrink-0 text-slate-100" />
@@ -578,6 +579,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         >
           <StreamPreviewThumbnailFrame
             label={previewDisplayName}
+            availability={targetAvailability}
             icon={previewIcon}
             selected={selected}
             style={frameStyle}
@@ -621,6 +623,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       >
         <StreamPreviewThumbnailFrame
           label={previewDisplayName}
+          availability={targetAvailability}
           icon={previewIcon}
           selected={selected}
           style={frameStyle}

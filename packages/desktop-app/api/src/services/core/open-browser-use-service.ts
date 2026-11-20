@@ -487,7 +487,7 @@ export class OpenBrowserUseService {
   }
 
   async focusTab(employeeId: string, sessionId: string, exactTabId: string, signal?: AbortSignal,
-    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab'): Promise<{success:boolean;error?:string}> {
+    assertAdmitted?: () => Promise<void>, toolReason = 'Focus the browser tab'): Promise<{success:boolean;error?:string;targetUnavailable?:boolean}> {
     try {
       if (!assertAdmitted) throw new Error('Canonical browser tool admission is required.');
       const id=tabId(exactTabId), key=this.key(employeeId,sessionId);
@@ -525,7 +525,11 @@ export class OpenBrowserUseService {
         // A queued execute shares this session and promotes it to a worker.
         if (!session.worker && session.queued===0) await this.retire(key,session);
       });
-    }catch(error){return {success:false,error:error instanceof Error ? error.message : String(error)};}
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { success: false, error: message,
+        targetUnavailable: /^(?:No tab with id: \d+\.?|No tab with given id found\.?)$/.test(message) || undefined };
+    }
   }
 
   async close(employeeId: string, sessionId: string): Promise<void> {

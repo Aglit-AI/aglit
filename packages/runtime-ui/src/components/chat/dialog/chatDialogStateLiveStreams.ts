@@ -102,6 +102,8 @@ export const snapshotToLiveStreamEvent = (
     appIcon: snapshot.appIcon ?? null,
     type: snapshot.type,
     captureTransport: snapshot.captureTransport,
+    targetAvailability: snapshot.targetAvailability,
+    displayId: snapshot.displayId,
     registeredDeviceId: getRegisteredDeviceStreamId({ ...snapshot, streamId }),
     desktopPlatform: snapshot.desktopPlatform,
     windowId:

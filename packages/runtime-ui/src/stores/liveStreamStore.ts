@@ -391,6 +391,7 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     streamId: incoming.streamId,
     registeredDeviceId: incoming.registeredDeviceId ?? existing.registeredDeviceId,
     captureTransport: incoming.captureTransport ?? existing.captureTransport,
+    targetAvailability: incoming.targetAvailability ?? existing.targetAvailability,
     displayId: incoming.displayId ?? existing.displayId,
     displayBounds: incoming.displayBounds ?? existing.displayBounds,
     desktopPlatform: incoming.desktopPlatform ?? existing.desktopPlatform,
@@ -439,6 +440,7 @@ const hasStreamChanged = (
   const primitiveKeys: Array<keyof LiveStream> = [
     'registeredDeviceId',
     'captureTransport',
+    'targetAvailability',
     'displayId',
     'desktopPlatform',
     'type',
