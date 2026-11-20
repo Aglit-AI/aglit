@@ -130,9 +130,6 @@ test('provider retirement checkpoints and waits for the owned child to close', a
         tsconfigRaw:{compilerOptions:{experimentalDecorators:true}},
       }).code;
     const imports = {
-      'node:fs': { ...fs, watch: (_directory, listener) => {
-        activationChanged = listener; return { on() {}, close() {} };
-      } },
       tsyringe: { singleton: () => value => value },
       '@aglit-ai/runtime-api/provider/codex-history-custody': { reserveCodexHistoryHomeForLaunch: async () => () => {} },
       './codex-native-hooks': { createCodexNativeGuard: () => ({}) },
@@ -181,6 +178,9 @@ test('Codex recovery waits for activation and skips only chats still owned by a 
     const DurableTaskRuntimeStore = {};
     const base = { employeeId:'employee', startTime:1200, provider:'codex', status:'active' };
     const imports = {
+      'node:fs': { ...fs, watch: (_directory, listener) => {
+        activationChanged = listener; return { on() {}, close() {} };
+      } },
       tsyringe: { container: { resolve: type => type === DurableTaskRuntimeStore ? {
         get: async id => {
           runReads.push(id);
