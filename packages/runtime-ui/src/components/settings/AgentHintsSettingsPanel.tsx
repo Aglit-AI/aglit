@@ -16,7 +16,7 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
     let current = true;
     setError('');
     action('hints', employeeId).then(result => {
-      if (current) { setHints(result.hints); setDefaults(result.defaults); }
+      if (current) { setHints(result.hints.filter(hint => hint.enabled)); setDefaults(result.defaults); }
     }).catch(failure => { if (current) setError(/Invalid arguments|unknown.*action|Invalid or unknown/i.test(failure.message)
       ? 'Hints aren’t available on this device yet. Update this device and try again.' : failure.message); });
     return () => { current = false; };
@@ -36,7 +36,7 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
   };
   return <section className="space-y-4" aria-label="Agent hints">
     <div><h3 className="text-sm font-semibold text-neutral-950">Hints</h3>
-      <p className="mt-1 text-xs leading-5 text-neutral-500">Choose when your reminders reach this agent. Managed hints are maintained by Aglit and are read-only.</p>
+      <p className="mt-1 text-xs leading-5 text-neutral-500">Every listed hint is active. Remove a custom hint to stop it. Managed hints are maintained by Aglit and are read-only.</p>
       <p className="mt-1 text-xs leading-5 text-neutral-500">Periodic hints appear at todo checkpoints and occasionally after tools. Message hints accompany each message you send. Changes apply at the next matching event, including in existing chats.</p></div>
     {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     {!hints && error && <button type="button" onClick={() => setLoadAttempt(value => value + 1)} className="text-xs font-semibold text-neutral-700">Try again</button>}
@@ -48,7 +48,6 @@ export function AgentHintsSettingsPanel({ employeeId }: { employeeId: string }) 
           <div className="mb-3 flex items-center gap-2">
             <Lightbulb className="h-4 w-4 shrink-0 text-amber-600" />
             <span className="flex-1 text-[11px] font-semibold text-neutral-500">{original ? 'Managed · Read-only' : 'Custom hint'}</span>
-            <label className="flex items-center gap-1.5 text-xs text-neutral-700"><input type="checkbox" disabled={!!original} checked={hint.enabled} onChange={event => change(hint.id, { enabled: event.target.checked })} />Enabled</label>
             {original ? <LockKeyhole aria-label="Managed hint" className="h-3.5 w-3.5 text-neutral-400" /> :
               <button type="button" aria-label={`Remove ${hint.title || 'hint'}`} onClick={() => { setHints(values => values?.filter(value => value.id !== hint.id) ?? null); setSaved(false); }} className="p-1 text-neutral-500"><Trash2 className="h-3.5 w-3.5" /></button>}
           </div>
