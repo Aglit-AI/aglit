@@ -95,7 +95,13 @@ async function uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,time
  const receiver='('+receiveArchivePart.toString()+')(...'+JSON.stringify([part,bytes.length,frameSize,digest])+')'+
   '.catch(error=>{console.error(error.message);process.exitCode=1;});';
  const [executable,args]=targetCommand(selected,'cd '+remoteIntake+' && '+quote(selected.nodeBinary)+' -e '+quote(receiver));
- const child=require('node:child_process').spawn(executable,args,{stdio:['pipe','pipe','inherit']});
+ const child=require('node:child_process').spawn(executable,args,{stdio:['pipe','pipe','pipe']});
+ child.stderr.pipe(process.stderr,{end:false});
+ let registrationUnavailable=false;
+ const diagnostics=createInterface({input:child.stderr});
+ diagnostics.on('line',line=>{
+  if(/^aglit: SSH owner registration unavailable \(HTTP (?:502|503|504)\)$/.test(line))registrationUnavailable=true;
+ });
  const closed=new Promise(resolve=>{
   child.once('error',()=>resolve(false));
   child.once('close',code=>resolve(code===0));
@@ -114,6 +120,10 @@ async function uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,time
   if(first.value===complete){
    child.stdin.end();
   }else{
+   if(first.done){
+    await closed;
+    if(registrationUnavailable)throw Object.assign(Error('Staging SSH registration temporarily unavailable'),{code:'STAGING_REGISTRATION_UNAVAILABLE'});
+   }
    if(first.done||first.value!=='READY')throw Error('Staging upload start was not acknowledged');
    for(let offset=0;offset<bytes.length;){
     const next=Math.min(offset+frameSize,bytes.length);
@@ -152,7 +162,12 @@ async function uploadPrivateArchive(selected,remoteIntake,archive) {
     if(remaining<=0)throw Error('Staging upload exceeded its retry window');
     try{await uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,Math.min(remaining,120000));break;}
     catch(error){
-     if(attempt>=3)throw error;
+     if(error.code==='STAGING_REGISTRATION_UNAVAILABLE'){
+      // No receiver acknowledged this part. Reconnect within the original transfer deadline.
+      const delay=Math.min(15000,1000*2**Math.min(attempt-1,4),deadline-Date.now());
+      if(delay<=0)throw error;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+     }else if(attempt>=3)throw error;
      console.warn('Reconnecting to resume Staging upload at part '+(part+1));
     }
    }
