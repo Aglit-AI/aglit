@@ -141,10 +141,10 @@ async function streamRegular(file, onBlock) {
   } finally { await handle.close(); }
 }
 
-async function atomicStream(file, write, beforeReplace) {
+async function atomicStream(file, write, beforeReplace, mode = 0o600) {
   await directory(path.dirname(file));
   const temporary = path.join(path.dirname(file), '.sync-' + crypto.randomUUID());
-  const handle = await fs.open(temporary, 'wx', 0o600);
+  const handle = await fs.open(temporary, 'wx', mode);
   try {
     try { await write(handle); } finally { await handle.close(); }
     if (!beforeReplace || await beforeReplace()) {
@@ -934,7 +934,7 @@ class FolderSyncCore {
           try { current = (await streamRegular(await safeFile(root,name))).hash; }
           catch (error) { if (error.code !== 'ENOENT') throw error; }
           return current === actual;
-        });
+        }, entry.executable ? 0o700 : 0o600);
         if (!replaced) { conflicts.push(name); continue; }
       }
       if(renameFrom){await fs.rename(renameFrom,file);delete receipt.files[prior.name];delete receipt.executables[prior.name];}
