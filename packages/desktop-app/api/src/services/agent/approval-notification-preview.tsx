@@ -1,6 +1,5 @@
 import { type ToolExecutionRecord, createToolPresentation } from '@aglit-ai/types';
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { BrowserWindow } from 'electron';
@@ -94,7 +93,11 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     }
   }
   if (!dist && !devOrigin) throw new Error('Built preview-capture.html is missing');
-  const partition = `tool-preview-${randomUUID()}`;
+  // Electron never destroys a session, and each partition keeps its own network
+  // context (and config-watcher thread) for the life of the process. Captures are
+  // serialized by previewQueue and fully reset in `finally`, so reuse one in-memory
+  // partition instead of leaking one per approval.
+  const partition = 'tool-preview-capture';
   const isolated = electron.session.fromPartition(partition, { cache: false });
   const origin = 'https://preview.aglit.invalid';
   const previewUrl = origin + devBasePath + 'preview-capture.html';
