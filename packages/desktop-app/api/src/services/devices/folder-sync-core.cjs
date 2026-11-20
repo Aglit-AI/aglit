@@ -847,8 +847,8 @@ class FolderSyncCore {
       }
       // A remote write can precede its native watch callback. Invalidate before
       // entering any path that may create parents or replace local content.
-      const watch=this.watches.get(record.employeeId+'/'+record.folder.id);
-      if(watch){watch.generation++;watch.scanResult=null;}
+      const writeWatch=this.watches.get(record.employeeId+'/'+record.folder.id);
+      if(writeWatch){writeWatch.generation++;writeWatch.scanResult=null;}
       const file=await safeFile(root,name,true);let old=null;
       try{old=await streamRegular(file);}catch(error){if(error.code!=='ENOENT')throw error;}
       const actual=old?.hash??null;let expected=receipt.files[name]??null,renameFrom;
