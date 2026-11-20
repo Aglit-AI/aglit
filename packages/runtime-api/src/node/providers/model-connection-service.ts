@@ -50,6 +50,7 @@ export type ModelConnectionDependencies = {
     write(endpoint: RegisteredModelEndpoint, catalog: ModelEndpointCatalog): Promise<void>;
   };
   syncTeamCatalogs?(): Promise<void>;
+  syncOriginalCatalog?(catalog: ModelEndpointCatalog): Promise<void>;
   syncGrants(endpoint: RegisteredModelEndpoint): Promise<ModelEndpointCatalog | undefined>;
   grantModels(endpoint: RegisteredModelEndpoint): Promise<Map<string,string[]>>;
   readGrant(endpoint: RegisteredModelEndpoint, account: string, model: string): Promise<ModelAccessCredential>;
@@ -303,7 +304,8 @@ export class ModelConnectionService {
     }));
   }
   async syncPeerCatalogs() {
-    await Promise.all([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.()]);
+    await Promise.all([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.(),
+      this.deps.syncOriginalCatalog && this.catalog().then(this.deps.syncOriginalCatalog)]);
   }
   private async syncOwnerCatalogs() {
     const state = await this.state();

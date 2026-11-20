@@ -22,6 +22,8 @@ With **Use model proxy** enabled, dispatch uses the configured connection or
 account pool. The account host owns login, refresh, account selection, expiry,
 and pool membership. Each enrolled recipient reads its local catalog and device-bound credential projection. The account host periodically supplies an encrypted snapshot over the private device channel. The original owner explicitly grants each account to a recipient key. Codex refresh stays on the account host.
 
+On each desktop, model manifests live under `~/aglit-ai/Provider Accounts/<provider>/<account label> (<account hash>)/devices/<replica hash>/manifest.json`. Each file lists one account and its models. The private profile pins the current manifests by digest and holds the recipient-encrypted credentials. A file edit cannot issue a grant. The ordinary project scanner skips this reserved directory.
+
 The native receiver verifies the owner device signature, the enrollment key, a fresh request nonce and the increasing revision before recording the snapshot in its private profile. Inference opens the selected credential locally. Each grant expires after ten minutes or at the earlier provider expiry. A connected receiver processes removal on its next successful sync. An offline receiver stops using the credential at expiry. Rotating an API key requires a new explicit grant for that key.
 
 The Desktop team pool reuses recently confirmed membership for up to five

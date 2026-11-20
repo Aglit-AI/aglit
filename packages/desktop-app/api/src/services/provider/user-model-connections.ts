@@ -1,3 +1,4 @@
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { localGrantModels, localGrantedCredential, syncProviderGrants } from './provider-account-grants';
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
@@ -65,12 +66,19 @@ export async function userModelConnections(storage: FileStorageManager, expected
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
     return [...accounts, ...endpoints];
   };
+  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
   const service: ModelConnectionService = new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     syncGrants: endpoint => syncProviderGrants(storage, owner, endpoint, assertOwner,
       body => requestPrivateDevice({...privateAccountDeviceChannel(storage,endpoint), identity}, 'syncProviderAccountFolder', body, AbortSignal.timeout(15000))),
     grantModels: endpoint => localGrantModels(storage, owner, endpoint),
     readGrant: (endpoint, account, model) => localGrantedCredential(storage, owner, endpoint, account, model, assertOwner),
-    catalogFolder: providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId),
+    catalogFolder,
+    syncOriginalCatalog: async catalog => {
+      const device = getLocalSessionDeviceId();
+      const { fingerprint } = await readRemoteDeviceIdentity(storage.userDataPath);
+      await assertOwner();
+      await catalogFolder.write({ id: 'remote:' + device, device_id: device, name: 'This computer', identity_fingerprint: fingerprint }, catalog);
+    },
     state: (action,payload) => storage.modelConnections(action,payload),
     dispatchCredential: async (body, signal, readBinding) => {
       const binding = await readBinding();

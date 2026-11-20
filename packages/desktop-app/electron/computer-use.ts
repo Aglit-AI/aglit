@@ -499,8 +499,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
             assertOwner: () => service.assertCurrentOwner() });
         }
         const result = await service.dispatch({ model: input.model_id, ...(input.connection_id ? { connection_id: input.connection_id } : {}),
-          store: false, stream: true, instructions: 'Reply concisely.',
-          input: 'Reply exactly AGLIT_MODEL_OK' }, AbortSignal.timeout(90000));
+          store: false, stream: true, instructions: 'Copy the input verbatim. Output only the input string, without quotes, formatting, or commentary.',
+          input: 'AGLIT_MODEL_OK' }, AbortSignal.timeout(90000));
         try {
           let output = '', size = 0;
           const decoder = new TextDecoder();
