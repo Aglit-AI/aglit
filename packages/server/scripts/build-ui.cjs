@@ -19,6 +19,7 @@ async function buildUi(root,out){
  aliases['@aglit-ai/public-api-client']=path.join(packages,'public-api-client/src/index.ts');
  for(const name of ['desktop-oauth-callback','customer-host-store'])aliases['@aglit-ai/host-setup-shared/'+name]=path.join(packages,'host-setup-shared/src/contracts',name+'.cjs');
  for(const name of ['device-control','device-metadata-refresh','pipeline-native-execution'])aliases['@aglit-ai/types/'+name]=path.join(packages,'types/src',name+'.ts');
+ aliases['@aglit-ai/types/managed-message-hints.json']=path.join(packages,'types/src/managed-message-hints.json');
  aliases['@aglit-ai/types/generated']=path.join(packages,'types/src/generated');
  aliases['@aglit-ai/types']=path.join(packages,'types/src/index.ts');
  aliases['@/shared']=path.join(desktop,'shared');
