@@ -44,6 +44,7 @@ import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
 import { ChatResultPreview } from './tool-previews/ChatResultPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { ToolSchemaPreview } from './tool-previews/ToolSchemaPreview';
+import { GoalPreview, PendingRequestsPreview, DeviceDiscoveryPreview, PdfResultPreview } from './tool-previews/StructuredActivityPreview';
 import { readTerminalCloseResult } from './tool-previews/terminal-action-preview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
@@ -947,6 +948,24 @@ function FormattedToolRequestAndResponseComponent({
       ? 'p1_file'
       : toolId
   ) as TypedToolId;
+  const goalToolName = normalizedToolId.replace(/^(?:functions[._]|mcp__[^_]+__)/u, '');
+  if (['create_goal', 'get_goal', 'update_goal', 'p1_goal'].includes(goalToolName) || goalToolName.startsWith('p1_goal_')) {
+    return showResponse && execution.isError ? fallbackResponse :
+      <GoalPreview args={argsRecord} result={result} response={showResponse} />;
+  }
+  if (normalizedToolId === 'p1_pdf') {
+    return showResponse && execution.isError ? fallbackResponse :
+      <div className="space-y-2"><PdfResultPreview args={argsRecord} result={result} response={showResponse} />
+        {showResponse && fallbackImage ? fallbackResponse : null}</div>;
+  }
+  if (typedToolId === 'p1_chat' && argsRecord.action === 'list_pending_requests') {
+    return showResponse ? execution.isError ? fallbackResponse : <PendingRequestsPreview result={result} />
+      : <p className="text-[10px] text-muted-foreground">Check the selected chats for pending approvals and questions.</p>;
+  }
+  if (typedToolId === 'p1_employee' && argsRecord.action === 'list_devices') {
+    return showResponse ? execution.isError ? fallbackResponse : <DeviceDiscoveryPreview result={result} />
+      : <p className="text-[10px] text-muted-foreground">Find registered devices and their available controls.</p>;
+  }
   if (normalizedToolId === 'p1_pipeline') {
     return <PipelinePreview args={argsRecord} result={result} response={showResponse} isError={execution.isError} />;
   }
