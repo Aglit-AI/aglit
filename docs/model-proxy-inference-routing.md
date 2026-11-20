@@ -46,6 +46,13 @@ the current local owner and approved enrollment. Remote pool accounts require a
 live membership check. Reconnecting one account preserves the other accounts
 in the pool.
 
+Codex OAuth account refresh stays on the original desktop. The native refresh
+owner reuses an unexpired access token and exchanges the saved refresh token
+as expiry approaches. It validates the provider account ID and the original
+provider email before storing rotated credentials. Newly imported accounts
+save that email binding with their account record. Provider quota remains a
+separate admission check.
+
 ## Custom endpoints
 
 Custom endpoints retain private inference proxying. The original host owns the

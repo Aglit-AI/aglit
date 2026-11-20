@@ -38,11 +38,32 @@ export function parseCustomerCodexSessionCredential(bytes:Buffer,accountId?:stri
       accountId&&value.tokens.account_id!==accountId)throw unavailable();
   return value.tokens;
 }
+function tokenEmail(token: string, accountId: string): string | null {
+  let claims;
+  try {
+    claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  const workspace = claims?.['https://api.openai.com/auth']?.chatgpt_account_id;
+  if (typeof workspace === 'string' && workspace !== accountId) throw unavailable();
+  const email = claims?.email ?? claims?.['https://api.openai.com/profile']?.email;
+  return claims?.email_verified !== false && typeof email === 'string' && email.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email.toLowerCase() : null;
+}
+
+/** Identity from the original provider credentials, independent of editable account labels. */
+export function codexSessionEmail(tokens: ReturnType<typeof parseCustomerCodexSessionCredential>): string | null {
+  const accessEmail = tokenEmail(tokens.access_token, tokens.account_id);
+  const idEmail = tokenEmail(tokens.id_token, tokens.account_id);
+  if (accessEmail && idEmail && accessEmail !== idEmail) throw unavailable();
+  return accessEmail ?? idEmail;
+}
 export class CustomerCodexLegacySessionError extends Error {
   readonly code='CUSTOMER_CODEX_LEGACY_SESSION_PRESERVED';
   constructor(){super('Stop the original guest runtime and retry the AI connection. Existing login data is preserved; remaining legacy data requires recovery.')}
 }
-type Dependencies={home:string;binding:string;legacyRoots:readonly string[];assertOwner():Promise<unknown>;credential():Buffer|Promise<Buffer>;rotateCredential(bytes:Buffer):void};
+type Dependencies={home:string;binding:string;email?:string;legacyRoots:readonly string[];assertOwner():Promise<unknown>;credential():Buffer|Promise<Buffer>;rotateCredential(bytes:Buffer):void};
 type Session={binding:string;home:string;references:number;closing?:Promise<void>;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 export type CustomerCodexSession={readonly home:string;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
 
@@ -103,20 +124,47 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
           currentDirectory.uid !== directory.uid || currentDirectory.mode !== directory.mode ||
           fs.realpathSync(deps.home) !== deps.home) throw unavailable();
       const initial=await deps.credential();let accountId:string|undefined;
-      const validate=(bytes:Buffer)=>parseCustomerCodexSessionCredential(bytes,accountId);
+      const validate=(bytes:Buffer)=>{
+        const tokens = parseCustomerCodexSessionCredential(bytes, accountId);
+        if (deps.email && codexSessionEmail(tokens) !== deps.email) throw unavailable();
+        return tokens;
+      };
       try{accountId=validate(initial).account_id}finally{initial.fill(0)}
       const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
       const refresh=()=>pending??=(async()=>{
         await assertCurrent();
-        const current=await deps.credential();try{validate(current)}finally{current.fill(0)}
+        const current = await deps.credential();
+        let previousIdToken: string;
+        try { previousIdToken = validate(current).id_token; } finally { current.fill(0); }
         const passed=await refreshCustomerCodexSession(deps.home,async bytes=>{
-          await assertCurrent();validate(bytes);deps.rotateCredential(bytes);
+          await assertCurrent();
+          const renewed = validate(bytes);
+          if (deps.email && renewed.id_token === previousIdToken &&
+              tokenEmail(renewed.access_token, renewed.account_id) !== deps.email) throw unavailable();
+          if (codexAccessTokenExpiresSoon(renewed.access_token)) throw unavailable();
+          deps.rotateCredential(bytes);
           const saved=await deps.credential();try{validate(saved);if(createHash('sha256').update(saved).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw unavailable()}finally{saved.fill(0)}
         });
         await assertCurrent();return passed;
       })().finally(()=>{pending=undefined});
       state={binding:deps.binding,home:deps.home,references:0,assertCurrent,refresh,
-        async credential(){await assertCurrent();if(pending)await pending;let bytes=await deps.credential();try{const tokens=validate(bytes);if(codexAccessTokenExpiresSoon(tokens.access_token)){bytes.fill(0);if(!await refresh())throw unavailable();bytes=await deps.credential();validate(bytes)}return bytes}catch{bytes.fill(0);throw unavailable()}},
+        async credential() {
+          await assertCurrent();
+          if (pending) await pending;
+          let bytes = await deps.credential();
+          try {
+            if (codexAccessTokenExpiresSoon(validate(bytes).access_token)) {
+              bytes.fill(0);
+              if (!await refresh()) throw unavailable();
+              bytes = await deps.credential();
+              if (codexAccessTokenExpiresSoon(validate(bytes).access_token)) throw unavailable();
+            }
+            return bytes;
+          } catch {
+            bytes.fill(0);
+            throw unavailable();
+          }
+        },
         async close(){stopping=true;if(interval)clearInterval(interval);await periodic;await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
       };
       const original=state;
