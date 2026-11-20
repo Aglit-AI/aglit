@@ -32,11 +32,13 @@ export async function customModelConnections(deps: {
     const hasKey=Boolean(endpoint.headers?.some(header => header.isSecret || /^(authorization|x-api-key|api-key)$/i.test(header.name)));
     const provider=hasKey&&url.origin==='https://api.openai.com'?'codex':hasKey&&url.origin==='https://api.x.ai'?'grok':'custom';
     const authorization=endpoint.headers?.find(header=>header.name.toLowerCase()==='authorization')?.value;
-    const credential=provider==='grok'&&deps.ownerId&&authorization?.startsWith('Bearer ') ? {
-      ownerId:deps.ownerId,accountId:'local:custom:'+endpoint.id,provider:'xai' as const,baseUrl:'https://api.x.ai/v1',
-      apiKey:authorization.slice(7),models:models.map(model=>({id:model.id,gatewayModel:model.id})),
-    }:undefined;
-    const nativeVoice=credential ? await grokVoiceAccess(credential,signature) : false;
+    const keyProvider = url.origin === 'https://api.x.ai' ? 'xai' : url.origin === 'https://api.openai.com' ? 'openai' : undefined;
+    const portable = keyProvider && url.pathname === '/v1/responses' && endpoint.headers?.length === 1 && authorization?.startsWith('Bearer ');
+    const credential = portable && deps.ownerId ? {
+      ownerId:deps.ownerId, accountId:'local:custom:'+endpoint.id, provider:keyProvider!, baseUrl:url.origin+'/v1',
+      apiKey:authorization!.slice(7), models:models.map(model=>({id:model.id,gatewayModel:model.id})),
+    } : undefined;
+    const nativeVoice = credential?.provider === 'xai' ? await grokVoiceAccess(credential,signature) : false;
     await live();
     return { id:'local:custom:'+endpoint.id, name:endpoint.name, kind:'local', native_voice:nativeVoice,
       ...(credential?{async readCredential(model:string){await live();if(!models.some(value=>value.id===model))throw Error('Custom endpoint model unavailable');return credential;}}:{}),

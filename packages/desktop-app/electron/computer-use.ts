@@ -499,8 +499,8 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
             assertOwner: () => service.assertCurrentOwner() });
         }
         const result = await service.dispatch({ model: input.model_id, ...(input.connection_id ? { connection_id: input.connection_id } : {}),
-          store: false, stream: true, instructions: 'Reply concisely.',
-          input: 'Reply exactly AGLIT_MODEL_OK' }, AbortSignal.timeout(90000));
+          store: false, stream: true, instructions: 'Copy the input verbatim. Output only the input string, without quotes, formatting, or commentary.',
+          input: 'AGLIT_MODEL_OK' }, AbortSignal.timeout(90000));
         try {
           let output = '', size = 0;
           const decoder = new TextDecoder();
@@ -510,15 +510,36 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
             output += decoder.decode(bytes, { stream: true });
           }
           output += decoder.decode();
-          const events = output.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => {
-            try { return JSON.parse(line.slice(6)); } catch { return {}; }
-          });
-          const reply = events.filter(event => event.type === 'response.output_text.delta').map(event => event.delta ?? '').join('');
-          const completed = events.some(event => event.type === 'response.completed');
-          const verified = result.response.ok && completed && reply.trim() === 'AGLIT_MODEL_OK';
-          if (!verified) throw Error('Model test did not complete successfully');
+          const events = output.split('\n').filter(line => line.startsWith('data:')).flatMap(line => {
+            try { return [JSON.parse(line.slice(5))]; } catch { return []; }
+          }).filter(event => event && typeof event === 'object');
+          const completion = events.find(event => event.type === 'response.completed');
+          const completed = Boolean(completion);
+          const deltas = events.filter(event => event.type === 'response.output_text.delta').map(event => event.delta).join('');
+          const done = events.filter(event => event.type === 'response.output_text.done').map(event => event.text).join('');
+          const messages = completion?.response?.output;
+          const finalText = Array.isArray(messages) ? messages.flatMap(message =>
+            message?.type === 'message' && Array.isArray(message.content) ? message.content : []
+          ).filter(part => part?.type === 'output_text').map(part => part.text).join('') : '';
+          const reply = deltas || done || finalText;
+          if (!result.response.ok || !completed || reply.trim() !== 'AGLIT_MODEL_OK') {
+            let error = events.find(event => event.type === 'error' || event.type === 'response.failed');
+            let format = events.length ? 'stream' : 'unknown';
+            if (!events.length) {
+              try { error = JSON.parse(output)?.error; format = 'json'; } catch { /* Body is opaque. */ }
+            }
+            const kind = error?.response?.error?.type ?? error?.error?.type ?? error?.type;
+            const known = ['UnsupportedParamsError', 'BadRequestError', 'AuthenticationError', 'PermissionDeniedError',
+              'NotFoundError', 'RateLimitError', 'APIConnectionError', 'Timeout', 'InternalServerError'];
+            throw Error(`Model test failed (HTTP ${result.response.status}, format=${format}, completed=${completed}, replyLength=${reply.length}, error=${known.includes(kind) ? kind : 'unclassified'})`);
+          }
           return { model: input.model_id, connection_id: input.connection_id || null, provider_status: result.response.status, reply_verified: true, completed };
         } finally { await result.release(); }
+      }
+      case 'models-grant':
+      case 'models-revoke': {
+        const {changeProviderGrant} = await import('../api/src/services/provider/provider-account-grants');
+        return changeProviderGrant(storage, await modelService(), input.connection_id, input.device_id, input.identity_fingerprint, input.action === 'models-revoke');
       }
       case 'models-register': {
         const service = await modelService(), view = await service.snapshot();

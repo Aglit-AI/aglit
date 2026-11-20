@@ -1961,10 +1961,37 @@ const { queryTaskCapacity, requireReadOnlyNamespace } = require('./sqlite-task-c
   runSqliteStartup, selectMigration, databasePath: workerData.databasePath,
 });
 
+// Event ordering is per owner/device key. File bytes are published before their digest.
+function providerAccountRecord(db, action, p) {
+  const valid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (!valid(p.scope)) throw Error('Invalid provider account scope');
+  if (['provider-grant','provider-revoke','provider-grants'].includes(action)) {
+    db.exec('CREATE TABLE IF NOT EXISTS provider_account_grants(scope TEXT NOT NULL, account TEXT NOT NULL, identity TEXT NOT NULL, PRIMARY KEY(scope,account))');
+    if (action === 'provider-grants') return db.prepare('SELECT account,identity FROM provider_account_grants WHERE scope=? ORDER BY account').all(p.scope);
+    if (typeof p.account !== 'string' || !/^local:[A-Za-z0-9._:-]{1,180}$/.test(p.account)) throw Error('Invalid provider account');
+    if (action === 'provider-revoke') return db.prepare('DELETE FROM provider_account_grants WHERE scope=? AND account=?').run(p.scope,p.account).changes;
+    if (!valid(p.identity)) throw Error('Invalid provider account identity');
+    db.prepare('INSERT INTO provider_account_grants VALUES(?,?,?) ON CONFLICT(scope,account) DO UPDATE SET identity=excluded.identity').run(p.scope,p.account,p.identity);
+    return true;
+  }
+  db.exec('CREATE TABLE IF NOT EXISTS provider_account_receipts(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT)');
+  if (action === 'provider-next-revision')
+    return db.prepare('INSERT INTO provider_account_receipts VALUES(?,1,NULL) ON CONFLICT(scope) DO UPDATE SET revision=revision+1 RETURNING revision').get(p.scope).revision;
+  if (action === 'provider-adopt-revision') {
+    if (!Number.isSafeInteger(p.revision) || p.revision < 1 || p.digest !== null && !valid(p.digest)) throw Error('Invalid provider revision');
+    return db.prepare('INSERT INTO provider_account_receipts VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,digest=excluded.digest WHERE excluded.revision>revision').run(p.scope,p.revision,p.digest).changes > 0;
+  }
+  if (action === 'provider-current-revision')
+    return db.prepare('SELECT revision,digest FROM provider_account_receipts WHERE scope=?').get(p.scope) ?? null;
+  throw Error('Unknown provider account operation');
+}
+
 function execute(message) {
   const { operation, namespace, legacyPath } = message;
   if (operation === 'watch') return storageRevisions.watch(namespace, message.enabled === true);
   if (operation === 'task-list') return queryTaskList(message);
+  if (operation === 'model-connections' && message.action.startsWith('provider-'))
+    return providerAccountRecord(database, message.action, message.payload);
   if (operation === 'model-connections') return require('@aglit-ai/runtime-api/node/providers/model-connection-store').modelConnectionStore(database, message.action, message.payload, runTransaction);
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;

@@ -12,7 +12,7 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { currentModelOwner } from '../provider/user-model-connections';
+import { currentModelOwner, userModelConnections } from '../provider/user-model-connections';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import type { FolderSyncCore, FolderSyncScope, FolderSyncRecord } from './folder-sync-core.cjs';
 
@@ -337,7 +337,14 @@ export class AccountFolderSync {
     }
     return result;
   }
-  start(){if(this.timer)return;void this.reconcile().catch(()=>undefined);
+  private catalogUpdate?: Promise<void>;
+  private syncProviderCatalogs() {
+    if (!this.catalogUpdate) this.catalogUpdate = currentModelOwner(this.storage)
+      .then(owner => userModelConnections(this.storage, owner.email))
+      .then(service => service.syncPeerCatalogs()).catch(() => undefined)
+      .finally(() => { this.catalogUpdate = undefined; });
+  }
+  start(){if(this.timer)return;this.syncProviderCatalogs();void this.reconcile().catch(()=>undefined);
     if(this.drive)void this.drive.entries('').then(()=>{
       if(!this.timer)return;
       const watcher=watch(this.drive!.root,{persistent:false},()=>{
@@ -347,6 +354,6 @@ export class AccountFolderSync {
       this.driveWatch=watcher;
       watcher.on('error',()=>{watcher.close();if(this.driveWatch===watcher)this.driveWatch=undefined;});
     }).catch(()=>undefined);
-    this.timer=setInterval(()=>void this.reconcile().catch(()=>undefined),30000+Math.floor(Math.random()*5000));this.timer.unref();}
+    this.timer=setInterval(()=>{this.syncProviderCatalogs();void this.reconcile().catch(()=>undefined);},30000+Math.floor(Math.random()*5000));this.timer.unref();}
   stop(){clearInterval(this.timer);clearTimeout(this.discoveryTimer);this.driveWatch?.close();this.driveWatch=undefined;this.timer=undefined;}
 }

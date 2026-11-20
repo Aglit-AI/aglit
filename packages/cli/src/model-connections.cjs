@@ -12,18 +12,10 @@ async function listModelConnections(control, localOnly = false) {
   }
 }
 async function chooseModelConnection(control, { provider, question, selectChoice, allowDeferred = false } = {}) {
-  let complete;
-  const discovery = listModelConnections(control).then(snapshot => { complete = snapshot; return snapshot; });
-  const local = selectChoice ? listModelConnections(control, true).then(snapshot => {
-    const eligible = snapshot.connections.filter(account => account.available && account.models.some(model =>
-      !provider || ['auto', 'aglit'].includes(provider) || provider === model.provider));
-    const preferred = snapshot.preferred_connection_id;
-    return eligible.length && (!preferred || eligible.some(account =>
-      account.id === preferred || account.connection_ids?.includes(preferred))) ? snapshot : discovery;
-  }) : discovery;
-  let view = await Promise.race([discovery, local]);
+  let localOnly = Boolean(selectChoice);
+  let view = await listModelConnections(control, localOnly);
   const deferred = () => ({ view, connectionId: null, unavailable: true });
-  if (view.selection.status === 'discovery-unavailable') return deferred();
+  if (!localOnly && view.selection.status === 'discovery-unavailable') return deferred();
   if (selectChoice) {
     const getChoices = snapshot => {
       const choices = snapshot.connections.filter(value => value.models.length && value.available &&
@@ -33,9 +25,16 @@ async function chooseModelConnection(control, { provider, question, selectChoice
         !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
     };
     let choices = getChoices(view);
-    let choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred, view !== complete);
+    if (!choices.length || view.preferred_connection_id && !choices.some(account =>
+      account.id === view.preferred_connection_id || account.connection_ids?.includes(view.preferred_connection_id))) {
+      view = await listModelConnections(control);
+      if (view.selection.status === 'discovery-unavailable') return deferred();
+      localOnly = false;
+      choices = getChoices(view);
+    }
+    let choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred, localOnly);
     if (choice?.showAll) {
-      const full = await discovery;
+      const full = await listModelConnections(control);
       if (full.selection.status !== 'discovery-unavailable') view = full;
       choices = getChoices(view);
       choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred);
@@ -102,9 +101,9 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   return { view, connectionId: selection.connection_id };
 }
 function validateModelCommand(command, id, values) {
-  const allowed = {list:['json'],import:['home','name','json'],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],setup:[],choose:[],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
+  const allowed = {grant:['device','fingerprint','json'],revoke:['device','fingerprint','json'],list:['json'],import:['home','name','json'],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],setup:[],choose:[],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
   if (!Object.hasOwn(allowed,command) || Object.keys(values).some(key=>!allowed[command].includes(key)) ||
-      (!['prefer','remove','login','login-status','import'].includes(command) && id) || (['prefer','remove','login','login-status','import'].includes(command) && !id)) throw Error('Invalid model command or options');
+      (!['prefer','remove','login','login-status','import','grant','revoke'].includes(command) && id) || (['prefer','remove','login','login-status','import','grant','revoke'].includes(command) && !id)) throw Error('Invalid model command or options');
   if(command==='import'&&(id!=='codex'||typeof values.home!=='string'||!require('node:path').isAbsolute(values.home)||values.home.length>4096||/[\x00-\x1f\x7f]/.test(values.home)||typeof values.name!=='string'||!values.name.trim()||values.name.length>100||/[\x00-\x1f\x7f]/.test(values.name)))throw Error('Use aglit models import codex --home ABSOLUTE_PROVIDER_HOME --name NAME');
   if(['login','login-status'].includes(command)&&(id!=='copilot'||command==='login-status'&&!/^[a-f0-9-]{36}$/.test(values.attempt??'')))throw Error('Use aglit models login copilot or aglit models login-status copilot --attempt ATTEMPT_ID');
   if(values.reauth!==undefined&&values.reauth!==true)throw Error('Use --reauth only to explicitly replace the Copilot login');
@@ -117,6 +116,11 @@ function validateModelCommand(command, id, values) {
 }
 async function modelCommand(control, command, id, values, question, selectChoice) {
   validateModelCommand(command,id,values);
+  if(command==='grant'||command==='revoke') {
+    if(!/^local:[A-Za-z0-9._:-]{1,180}$/.test(id)||!/^[A-Za-z0-9._:-]{1,180}$/.test(values.device||'')||!/^[a-f0-9]{64}$/.test(values.fingerprint||''))
+      throw Error('Use aglit models '+command+' LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256');
+    return control('models-'+command,{connection_id:id,device_id:values.device,identity_fingerprint:values.fingerprint});
+  }
   if(command==='import')return control('models-import',{provider_id:id,home:values.home,name:values.name});
   if (command === 'list') return listModelConnections(control);
   if(command==='login'||command==='login-status')return control(command==='login'?'models-login':'models-login-status',{provider_id:id,...(command==='login-status'?{attempt_id:values.attempt}:values.reauth?{reauth:'true'}:{})});

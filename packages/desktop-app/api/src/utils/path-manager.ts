@@ -4,8 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execPath } from 'process';
 import { assertIsolatedDevUserDataPath } from '../../../shared/user-data-isolation';
-import { discoverProviderHomes, type DiscoveredProvider } from './provider-home-discovery';
-import { importProviderAccount } from './provider-account-import';
+import { discoverProviderHomes } from './provider-home-discovery';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -128,9 +127,6 @@ export class PathManager {
     });
   }
 
-  private static importExistingProviderAccount(provider: DiscoveredProvider, destination: string): void {
-    importProviderAccount(provider, this.getProviderHomes()[provider], destination);
-  }
   private static legacyVenvPathLogged = false;
   private static allowLegacyVenvs(): boolean {
     const flag = process.env.AGLIT_ALLOW_LEGACY_VENVS;
@@ -312,7 +308,6 @@ export class PathManager {
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Claude config dir ${configDir}:`, error);
     }
-    this.importExistingProviderAccount('claude', configDir);
     return configDir;
   }
 
@@ -403,7 +398,6 @@ export class PathManager {
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Grok home dir ${homeDir}:`, error);
     }
-    this.importExistingProviderAccount('grok', homeDir);
     return homeDir;
   }
 
