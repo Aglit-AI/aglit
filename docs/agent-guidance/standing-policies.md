@@ -40,7 +40,7 @@ These are standing assignments. Check the device registry for current identity a
 
 ## Verify fixes in local Dev first
 
-Authorized local Dev implementation and verification includes the necessary focused Dev builds, compilation and guarded reloads without a separate permission request. Preserve resource admission, original profiles, active work and native approvals. This exception applies only to local Dev: Staging builds and releases must continue through registered Pipelines and their existing gates.
+Authorized local Dev implementation and verification includes the necessary focused Dev builds, compilation and guarded reloads without a separate permission request. Staging deployments for authorized work also do not require separate human approval; continue through registered Pipelines and their existing gates. Production deployments, publication, promotion and rollback require explicit human approval. Preserve resource admission, original profiles, active work, native approvals and existing release holds; changing gates still requires explicit approval.
 
 Use the running local Dev environment for everyday bug fixes and feature verification. Reproduce the issue on the actual Dev product surface, follow the relevant runtime logs, and use HMR to load the change. Verify that the running client picked up the change and repeat the user flow. For mobile, use an existing Dev client on an authorized simulator or phone. Build a new Dev client only when native changes require it or no compatible client is available.
 
