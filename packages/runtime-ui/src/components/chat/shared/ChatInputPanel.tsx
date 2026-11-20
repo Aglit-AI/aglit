@@ -1,5 +1,4 @@
 import { useTypedTranslation } from '@/i18n';
-import { CountBadge } from '../../CountBadge';
 
 import {
   type CSSProperties,
@@ -17,7 +16,6 @@ import {
 import { flushSync } from 'react-dom';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
-import { ListChecks, Loader2 } from 'lucide-react';
 import { ChatComposerSendIcon } from './ChatComposerSendIcon';
 
 import analyticsService from '../../../analytics';
@@ -61,14 +59,12 @@ export type RecordingState =
   | 'processing'
   | 'error';
 export interface TodoProps {
-  onQueueClick?: (messageOverride?: string) => void | Promise<void>;
   onEnqueueClick?: (messageOverride?: string) => void | Promise<void>;
   onQueuePendingMessage?: (messageOverride?: string) => void | Promise<void>;
   onOpenDialogRequest?: () => void | Promise<void>;
   queueDisabled?: boolean;
   queueing?: boolean;
   queuedMessages?: SessionTodoItem[];
-  queuedPendingCount?: number;
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
 export interface QuotaNoticeProps {
@@ -87,6 +83,7 @@ export interface ChatInputPanelProps {
   showUnsafeWarning: boolean;
   followUpMessage: string;
   suggestedFollowUps?: readonly string[];
+  onSuggestedFollowUpsDisplayed?: () => void;
   awaitingSuggestedReply?: boolean;
   placeholder?: string;
   onMessageChange: (value: string) => void;
@@ -111,6 +108,7 @@ export interface ChatInputPanelProps {
   todo?: TodoProps;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
+  modelPicker?: React.ReactNode;
 }
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
@@ -118,6 +116,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   showUnsafeWarning,
   followUpMessage,
   suggestedFollowUps,
+  onSuggestedFollowUpsDisplayed,
   awaitingSuggestedReply = false,
   placeholder,
   onMessageChange,
@@ -139,6 +138,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   todo,
   quotaNotice,
   provider,
+  modelPicker,
 }: ChatInputPanelProps) {
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
   const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
@@ -292,28 +292,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(true);
     void todo?.onOpenDialogRequest?.();
   }, [sessionId, textTimelineTodoDialogOpenRequestNonce, todo]);
-  const handleQueueButton = useCallback(() => {
-    const latestMessage = composerRef.current?.textContent ?? followUpMessage;
-    if (canQueueCurrentMessage && todo?.onEnqueueClick) {
-      analyticsService.trackEvent('chat_queue_button_clicked', {
-        session_id: sessionId,
-        action: 'enqueue_message',
-        message_length: trimmedMessage.length,
-      });
-      todo.onEnqueueClick(latestMessage);
-    } else {
-      analyticsService.trackEvent('chat_queue_button_clicked', {
-        session_id: sessionId,
-        action: 'open_checklist',
-      });
-      analyticsService.trackEvent('chat_queue_dialog_opened', {
-        session_id: sessionId,
-        source: 'queue_button',
-      });
-      setQueueDialogOpen(true);
-      void todo?.onOpenDialogRequest?.();
-    }
-  }, [canQueueCurrentMessage, followUpMessage, sessionId, todo, trimmedMessage.length]);
   const shouldShowEnqueueButton = Boolean(
     enqueuePendingMessage &&
     trimmedMessage.length > 0 &&
@@ -390,8 +368,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) && !hasContent &&
+  const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
     !hasAttachment && Boolean(suggestedFollowUps?.length);
+  useEffect(() => {
+    if (showSuggestedFollowUps && suggestionsRef.current?.getClientRects().length) {
+      onSuggestedFollowUpsDisplayed?.();
+    }
+  }, [showSuggestedFollowUps, onSuggestedFollowUpsDisplayed]);
   useEffect(() => {
     const row = suggestionsRef.current;
     if (!row) return;
@@ -727,31 +710,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </div>
           {/* Right buttons */}
           <div className="chat-input-mobile-actions flex items-center gap-1">
-            {/* Todo list button (always visible) */}
-            {todo?.onQueueClick && (
-              <button
-                onClick={handleQueueButton}
-                disabled={todo.queueing}
-                className={`relative inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
-                  (todo.queuedPendingCount ?? 0) > 0
-                    ? 'aglit-accent-icon-button aglit-accent-icon-button-active animate-pulse'
-                    : 'chat-dialog-action-theme'
-                }`}
-                style={{ color: '#ffffff' }}
-                type="button"
-                aria-label={t('chat.viewChecklist')}
-                title={t('chat.viewChecklist')}
-              >
-                {todo.queueing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ListChecks size={actionIconSize} />
-                )}
-                {(todo.queuedPendingCount ?? 0) > 0 ? (
-                  <CountBadge count={todo.queuedPendingCount ?? 0} className="absolute -right-1 -top-1" />
-                ) : null}
-              </button>
-            )}
             {(isVoiceActive || shouldShowSpeakAction) && voiceModeButton}
 
             {/* Stop button or Send button */}
@@ -822,6 +780,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             )}
           </div>
         </div>
+        {modelPicker ? <div className="mt-1 flex items-center justify-start">{modelPicker}</div> : null}
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
       {/* Todo List Dialog */}

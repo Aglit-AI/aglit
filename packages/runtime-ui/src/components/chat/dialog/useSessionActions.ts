@@ -11,7 +11,7 @@ interface UseSessionActionsParams {
   sessionId?: string | null;
   refreshQueuedMessages?: (
     targetSessionId?: string,
-    options?: { force?: boolean }
+    options?: { afterMutation?: boolean }
   ) => Promise<void> | void;
   abortStreaming: () => Promise<void>;
   showError: (message: string) => void;
@@ -78,7 +78,7 @@ export function useSessionActions({
         if (!result.success) {
           throw new Error(result.error || 'Failed to cancel todo');
         }
-        await refreshQueuedMessages?.(targetSessionId, { force: true });
+        await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to cancel todo:', error);
         showError('Failed to cancel task. Please try again.');
@@ -130,7 +130,7 @@ export function useSessionActions({
         if (!result.success) {
           throw new Error(result.error || 'Failed to add todo');
         }
-        await refreshQueuedMessages?.(targetSessionId, { force: true });
+        await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to add todo:', error);
         showError('Failed to add todo. Please try again.');
@@ -149,10 +149,25 @@ export function useSessionActions({
 
   const handleMarkTodoDone = useCallback(
     async (todoId: string) => {
-      trackChatInteraction?.('chat_todo_mark_done_clicked', { todo_id: todoId });
-      showError('Todo completion requires validated proof from the agent.');
+      const targetEmployeeId = currentSession?.employeeId ?? employeeId;
+      const targetSessionId = currentSession?.id ?? sessionId;
+      if (!targetEmployeeId || !targetSessionId) return;
+
+      try {
+        trackChatInteraction?.('chat_todo_mark_done_clicked', { todo_id: todoId });
+        const result = await p1_todoTools.todo(
+          { action: 'mark_done', todoId, manualCompletion: true },
+          'User marked todo complete',
+          { employeeId: targetEmployeeId, sessionId: targetSessionId, source: 'user', userInitiated: true }
+        );
+        if (!result.success) throw new Error(result.error || 'Failed to complete todo');
+        await refreshQueuedMessages?.(targetSessionId, { afterMutation: true });
+      } catch (error) {
+        console.error('[ChatDialog] Failed to complete todo:', error);
+        showError('Failed to complete todo. Please try again.');
+      }
     },
-    [showError, trackChatInteraction]
+    [currentSession?.employeeId, currentSession?.id, employeeId, sessionId, refreshQueuedMessages, showError, trackChatInteraction]
   );
 
   const handleCloseResources = useCallback(async () => {

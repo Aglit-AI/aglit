@@ -2878,10 +2878,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 </div>
               );
             })}
-            {stars.loading ? (
-              <p className="py-2 text-xs text-neutral-500">Loading starred chats…</p>
-            ) : null}
-            {stars.ready && starredSummaries.length === 0 ? (
+            {starredSummaries.length === 0 && (stars.loading || stars.loadingSummaries) ? (
+              <p role="status" className="py-2 text-xs text-neutral-500">Loading starred chats…</p>
+            ) : stars.ready && starredSummaries.length === 0 && !stars.error ? (
               <p className="py-2 text-xs text-neutral-500">Star a chat to keep it here.</p>
             ) : null}
           </div>

@@ -2501,7 +2501,7 @@ export const en = {
       // Follow-up panel
       reason: 'Reason:',
       viewToolDetails: 'View tool execution details',
-      cancelTask: 'Cancel task',
+      cancelTask: 'Cancel todo',
       viewLiveStream: 'View live stream',
       provider: 'Provider',
       confirmDataWarning:
@@ -2516,16 +2516,16 @@ export const en = {
       sketchPad: 'Sketch',
       addToQueue: 'Add to queue',
       addMessageToQueue: 'Add message to queue',
-      viewChecklist: 'View checklist',
+      viewChecklist: 'View todos',
       terminateRequest: 'Terminate request',
       sendFollowUp: 'Send follow-up',
       queueMessage: 'Queue message',
       removeAttachment: 'Remove attachment',
       // Todo list dialog
-      sessionTodoList: 'Session Todo List',
+      sessionTodoList: 'Todos',
       todoListDescription:
-        'Tasks to complete before the response can be sent. Completed items show proof of completion.',
-      noTasksYet: 'No tasks yet. The agent will add tasks here as it works through your request.',
+        'Todos to complete before the response can be sent. Completed todos show proof of completion.',
+      noTasksYet: 'No todos yet. The agent will add todos here as it works through your request.',
       total: 'total',
       resolved: 'resolved',
       done: 'done',

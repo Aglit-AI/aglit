@@ -18,6 +18,8 @@ type ChatReasoningDialogsProps = {
   fallbackToolExecutions: ToolExecutionRecord[];
   formatTimestamp: (value: Date | string) => string;
   sessionId: string | null;
+  employeeId?: string | null;
+  deviceId?: string | null;
   compact: boolean;
   scrollRef: ComponentProps<typeof AssistantReasoningDialog>['scrollRef'];
   pendingToolApproval: SessionPausedAction | null;
@@ -39,6 +41,8 @@ export const ChatReasoningDialogs = memo(function ChatReasoningDialogs({
   fallbackToolExecutions,
   formatTimestamp,
   sessionId,
+  employeeId,
+  deviceId,
   compact,
   scrollRef,
   pendingToolApproval,
@@ -86,6 +90,8 @@ export const ChatReasoningDialogs = memo(function ChatReasoningDialogs({
       {reasoningSelectedTool ? (
         <ToolDetailDialog
           execution={reasoningSelectedTool}
+          employeeId={employeeId}
+          deviceId={deviceId}
           onClose={() => onSelectReasoningTool(null)}
           sessionId={sessionId}
           resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}

@@ -118,6 +118,7 @@ import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
+import { ChatModelPicker, saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -126,7 +127,7 @@ import {
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
-import { ActivityStreamDialog } from './ActivityStreamDialog';
+import { StreamAuditDialog } from './StreamAuditDialog';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatReasoningDialogs } from './ChatReasoningDialogs';
@@ -591,7 +592,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const [filePreviewStream, setFilePreviewStream] = useState<LiveStream | null>(null);
   const [activityDialogStream, setActivityDialogStream] = useState<LiveStream | null>(null);
-  const [liveDialogStream, setLiveDialogStream] = useState<LiveStream | null>(null);
   const [thumbnailTerminalSession, setThumbnailTerminalSession] =
     useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -914,7 +914,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setRejectingToolId,
     queuedMessages,
     setQueuedMessages,
-    queuedPendingCount,
     setQueuedPendingCount,
     queueSubmitting,
     setQueueSubmitting,
@@ -6383,6 +6382,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const nativeReplyQuestion = canReplyToNativeInput
     ? pendingNativeInput?.userInputRequest?.questions.find(question => !nativeReplyAnswers[question.id])
     : undefined;
+  const suggestionSessionId = sessionForTimeline.id;
+  const suggestionRevision = sessionForTimeline.sessionContext?.followUpSuggestionsUpdatedAt;
+  const storedSuggestions = sessionForTimeline.sessionContext?.followUpSuggestions;
+  const canShowStoredSuggestions = !nativeHistoryReadOnly && !canReplyToNativeInput &&
+    isStoppedSession && !hasPendingApprovalSignal && !localSendPending;
+  const [displayedSuggestions, setDisplayedSuggestions] = useState<{
+    sessionId: string; revision: string; phrases: readonly string[];
+  } | null>(null);
+  useEffect(() => {
+    if (!canShowStoredSuggestions || displayedSuggestions?.sessionId !== suggestionSessionId) {
+      setDisplayedSuggestions(null);
+    }
+  }, [canShowStoredSuggestions, displayedSuggestions?.sessionId, suggestionSessionId]);
+  const acknowledgeDisplayedSuggestions = useCallback(() => {
+    if (!canShowStoredSuggestions || !suggestionRevision || !storedSuggestions?.length || !employeeId ||
+        (displayedSuggestions?.sessionId === suggestionSessionId && displayedSuggestions.revision === suggestionRevision)) return;
+    const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
+    if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) return;
+    setDisplayedSuggestions({ sessionId: suggestionSessionId, revision: suggestionRevision, phrases: storedSuggestions });
+    void runtimeAPI.acknowledgeFollowUpSuggestions(suggestionSessionId, employeeId, suggestionRevision, deviceId)
+      .catch(error => console.warn('[ChatSuggestions] Acknowledgement unavailable', error));
+  }, [canShowStoredSuggestions, suggestionRevision, storedSuggestions, employeeId, displayedSuggestions,
+    suggestionSessionId, sessionForTimeline, effectiveRemoteDeviceId]);
 
   const handleSend = useCallback(
     async (messageOverride?: string) => {
@@ -6843,6 +6865,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
+  const chatModelSettings = currentSession?.sessionContext?.providerSettings;
+  const chatModelDefaults = resolvedApiAgent?.providerSettings ?? agent?.providerSettings;
+  const hasChatModelSelection = Boolean(chatModelSettings?.chatEndpointId || (
+    chatModelSettings?.chatModel && chatModelDefaults?.chatModel &&
+    (chatModelSettings.chatModel !== chatModelDefaults.chatModel || chatModelSettings.chatProvider !== chatModelDefaults.chatProvider)
+  ));
+  const chatModelPicker: ChatModelPickerProps | undefined = settingsSessionId && employeeId && !nativeHistoryReadOnly ? {
+    employeeId,
+    deviceId: effectiveRemoteDeviceId,
+    defaults: chatModelDefaults,
+    value: {
+      ...(hasChatModelSelection ? chatModelSettings : {}),
+      reasoningEffort: currentSession?.sessionContext?.reasoningEffortOverride ?? undefined,
+    },
+    disabled: !canUseSessionActions || sessionIsActive || localSendPending,
+    onChange: async selection => {
+      await saveChatModelSelection(employeeId, effectiveRemoteDeviceId, settingsSessionId, selection);
+      updateLocalSessionContext(settingsSessionId, {
+        providerSettings: { ...chatModelSettings, chatProvider: selection.chatProvider, chatModel: selection.chatModel,
+          chatEndpointId: selection.chatEndpointId, useModelProxy: selection.useModelProxy, reasoningEffort: selection.reasoningEffort },
+        reasoningEffortOverride: selection.reasoningEffort ?? null,
+      });
+    },
+  } : undefined;
   const canOpenComputerControl = Boolean(
     desktopStream?.streamId || canUseSessionActions || isDesktopSplitLayout
   );
@@ -6970,9 +7016,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const openDesktop = (target: LiveStream) => {
         if (openNativeMobileDesktop(target)) return;
         setActivityDialogStream(null);
-        // Keep the conversation, thumbnails and stream subscriptions mounted below
-        // the overlay. Selecting the outer stage can navigate away from this chat.
-        setLiveDialogStream({ ...target, sessionId: target.sessionId || targetSessionId });
+        if (onRequestStreamSelect) {
+          onRequestStreamSelect(streamOwner ?? undefined);
+          return;
+        }
+        openLiveStreamWithTracking(target.sessionId || targetSessionId, target.streamId);
       };
       if (clickAction === 'open-desktop-fullscreen') {
         if (stream.targetAvailability === 'unavailable') openAudit();
@@ -7228,8 +7276,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
 
         <div
-          className={`flex flex-1 min-h-0 min-w-0 flex-col ${
-            useUniversalWindowedSizing ? 'px-1 pt-1 pb-3' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
+          className={`flex flex-1 min-h-0 min-w-0 flex-col pb-1 ${
+            useUniversalWindowedSizing ? 'px-1 pt-1' : 'px-1 pt-3 sm:px-3'
           }`}
         >
           <div
@@ -7282,7 +7330,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           awaitingSuggestedReply={canReplyToNativeInput}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
             ? nativeReplyQuestion?.options?.map(option => option.label)
-            : hasPendingApprovalSignal ? undefined : sessionForTimeline.sessionContext?.followUpSuggestions}
+            : canShowStoredSuggestions
+              ? (storedSuggestions?.length ? storedSuggestions :
+                displayedSuggestions?.sessionId === suggestionSessionId ? displayedSuggestions.phrases : undefined)
+              : undefined}
+          onSuggestedFollowUpsDisplayed={canShowStoredSuggestions ? acknowledgeDisplayedSuggestions : undefined}
           followUpHelperText={canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
             ? nativeReplyQuestion?.question : undefined}
           placeholder={messagePlaceholder}
@@ -7307,8 +7359,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
+          modelPicker={!isVoiceMode && chatModelPicker ? <ChatModelPicker key={settingsSessionId} {...chatModelPicker} /> : undefined}
           todo={{
-            onQueueClick: handleQueue,
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
             onOpenDialogRequest: () => {
@@ -7319,7 +7371,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             },
             queueing,
             queuedMessages,
-            queuedPendingCount,
             dialogProps: {
               sessionId: sessionIdForStreams,
               onCancelTodo: handleCancelTodo,
@@ -7818,7 +7869,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
   const shouldRenderTerminalDialog = Boolean(terminalDialogOpen && !isTerminalVisibleInPublicPane);
-  const expandedDialogStream = liveDialogStream ?? activityDialogStream;
+  const expandedDialogStream = activityDialogStream;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
   const expandedStreamParticipant = sharedParticipants.find(
     participant => participant.sessionId === expandedDialogStream?.sessionId
@@ -7827,9 +7878,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     participant => participant.sessionId === thumbnailTerminalSession?.sessionId
   );
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
-    <ActivityStreamDialog
+    <StreamAuditDialog
       isOpen={true}
-      audit={!liveDialogStream}
       stream={expandedDialogStream}
       interactionBlocked={Boolean(
         !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
@@ -7842,7 +7892,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       deviceId={expandedStreamParticipant?.deviceId ?? effectiveRemoteDeviceId}
       onClose={() => {
         setActivityDialogStream(null);
-        setLiveDialogStream(null);
       }}
     />
   ) : null;
@@ -7873,6 +7922,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const settingsDialogPortal = (
     <ChatSettingsDialogPortal
       sessionId={settingsSessionId}
+      chatModelPicker={chatModelPicker}
       employeeId={employeeId}
       allowSessionActions={canUseSessionActions}
       sessionIsActive={sessionIsActive}
@@ -8006,6 +8056,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           />
         )}
         <ChatReasoningDialogs
+          employeeId={employeeId}
+          deviceId={deviceId}
           isAssistantReasoningOpen={isAssistantReasoningOpen}
           assistantReasoningMessages={assistantReasoningMessages}
           fallbackToolExecutions={sessionForTimeline?.toolExecutions ?? []}

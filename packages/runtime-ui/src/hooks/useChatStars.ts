@@ -104,7 +104,11 @@ export function useChatStars(
     choices: [],
     ready: false,
   });
-  const [hydrated, setHydrated] = useState<P1ChatConversationSummary[]>([]);
+  const [hydration, setHydration] = useState<{
+    accountKey: string;
+    key: string;
+    summaries: P1ChatConversationSummary[];
+  } | null>(null);
   const [pending, setPending] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loadingAccountKey, setLoadingAccountKey] = useState<string | null>(null);
@@ -144,7 +148,7 @@ export function useChatStars(
   }, [enabled, accountKey, localDeviceId]);
   useEffect(() => {
     setState({ accountKey, choices: [], ready: false });
-    setHydrated([]);
+    setHydration(null);
     setPending([]);
     setError(null);
     setLoadingAccountKey(null);
@@ -157,8 +161,6 @@ export function useChatStars(
       const detail = (event as CustomEvent<{ accountKey: string; choice: Choice }>).detail;
       if (!detail || detail.accountKey !== accountKey) return;
       sharedReads.delete(accountKey);
-      ++generation.current;
-      setLoadingAccountKey(null);
       acknowledged.current.set(chatStarIdentity(detail.choice), {
         choice: detail.choice,
         at: Date.now(),
@@ -247,7 +249,9 @@ export function useChatStars(
           /* Revoked, deleted and offline chats never gain access through a star. */
         }
       }
-      if (!cancelled && accountRef.current === accountKey) setHydrated(loaded);
+      if (!cancelled && accountRef.current === accountKey) {
+        setHydration({ accountKey, key: missingKey, summaries: loaded });
+      }
     })();
     return () => {
       cancelled = true;
@@ -258,7 +262,6 @@ export function useChatStars(
       if (!ready) return;
       const key = chatStarIdentity(ref);
       if (pending.includes(key)) return;
-      ++generation.current;
       setPending(items => [...items, key]);
       setError(null);
       try {
@@ -296,5 +299,7 @@ export function useChatStars(
     [ready, pending, accountKey, localDeviceId]
   );
   const loading = enabled && Boolean(accountKey) && loadingAccountKey === accountKey;
-  return { choices, hydrated: ready ? hydrated : [], ready, loading, pending, error, refresh, setStarred };
+  const currentHydration = hydration?.accountKey === accountKey ? hydration : null;
+  const loadingSummaries = ready && hydrateMissing && missingKey !== '[]' && currentHydration?.key !== missingKey;
+  return { choices, hydrated: ready ? currentHydration?.summaries ?? [] : [], ready, loading, loadingSummaries, pending, error, refresh, setStarred };
 }
