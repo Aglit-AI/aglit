@@ -3587,6 +3587,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   useEffect(() => cancelSmoothTimelineScroll, [cancelSmoothTimelineScroll, session.id]);
 
+  const hasTimelineItems = displayItems.length > 0;
   const didInitialScrollRef = useRef(false);
   const initialViewportReadyRef = useRef(false);
 
@@ -3618,7 +3619,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [session.id, sessionId]);
 
   useEffect(() => {
-    if (!displayItems.length || !scrollContainerRef.current) {
+    if (!hasTimelineItems || !scrollContainerRef.current) {
       return;
     }
 
@@ -3692,8 +3693,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
       }
+      // A session/content reset can still cancel before the first measurement.
+      // Leave that attempt available for the next effect instead of retaining
+      // scrollTop=0 as though restoration had completed.
+      if (!initialViewportReadyRef.current) didInitialScrollRef.current = false;
     };
-  }, [displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
+  // Incoming rows must not cancel the initial frames after the attempt has
+  // been claimed. That left fast-streaming mobile chats at scrollTop=0.
+  }, [hasTimelineItems, scrollToTimelineEnd, session.id, sessionId]);
 
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
@@ -4128,7 +4135,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     scrollToTimelineEnd,
     streamingPreviewVisible,
   ]);
-  const hasTimelineItems = displayItems.length > 0;
+
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     const content = timelineContentRef.current;
