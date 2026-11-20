@@ -116,7 +116,8 @@ export async function requestPrivateDevice(deps: {
     } else ecdh.generateKeys();
     const raw = ecdh.getPublicKey();
     const encryptionPublicKey = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1,33).toString('base64url'), y: raw.subarray(33).toString('base64url') } }).export({type:'spki',format:'der'}).toString('base64');
-    const privateKey = approved ? createPrivateKey(approved.identity.privateKey) : deviceIdentity.key;
+    const privateKey = approved && approved.certificate.signingPublicKey !== deviceIdentity.publicKey
+      ? createPrivateKey(approved.identity.privateKey) : deviceIdentity.key;
     const signing = { privateKey, publicKey: createPublicKey(privateKey) };
     client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: approved?.identity.clientInstanceId ?? randomUUID(), grantSignature: approved?.certificate.signature, usedAt:Date.now() };
     if (clients.size >= 32) clients.delete(clients.keys().next().value!);

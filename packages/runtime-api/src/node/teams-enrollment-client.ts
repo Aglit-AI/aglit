@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, sign, verify } from 'node:crypto';
+import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
 import { verifyClientEnrollment, type TeamEnrollmentProposal, type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
 import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
 import { verifyDeviceIdentityProof, type DeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
@@ -6,7 +6,7 @@ import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
 
 /** Native keys stay on this computer. The transport supplies normal account auth. */
 export function nodeTeamEnrollmentAdapter(input: {
-  account: string; clientInstanceId: string; privateKey: string; encryptionPublicKey: string;
+  account: string; clientInstanceId: string; privateKey: string | KeyObject; encryptionPublicKey: string;
   request(deviceId: string, body?: Record<string, unknown>, resetChallenge?: boolean): Promise<any>;
 }) {
   const signingPublicKey = createPublicKey(input.privateKey).export({ type: 'spki', format: 'der' }).toString('base64');

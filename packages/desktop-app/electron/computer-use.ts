@@ -641,11 +641,17 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const codes = JSON.parse(input.codes);
         if (Object.keys(codes).some(id => !workflow.proposal.computers.some((peer: any) => peer.deviceId === id)))
           throw Error('A code targets a computer outside this team');
-        const clientSigningPublicKey = createPublicKey(client.privateKey)
+        const localDeviceId = (await settings.getSettings()).remoteAccessDeviceId;
+        const registered = workflow.proposal.computers.find((peer: { deviceId: string }) => peer.deviceId === localDeviceId);
+        const device = registered ? await readRemoteDeviceIdentity(storage.userDataPath) : undefined;
+        if (registered && registered.publicKey !== device?.publicKey)
+          throw Error('The registered computer identity changed during enrollment.');
+        const signingKey = device?.key ?? client.privateKey;
+        const clientSigningPublicKey = createPublicKey(signingKey)
           .export({ type: 'spki', format: 'der' }).toString('base64');
         const adapter = nodeTeamEnrollmentAdapter({ account: actor.email.toLowerCase(),
           clientInstanceId: workflow.clientInstanceId, encryptionPublicKey: workflow.encryptionPublicKey,
-          privateKey: client.privateKey,
+          privateKey: signingKey,
           request: async (deviceId, body, resetChallenge) => {
             const url = new URL('/remote-access/api/auth', getPublicApiBaseUrl());
             url.searchParams.set('deviceId', deviceId);
