@@ -53,7 +53,7 @@ function fetchHeadChanged(name,file,error) {
   return name===FETCH_HEAD_PATH && error.path===file && (error instanceof SourceChangedError || error.code==='ENOENT');
 }
 function outboundBinding(record,peer) {
-  return hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
+  return JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]);
 }
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
@@ -335,7 +335,7 @@ class FolderSyncCore {
       await this.authorize(scope);
       await atomic(this.index,JSON.stringify([...others.map(r=>({employeeId:r.employeeId,folderId:r.folder.id})),...folders.map(f=>({employeeId:scope.employeeId,folderId:f.id}))]));
       const enabled=new Set(folders.filter(folder=>folder.enabled).map(folder=>folder.id));
-      for(const binding of this.outbound.keys()){const [owner,employee,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&!enabled.has(folder))this.outbound.delete(binding);}
+      for(const binding of this.outbound.keys()){const [owner,,employee,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&!enabled.has(folder))this.outbound.delete(binding);}
       for(const binding of this.sessions.keys()){const [owner,employee,agent,folder]=JSON.parse(binding);if(owner===scope.ownerId&&employee===scope.employeeId&&agent===scope.employeeId&&!enabled.has(folder))this.sessions.delete(binding);}
       if(this.timer){await this.refreshWatches(await this.records());this.wake();}
       return this.list(scope);
@@ -1066,11 +1066,13 @@ class FolderSyncCore {
   }
   async synchronize(record,peer,authentication) {
     const binding=outboundBinding(record,peer);
-    const dir=path.join(this.locations(record.employeeId,record.folder.id).state,'transfers','send-'+binding);
+    const sessionKey=hash(binding);
+    const dir=path.join(this.locations(record.employeeId,record.folder.id).state,'transfers','send-'+sessionKey);
     const config=hash(JSON.stringify(record));
     const now=this.now();
     for(const [key,item]of this.outbound)if(item.pausedAt!==undefined&&item.expires<now)this.outbound.delete(key);
     let held=this.outbound.get(binding);
+    if(held&&held.config!==config){this.outbound.delete(binding);held=undefined;}
     if(!held){
       if(this.outbound.size+this.openingOutbound>=MAX_OUTBOUND_SESSIONS){
         let stalled;
@@ -1092,7 +1094,7 @@ class FolderSyncCore {
             return;
           }
           // Older versions recorded just a stream UUID in the folder receipt.
-          const previous=context.receipt.peer_sessions?.[binding];
+          const previous=context.receipt.peer_sessions?.[sessionKey];
           if(previous!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
           const [state,outgoing]=context.document.generate(context.document.initSync());
           held={config,sessionId:previous??crypto.randomUUID(),replacesSessionId:previous,state,outgoing,
@@ -1161,7 +1163,7 @@ class FolderSyncCore {
           const source=record.folder.source;
           const original=source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]);
           await this.locked(record,async context=>{
-            if(context.receipt.peer_sessions?.[binding]===held.sessionId)delete context.receipt.peer_sessions[binding];
+            if(context.receipt.peer_sessions?.[sessionKey]===held.sessionId)delete context.receipt.peer_sessions[sessionKey];
             if(original){delete context.receipt.source_unavailable;context.receipt.source_confirmed_at=new Date(this.now()).toISOString();}
             // Only a complete manifest carrying the pinned original member may
             // initialize a replica through another admitted account peer. Two
