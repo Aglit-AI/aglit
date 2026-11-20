@@ -3100,12 +3100,16 @@ async function updateAglitAppStoreName(token, appId, versionId, buildId) {
   }))).data;
   if (selected?.attributes?.platform !== 'IOS' || !EDITABLE_APP_STORE_VERSION_STATES.has(selected.attributes.appStoreState) || selected.relationships?.build?.data?.id !== buildId) throw new Error('Exact editable iOS build required before store naming');
   const infos = await ascRequest(token, appendQuery(`/apps/${appId}/appInfos`, { 'fields[appInfos]': 'appStoreState', limit: 200 }));
-  const editable = (infos.data || []).filter(info => EDITABLE_APP_STORE_VERSION_STATES.has(info.attributes?.appStoreState));
-  if (infos.links?.next || editable.length !== 1 || !/^[A-Za-z0-9-]{1,100}$/.test(editable[0].id || '')) throw new Error('One editable app-information record required for Aglit store naming');
-  const localizations = await ascRequest(token, appendQuery(`/appInfos/${editable[0].id}/appInfoLocalizations`, { 'fields[appInfoLocalizations]': 'locale,name', limit: 200 }));
+  // iOS and the Mac App Store share this app record and its app information. While the
+  // other platform is in review, the next app information is locked, not editable.
+  const next = (infos.data || []).filter(info => !['READY_FOR_SALE', 'REPLACED_WITH_NEW_INFO'].includes(info.attributes?.appStoreState));
+  if (infos.links?.next || next.length !== 1 || !/^[A-Za-z0-9-]{1,100}$/.test(next[0].id || '')) throw new Error('One next app-information record required for Aglit store naming');
+  const editable = EDITABLE_APP_STORE_VERSION_STATES.has(next[0].attributes.appStoreState);
+  const localizations = await ascRequest(token, appendQuery(`/appInfos/${next[0].id}/appInfoLocalizations`, { 'fields[appInfoLocalizations]': 'locale,name', limit: 200 }));
   if (localizations.links?.next || !Array.isArray(localizations.data) || !localizations.data.length || !localizations.data.some(item => item.attributes?.locale === 'en-US') || localizations.data.some(item => item.type !== 'appInfoLocalizations' || !/^[A-Za-z0-9-]{1,100}$/.test(item.id || '') || typeof item.attributes?.locale !== 'string' || typeof item.attributes?.name !== 'string')) throw new Error('Complete Aglit app-name localizations required');
   for (const item of localizations.data) {
     if (item.attributes?.name !== name) {
+      if (!editable) throw new Error(`Aglit store name is not set and app information is locked (${next[0].attributes.appStoreState}) by another platform's review`);
       await ascRequest(token, `/appInfoLocalizations/${item.id}`, {
         method: 'PATCH', body: JSON.stringify({ data: { type: 'appInfoLocalizations', id: item.id, attributes: { name } } }),
       });
