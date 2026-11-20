@@ -368,7 +368,29 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (step.platform) label.title = 'Required platform: ' + step.platform;
     return label;
   }
-  function renderStep(view: Queue, step: Step, name = stepName(step)) {
+  const icons: Record<string, string> = {
+    source: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 16V8a2 2 0 0 1 2-2h0M18 8a8 8 0 0 1-8 8H8"/>',
+    build: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+    staging: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    workflow: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><path d="M7 11v2a2 2 0 0 0 2 2h4"/>',
+    production: '<path d="M5 15c-1.5 1.5-2 4-2 6 2 0 4.5-.5 6-2M14 4c3-1 6-1 6-1s0 3-1 6c-1.5 4.5-6 8-9 9l-4-4c1-3 4.5-7.5 8-10z"/><circle cx="15" cy="9" r="1.5"/>',
+    step: '<circle cx="12" cy="12" r="8"/>',
+  };
+  function stageKind(step: Step, workflow: boolean) {
+    if (workflow) return 'workflow';
+    const words = (step.id + ' ' + stepName(step)).toLowerCase();
+    return /build/.test(words) ? 'build' : /production|publish|promote|release|store|review/.test(words) ? 'production'
+      : /stag|testflight|internal|deploy/.test(words) ? 'staging' : 'step';
+  }
+  function withIcon(card: HTMLElement, kind: string) {
+    const tile = element('span', undefined, 'stage-icon'); tile.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) svg.setAttribute(name, value);
+    svg.innerHTML = icons[kind] ?? icons.step;
+    tile.append(svg); card.prepend(tile);
+    return card;
+  }
+  function renderStep(view: Queue, step: Step, name = stepName(step), workflow = false) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
     const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
     const awaitingApproval = step.manualApproval === true && view.management?.gates[step.id] === false &&
@@ -382,7 +404,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       : attemptStatus(attempt);
     const text = [runnerName(step, attempt), attemptDuration(attempt), attempt && attempt.attempt > 1 ? 'Attempt ' + attempt.attempt : '']
       .filter(Boolean).join(' · ');
-    const card = stageCard(name, status, text, current && attempt?.status === 'running');
+    const card = withIcon(stageCard(name, status, text, current && attempt?.status === 'running'), stageKind(step, workflow));
+    if (workflow) card.classList.add('workflow-child');
     const body = element('div', undefined, 'stage-body');
     append(body, renderTargetMetadata(view, step.id));
     if (view.management?.canManage && view.run && !view.run.historicalOnly && !view.run.cancelRequestedAt && !step.cancellationRequested && attempt && !attempt.historicalOnly &&
@@ -442,17 +465,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const dependenciesKnown = workflows.every(workflow => Array.isArray(workflow.step.needs));
     const dependencies = workflows.map(workflow => (workflow.step.needs ?? []).filter(id => ids.includes(id)));
     const dependent = dependencies.some(needs => needs.length > 0);
-    const parallel = dependenciesKnown && workflows.length > 1 && !dependent;
     const names = new Map(workflows.map(workflow => [workflow.step.id, workflow.name || stepName(workflow.step)]));
-    const box = element('section', undefined, 'workflows production' + (parallel ? ' parallel-workflows-group' : ''));
-    const rows = element('div', undefined, 'release-workflow workflow-items');
+    const box = element('div', undefined, 'workflow-children');
     box.setAttribute('aria-label', name + ' workflows');
-    append(box, element('h3', parallel ? 'Parallel workflows' : 'Workflows'), rows);
     for (const [index, workflow] of workflows.entries()) {
-      const card = renderStep(view, workflow.step, workflow.name);
-      if (dependencies[index].length) append(card,
-        element('small', 'After ' + dependencies[index].map(id => names.get(id)).join(', '), 'workflow-detail muted'));
-      append(rows, card);
+      const card = renderStep(view, workflow.step, workflow.name, true);
+      if (dependenciesKnown && dependent && dependencies[index].length) append(stageBody(card),
+        element('small', 'After ' + dependencies[index].map(id => names.get(id)).join(', '), 'muted'));
+      append(box, card);
     }
     return box;
   }
@@ -521,7 +541,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
             const step = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
             return step ? [{ step, name: item.name ?? item.id }] : [];
           });
-          if (workflows.length) append(stageBody(stage), renderWorkflows(view, entry.name ?? entry.id, workflows));
+          appendProgression(flow, stage, view, command);
+          if (workflows.length) append(flow, renderWorkflows(view, entry.name ?? entry.id, workflows));
+          continue;
         }
         appendProgression(flow, stage, view, command);
       }
@@ -545,10 +567,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const flow = element('div', undefined, 'release-workflow');
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
       const card = renderStep(view, stage.command, stage.name);
-      if (stage.workflows.length) {
-        append(stageBody(card), renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
-      }
       appendProgression(flow, card, view, stage.command);
+      if (stage.workflows.length) append(flow, renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
     }
     append(lane, flow);
     return lane;
@@ -720,7 +740,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       for (const queued of new Set(views.map(view => view.target?.queuedSourceCommit).filter(commit => commit && !commits.includes(commit)))) {
         append(source, element('small', 'Next source ' + short(queued) + ' · queued', 'workflow-detail'));
       }
-      append(flow, source);
+      append(flow, withIcon(source, 'source'));
       const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
       for (const view of views) append(branches, renderSteps(view));
       appendProgression(flow, branches);
