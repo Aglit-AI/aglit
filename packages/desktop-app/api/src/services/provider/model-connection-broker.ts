@@ -114,7 +114,15 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       if (req.method !== 'POST' || pathname !== '/v1/responses' || url.search) { res.writeHead(404);res.end();return; }
       const chunks: Buffer[]=[];let size=0;
       for await(const chunk of req.iterator({destroyOnReturn:false})){size+=chunk.length;if(size>MODEL_REQUEST_MAX_BYTES)throw Object.assign(Error('Model request too large'),{code:'MODEL_REQUEST_TOO_LARGE'});chunks.push(chunk)}
-      const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));validateNativeModelResponse(body);
+      let body;
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        validateNativeModelResponse(body);
+      } catch {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid model response request' }));
+        return;
+      }
       result=await service.dispatch({...body,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
       res.writeHead(result.response.status,{'content-type':result.response.headers.get('content-type')??'application/json'});
       if(!result.response.body)throw Error('Model response missing');
@@ -130,7 +138,9 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       const message = error instanceof Error ? error.message : '';
       const signInRequired = (error as { status?: number } | null)?.status === 401 ||
         /sign[- ]in (again|required)|session expired|origin or expiry mismatch/i.test(message);
-      console.error('[ModelConnectionBroker] Native response failed', error instanceof Error ? error.message : 'Unknown error');
+      if (res.destroyed) return;
+      console.error(res.headersSent ? '[ModelConnectionBroker] Response stream interrupted' : '[ModelConnectionBroker] Native response failed',
+        error instanceof Error ? error.message : 'Unknown error');
       if (res.headersSent) {
         res.destroy();
       } else {

@@ -16,7 +16,10 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
     headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store',
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
   });
-  if (!response.ok) throw Error(`Registered private devices are unavailable (HTTP ${response.status})`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Object.assign(Error(`Registered private devices are unavailable (HTTP ${response.status})`), { status: response.status });
+  }
   if (Number(response.headers.get('content-length') ?? 0) > 1024 * 1024) throw Error('Private device inventory is too large');
   const data = await response.json() as { devices?: unknown };
   if (!Array.isArray(data.devices) || data.devices.length > 256) throw Error('Invalid private device inventory');

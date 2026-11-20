@@ -86,7 +86,7 @@ export async function userModelConnections(storage: FileStorageManager, expected
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local,
     teamPool: async connectionId => {
-      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId,
+      try { return await createTeamPoolConnection({ storage, owner, assertOwner, local, connectionId, readOwnerToken: async () => (await identity()).token,
         acquireNativeVoice: id => service.acquireNativeVoiceAccount(id) }); }
       catch (error) {
         if (connectionId) throw error;
