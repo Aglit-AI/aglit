@@ -35,7 +35,7 @@ export const FileTextContent = React.memo(function FileTextContent({
           {showSource ? (
             <CodePreview value={content} language="markdown" textSize="xxs" compact />
           ) : (
-            <MarkdownRenderer content={content} className="min-w-0 break-words p-3 text-[11px] leading-relaxed [&_h1]:mb-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:font-semibold [&_p]:mb-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-neutral-900 [&_img]:h-auto [&_img]:max-w-full" />
+            <MarkdownRenderer content={content} className="min-w-0 break-words p-3 text-[11px] leading-relaxed [&_h1]:mb-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:font-semibold [&_p]:mb-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-slate-100 [&_pre_code]:text-slate-100 [&_img]:h-auto [&_img]:max-w-full" />
           )}
         </div>
       </div>
