@@ -213,12 +213,18 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
     let request = response.notification.request
-    if request.content.categoryIdentifier == "tool_approval",
-       response.actionIdentifier == "approve" || response.actionIdentifier == "reject" {
+    let isApproval = request.content.categoryIdentifier == "tool_approval" &&
+      (response.actionIdentifier == "approve" || response.actionIdentifier == "reject")
+    let isReply = ["session_reply", "task_actions", "todo_actions"].contains(request.content.categoryIdentifier) &&
+      response.actionIdentifier == "reply" &&
+      (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    if isApproval || isReply {
       DispatchQueue.main.async {
         guard request.trigger is UNPushNotificationTrigger,
               let payload = SharedKeychainModule.verifiedNotificationPayload(request.content.userInfo),
-              payload["type"] as? String == "tool_approval_required" else {
+              (!isApproval || payload["type"] as? String == "tool_approval_required"),
+              (!isReply || (payload["sessionId"] as? String)?.isEmpty == false &&
+                (payload["employeeId"] as? String)?.isEmpty == false) else {
           completionHandler()
           return
         }

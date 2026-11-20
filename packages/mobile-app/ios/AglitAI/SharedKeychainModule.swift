@@ -141,6 +141,15 @@ class SharedKeychainModule: NSObject {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
+    // Capability marker for shells that retain both approval and Reply responses.
+    @objc
+    func pendingNotificationActions(_ resolver: @escaping RCTPromiseResolveBlock,
+                                    rejecter: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async {
+            resolver(AglitNotificationApprovalExecution.shared.pendingResponses())
+        }
+    }
+
     @objc
     func pendingNotificationApprovals(_ resolver: @escaping RCTPromiseResolveBlock,
                                       rejecter: @escaping RCTPromiseRejectBlock) {

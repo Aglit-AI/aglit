@@ -6,6 +6,12 @@ import { setMobileNotificationCategoryAsync } from './mobileNotificationCategori
 import { canPresentNativeTaskNotification, isNativeTaskNotification } from '../on-device-computer/taskNotifications';
 
 let hasConfiguredMobileNotifications = false;
+let androidBackgroundRepliesReady = false;
+
+export function enableAndroidBackgroundNotificationReplies(): void {
+  androidBackgroundRepliesReady = true;
+  configureMobileNotificationSetup(true);
+}
 const hiddenNotification = {
   shouldPlaySound: false,
   shouldSetBadge: false,
@@ -20,8 +26,8 @@ const visibleNotification = {
   shouldShowList: true,
 };
 
-export function configureMobileNotificationSetup(): void {
-  if (hasConfiguredMobileNotifications || Platform.OS === 'web') {
+export function configureMobileNotificationSetup(refresh = false): void {
+  if ((hasConfiguredMobileNotifications && !refresh) || Platform.OS === 'web') {
     return;
   }
   hasConfiguredMobileNotifications = true;
@@ -88,13 +94,20 @@ export function configureMobileNotificationSetup(): void {
     },
   ]);
 
+  // Old native shells must keep their foreground fallback until rebuilt with
+  // the response-completion handoff; otherwise iOS can suspend a reply mid-send.
+  const replyOpensApp = Platform.OS === 'android' ? !androidBackgroundRepliesReady :
+    Platform.OS !== 'ios' || !SharedKeychainModule?.pendingNotificationActions ||
+    !SharedKeychainModule.notificationApprovalDeadline || !SharedKeychainModule.finishNotificationApproval;
+  const replyOptions = {
+    opensAppToForeground: replyOpensApp,
+    isAuthenticationRequired: !replyOpensApp,
+  };
   void setMobileNotificationCategoryAsync('session_reply', [
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
-      options: {
-        opensAppToForeground: true,
-      },
+      options: replyOptions,
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Type your reply...',
@@ -106,9 +119,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
-      options: {
-        opensAppToForeground: true,
-      },
+      options: replyOptions,
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Type your reply...',
@@ -143,9 +154,7 @@ export function configureMobileNotificationSetup(): void {
     {
       identifier: 'reply',
       buttonTitle: 'Reply',
-      options: {
-        opensAppToForeground: true,
-      },
+      options: replyOptions,
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Type your reply...',
