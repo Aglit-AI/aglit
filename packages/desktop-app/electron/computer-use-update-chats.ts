@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import { isHiddenEmployeeId, isHiddenSessionId } from '@aglit-ai/types';
 import { patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
-import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
+import { codexFailureCooldownRemaining } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 import { readSessionTerminalReason } from '../api/src/runtime/desktop-conversation-lifecycle';
@@ -15,7 +15,7 @@ import { PathManager } from '../api/src/utils/path-manager';
 import {
   getActiveProviderInvocations, hasProviderInvocationOwnerForSession, invokeSession,
   isSessionProviderExplicitlyReleased, readCodexNativeSessionId,
-  wasSessionClarificationRequested, wasSessionUserCancelled,
+  setActiveSessionsChangeCallback, wasSessionClarificationRequested, wasSessionUserCancelled,
 } from '../api/src/services/chat/chat-orchestrator-service';
 
 type InterruptedChat = { employeeId: string; sessionId: string; startedAt: number; threadId: string };
@@ -71,6 +71,12 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
   const activationHold = path.join(storage.userDataPath, '..', 'update-activation.json');
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  let scheduledAt = Infinity;
+  let running = false;
+  let rerun = false;
+  let unsubscribe: (() => void) | undefined;
+  let holdWatcher: fs.FSWatcher | undefined;
+  const retryAfter = new Map<string, number>();
 
   function read(): InterruptedChat[] {
     let stat: fs.Stats;
@@ -134,6 +140,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
   }
 
   function remove(chat: InterruptedChat) {
+    retryAfter.delete(chat.sessionId);
     write(read().filter(value => value.employeeId !== chat.employeeId ||
       value.sessionId !== chat.sessionId || value.startedAt !== chat.startedAt));
   }
@@ -148,9 +155,24 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     // The CLI validates the new runtime and its identity before removing
     // this hold. Leave the saved turns available to recovery on rollback.
     if (chats.length && fs.existsSync(activationHold)) {
-      if (!stopped) schedule(2000);
+      if (!holdWatcher) {
+        try {
+          holdWatcher = fs.watch(path.dirname(activationHold), (_event, name) => {
+            if (!name || name === path.basename(activationHold)) schedule(0);
+          });
+          holdWatcher.on('error', () => {
+            holdWatcher?.close();
+            holdWatcher = undefined;
+            schedule(2000);
+          });
+        } catch { schedule(2000); }
+      }
+      // The CLI may release the hold between the first read and subscription.
+      if (!fs.existsSync(activationHold)) schedule(0);
       return;
     }
+    holdWatcher?.close();
+    holdWatcher = undefined;
     for (const chat of chats) {
       if (stopped) return;
       try {
@@ -159,9 +181,10 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           remove(chat);
           continue;
         }
-        if (hasProviderInvocationOwnerForSession(chat.sessionId) ||
-            hasRecentCodexFailure(current.sessionPath, 'auth', providerCooldownMs) ||
-            hasRecentCodexFailure(current.sessionPath, 'quota', providerCooldownMs)) continue;
+        if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
+        const wait = Math.max(codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs),
+          (retryAfter.get(chat.sessionId) ?? 0) - Date.now());
+        if (wait > 0) { schedule(wait); continue; }
         await container.resolve(PausedToolService).ensureStorageLoaded();
         const pending = await storage.entries<{ sessionId?: string; status?: string }>('tool-approvals');
         if (stopped) return;
@@ -184,7 +207,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
             remove(chat);
             continue;
           }
-          if (latest.taskRunId !== fresh.taskRunId) continue;
+          if (latest.taskRunId !== fresh.taskRunId) { schedule(0); continue; }
           if (taskOwned) {
             remove(chat);
             continue;
@@ -202,20 +225,37 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
         }
         // Keep the receipt until the turn finishes or reaches a user hold.
         // A provider can emit its first stream event and still fail to resume.
+        retryAfter.set(chat.sessionId, Date.now() + 10_000);
         await invokeSession({
           employeeId: chat.employeeId, sessionId: chat.sessionId, provider: 'codex',
           query: recoveryPrompt, suppressUserMessageLog: true, recordUserMessage: false,
           isRecoverySession: true, returnAfterStart: true, codexResumeSessionId: chat.threadId,
         });
+        if (!hasProviderInvocationOwnerForSession(chat.sessionId)) schedule(10_000);
       } catch (error) {
+        retryAfter.set(chat.sessionId, Date.now() + 10_000);
+        schedule(10_000);
         console.warn('[Update chat recovery] Will retry the saved chat', chat.sessionId, error);
       }
     }
-    if (!stopped && chats.length) schedule(10_000);
+
   }
 
   function schedule(delay: number) {
-    timer = setTimeout(() => { void recover(); }, delay);
+    const when = Date.now() + delay;
+    if (stopped || when >= scheduledAt) return;
+    clearTimeout(timer);
+    scheduledAt = when;
+    timer = setTimeout(async () => {
+      scheduledAt = Infinity;
+      if (running) { rerun = true; return; }
+      running = true;
+      try { await recover(); }
+      finally {
+        running = false;
+        if (rerun) { rerun = false; schedule(0); }
+      }
+    }, delay);
     timer.unref();
   }
 
@@ -251,10 +291,15 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
       } catch (error) {
         console.warn('[Update chat recovery] Could not save interrupted invocations', error);
       }
-      schedule(2000);
+      unsubscribe = setActiveSessionsChangeCallback(reason => {
+        if (reason === 'session-end' && fs.existsSync(file)) schedule(0);
+      });
+      schedule(0);
     },
     stop() {
       stopped = true;
+      unsubscribe?.();
+      holdWatcher?.close();
       clearTimeout(timer);
     },
   };

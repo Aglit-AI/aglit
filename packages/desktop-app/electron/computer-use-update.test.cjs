@@ -130,6 +130,9 @@ test('provider retirement checkpoints and waits for the owned child to close', a
         tsconfigRaw:{compilerOptions:{experimentalDecorators:true}},
       }).code;
     const imports = {
+      'node:fs': { ...fs, watch: (_directory, listener) => {
+        activationChanged = listener; return { on() {}, close() {} };
+      } },
       tsyringe: { singleton: () => value => value },
       '@aglit-ai/runtime-api/provider/codex-history-custody': { reserveCodexHistoryHomeForLaunch: async () => () => {} },
       './codex-native-hooks': { createCodexNativeGuard: () => ({}) },
@@ -172,6 +175,7 @@ test('Codex recovery waits for activation and skips only chats still owned by a 
     fs.writeFileSync(hold, '{}');
     const module = { exports: {} };
     const timers = [];
+    let activationChanged;
     const starts = [];
     const runReads = [];
     const DurableTaskRuntimeStore = {};
@@ -192,7 +196,7 @@ test('Codex recovery waits for activation and skips only chats still owned by a 
       }) } },
       '@aglit-ai/types': { isHiddenEmployeeId: () => false, isHiddenSessionId: () => false },
       '@aglit-ai/runtime-api/node/conversations/session-config-utils': { patchSessionConfigFile: async () => {} },
-      '@aglit-ai/runtime-api/node/conversations/codex-failure-state': { hasRecentCodexFailure: () => false },
+      '@aglit-ai/runtime-api/node/conversations/codex-failure-state': { codexFailureCooldownRemaining: () => 0 },
       '@aglit-ai/runtime-api/node/conversations/session-path-resolver': { resolveSessionPath: (_, chat) => chat.sessionId },
       '../api/src/runtime/desktop-approvals': { PausedToolService: {} },
       '../api/src/runtime/desktop-conversation-lifecycle': { readSessionTerminalReason: () => null },
@@ -205,6 +209,7 @@ test('Codex recovery waits for activation and skips only chats still owned by a 
       }) },
       '../api/src/utils/path-manager': { PathManager: {} },
       '../api/src/services/chat/chat-orchestrator-service': {
+        setActiveSessionsChangeCallback: () => () => {},
         getActiveProviderInvocations: () => [
           { ...base, sessionId:'eligible' },
           { ...base, sessionId:'previous-task-chat' },
@@ -239,6 +244,7 @@ test('Codex recovery waits for activation and skips only chats still owned by a 
     await new Promise(setImmediate);
     assert.equal(starts.length, 0);
     fs.unlinkSync(hold);
+    activationChanged('rename', path.basename(hold));
     timers.shift()();
     await new Promise(setImmediate);
     assert.deepEqual(starts.map(input => input.sessionId), ['eligible', 'previous-task-chat']);
