@@ -311,6 +311,10 @@ function createCustody({hardwareUuid,processIdentity}={}){
   const saved=load(state,owner,hash),root=path.join(state,'transfer.lock');
   need(proof?.kind==='staging-native-exit-v1'&&same(proof.producer,saved.value.producer)&&hex.test(proof.receiptSha256)&&
    Number.isInteger(proof.exitCode)&&proof.exitCode!==0&&Number.isFinite(Date.parse(proof.completedAt)),'Matching original failed native exit attestation required');
+  // A producer that lost its SSH session after the upload was permitted exits
+  // before it can record its abort. Its attested failed exit lets recovery place
+  // the same exclusive fence; a concurrent installer claim wins with EEXIST.
+  if(!fs.existsSync(path.join(root,'decision.json')))try{abortUpload(state,owner,hash);}catch(e){if(e.code!=='EEXIST')throw e;}
   const decision=read(path.join(root,'decision.json'));
   let rolledBack;
   if(decision.value.phase==='install-started'&&!fs.existsSync(path.join(root,'receiver-exit.json'))){
