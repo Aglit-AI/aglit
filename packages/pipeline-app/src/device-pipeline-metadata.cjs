@@ -1,6 +1,6 @@
 'use strict';
 // Display values come from the frozen backend config, never command success.
-const {parsePipelineConfig}=require('./pipeline-config.cjs');
+const {parsePipelineConfig,pipelineStages}=require('./pipeline-config.cjs');
 function pipelineTargetMetadata({config,repositoryUrl,packagePath,sourceCommit}){
  const plan=parsePipelineConfig(config),result=[];
  if(typeof repositoryUrl==='string'&&repositoryUrl){
@@ -22,7 +22,7 @@ function pipelineTargetMetadata({config,repositoryUrl,packagePath,sourceCommit})
    for(const item of stage.metadata??[])result.push({stageId,label:item.label,text:item.text??item.url,...(item.url?{url:item.url}:{})});
   }
  }
- visit(plan.stages);
+ visit(pipelineStages(plan));
  return result;
 }
 module.exports={pipelineTargetMetadata};

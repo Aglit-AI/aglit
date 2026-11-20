@@ -9,7 +9,31 @@ function object(value, keys, label) {
 function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
+// A file holds one pipeline (name + stages) or a list of them (pipelines: [...]).
+// Each listed pipeline is a straight sequence of stages; its id prefixes its step
+// keys, so 'ios' yields ios/build, ios/staging and so on.
+function pipelineEntries(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.hasOwn(value, 'pipelines')) return [{ id: null, config: value }];
+  object(value, ['version', 'pipelines'], 'configuration');
+  if (value.version !== 1) throw Error('Unsupported pipeline config version');
+  if (!Array.isArray(value.pipelines) || !value.pipelines.length || value.pipelines.length > 16) throw Error('A pipeline list needs 1 to 16 pipelines');
+  const ids = new Set();
+  return value.pipelines.map(entry => {
+    object(entry, ['id', 'name', 'description', 'watch', 'stages'], 'pipeline');
+    if (!id.test(entry.id || '') || ids.has(entry.id)) throw Error('Each listed pipeline needs a unique id');
+    ids.add(entry.id);
+    const { id: _, ...config } = entry;
+    return { id: entry.id, config: { version: 1, ...config } };
+  });
+}
 function parsePipelineConfig(value) {
+  const entries = pipelineEntries(value);
+  if (entries.length !== 1) throw Error('Compile each listed pipeline separately');
+  parseOne(entries[0].config, entries[0].id ?? '');
+  // Clone so a caller cannot mutate a validated persisted plan through aliases.
+  return JSON.parse(JSON.stringify(value));
+}
+function parseOne(value, root) {
   object(value, ['version', 'name', 'description', 'watch', 'stages'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
@@ -99,6 +123,7 @@ function parsePipelineConfig(value) {
     for (const [index,item] of items.entries()) {
       if(item?.needs!==undefined&&index!==items.length-1)throw Error('An optional dependency stage must be last in its sequence');
       if (item && Object.hasOwn(item, 'parallel')) {
+        if (root) throw Error('Listed pipelines are straight sequences; add another pipeline instead of parallel');
         object(item, ['parallel'], 'parallel group');
         const group = item.parallel;
         if (!group || typeof group !== 'object' || Array.isArray(group) || Object.keys(group).length < 2 || Object.keys(group).length > 16) throw Error('Parallel requires at least two named branches');
@@ -109,14 +134,12 @@ function parsePipelineConfig(value) {
       } else command(item, false, scope);
     }
   }
-  sequence(value.stages, '', 0);
-  // Clone so a caller cannot mutate a validated persisted plan through aliases.
-  return JSON.parse(JSON.stringify(value));
+  sequence(value.stages, root, 0);
 }
 /** Lists are sequential, named parallel members split, following entries join.
  * Same-stage workflows fork after their stage and all join before the next stage. */
 function compilePipelineConfig(input) {
-  const config = parsePipelineConfig(input), nodes = [];
+  const config = parsePipelineConfig(input), nodes = [], [entry] = pipelineEntries(config);
   const executionFields = item => {
     if (item.task) return {agent:item.task.message,...(item.task.model ? {agentModel:{...item.task.model}} : {}),
       ...(item.task.timeoutMinutes !== undefined ? {agentTimeoutMinutes:item.task.timeoutMinutes} : {})};
@@ -154,7 +177,22 @@ function compilePipelineConfig(input) {
     }
     return tail;
   }
-  sequence(config.stages, '', [], undefined);
+  sequence(entry.config.stages, entry.id ?? '', [], undefined);
   return {config, nodes};
 }
-module.exports = {parsePipelineConfig, compilePipelineConfig};
+/** Every pipeline a file defines. A listed pipeline keeps its own one-entry
+ * file form as its config, so it recompiles to the same step keys. */
+function compilePipelineFile(input) {
+  return pipelineEntries(input).map(entry => {
+    const config = entry.id === null ? input : { version: 1, pipelines: [input.pipelines.find(value => value.id === entry.id)] };
+    return { id: entry.id, name: entry.config.name, ...compilePipelineConfig(config) };
+  });
+}
+/** A pipeline's stages with step ids qualified by its list id, for display. */
+function pipelineStages(config) {
+  const [entry] = pipelineEntries(config);
+  if (entry.id === null) return entry.config.stages;
+  const qualify = item => ({ ...item, id: entry.id + '/' + item.id, ...(item.workflows ? { workflows: item.workflows.map(qualify) } : {}) });
+  return entry.config.stages.map(qualify);
+}
+module.exports = {parsePipelineConfig, compilePipelineConfig, compilePipelineFile, pipelineStages};
