@@ -200,6 +200,15 @@ def main():
                          and type(manifest.get('aglitDesktopRuntimeVersions')) is dict
                          and set(manifest['aglitDesktopRuntimeVersions']) == {target[1]},
                          'npm-staging-platform-binding')
+        if re.fullmatch(r'\d+\.\d+\.\d+', manifest['version']) and 'aglitDesktopRuntimeVersions' in manifest:
+            # The shared production CLI pins exactly the platforms it installs on.
+            pins = manifest['aglitDesktopRuntimeVersions']
+            keys = [os_name + '-' + architecture for os_name, architecture in zip(manifest.get('os') or [], manifest.get('cpu') or [])]
+            scanner.need(type(pins) is dict and len(keys) == len(manifest.get('os') or []) == len(manifest.get('cpu') or []) >= 1
+                         and set(keys) <= {'darwin-arm64', 'win32-x64'} and set(pins) == set(keys)
+                         and all(type(pins[key]) is str and re.fullmatch(r'\d+\.\d+\.\d+-runtime\.' + re.escape(key), pins[key]) for key in keys)
+                         and 'aglitDesktopRuntimeEnvironments' not in manifest,
+                         'npm-shared-production-binding')
         production = re.search(r'-production\.[a-f0-9]{12}\.(darwin-arm64|win32-x64)$', manifest['version'])
         if production:
             # One platform's production CLI carries only that platform's production runtime.

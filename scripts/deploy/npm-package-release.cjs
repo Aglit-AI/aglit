@@ -395,7 +395,7 @@ async function main() {
   const platformFlag = args.indexOf('--platform');
   const releasePlatform = platformFlag >= 0 ? args[platformFlag + 1] : undefined;
   if (platformFlag >= 0) { need(['mac', 'win'].includes(releasePlatform), 'RELEASE_PLATFORM'); args.splice(platformFlag, 2); }
-  need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
+  need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify', '--shared-latest'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const staging = args[0]?.startsWith('--staging') === true;
   let stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
   need(stagingPlatform === undefined || staging && ['mac', 'win'].includes(stagingPlatform), 'RELEASE_STAGING_PLATFORM');
@@ -407,6 +407,10 @@ async function main() {
   const check = args[0] === '--check' || args[0] === '--staging-check';
   const verify = args[0] === '--verify' || args[0] === '--staging-verify';
   const candidate = args[0] === '--candidate';
+  // Older installers (e.g. the submitted Host 5.0.101 seed) read only the shared latest tag and its
+  // aglitDesktopRuntimeVersions. Republish it from the verified per-platform production lanes.
+  const sharedLatest = args[0] === '--shared-latest';
+  need(!sharedLatest || releasePlatform === undefined, 'RELEASE_PLATFORM');
   const head = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   const revision = staging ? process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT || head : head;
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
@@ -432,8 +436,9 @@ async function main() {
   const platformKey = value => require('./npm-runtime-contract.cjs').platformKey(value);
   const tag = staging ? (stagingPlatform ? 'staging-' + platformKey(stagingPlatform) : 'staging')
     : productionPlatform ? 'latest-' + platformKey(productionPlatform) : candidate ? 'cli-candidate' : 'latest';
+  if (sharedLatest) need(tag === 'latest', 'RELEASE_SHARED_TAG');
   // Staging and per-platform production publish a fresh version; shared production promotes a candidate.
-  const fresh = staging || Boolean(productionPlatform);
+  const fresh = staging || Boolean(productionPlatform) || sharedLatest;
   if (staging && !supervised) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.
@@ -452,7 +457,7 @@ async function main() {
     }
   }
   let promotionCandidate;
-  if(!staging&&!candidate&&!check&&!productionPlatform&&authority.hasPipelineContext()){const accepted=await require('./cli-device-acceptance.cjs').admit({sourceRoot:root,source:revision});try{await accepted.verify();promotionCandidate=accepted.candidate;}finally{await accepted.close();}}
+  if(!staging&&!candidate&&!check&&!productionPlatform&&!sharedLatest&&authority.hasPipelineContext()){const accepted=await require('./cli-device-acceptance.cjs').admit({sourceRoot:root,source:revision});try{await accepted.verify();promotionCandidate=accepted.candidate;}finally{await accepted.close();}}
   const parent = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-cli');
   fs.mkdirSync(parent, {recursive: true, mode: 0o700});
   const directory = fs.mkdtempSync(path.join(parent, 'publication-'));
@@ -481,6 +486,30 @@ async function main() {
         '-production.' + revision.slice(0, 12) + '.' + platformKey(productionPlatform);
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
+    if (sharedLatest) {
+      // Pin exactly the runtimes the published per-platform production CLIs pin; each must still be public.
+      const lanes = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+      need(lanes.ok, 'RELEASE_REGISTRY_READBACK');
+      const value = await lanes.json(), readiness = require('./npm-runtime-readiness.cjs'), pins = {};
+      for (const platform of ['mac', 'win']) {
+        const key = platformKey(platform), version = value['dist-tags']?.['latest-' + key];
+        if (!version) continue;
+        const lane = value.versions?.[version], pin = lane?.aglitDesktopRuntimeVersions?.[key];
+        need(new RegExp('^\\d+\\.\\d+\\.\\d+-production\\.[a-f0-9]{12}\\.' + key + '$').test(version) &&
+          Object.keys(lane.aglitDesktopRuntimeVersions).join(',') === key &&
+          new RegExp('^\\d+\\.\\d+\\.\\d+-runtime\\.' + key + '$').test(pin || ''), 'RELEASE_SHARED_PLATFORM_LANE');
+        const runtime = await readiness.manifest(pin);
+        need(runtime?.version === pin && await readiness.archiveAvailable(runtime), 'RELEASE_SHARED_RUNTIME_UNAVAILABLE');
+        pins[key] = pin;
+      }
+      const keys = Object.keys(pins);
+      need(keys.length > 0, 'RELEASE_SHARED_PINS_REQUIRED');
+      manifest.os = keys.map(key => key.split('-')[0]); manifest.cpu = keys.map(key => key.split('-')[1]);
+      manifest.bin = {aglit: 'bin/aglit.cjs'};
+      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true);
+      manifest.aglitDesktopRuntimeVersions = pins;
+      fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    }
     if (staging) {
       const cliCommand = process.env.AGLIT_CLI_COMMAND || (pairedDesktopPipeline ? 'aglit' : 'aglit-staging');
       need(['aglit', 'aglit-staging'].includes(cliCommand), 'RELEASE_CLI_COMMAND');
@@ -495,7 +524,7 @@ async function main() {
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     }
     if (staging && !stagingPlatform) need(JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SHARED_STAGING_PLATFORMS');
-    if (!check || staging) {
+    if (!sharedLatest && (!check || staging)) {
       const promoteStaging = promotionCandidate?.tag === 'staging';
       const canonicalPromotion = promoteStaging && Object.values(promotionCandidate.runtimePins)
         .every(version => !/\.staging\.[a-f0-9]{12}$/.test(version));
@@ -602,6 +631,8 @@ async function main() {
       const value = await existing.json();
       if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, ...(stagingPlatform ? {staging: value['dist-tags']?.staging} : {})};
       if (productionPlatform) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, staging: value['dist-tags']?.staging};
+      if (sharedLatest) protectedTags = {canary: value['dist-tags']?.canary, staging: value['dist-tags']?.staging,
+        'latest-darwin-arm64': value['dist-tags']?.['latest-darwin-arm64'], 'latest-win32-x64': value['dist-tags']?.['latest-win32-x64']};
       previousStagingVersion = value['dist-tags']?.[tag];
       registryHasVersion = Boolean(value.versions?.[manifest.version]);
       if (registryHasVersion && fresh) {
