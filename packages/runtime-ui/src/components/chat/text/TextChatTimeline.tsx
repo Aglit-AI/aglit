@@ -2726,14 +2726,39 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       deviceId: session.sessionContext?.deviceId,
       taskId: reassignmentTaskId,
     }, reassignmentHistory).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-    // Questions are durable assistant messages. Keep their original position
-    // while waiting and after the user answers; only the reply controls expire.
     const collapsed = keepAgentActivityTogether(timeline);
+    if (pendingNativeRequest) {
+      const questionIndex = collapsed.findIndex(item => {
+        const metadata = item.data?.metadata;
+        return (
+          item.type === 'message' &&
+          item.data.role === 'assistant' &&
+          metadata?.source === 'native_user_input' &&
+          metadata.nativeThreadId === pendingNativeRequest.threadId &&
+          metadata.nativeTurnId === pendingNativeRequest.turnId &&
+          metadata.nativeUserInputItemId === pendingNativeRequest.itemId
+        );
+      });
+      if (questionIndex >= 0) {
+        let thoughtIndex = questionIndex;
+        while (thoughtIndex + 1 < collapsed.length) {
+          const next = collapsed[thoughtIndex + 1];
+          if (next.type !== 'message' || getChatCardKind(next.data) !== 'thought') break;
+          const turnId = next.data.metadata?.nativeTurnId;
+          if (turnId && turnId !== pendingNativeRequest.turnId) break;
+          thoughtIndex += 1;
+        }
+        if (thoughtIndex > questionIndex) {
+          const [question] = collapsed.splice(questionIndex, 1);
+          collapsed.splice(thoughtIndex, 0, question);
+        }
+      }
+    }
     if (!conversationOnly || effectiveShowHiddenMessages) return collapsed;
     // Mini-chats use the same current thinking card as full chat. Only older
     // reasoning is hidden; activity never gets a separate status/footer card.
     let activeThoughtIndex = -1;
-    if (isAssistantTurnActive && !effectiveIsAwaitingUserMessage) {
+    if (pendingNativeRequest || (isAssistantTurnActive && !effectiveIsAwaitingUserMessage)) {
       for (let index = collapsed.length - 1; index >= 0; index--) {
         const item = collapsed[index];
         if (item.type === 'message' && item.data.role === 'user') break;
