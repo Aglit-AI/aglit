@@ -202,7 +202,7 @@ export class AccountFolderSync {
     // Apply retained-inode renames before a fresh folder reuses their old name.
     entries.sort((a,b)=>Number(Boolean(b.knownGroup))-Number(Boolean(a.knownGroup)));
     for(const entry of entries) {
-      const name=projectFolderName(entry.name);
+      const name=projectFolderName(await drive.discoveredName(scope.ownerId,entry.knownGroup,entry));
       const records=managementRecords(await this.engine.records(),scope);
       const knownGroup=entry.knownGroup;
       let existing=records.find(record=>record.folder.account_group_id===knownGroup);
