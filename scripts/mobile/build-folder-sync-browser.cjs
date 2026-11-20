@@ -22,7 +22,7 @@ const lines = [
   ['module.exports={FolderSyncCore,BLOCK,hash,ignored,relative};', 'return {FolderSyncCore,BLOCK,hash,ignored,relative};'],
 ];
 function licenses() {
-  const packages = { 'assert/build/internal/util/comparisons': ['assert', '2.1.0'], '@automerge/automerge': ['@automerge/automerge', '3.5.0'], 'buffer/': ['buffer', '5.7.1'], '@noble/hashes/sha256': ['@noble/hashes', '1.8.0'], fflate: ['fflate', '0.8.3'], 'base64-js': ['base64-js', '1.5.1'], ieee754: ['ieee754', '1.2.1'] };
+  const packages = { 'assert/build/internal/util/comparisons': ['assert', '2.1.0'], '@automerge/automerge': ['@automerge/automerge', '3.5.0'], '@ungap/structured-clone/package.json': ['@ungap/structured-clone', '1.3.1'], 'buffer/': ['buffer', '5.7.1'], '@noble/hashes/sha256': ['@noble/hashes', '1.8.0'], fflate: ['fflate', '0.8.3'], 'base64-js': ['base64-js', '1.5.1'], ieee754: ['ieee754', '1.2.1'] };
   return Object.entries(packages).map(([module, [name, version]]) => {
     const resolver = ['base64-js', 'ieee754'].includes(module) ? createRequire(requireUI.resolve('buffer/')) : requireUI;
     let directory = path.dirname(resolver.resolve(module));
@@ -67,15 +67,16 @@ async function main({ quiet = false } = {}) {
     if (!source.includes(from)) throw Error('Shared sync adapter boundary changed: ' + from);
     source = source.replace(from, to);
   }
+  source = source.replace("const {serialize, deserialize} = require('node:v8');", 'const {serialize, deserialize} = checkpoint;');
   source = source.replace('members=context.document.members();', 'members=[];'); // Only the authenticated viewer connection is dialable from a phone.
   source = source.replace("const {folderSyncRoot}=require('./folder-sync-storage.cjs');", "const folderSyncRoot=()=>'/desktop-only-sync';");
-  source = 'import {isDeepStrictEqual} from '+JSON.stringify(requireUI.resolve('assert/build/internal/util/comparisons'))+';\nexport function createFolderSyncCore({fs,path,os,crypto,zlib,execFile,Buffer}){\nconst unavailableWatch=()=>{throw Error("Native watch is unavailable in this renderer")};\n' + source + '\n}';
+  source = 'import {isDeepStrictEqual} from '+JSON.stringify(requireUI.resolve('assert/build/internal/util/comparisons'))+';\nexport function createFolderSyncCore({fs,path,os,crypto,zlib,execFile,Buffer,checkpoint}){\nconst unavailableWatch=()=>{throw Error("Native watch is unavailable in this renderer")};\n' + source + '\n}';
   const result = await esbuild.build({ entryPoints: [path.join(__dirname, 'folder-sync-browser/entry.mjs')], bundle: true, write: false,
     format: 'esm', platform: 'browser', target: 'safari16', minify: true, legalComments: 'eof',
     inject: [path.join(__dirname, 'folder-sync-browser/globals.mjs')],
     define: { 'process.platform': '"win32"', 'process.getuid': 'undefined', 'process.env': '{}' },
     plugins: [{ name: 'shared-folder-sync', setup(build) {
-      build.onResolve({ filter: /^(?:buffer\/|@noble\/hashes\/sha256|fflate|@automerge\/automerge)$/ }, args => {
+      build.onResolve({ filter: /^(?:buffer\/|@noble\/hashes\/sha256|fflate|@automerge\/automerge|@ungap\/structured-clone)$/ }, args => {
         if (args.pluginData?.phoneDependency) return;
         return build.resolve(args.path, { kind: args.kind, resolveDir: uiRoot, pluginData: { phoneDependency: true } });
       });
