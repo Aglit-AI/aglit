@@ -2552,12 +2552,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               <AlertTriangle size={13} className="text-amber-300" aria-label={attentionLabel} />
                             </span>
                           ) : null}
-                          {isUnread ? (
-                            <span
-                              className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border border-slate-950 bg-blue-500"
-                              aria-hidden="true"
-                            />
-                          ) : null}
                           {isActive ? (
                             <ActiveChatIndicator
                               compact
@@ -3242,12 +3236,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 >
                                   {displayTitle}
                                 </div>
-                              ) : null}
-                              {isUnread ? (
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full bg-blue-500"
-                                  aria-label="Unread"
-                                />
                               ) : null}
                               {isActive ? <ActiveChatIndicator compact /> : null}
                               {attentionLabel ? (
