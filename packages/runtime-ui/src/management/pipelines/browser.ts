@@ -546,7 +546,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
             return step ? [{ step, name: item.name ?? item.id }] : [];
           });
           appendProgression(flow, stage, view, command);
-          if (workflows.length) append(flow, renderWorkflows(view, entry.name ?? entry.id, workflows));
+          if (workflows.length) append(stageBody(stage), renderWorkflows(view, entry.name ?? entry.id, workflows));
           continue;
         }
         appendProgression(flow, stage, view, command);
@@ -572,7 +572,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
       const card = renderStep(view, stage.command, stage.name);
       appendProgression(flow, card, view, stage.command);
-      if (stage.workflows.length) append(flow, renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
+      if (stage.workflows.length) append(stageBody(card), renderWorkflows(view, stage.name, stage.workflows.map(step => ({ step }))));
     }
     append(lane, flow);
     return lane;
@@ -722,16 +722,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         }
         const key = prefix + entry.id;
         const step = view.definition.steps.find(item => item.id === key);
-        if (step) icon(line, entry.name ?? entry.id, stageKind(step, false), key);
-        for (const child of entry.workflows ?? []) icon(line, child.name ?? child.id, 'workflow', prefix + child.id);
+        if (step) {
+          const title = [key, ...(entry.workflows ?? []).map(child => child.name ?? child.id)].join(' · ');
+          icon(line, entry.name ?? entry.id, stageKind(step, false), title);
+        }
       }
     }
     const line = row();
     icon(line, 'Source', 'source');
     if (view.definition.layout) layout(view.definition.layout, '', line);
     else for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
-      icon(line, stage.name, stageKind(stage.command, false), stage.command.id);
-      for (const child of stage.workflows) icon(line, stepName(child), 'workflow', child.id);
+      const title = [stage.command.id, ...stage.workflows.map(child => stepName(child))].join(' · ');
+      icon(line, stage.name, stageKind(stage.command, false), title);
     }
     return preview;
   }
