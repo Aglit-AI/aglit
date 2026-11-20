@@ -71,8 +71,15 @@ export async function codexAccountQuotaAvailable(
       const status = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const limit = status?.rate_limit;
       const windows = [limit?.primary_window, limit?.secondary_window].filter(Boolean);
-      available = limit?.allowed === true && limit.limit_reached === false && windows.length > 0 &&
+      const planAvailable = limit?.allowed === true && limit.limit_reached === false && windows.length > 0 &&
         windows.every(window => typeof window.used_percent === 'number' && Number.isFinite(window.used_percent) && window.used_percent >= 0 && window.used_percent < 100);
+      // The plan window and prepaid credits are separate funding sources.
+      const credits = status?.credits;
+      const balance = typeof credits?.balance === 'string' && /^\d+(?:\.\d+)?$/.test(credits.balance)
+        ? Number(credits.balance) : credits?.balance;
+      const creditsAvailable = credits?.has_credits === true && credits.overage_limit_reached !== true &&
+        (credits.unlimited === true || (Number.isFinite(balance) && balance > 0));
+      available = planAvailable || creditsAvailable;
       const checkedAt = Date.now();
       const sample: ModelAccountQuotaSnapshot['windows'] = [];
       for (const window of windows) {

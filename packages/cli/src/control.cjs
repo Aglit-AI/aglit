@@ -28,6 +28,8 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
     // Model discovery and saves can wait for multiple provider catalogs.
     const timeoutMs = action === 'models-list' && modelDiscoveryTimeoutMs !== undefined
       ? modelDiscoveryTimeoutMs
+      // The authenticated publication read can spend 60 seconds on the device relay.
+      : action === 'pipelines-cli-acceptance' ? 75_000
       : ['permissions','enroll-team'].includes(action) ? 5 * 60000
       : ['models-list','configure','models-setup','enable','models-test','models-login'].includes(action) ? 120000 : 30000;
     const timeout = setTimeout(() => {

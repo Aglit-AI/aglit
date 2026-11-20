@@ -724,6 +724,15 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiEmailVerifyCodeRequest'];
     output: components['schemas']['PublicApiEmailVerifyCodeResponse'];
   };
+  '/auth/native/browser-session': {
+    input: {};
+    output: {
+  "sessionId": string;
+  "csrfToken": string;
+  "user": components['schemas']['GenericObject'];
+  "expiresAt": string;
+};
+  };
   '/auth/native/exchange': {
     input: {
   "requestId": string;
@@ -740,6 +749,7 @@ export interface GeneratedPublicApiRoutes {
     input: {
   "providerId": string;
   "codeChallenge": string;
+  "browserSession"?: boolean;
 };
     output: {
   "requestId": string;
@@ -776,6 +786,7 @@ export interface GeneratedPublicApiRoutes {
   "version": 1;
   "deploymentMode": "hosted" | "self-hosted";
   "capabilities"?: {
+  "browserAccountSession"?: boolean;
   "email": {
   "enabled": boolean;
 };
@@ -2004,6 +2015,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["email","code"],
   },
+  '/auth/native/browser-session': {
+    pathTemplate: '/auth/native/browser-session',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/auth/native/exchange': {
     pathTemplate: '/auth/native/exchange',
     method: 'POST',
@@ -2018,7 +2037,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["providerId","codeChallenge"],
+    requestBodyKeys: ["providerId","codeChallenge","browserSession"],
   },
   '/auth/passkeys/complete': {
     pathTemplate: '/auth/passkeys/complete',

@@ -548,6 +548,9 @@ importers:
       assert:
         specifier: 2.1.0
         version: 2.1.0
+      esbuild:
+        specifier: ^0.23.0
+        version: 0.23.1
       nx:
         specifier: 22.7.12
         version: 22.7.12(@swc/core@1.16.2(@swc/helpers@0.5.21))

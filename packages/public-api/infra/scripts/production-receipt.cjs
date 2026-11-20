@@ -64,16 +64,13 @@ function inactiveOutput(held,args,interruptedAfter){
   // active Worker identities to remain unchanged in reconciliation.
   const assetSessionFailure=rows[1].code===10013&&rows[1].message==='A request to the Cloudflare API (/accounts/'+proof.accountId+'/workers/scripts/'+proof.bindings[0].name+'/assets-upload-session) failed.';
   const sourceCheckFailure=rows[1].code===undefined&&rows[1].message==='Running custom build `node ../../scripts/deploy/verify-public-api-release-source.cjs` failed. There are likely more logs from your build command above.';
-  const outcome=rows[1].code===10021?'rejected':assetSessionFailure||sourceCheckFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
+  // 10021: Worker validation rejected; 10055: account plan limit (e.g. variables); 10136: account cannot bind a configured resource (e.g. R2 disabled).
+  const outcome=[10021,10055,10136].includes(rows[1].code)?'rejected':assetSessionFailure||sourceCheckFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
   if(outcome===null)return null;
   proof.closed(rows[0],['type','version','wrangler_version','command_line_args','log_file_path','timestamp']);
   proof.closed(rows[1],outcome==='rejected'||assetSessionFailure?['type','version','code','message','timestamp']:['type','version','message','timestamp']);
   if(rows.some(row=>row.version!==1||!Number.isFinite(Date.parse(row.timestamp))||Date.parse(row.timestamp)>Date.now())||rows[0].wrangler_version!=='4.113.0'||!proof.equal(rows[0].command_line_args,args)||Date.parse(rows[1].timestamp)<Date.parse(rows[0].timestamp))proof.fail();
   return outcome;
-}
-function sourceCheckFailure(held,args,startedAt){
-  const rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
-  return rows.length===2&&rows[1].message==='Running custom build `node ../../scripts/deploy/verify-public-api-release-source.cjs` failed. There are likely more logs from your build command above.'&&inactiveOutput(held,args,startedAt)==='unchanged';
 }
 const rejectedOutput=(held,args)=>inactiveOutput(held,args)==='rejected';
 const reconciliationStatus=outcome=>outcome==='unhealthy'?'reconciled-unhealthy':outcome==='complete'?'reconciled-complete':outcome==='unchanged'?'reconciled-unchanged':outcome==='rejected'?'reconciled-rejected':'reconciled-partial';
@@ -246,17 +243,16 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
       const value=json(input.bytes);proof.closed(value,['kind','id','number','config','sourceCommit','startedAt','before']);
       if(value.kind!=='aglit-public-api-production-step-v1'||value.id!==current.id||value.number!==index+1||value.config!==worker.config||value.sourceCommit!==current.sourceCommit||!proof.equal(value.before,before))proof.fail();
       validTime(intent.startedAt,value.startedAt);
-      // A closed first upload may have been rejected or lost transport without
-      // changing an active Worker. Require exact native output and all four original
-      // provider identities; a missing receipt or a dead PID alone is insufficient.
-      if(!result&&(index===0||sourceCheckFailure(outputFile,deploymentArgs(worker),value.startedAt))&&
-          (inactiveOutcome=inactiveOutput(outputFile,deploymentArgs(worker),value.startedAt))){
+      // A closed upload may have been rejected or lost transport without changing
+      // its Worker. Require exact native output and the Worker's original provider
+      // identity; a missing receipt or a dead PID alone is insufficient.
+      if(!result&&(inactiveOutcome=inactiveOutput(outputFile,deploymentArgs(worker),value.startedAt))){
         const observed=await proof.active(worker,credential,deadline);if(!proof.equal(observed,before))proof.fail();
         enrolled(worker,observed,intent.requireAPNs);after.push(observed);unstarted=true;
         if(index===0)steps.push({number:1,config:worker.config,intentSha256:input.sha256,outputSha256:outputFile.sha256,resultSha256:null,versionId:null});
-        // Earlier successful activations remain a partial publication. The
-        // source preflight failure did not activate this Worker, and all later
-        // Workers must still match their original identities in the loop below.
+        // Earlier successful activations remain a partial publication. This
+        // failed upload did not activate its Worker, and all later Workers must
+        // still match their original identities in the loop below.
         else inactiveOutcome=null;
         continue;
       }

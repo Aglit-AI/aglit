@@ -14,7 +14,8 @@ const need=value=>{if(!value)throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_
 const stages=new Set(['deploy:canary','deploy','deploy:verify-canary','deploy:verify-production']);
 const stagingStages=new Set(['deploy:staging','deploy:staging-check','deploy:staging-verify']);
 const pipelineMarkers=['AGLIT_PIPELINE_RUN_ID','AGLIT_PIPELINE_SOURCE_COMMIT','AGLIT_PIPELINE_CONFIG_REVISION','AGLIT_PIPELINE_RELEASE_AUTHORIZATION'];
-const nativePublicationReadTimeoutMs=30_000;
+// Allow both bounded 75-second control reads, their retry delay and child startup.
+const nativePublicationReadTimeoutMs=160_000;
 const nativePublicationReadRetryDelayMs=250;
 const nativePublicationReadFailures=new Set(['transport-unavailable','control-rejected','invalid-projection']);
 function hasPipelineContext(){return pipelineMarkers.some(key=>process.env[key]!==undefined);}
@@ -111,7 +112,7 @@ function admitPipelinePublication(input){
     typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source));
   const supervisedStaging=arguments[1]===true;
   if(supervisedStaging){
-    need(['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.packageName==='desktop-app'&&input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
+    need(['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   }else if(input.packageName!=='desktop-app'||input.platform!=='mac'||process.platform!=='darwin'||process.arch!=='arm64'||process.env.AGLIT_PIPELINE_RUN_ID===undefined)return undefined;
   need((typeof process.getuid!=='function'||process.getuid()!==0)&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||''));
   const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/'+input.packageName,branch:'',sourceCommit:input.source});
@@ -147,28 +148,6 @@ function assertClosedPublisherAttempts(capability){
   const count=closedPublisherAttempts(binding,current.pipelineId,node.command,command.attempts.slice(0,-1));
   need(JSON.stringify(observe(binding))===JSON.stringify(current));return count;
 }
-function pairedDesktopFromFrozenGraph(input, projection) {
- if (projection.pairedDesktop === true) return true;
- // A still-installed origin can omit the flag. The admitted config digest
- // binds the exact graph, and the graph must contain this bound command.
- let text;
- try {
-  text = execFileSync('git', ['show', input.source + ':packages/cli/.aglit/pipelines.yaml'], {
-   cwd: input.root, encoding: 'utf8', timeout: 15000, maxBuffer: 1024**2,
-   stdio: ['ignore', 'pipe', 'ignore'],
-  });
- } catch { return false; }
- if (require('node:crypto').createHash('sha256').update(text).digest('hex') !== projection.workflow.configRevision) return false;
- const document = require('yaml').parseDocument(text, {uniqueKeys: true, maxAliasCount: 0});
- need(document.errors.length === 0);
- const {config, nodes} = require('../../packages/pipeline-app/scripts/package-pipeline-definition.cjs')
-  .compilePipelineConfig(document.toJS({maxAliasCount: 0}));
- const node = nodes.find(value => value.key === projection.workflow.nodeKey);
- need(node?.command === projection.command && (node.branch || '') === projection.graphBranch &&
-  (node.packageSource || 'packages/cli') === projection.packagePath);
- return require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs')
-  .isPairedDesktopRun({packagePath: 'packages/cli', config, nodes});
-}
 function isAdmittedPipelinePublication(capability,packageName,platform,source){
   const binding=capabilities.get(capability);if(!binding)return false;need(binding.packageName===packageName&&binding.platform===platform&&binding.source===source);
   capability.assertUnchanged();return true;
@@ -187,8 +166,11 @@ function pairedDesktopFromFrozenGraph(input, projection) {
  if (require('node:crypto').createHash('sha256').update(text).digest('hex') !== projection.workflow.configRevision) return false;
  const document = require('yaml').parseDocument(text, {uniqueKeys: true, maxAliasCount: 0});
  need(document.errors.length === 0);
- const {config, nodes} = require('../../packages/pipeline-app/scripts/package-pipeline-definition.cjs')
-  .compilePipelineConfig(document.toJS({maxAliasCount: 0}));
+ const plans = require('../../packages/pipeline-app/scripts/package-pipeline-definition.cjs')
+  .compilePipelineFile(document.toJS({maxAliasCount: 0}));
+ const matches = plans.filter(plan => plan.nodes.some(node => node.key === projection.workflow.nodeKey));
+ need(matches.length === 1);
+ const [{config, nodes}] = matches;
  const node = nodes.find(value => value.key === projection.workflow.nodeKey);
  need(node?.command === projection.command && (node.branch || '') === projection.graphBranch &&
   (node.packageSource || 'packages/cli') === projection.packagePath);
@@ -261,7 +243,7 @@ function publicationTransportUnavailable(error){
    /^Managed-device (?:transport rejected encrypted request|Realtime request failed) \((?:408|429|5\d\d)\)(?::|$)/.test(message);
 }
 function supervisedStaging(input){
-  need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source)&&['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.packageName==='desktop-app'&&input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
+  need(input&&Object.keys(input).sort().join(',')==='packageName,platform,root,source'&&typeof input.root==='string'&&path.isAbsolute(input.root)&&path.resolve(input.root)===input.root&&/^[a-f0-9]{40}$/.test(input.source)&&['desktop-app','cli'].includes(input.packageName)&&((input.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64')||(input.platform==='win'&&process.platform==='win32'&&process.arch==='x64')));
   need(hasPipelineContext()&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||'')&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===input.source);
   need(process.env.AGLIT_CLI_STAGING_OWNER===undefined&&process.env.AGLIT_CLI_STAGING_PLATFORM===undefined&&process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION===undefined&&(process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT===undefined||process.env.AGLIT_CLI_STAGING_SOURCE_COMMIT===input.source));
   const git=args=>execFileSync('git',args,{cwd:input.root,encoding:'utf8',timeout:15000,maxBuffer:1024**2,stdio:['ignore','pipe','ignore']}).trim();

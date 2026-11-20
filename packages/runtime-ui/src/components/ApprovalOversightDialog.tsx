@@ -1,6 +1,6 @@
 import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, CircleAlert } from 'lucide-react';
+import { Bell, CircleAlert, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import type { useTeamInvitations } from '../hooks/useTeamInvitations';
 
@@ -11,6 +11,7 @@ import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
 import { NotificationUpdates } from './NotificationUpdates';
+import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
 import {
@@ -123,7 +124,8 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
 export function ApprovalOversightDialog({
   isOpen, onClose, items, teamInvitations, notice, onDecision, onResolved,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'attention' | 'updates'>('attention');
+  const [tab, setTab] = useState<'attention' | 'updates' | 'settings'>('attention');
+  const [settingsOpened, setSettingsOpened] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string>();
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
@@ -191,10 +193,17 @@ export function ApprovalOversightDialog({
   return (
     <Dialog isOpen={isOpen} onClose={close} title="Notifications"
       showHeaderIcon={false} maxWidth="xl" zIndex={100140} fullScreenOnCompact contentClassName="px-4 pb-5 sm:px-6">
-      <DialogTabs compact label="Notifications" value={tab} onChange={value => setTab(value as typeof tab)} items={[
+      <DialogTabs compact label="Notifications" value={tab} onChange={value => {
+        setTab(value as typeof tab);
+        if (value === 'settings') setSettingsOpened(true);
+      }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">Needs Attention <CountBadge count={requests.length + invitations.length} /></span>, icon: <CircleAlert className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
+      <div hidden={tab !== 'settings'}>
+        {settingsOpened && <NotificationPreferencesSettings />}
+      </div>
       <div hidden={tab !== 'updates'}>
         {tab === 'updates' && <NotificationUpdates onOpenChat={close} />}
       </div>

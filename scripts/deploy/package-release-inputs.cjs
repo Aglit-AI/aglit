@@ -16,6 +16,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/README-package-publication-windows-retirement.md',
  'scripts/deploy/README-windows-build-output-custody.md',
  'scripts/deploy/action-tools-artifact-cache.cjs',
+ 'scripts/deploy/android-pipeline-intermediates.cjs',
  'scripts/deploy/asar-closed-inventory.py',
  'scripts/deploy/bootstrap-host-mac-pnpm.cjs',
  'scripts/deploy/build-github-package.cjs',

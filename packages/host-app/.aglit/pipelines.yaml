@@ -6,6 +6,8 @@ stages:
         - id: build
           name: Build Mac App Store package
           command: pnpm run build:mac-app-store
+          # Apple's code-signing timestamp service fails intermittently.
+          retry: automatic
           employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
         - id: production
           manualApproval: true

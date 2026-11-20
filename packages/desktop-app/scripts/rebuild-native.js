@@ -74,7 +74,7 @@ function publicWindowsCompilerPolicy() {
   // the PDB basename, so no checkout/profile path enters the shipped .node file.
   env._LINK_ = [env._LINK_, '/PDBALTPATH:%_PDB%'].filter(Boolean).join(' ');
   const cacheKey = crypto.createHash('sha256').update(JSON.stringify({
-    policy: 'public-windows-source-prefix-and-pdb-v2', mappings,
+    policy: 'public-windows-source-prefix-and-pdb-v3', mappings,
     CL: env.CL, _CL_: env._CL_, LINK: env.LINK, _LINK_: env._LINK_,
   })).digest('hex');
   return { env, cacheKey };
@@ -180,6 +180,14 @@ function main() {
   console.log(`[rebuild-native] Modules: ${whichModules}`);
 
   const compilerPolicy = publicWindowsCompilerPolicy() || publicMacCompilerPolicy();
+  if (process.platform === 'win32' && compilerPolicy) {
+    // MSVC cannot create some object files under the deep pnpm release checkout.
+    // Keep final binaries in node-gyp's build tree and isolate intermediates per rebuild.
+    const intermediateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-obj-'));
+    process.once('exit', () => fs.rmSync(intermediateRoot, { recursive: true, force: true }));
+    compilerPolicy.env.AglitNativeIntermediateRoot = intermediateRoot;
+    compilerPolicy.env.ForceImportBeforeCppTargets = path.join(__dirname, 'windows-native-intermediates.props');
+  }
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     console.log(`[rebuild-native] electron-rebuild attempt ${attempt}/${maxAttempts}...`);
