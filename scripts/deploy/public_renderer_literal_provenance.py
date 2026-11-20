@@ -69,6 +69,10 @@ _RULES = (
      rb'(?<![A-Za-z0-9_$])type:(?P<quote>[`\"\'])email(?P=quote),"aria-label":'
      rb'(?P<label_quote>[`\"\'])Participant email(?P=label_quote),placeholder:'
      rb'(?P<placeholder_quote>[`\"\'])(?P<public1>name@company\.com)(?P=placeholder_quote)'),
+    ('chat-participant-invite-obfuscated-example', OPTIONAL_SOURCE_PATHS[8],
+     b'type="email" aria-label="Participant email" placeholder="allen@aglit.ai"',
+     rb'(?<![A-Za-z0-9_$])type:(?P<lookup>' + _IDENTIFIER + rb')\([0-9]{1,6}\),"aria-label":'
+     rb'(?P=lookup)\([0-9]{1,6}\),placeholder:`(?P<public1>name@company\.com)`,value:'),
     ('pipeline-repository-example', OPTIONAL_SOURCE_PATHS[5],
      b"repository.placeholder = 'git@github.com:organization/repository.git';",
      rb'(?<![A-Za-z0-9_$])' + _IDENTIFIER + rb'\.placeholder=(?P<quote>[`\"\'])(?P<public1>git@github\.com):organization/repository\.git(?P=quote)'),
