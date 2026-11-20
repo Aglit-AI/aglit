@@ -1,6 +1,8 @@
 'use strict';
 // Shared, dependency-free contract. YAML is decoded only at the source boundary.
 const id = /^[a-z0-9][a-z0-9-]{0,63}$/;
+// Steps may use a product/action id inside their platform lane.
+const stepId = /^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63})?$/;
 const employee = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
@@ -48,7 +50,7 @@ function parseOne(value, root) {
   function command(item, workflow, scope) {
     const common = ['id', 'name', 'command', 'task', 'acceptance', 'retry', 'workingDirectory', 'employeeId'];
     object(item, workflow ? common : [...common, 'url', 'text', 'metadata', 'workflows', 'enabledByDefault', 'needs', 'manualPromotion', 'manualApproval'], workflow ? 'workflow' : 'stage');
-    if (!id.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'task')) !== 1) throw Error('Pipeline steps require an id and exactly one execution kind');
+    if (!stepId.test(item.id || '') || Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'task')) !== 1) throw Error('Pipeline steps require an id and exactly one execution kind');
     if (Object.hasOwn(item,'command')) text(item.command, 4096, 'shell command');
     if (item.workingDirectory !== undefined && (typeof item.workingDirectory !== 'string' ||
         item.workingDirectory.length > 1024 ||
@@ -77,7 +79,7 @@ function parseOne(value, root) {
       object(policy,policy?.target==='cli'?['target']:['target','feature','candidate'],'task acceptance');
       if(!item.task||!['mac','windows','ios','android','cli'].includes(policy.target))throw Error('Invalid pipeline task acceptance');
       if(policy.target!=='cli'){
-        if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!id.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
+        if(!require('../src/pipeline-agent-acceptance.schema.json').properties.cases.items.properties.id.enum.includes(policy.feature)||typeof policy.candidate!=='string'||!stepId.test(policy.candidate)||!candidateCommands.has(scope+'/'+policy.candidate))throw Error('Acceptance requires one feature and an earlier native candidate command in the same branch');
         if(policy.feature==='apple-login'&&policy.target!=='ios'||policy.feature==='agent-settings'&&!['mac','windows'].includes(policy.target))throw Error('QA feature is unsupported on this native target');
       }
     }
@@ -88,7 +90,7 @@ function parseOne(value, root) {
     if (item.manualPromotion !== undefined && item.manualApproval !== undefined && item.manualPromotion !== item.manualApproval)
       throw Error('Pipeline manualPromotion and manualApproval must agree during migration');
     const key = scope + '/' + item.id;
-    if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!id.test(dependency)||!keys.has(scope+'/'+dependency))||item.enabledByDefault!==false||item.workflows?.length))throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
+    if(item.needs!==undefined&&(!Array.isArray(item.needs)||!item.needs.length||item.needs.length>32||new Set(item.needs).size!==item.needs.length||item.needs.some(dependency=>typeof dependency!=='string'||!stepId.test(dependency)||!keys.has(scope+'/'+dependency))||item.enabledByDefault!==false||item.workflows?.length))throw Error('Optional terminal stage requires only earlier dependencies in the same branch and an initially disabled gate');
     if (keys.has(key) || ++commands > 128) throw Error('Duplicate or oversized pipeline command plan');
     keys.add(key);
     if(item.command)candidateCommands.add(key);
