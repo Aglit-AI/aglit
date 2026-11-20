@@ -15,7 +15,7 @@ import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/provid
 import { getVenvPythonPath } from '../../utils/python-env';
 import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 
-import { createTeamPoolConnection, migrateTeamAccountPool } from './team-model-account-pool';
+import { createTeamPoolConnection, migrateTeamAccountPool, shareNewTeamModelAccounts } from './team-model-account-pool';
 import {currentApplicationAuthorization} from '../user/account-server-service';
 
 export async function currentModelOwner(storage: FileStorageManager) {
@@ -61,7 +61,13 @@ export async function userModelConnections(storage: FileStorageManager, expected
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
     const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
-    return [...accounts, ...endpoints];
+    const connected = [...accounts, ...endpoints];
+    // Only the original local owner enrolls newly connected/imported accounts.
+    // Authenticated peer catalog reads keep their existing read-only scope.
+    if (!expectedEmail) void shareNewTeamModelAccounts(storage, owner, assertOwner, connected).catch(() => {
+      console.warn('[Model Account Pool] Connected account sharing is pending; retrying on the next preparation.');
+    });
+    return connected;
   };
   const service: ModelConnectionService = new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
     state: (action,payload) => storage.modelConnections(action,payload),
