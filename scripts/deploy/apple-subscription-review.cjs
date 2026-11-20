@@ -97,11 +97,15 @@ async function updateSubscriptionLegalMetadata(request, versionId) {
   const app = version.included?.find(row => row.type === 'apps' && row.id === appId);
   if (!products[app?.id]) throw Error('Configured Aglit app required for legal metadata');
   const infos = await list(request, `/apps/${app.id}/appInfos?limit=200`);
-  const editable = infos.filter(row => ['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED'].includes(row.attributes?.appStoreState));
-  if (editable.length !== 1) throw Error('One editable app information record is required');
-  const policies = await list(request, `/appInfos/${editable[0].id}/appInfoLocalizations?limit=200`);
+  // iOS and the Mac App Store share app information. While the other platform is
+  // in review, the next app information is locked rather than editable.
+  const next = infos.filter(row => !['READY_FOR_SALE','REPLACED_WITH_NEW_INFO'].includes(row.attributes?.appStoreState));
+  if (next.length !== 1) throw Error('One next app information record is required');
+  const editable = ['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED'].includes(next[0].attributes?.appStoreState);
+  const policies = await list(request, `/appInfos/${next[0].id}/appInfoLocalizations?limit=200`);
   if (!policies.length) throw Error('Localized privacy policy metadata required');
   for (const row of policies) {
+    if (row.attributes?.privacyPolicyUrl !== PRIVACY && !editable) throw Error(`Privacy policy is not set and app information is locked (${next[0].attributes?.appStoreState}) by another platform's review`);
     if (row.attributes?.privacyPolicyUrl !== PRIVACY) await request(`/appInfoLocalizations/${row.id}`, {method:'PATCH',body:JSON.stringify({data:{type:'appInfoLocalizations',id:row.id,attributes:{privacyPolicyUrl:PRIVACY}}})});
     const observed = (await request(`/appInfoLocalizations/${row.id}`)).data;
     if (observed?.attributes?.privacyPolicyUrl !== PRIVACY) throw Error('Localized privacy policy was not confirmed');
