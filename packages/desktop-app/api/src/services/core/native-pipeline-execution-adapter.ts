@@ -26,9 +26,9 @@ type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platfo
 export function createNativePipelineExecutionAdapter(options: {
   // Only bindings to enrolled account devices belong here. A platform
   // name, viewer device ID or request actor cannot create a binding.
-  resolveBinding?(input: { pipelineId: string; platform: Platform; nodeKey: string }): Promise<NativePipelineBinding | null>;
+  resolveBinding?(input: { pipelineId: string; platform: Platform | undefined; nodeKey: string }): Promise<NativePipelineBinding | null>;
 } = {}) {
-  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform, nodeKey }: { pipelineId: string; platform: Platform; nodeKey: string }) => {
+  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform, nodeKey }: { pipelineId: string; platform: Platform | undefined; nodeKey: string }) => {
     const { getDevicePipelineRuntime } = await import("./device-pipeline-runtime");
     return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform, nodeKey);
   });
@@ -152,10 +152,17 @@ export function createNativePipelineExecutionAdapter(options: {
         .map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
     return { reference, binding, admission };
   }
-  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
-    const employee = await selectedEmployee(input.node);
-    const platform = await platformFor(input.node, employee);
-    const binding = await resolveBinding({ pipelineId: input.pipelineId, platform, nodeKey: input.node.key });
+  async function recoverAdmission(input: Pick<Context, 'pipelineId' | 'runId' | 'sourceCommit' | 'configRevision' | 'admissionKey' | 'node'> & {scriptSha256?:string;instructionSha256?:string;receiptReadyId?:string;cancelBeforeStart?:boolean}): Promise<Reference> {
+    // A verified receipt-ready event already identifies the bound runner. A
+    // read of that receipt must survive changes in employee availability.
+    const announcedReceipt = input.cancelBeforeStart ? undefined : input.receiptReadyId;
+    const employee = announcedReceipt ? null : await selectedEmployee(input.node);
+    const platformSelector = announcedReceipt && !input.node.platform ? undefined : await platformFor(input.node, employee);
+    const binding = await resolveBinding({ pipelineId: input.pipelineId, platform: platformSelector, nodeKey: input.node.key });
+    // An employee-only node has no declared platform. Only its exact saved
+    // node binding can supply the destination platform for this receipt.
+    const platform = platformSelector ?? binding?.platform;
+    if (!platform || (!platformSelector && binding?.nodeKey !== input.node.key)) throw Error('Original native admission binding unavailable.');
     if (!binding || binding.sourcePipelineId !== input.pipelineId || binding.nodeKey !== undefined && binding.nodeKey !== input.node.key)
       throw Error('Original native admission binding unavailable.');
     if (employee && binding.targetDeviceId !== employee.primaryLaptopDeviceId) throw Error('Original native admission target changed.');
@@ -168,6 +175,7 @@ export function createNativePipelineExecutionAdapter(options: {
     const admission = parsePipelineNativeAdmission({ ...selector, pipelineId:input.pipelineId, sourceCommit:input.sourceCommit, configRevision:input.configRevision, ...execution });
     const receipt = validateReceipt(await request(binding, input.cancelBeforeStart ? 'cancellations' : 'receipts',
       input.cancelBeforeStart ? admission : selector), admission, binding);
+    if (announcedReceipt && receipt.id !== announcedReceipt) throw Error('Original native receipt event identity differs');
     return { ...admission, receiptId:receipt.id, platform, binding };
   }
   return {
