@@ -78,6 +78,18 @@ async function main(){
    if(!nativeAdmission)throw Error('Original Mac App Store native inputs required');
    const store=require('./package-mac-store.cjs');
    await store[['mac-app-store','deploy'].includes(args[0])?'publishMacAppStore':'buildMacAppStore']({source,nativeAdmission});
+  }catch(error){
+   if(error.code!=='MAC_STORE_VERSION_PENDING')throw error;
+   const env=originalEnvironment,file=env.AGLIT_PIPELINE_RESULT_FILE;
+   if(!file||!path.isAbsolute(file)||env.AGLIT_PIPELINE_PENDING_RESULT_VERSION!=='1'||
+      env.AGLIT_PIPELINE_SOURCE_COMMIT!==source||!/^[a-f0-9-]{36}$/.test(env.AGLIT_PIPELINE_RUN_ID||''))throw error;
+   const files=require('../../../scripts/deploy/package-receipt-files.cjs');
+   files.directory(path.dirname(file),true);
+   const result=JSON.stringify({version:1,pending:true,message:error.message})+'\n';
+   const previous=files.read(file);
+   if(previous)files.replace(file,result,previous);else files.exclusive(file,result);
+   console.log(error.message);
+   return;
   }finally{await nativeAdmission?.close();}
   // deploy submits the exact upload for review in the same Pipeline stage.
   if(args[0]==='deploy')execFileSync(process.execPath,[__filename,'mac-app-store-review'],{cwd:path.dirname(__dirname),env:originalEnvironment,stdio:'inherit'});
