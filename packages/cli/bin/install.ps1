@@ -26,16 +26,16 @@ param([ValidateSet('production', 'staging')][string]$Channel = 'production')
         $origin = 'https://unpkg.com/@aglit-ai/cli'
         $command = 'aglit'
         $marker = '^if \(require.main === module\) bootstrapCli\('
+        $tag = 'latest'
         if ($Channel -eq 'staging') {
             $command = 'aglit-staging'
-            try {
-                Invoke-WebRequest -UseBasicParsing -Uri "$origin@staging-win32-x64/src/runtime-download.cjs" -OutFile $bootstrap
-                if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) { throw 'Staging platform installer unavailable.' }
-            } catch {
-                Invoke-WebRequest -UseBasicParsing -Uri "$origin@staging/src/runtime-download.cjs" -OutFile $bootstrap
-            }
-        } else {
-            Invoke-WebRequest -UseBasicParsing -Uri "$origin@latest/src/runtime-download.cjs" -OutFile $bootstrap
+            $tag = 'staging'
+        }
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "$origin@${tag}-win32-x64/src/runtime-download.cjs" -OutFile $bootstrap
+            if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) { throw 'Platform installer unavailable.' }
+        } catch {
+            Invoke-WebRequest -UseBasicParsing -Uri "$origin@$tag/src/runtime-download.cjs" -OutFile $bootstrap
         }
         if (!(Select-String -Quiet -LiteralPath $bootstrap -Pattern $marker)) {
             throw 'The selected release does not include the terminal installer yet.'
