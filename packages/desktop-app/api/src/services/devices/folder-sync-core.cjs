@@ -53,7 +53,7 @@ function fetchHeadChanged(name,file,error) {
   return name===FETCH_HEAD_PATH && error.path===file && (error instanceof SourceChangedError || error.code==='ENOENT');
 }
 function outboundBinding(record,peer) {
-  return JSON.stringify([record.scope.ownerId,record.employeeId,record.folder.id,peer]);
+  return hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
 }
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) && value !== '.' && value !== '..';
 const projectTeamId = value => id(value) || typeof value === 'string' && /^personal:[a-f0-9]{64}$/.test(value);
@@ -1067,8 +1067,7 @@ class FolderSyncCore {
   }
   async synchronize(record,peer,authentication) {
     const binding=outboundBinding(record,peer);
-    const sessionKey=hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
-    const dir=path.join(this.locations(record.employeeId,record.folder.id).state,'transfers','send-'+sessionKey);
+    const dir=path.join(this.locations(record.employeeId,record.folder.id).state,'transfers','send-'+binding);
     const config=hash(JSON.stringify(record));
     const now=this.now();
     for(const [key,item]of this.outbound)if(item.pausedAt!==undefined&&item.expires<now)this.outbound.delete(key);
@@ -1088,37 +1087,34 @@ class FolderSyncCore {
       this.openingOutbound++;
       try{
         await this.locked(record,async context=>{
-          const saved=context.receipt.peer_sessions;
-          if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid synchronization session receipt');
-          const key=sessionKey,previous=saved?.[key];
-          if(previous!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
-          if(previous){
-            held=await readCheckpoint(dir);
-            if(held?.sessionId===previous&&held.config===config)return;
+          held=await readCheckpoint(dir);
+          if(held?.config===config){
+            if(held.frameIndex===undefined)held.replacesSessionId=held.sessionId;
+            return;
           }
-          const sessionId=previous||crypto.randomUUID();
-          context.receipt.peer_sessions={...saved,[key]:sessionId};
-          // Commit the stream identity before network I/O, including first ACK loss.
-          await atomic(context.location.receipt,JSON.stringify(context.receipt));
-          held={config,sessionId,replacesSessionId:previous?sessionId:undefined,state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};
-          held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];
+          // Older versions recorded just a stream UUID in the folder receipt.
+          const previous=context.receipt.peer_sessions?.[binding];
+          if(previous!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
+          const [state,outgoing]=context.document.generate(context.document.initSync());
+          held={config,sessionId:previous??crypto.randomUUID(),replacesSessionId:previous,state,outgoing,
+            offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+RECEIVER_SESSION_TTL_MS};
+          await writeCheckpoint(dir,held);
         });
         this.outbound.set(binding,held);
       }finally{this.openingOutbound--;}
     }
     delete held.pausedAt;
-    const {sessionId}=held;let {state,outgoing,offset,incoming,received,peerWant}=held;
     const deadline=this.now()+5000;
-    const pause=()=>{
-      const pausedAt=this.now();
-      Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,pausedAt,expires:pausedAt+RECEIVER_SESSION_TTL_MS});
-      return true;
-    };
     try{for(;;){
       if(this.closed)throw Error('Synchronization stopped');
-      if(this.now()>=deadline)return pause();
+      if(this.now()>=deadline){
+        held.pausedAt=this.now();
+        held.expires=held.pausedAt+RECEIVER_SESSION_TTL_MS;
+        return true;
+      }
+      const {outgoing,offset}=held;
       const data=outgoing?Buffer.from(outgoing.subarray(offset,offset+128*1024)):Buffer.alloc(0),complete=!outgoing||offset+data.length===outgoing.length;
-      const transfer=held.pending??await this.locked(record,async context=>({want:await this.missingBlocks(record,context),blocks:await this.wireBlocks(context,peerWant)}));
+      const transfer=held.pending??await this.locked(record,async context=>({want:await this.missingBlocks(record,context),blocks:await this.wireBlocks(context,held.peerWant)}));
       if(held.frameIndex!==undefined&&!held.pending){
         held.pending=transfer;
         await writeCheckpoint(dir,held);
@@ -1130,7 +1126,7 @@ class FolderSyncCore {
       reportSyncEnginePhase('request-started',requestStarted,requestCounts);
       let response;
       try{response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
-        {folder_id:peer.folder_id,session_id:sessionId,...(held.frameIndex===undefined?{}:{frame_index:held.frameIndex}),...(held.replacesSessionId?{replaces_session_id:held.replacesSessionId}:{}),offset,data:data.toString('base64'),complete,
+        {folder_id:peer.folder_id,session_id:held.sessionId,...(held.frameIndex===undefined?{}:{frame_index:held.frameIndex}),...(held.replacesSessionId?{replaces_session_id:held.replacesSessionId}:{}),offset,data:data.toString('base64'),complete,
           want_blocks:transfer.want,blocks:transfer.blocks},authentication);}
       finally{reportSyncEnginePhase('request',requestStarted,requestCounts);}
       if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764||
@@ -1141,24 +1137,32 @@ class FolderSyncCore {
       }
       if(held.frameIndex!==undefined&&response.frame_index!==held.frameIndex)throw Error('Unexpected synchronization frame acknowledgement');
       held.replacesSessionId=undefined;
-      const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
+      const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(held.received+bytes.length))throw Error('Invalid synchronization frame');
       await this.reserve(bytes.length+this.blockBytes(response.blocks));
-      if(bytes.length)incoming.push(bytes);received+=bytes.length;peerWant=response.want_blocks??[];
-      offset+=data.length;if(complete){outgoing=null;offset=0;}
+      if(bytes.length)held.incoming.push(bytes);
+      held.received+=bytes.length;
+      held.peerWant=response.want_blocks??[];
+      held.offset+=data.length;
+      if(complete){held.outgoing=null;held.offset=0;}
       if(response.blocks?.length)await this.locked(record,context=>this.acceptBlocks(context,response.blocks,transfer.want));
       if(response.complete){
-        if(received)await this.locked(record,async context=>{await this.capture(record,context);state=context.document.receive(state,Buffer.concat(incoming));await this.apply(record,context);});
-        incoming=[];received=0;
+        if(held.received)await this.locked(record,async context=>{
+          await this.capture(record,context);
+          held.state=context.document.receive(held.state,Buffer.concat(held.incoming));
+          await this.apply(record,context);
+        });
+        held.incoming=[];held.received=0;
       }
-      if(!outgoing&&response.complete){
+      if(!held.outgoing&&response.complete){
         let missing;
         await this.locked(record,async context=>{missing=await this.missingBlock(record,context);
           if(response.blocks?.length&&!missing)await this.apply(record,context);
-          const generated=context.document.generate(state);state=generated[0];outgoing=generated[1];});
-        if(!outgoing&&response.idle&&!peerWant.length&&!missing){
+          [held.state,held.outgoing]=context.document.generate(held.state);});
+        if(!held.outgoing&&response.idle&&!held.peerWant.length&&!missing){
           const source=record.folder.source;
           const original=source&&['device_id','employee_id','folder_id','identity_fingerprint'].every(key=>source[key]===peer[key]);
           await this.locked(record,async context=>{
+            if(context.receipt.peer_sessions?.[binding]===held.sessionId)delete context.receipt.peer_sessions[binding];
             if(original){delete context.receipt.source_unavailable;context.receipt.source_confirmed_at=new Date(this.now()).toISOString();}
             // Only a complete manifest carrying the pinned original member may
             // initialize a replica through another admitted account peer. Two
@@ -1169,18 +1173,14 @@ class FolderSyncCore {
             if(context.receipt.initializing&&(original||record.folder.account_group_id&&seeded))await this.apply(record,context,true);
             else await this.persist(context);
           });
-          await this.locked(record,async context=>{
-            const key=sessionKey;
-            if(context.receipt.peer_sessions?.[key]===sessionId){delete context.receipt.peer_sessions[key];await atomic(context.location.receipt,JSON.stringify(context.receipt));}
-          });
           await fs.rm(dir,{recursive:true,force:true});
           this.outbound.delete(binding);return false;
         }
       }
-      if(Number.isSafeInteger(response.frame_index)){
-        Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,frameIndex:response.frame_index+1,pending:undefined});
-        await writeCheckpoint(dir,held);
-      }
+      // The receiver retains its last reply. Until the next request is saved,
+      // replaying the already-saved request recovers this acknowledgement.
+      if(Number.isSafeInteger(response.frame_index))held.frameIndex=response.frame_index+1;
+      delete held.pending;
     }}catch(error){this.outbound.delete(binding);throw error;}
   }
   async run(scope,folderId,authentication,resolvePaths=[]) {
