@@ -19,6 +19,8 @@ flowchart LR
 
 Production notification attention uses authenticated user-global SSE, not five-second KV polling. Preserve that path and its reconnect replay and visibility cleanup when deploying.
 
+Native push sends verify the managed-device signature and recipient authorization without writing a replay marker to R2. Existing notification replay objects can expire under the bucket lifecycle rule.
+
 Notification audit history shares the existing `USER_NOTIFICATION_EVENTS` Durable Object. Keep at most 100 records per authenticated user for 30 days; SSE replays only the last ten minutes. Normal sends do not duplicate the audit into `PUSH_DEVICES` or list KV records for pruning. The authenticated history endpoint imports the bounded legacy KV history once, then reads only a recovery marker from KV. An object outage writes a legacy audit and updates that marker, so the recovered object imports the missing records without repeating OS push delivery. Legacy data and the seven-day latest-notification compatibility endpoint remain available.
 
 The canonical audit uses the object's `audit` key; the legacy `events` key owns only stream replay. Keep these separate so an overlapping older Worker or its ten-minute alarm cannot prune canonical audit history. Non-attention audit records are persisted without being broadcast to stream listeners.
