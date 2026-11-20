@@ -1859,6 +1859,16 @@ def measure_mac_inspection(stage, operation, *args):
             pass
 
 
+def inspect_mac_zip(archive):
+    # Desktop ships only the ZIP the CLI installs: verify the app's Developer ID signature.
+    need(sys.platform == 'darwin', 'native-mac-inspection-required')
+    requirement = '=anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[subject.CN] = "Developer ID Application: Allen Wang (JXF6MR68Q8)"'
+    with tempfile.TemporaryDirectory(prefix='aglit-release-app-') as temporary:
+        measure_mac_inspection('zip-extract', run, ['/usr/bin/ditto', '-x', '-k', str(archive), temporary], 600)
+        application = pathlib.Path(temporary, application_name())
+        need(application.is_dir() and not application.is_symlink(), 'zip-application')
+        measure_mac_inspection('zipped-app-signature', run, ['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement + (' and identifier \"' + DESKTOP_ENVIRONMENT['appId'] + '\"' if DESKTOP_ENVIRONMENT else ''), str(application)])
+
 def inspect_mac(installer, zipped, package):
     need(sys.platform == 'darwin', 'native-mac-inspection-required')
     publisher = ('JXF6MR68Q8', 'Allen Wang') if package == 'desktop-app' else ('8DVJD3J343', 'Aglit AI, Inc.')
@@ -1956,7 +1966,9 @@ def asset_names(version, platform, package):
     brand = 'Aglit.Customer' if package == 'host-app' else 'Aglit.' + DESKTOP_ENVIRONMENT['environment'] if DESKTOP_ENVIRONMENT else 'Aglit.AI'
     suffix = 'mac-arm64' if platform == 'mac' else 'windows-x64' if package == 'host-app' else 'win-x64'
     stem = f'{brand}-{version}-{suffix}'
-    return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
+    if platform == 'mac':
+        return [stem + '.zip', stem + '.zip.blockmap'] if package == 'desktop-app' else [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap']
+    return [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
     global TARGET_PLATFORM, NATIVE_ELICITATION_CONTRACT, INSPECTION_PHASE
@@ -2030,7 +2042,9 @@ def main():
     installer = root / names[0]
     publisher = None
     INSPECTION_PHASE = 'installer-inspection'
-    if platform == 'mac':
+    if platform == 'mac' and package == 'desktop-app':
+        inspect_mac_zip(zip_path)
+    elif platform == 'mac':
         inspect_mac(installer, comparison_inventory, package)
     else:
         publisher = inspect_windows(installer, inventory, allow_unsigned)

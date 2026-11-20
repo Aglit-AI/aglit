@@ -100,7 +100,7 @@ function nativeOwnerFailure(program,args,stderr) {
   const value=categories[0];
   return /^(?:(?:package|native)-publication-[a-z0-9-]{1,44}|release-source-superseded)$/.test(value)?value:null;
 }
-const macInspectionStages = new Set(['zip-shape', 'zip-content', 'dmg-signature', 'dmg-mount',
+const macInspectionStages = new Set(['zip-shape', 'zip-content', 'zip-extract', 'zipped-app-signature', 'dmg-signature', 'dmg-mount',
   'mounted-app-signature', 'mounted-content', 'dmg-unmount', 'native-handler']);
 function reportMacInspectionTimings(output) {
   if (typeof output !== 'string' || output.length > 4096) return;

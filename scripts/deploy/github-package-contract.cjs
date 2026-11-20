@@ -39,7 +39,8 @@ function assetNames(version,platform,packageName='desktop-app',environment){
  if(environment!==undefined&&(!fields(environment,environmentSchema)||packageName!=='desktop-app'))throw Error('exact-desktop-environment-required');
  if(!/^\d+\.\d+\.\d+$/.test(version)||!['mac','win'].includes(platform)||!['host-app','desktop-app'].includes(packageName))throw Error('package-platform-version');
  const stem=`${packageName==='host-app'?'Aglit.Customer':environment?'Aglit.'+environment.environment:'Aglit.AI'}-${version}-${platform==='mac'?'mac-arm64':packageName==='host-app'?'windows-x64':'win-x64'}`;
- return platform==='mac'?[stem+'.dmg',stem+'.zip',stem+'.zip.blockmap']:[stem+'.exe',stem+'.exe.blockmap',stem+'.zip'];
+ if(platform==='mac')return packageName==='desktop-app'?[stem+'.zip',stem+'.zip.blockmap']:[stem+'.dmg',stem+'.zip',stem+'.zip.blockmap'];
+ return [stem+'.exe',stem+'.exe.blockmap',stem+'.zip'];
 }
 function releaseAssetNames(version,platform,packageName){
  return [...assetNames(version,platform,packageName),platform==='mac'?'latest-mac.yml':'latest.yml',`github-release-${platform}.json`];

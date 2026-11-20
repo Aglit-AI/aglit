@@ -70,9 +70,10 @@ if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   config.win.signtoolOptions = {};
 }
 
-// Public Mac Desktop releases notarize both the sealed app and final DMG.
+// Public Mac Desktop releases ship the signed ZIP the CLI installs; no DMG.
 // Host and Store releases retain their separate release policies.
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  config.mac = { ...config.mac, target: config.mac.target.filter(target => target.target !== 'dmg') };
   config.dmg = { ...(config.dmg || {}), sign: true };
   if (process.platform === 'darwin') {
     // The canonical CLI publisher hashes the completed DMG and writes updater

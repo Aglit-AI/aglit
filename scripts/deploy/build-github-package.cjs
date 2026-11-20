@@ -57,7 +57,6 @@ function buildInside(packageName,platform,policy,reservation){
   if(packageName==='desktop-app'){
    if(platform==='mac'){
     try {
-     require('../../packages/desktop-app/scripts/notarize.js').withNotarizationCredentials(() => {});
      const verificationKey = path.join(require('node:os').homedir(), '.aglit-ai/pipelines/operator-credentials/desktop-runtime-verification.pem');
      const bytes = require('./pipeline-operator-config.cjs').readOperatorFile(verificationKey, {bound: true, maximumBytes: 8192});
      need(bytes, 'Mac Desktop runtime verification key is missing');
