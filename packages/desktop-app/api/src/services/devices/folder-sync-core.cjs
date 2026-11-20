@@ -908,7 +908,18 @@ class FolderSyncCore {
           if(a.dev===b.dev&&a.ino===b.ino){expected=prior.hash;renameFrom=previous;}}
         catch(error){if(error.code!=='ENOENT')throw error;}
       }
-      if(actual!==expected){conflicts.push(name);continue;} // Preserve a writer racing the scan.
+      // A native reload can leave the file installed before its receipt commits.
+      // Adopt only the exact intended contents and mode, without rewriting it.
+      if(actual!==expected){
+        if(entry.deleted&&actual===null){delete receipt.files[name];delete receipt.executables[name];continue;}
+        if(!entry.deleted&&!renameFrom&&actual===entry.hash){
+          const current=await fs.lstat(file);
+          if(current.isFile()&&(process.platform==='win32'||Boolean(current.mode&0o111)===entry.executable)){
+            receipt.files[name]=entry.hash;receipt.executables[name]=entry.executable;continue;
+          }
+        }
+        conflicts.push(name);continue;
+      }
       if(entry.deleted){if(old!==null){if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');await this.recover(context,name,old,file);
         if((await streamRegular(await safeFile(root,name))).hash!==actual){conflicts.push(name);continue;}
         await fs.unlink(file);}delete receipt.files[name];delete receipt.executables[name];continue;}
