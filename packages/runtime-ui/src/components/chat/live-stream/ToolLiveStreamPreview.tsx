@@ -633,6 +633,16 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const visualStreamType = liveStreamEntry
     ? getVisualStreamType(liveStreamEntry.appId ?? '', liveStreamEntry.type)
     : null;
+  const openVisualTarget = () => {
+    const targetSessionId = liveStreamEntry?.sessionId ?? preferredSessionId;
+    if (!liveStreamEntry || !targetSessionId || !['browser', 'app', 'desktop'].includes(visualStreamType ?? '')) return false;
+    const event = new CustomEvent(`aglit-session-event-${targetSessionId}`, {
+      cancelable: true,
+      detail: { type: 'live_stream_thumbnail_open', streamId: liveStreamEntry.streamId },
+    });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
   const activateSavedTarget = liveStreamEntry &&
     (visualStreamType === 'browser' || visualStreamType === 'app')
     ? async () => {
@@ -735,16 +745,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               alt={t('liveStream.preview.imageAlt')}
               dialogTitle={title}
               onActivate={activateSavedTarget}
-              onOpen={() => {
-                const targetSessionId = liveStreamEntry?.sessionId ?? preferredSessionId;
-                if (!liveStreamEntry || !targetSessionId || !['browser', 'app', 'desktop'].includes(visualStreamType ?? '')) return false;
-                const event = new CustomEvent(`aglit-session-event-${targetSessionId}`, {
-                  cancelable: true,
-                  detail: { type: 'live_stream_thumbnail_open', streamId: liveStreamEntry.streamId },
-                });
-                window.dispatchEvent(event);
-                return event.defaultPrevented;
-              }}
+              onOpen={openVisualTarget}
               className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
@@ -782,7 +783,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             src={proofImageSrc}
             alt={t('liveStream.preview.imageAlt')}
             dialogTitle={title}
+            onOpen={openVisualTarget}
             onActivate={activateSavedTarget}
+            containerClassName={liveStreamEntry?.targetAvailability === 'unavailable' ? 'grayscale opacity-50' : undefined}
             className="h-full w-full select-none object-contain"
             style={maxHeight ? { maxHeight } : undefined}
             draggable={false}
