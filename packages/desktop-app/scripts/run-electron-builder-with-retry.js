@@ -19,7 +19,6 @@ const { spawn, spawnSync } = require('child_process');
 const maxRetries = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRIES || '3');
 const retryDelayMs = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRY_DELAY_MS || '15000');
 const isWindows = process.platform === 'win32';
-const pnpmCmd = isWindows ? 'pnpm.cmd' : 'pnpm';
 const builderArgs = process.argv.slice(2);
 if(process.env.AGLIT_DESKTOP_ENVIRONMENT){
   require('../shared/desktop-environment.cjs').descriptor(process.env.AGLIT_DESKTOP_ENVIRONMENT);
@@ -106,12 +105,36 @@ function cleanupTransientDmgState() {
   }
 }
 
+function windowsBuilderEnvironment() {
+  const pin = require('../../../package.json').packageManager;
+  const match = /^pnpm@(\d+\.\d+\.\d+)$/.exec(pin);
+  if (!match) throw Error('Expected an exact pnpm version in the workspace manifest');
+  const version = match[1];
+  const originalPath = process.env.PATH || '';
+  const roots = [process.env.PNPM_HOME, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'pnpm')];
+  const candidates = roots.filter(Boolean).map(root => path.join(root, '.tools', 'pnpm', version, 'bin'));
+  // Electron Builder resolves pnpm independently for its dependency collector.
+  // Include existing system-wide installations when the pin is already on PATH.
+  for (const directory of [...new Set(candidates), null]) {
+    if (directory && !fs.existsSync(path.join(directory, 'pnpm.cmd'))) continue;
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+    env.PATH = directory ? directory + path.delimiter + originalPath : originalPath;
+    const probe = spawnSync('cmd.exe', ['/d', '/c', 'pnpm --version'], {
+      env: { ...env, npm_config_manage_package_manager_versions: 'false' },
+      encoding: 'utf8', timeout: 20000, windowsHide: true,
+    });
+    if (probe.status === 0 && probe.stdout.trim() === version) return env;
+  }
+  throw Error('Windows Electron packaging requires the workspace package manager ' + pin);
+}
+
 function runAttempt(args) {
   return new Promise(resolve => {
-    const windowsCommand = `pnpm exec electron-builder ${args.map(quoteForCmd).join(' ')}`;
-    let spawnCommand = isWindows ? 'cmd.exe' : pnpmCmd;
+    const env = isWindows ? windowsBuilderEnvironment() : process.env;
+    let spawnCommand = isWindows ? process.execPath : 'pnpm';
     let spawnArgs = isWindows
-      ? ['/d', '/s', '/c', windowsCommand]
+      ? [require.resolve('electron-builder/cli.js'), ...args]
       : ['exec', 'electron-builder', ...args];
     let ownedGroup = false;
     if (process.platform === 'darwin' && process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined) {
@@ -131,7 +154,7 @@ function runAttempt(args) {
     }
     const child = spawn(spawnCommand, spawnArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env,
       detached: ownedGroup,
     });
 
@@ -200,19 +223,11 @@ function runAttempt(args) {
   });
 }
 
-function quoteForCmd(arg) {
-  const value = String(arg);
-  if (!/[\s"]/g.test(value)) {
-    return value;
-  }
-  return `"${value.replace(/"/g, '\\"')}"`;
-}
-
 async function runWithRetries(args, { stage = 'builder', retryUnknownNsisSpawn = false } = {}) {
   for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
     const start = Date.now();
     console.log(
-      `[builder-retry] ${stage} attempt ${attempt}/${maxRetries}: pnpm exec electron-builder ${args.join(' ')}`
+      `[builder-retry] ${stage} attempt ${attempt}/${maxRetries}: electron-builder ${args.join(' ')}`
     );
 
     const result = await runAttempt(args);
