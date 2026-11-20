@@ -302,7 +302,6 @@ const authenticateManagedDeviceApiRequest = async (
   const isManagedNotificationMutation =
     method === 'POST' && ['/me/push/send', '/api/users/me/push/send',
       '/me/push/attention', '/api/users/me/push/attention'].includes(pathname);
-  const isManagedNativePush = isManagedNotificationMutation && pathname.endsWith('/send');
   const isManagedNotificationDelivery =
     isManagedNotificationMutation ||
     (method === 'GET' &&
@@ -398,24 +397,6 @@ const authenticateManagedDeviceApiRequest = async (
       onlyIf: { etagDoesNotMatch: '*' },
     });
     if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
-  }
-
-  // Only native pushes can repeat a provider side effect. Attention is live fan-out.
-  if (isManagedNativePush) {
-    if (!c.env.AGLIT_ARTIFACTS) {
-      return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
-    }
-    const nonceKey = createHash('sha256')
-      .update(JSON.stringify([deviceAuth.deviceId, signedNonce]))
-      .digest('hex');
-    try {
-      const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-notification/nonces/${nonceKey}`, '1', {
-        onlyIf: { etagDoesNotMatch: '*' },
-      });
-      if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
-    } catch {
-      return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
-    }
   }
 
   c.set('managedDeviceAuth', deviceAuth);
