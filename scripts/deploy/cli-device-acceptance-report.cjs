@@ -7,7 +7,14 @@ function validate(value,rule){
  if(rule.oneOf){let matches=0;for(const branch of rule.oneOf){try{validate(value,branch);matches++;}catch{}}need(matches===1);return;}
  if(rule.const!==undefined)need(value===rule.const);
  if(rule.enum)need(rule.enum.includes(value));
- if(rule.type==='object'){need(value&&typeof value==='object'&&!Array.isArray(value));need(Object.keys(value).sort().join(',')===rule.required.slice().sort().join(','));for(const key of rule.required)validate(value[key],rule.properties[key]);}
+ if(rule.type==='object'){
+  need(value && typeof value==='object' && !Array.isArray(value));
+  need(rule.required.every(key=>Object.hasOwn(value,key)));
+  for(const key of Object.keys(value)){
+   need(Object.hasOwn(rule.properties,key));
+   validate(value[key],rule.properties[key]);
+  }
+ }
  if(rule.type==='string')need(typeof value==='string'&&value.trim()&& !/[\x00-\x1f\x7f]/.test(value)&&(!rule.pattern||new RegExp(rule.pattern).test(value))&&(!rule.maxLength||value.length<=rule.maxLength));
  if(rule.type==='array'){need(Array.isArray(value)&&value.length>=(rule.minItems||0)&&value.length<=rule.maxItems);for(const item of value)validate(item,rule.items);}
 }
