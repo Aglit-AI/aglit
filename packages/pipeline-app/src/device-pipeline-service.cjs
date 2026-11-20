@@ -667,7 +667,7 @@ function createDevicePipelineService(options = {}) {
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
             node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[scriptKey(node)]):undefined,
             instructionSha256:node.agent?digest(node.agent):undefined,
-            cancelBeforeStart:sendCancellation})||undefined;
+            receiptReadyId:attempt.remoteReceiptReady, cancelBeforeStart:sendCancellation})||undefined;
           if(attempt.execution)saveRun(run);
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
