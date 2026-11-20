@@ -506,9 +506,40 @@ async function main() {
       need(keys.length > 0, 'RELEASE_SHARED_PINS_REQUIRED');
       manifest.os = keys.map(key => key.split('-')[0]); manifest.cpu = keys.map(key => key.split('-')[1]);
       manifest.bin = {aglit: 'bin/aglit.cjs'};
-      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true);
+      // Each pin-set generation of one source needs its own immutable plain version, ordered after every
+      // earlier generation and source: patch = base + 2 x commit count + (pinned platforms - 1).
+      const versions = require('./package-release-version.cjs'), base = versions.packageVersion(root, 'cli', revision, false);
+      const count = Number(run('git', ['rev-list', '--count', revision], {cwd: root}).trim());
+      need(Number.isSafeInteger(count) && count > 0 && keys.length <= 2, 'RELEASE_SHARED_VERSION');
+      manifest.version = versions.continuousVersion(base, 2 * count + keys.length - 1);
       manifest.aglitDesktopRuntimeVersions = pins;
       fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+      const retained = value.versions?.[manifest.version];
+      if (retained) {
+        // This generation is already public: never republish it; confirm it and make it latest.
+        need(JSON.stringify(retained.aglitDesktopRuntimeVersions) === JSON.stringify(pins) && JSON.stringify(retained.os) === JSON.stringify(manifest.os) &&
+          JSON.stringify(retained.cpu) === JSON.stringify(manifest.cpu) && JSON.stringify(retained.bin) === JSON.stringify(manifest.bin), 'RELEASE_SHARED_RETAINED_DIFFERS');
+        const current = value['dist-tags']?.latest;
+        if (current !== manifest.version) {
+          need(require('../../packages/cli/src/updates.cjs').compareVersions(manifest.version, current) > 0, 'RELEASE_SHARED_TAG_ADVANCED');
+          const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+          need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+          fs.writeFileSync(config, 'registry=' + registry + '\n//registry.npmjs.org/:_authToken=' + token + '\n', {flag: 'wx', mode: 0o600});
+          run('npm', ['dist-tag', 'add', manifest.name + '@' + manifest.version, 'latest', '--registry', registry, '--logs-max=0', '--json'],
+            {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}});
+        }
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const readback = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+          const after = readback.ok ? await readback.json() : null;
+          if (after?.['dist-tags']?.latest === manifest.version) {
+            need(['canary', 'staging', 'latest-darwin-arm64', 'latest-win32-x64'].every(name => after['dist-tags'][name] === value['dist-tags'][name]), 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
+            console.log(JSON.stringify({sourceCommit: revision, version: manifest.version, tag: 'latest', runtimePins: pins, published: true, reused: true}));
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 15000));
+        }
+        need(false, 'RELEASE_SHARED_TAG_READBACK');
+      }
     }
     if (staging) {
       const cliCommand = process.env.AGLIT_CLI_COMMAND || (pairedDesktopPipeline ? 'aglit' : 'aglit-staging');
