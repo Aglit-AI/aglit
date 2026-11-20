@@ -2,7 +2,9 @@ import type { PrivateDeviceTransportEnv } from '../worker/remote-access/private-
 import type { NativeBuiltinContext } from './native-builtin-context';
 import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { accountLinkPage, federatedSubjectId, linkFederatedAccount } from './federated-account-link';
+import type { AccountAuthIdentity } from './provider-spi';
 import { getCookie } from 'hono/cookie';
 import { hasGmailSendCredentials } from '../worker/gmail-send-service';
 import { deploymentPolicy, secureAuthUrl } from './deployment';
@@ -30,14 +32,34 @@ function returnTarget(value: string | undefined, origin: URL): string {
   return target.href;
 }
 const random = () => randomBytes(32).toString('base64url');
+function builtinClientOrigins(origin: URL): string[] {
+  return origin.origin === 'https://staging.aglit.ai' ? ['https://console.staging.aglit.ai']
+    : origin.origin === 'https://dev.aglit.ai' ? ['https://console.dev.aglit.ai']
+    : ['https://console.aglit.ai','https://console.aglit.app'];
+}
+function existingAccountLogin(env: FederatedLoginEnv): string {
+  const origin = installation(env);
+  const configured = deploymentPolicy(env).clientOrigins[0];
+  const client = configured ?? (['aglit.ai','staging.aglit.ai','dev.aglit.ai','aglit.app'].includes(origin.hostname)
+    ? builtinClientOrigins(origin)[0] : origin.origin);
+  const url = new URL('/',client);
+  url.searchParams.set('login','1');
+  return url.href;
+}
 function signInFailurePage(taggedDevice = false) {
   const message = taggedDevice
     ? 'This Tailscale connection belongs to a tagged device, so it cannot identify your personal account. Try a device signed in to Tailscale as you, or choose another sign-in method.'
     : 'Your identity provider could not complete sign-in. Try again or choose another sign-in method.';
   return '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in could not complete | Aglit</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;padding:48px 24px;color:#171717;background:#fafafa}main{max-width:400px;margin:8vh auto;padding:28px;background:white;border:1px solid #e5e5e5;border-radius:16px}h1{font-size:24px;line-height:1.25}a{display:block;margin-top:24px;padding:12px 16px;border-radius:8px;background:#171717;color:white;text-align:center;text-decoration:none}</style></head><body><main><h1>Sign-in could not complete</h1><p>' + message + '</p><a href="/?login=1">Back to sign-in</a></main></body></html>';
 }
+type AccountRouteEnv = {Bindings: FederatedLoginEnv & PrivateDeviceTransportEnv; Variables: {
+  authenticatedUser?: {id:string; email:string}; authContext?: {source:string; isImpersonating:boolean}; sessionCsrfToken?:string|null;
+}};
+type AccountContext = Context<AccountRouteEnv>;
+type LinkTransaction = {identity:AccountAuthIdentity; returnTo:string; nativeRequest?:string};
+const linkCookie = (origin:URL, id:string) => `${origin.protocol==='https:'?'__Host-':''}aglit_oidc_link_${id}`;
 export function createAccountAuthRoutes() {
-  const app = new Hono<{Bindings: FederatedLoginEnv & PrivateDeviceTransportEnv}>({ strict: false });
+  const app = new Hono<AccountRouteEnv>({ strict: false });
   app.use('*', async (c,next) => {
     c.header('Cache-Control','private, no-store');
     c.header('Referrer-Policy','no-referrer');
@@ -45,7 +67,10 @@ export function createAccountAuthRoutes() {
     await next();
   });
   app.onError((error,c) => {
-    if (!(error instanceof AuthProviderError)) console.warn('[Account auth] Provider operation unavailable', {
+    if (error instanceof AuthProviderError) console.warn('[Account auth] Provider operation rejected', {
+      providerId: c.req.param('providerId'), code: error.code, status: error.status,
+    });
+    else console.warn('[Account auth] Provider operation unavailable', {
       type: error.name, frames: error.stack?.split('\n').slice(1,5),
     });
     if (c.req.path.endsWith('/callback')) {
@@ -67,6 +92,29 @@ export function createAccountAuthRoutes() {
       ...(policy.selfHosted?{workerIdentityPublicKey:c.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY}:{}),
       ...(c.env.__aglitLoginReporting ? { loginReporting: c.env.__aglitLoginReporting } : {}),
       providers: accountAuthProviders(c.env).describe() });
+  });
+  // These routes are deliberately absent from the public-route allowlist. The
+  // parent consolidated middleware authenticates the session and POST CSRF first.
+  app.get('/:providerId/link', async c => {
+    const transaction=await readLinkTransaction(c);
+    const provider=accountAuthProviders(c.env).get(c.req.param('providerId'));
+    return c.json({displayName:provider.displayName,email:transaction.identity.userEmail,csrfToken:c.get('sessionCsrfToken')});
+  });
+  app.post('/:providerId/link', async c => {
+    const origin=installation(c.env);
+    if(c.req.header('Origin')!==origin.origin || !c.req.header('Content-Type')?.startsWith('application/json'))
+      throw new AuthProviderError('invalid_link_request',403);
+    const text=await c.req.text();
+    if(text.length>100)throw new AuthProviderError('invalid_link_request',400);
+    let body:unknown;try{body=JSON.parse(text);}catch{throw new AuthProviderError('invalid_link_request',400);}
+    if(!body || typeof body!=='object' || Object.keys(body).join(',')!=='confirm' || (body as {confirm:unknown}).confirm!==true)
+      throw new AuthProviderError('invalid_link_request',400);
+    const transaction=await readLinkTransaction(c),user=c.get('authenticatedUser')!;
+    if(!sameSecret(c.get('sessionCsrfToken')!,c.req.header('X-AGLIT-CSRF')??''))throw new AuthProviderError('invalid_link_request',403);
+    await linkFederatedAccount(c.env,transaction.identity,user.id,user.email);
+    const result=await finishFederatedLogin(c,c.req.param('providerId'),transaction,true);
+    c.header('Set-Cookie',`${linkCookie(origin,c.req.param('providerId'))}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${origin.protocol==='https:'?'; Secure':''}`,{append:true});
+    return result;
   });
   app.get('/:providerId/start', async c => {
     const policy = deploymentPolicy(c.env);
@@ -134,25 +182,68 @@ export function createAccountAuthRoutes() {
     if (!code || code.length > 4096) throw new AuthProviderError('authorization_code_required',400);
     const identity = await provider.authenticate({flow:'authorization-code',code,redirectUri:payload.redirectUri,codeVerifier:payload.verifier,nonce:payload.nonce});
     if (identity instanceof Response) return identity;
-    let pending: NativeLogin|null=null;
-    if(payload.nativeRequest!==undefined){
-      if(typeof payload.nativeRequest!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(payload.nativeRequest))throw new AuthProviderError('invalid_native_login');
-      pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(payload.nativeRequest),'json');
-      if(!pending||pending.providerId!==provider.id||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
+    const transaction:LinkTransaction = {identity, returnTo:payload.returnTo, ...(typeof payload.nativeRequest==='string'?{nativeRequest:payload.nativeRequest}:{})};
+    try { return await finishFederatedLogin(c,provider.id,transaction); }
+    catch (error) {
+      if (!(error instanceof AuthProviderError) || error.code !== 'explicit_account_link_required') throw error;
+      // Keep only verified claims in a short-lived, browser-bound HttpOnly proof.
+      const proof = await new EncryptJWT(transaction).setProtectedHeader({alg:'dir',enc:'A256GCM'})
+        .setIssuedAt().setIssuer('aglit-oidc-link').setAudience(origin.origin)
+        .setExpirationTime(Math.min(Math.floor(Date.now()/1000)+300,identity.tokenExpiresAt??0)).encrypt(transactionKey(c.env));
+      c.header('Set-Cookie',`${linkCookie(origin,provider.id)}=${proof}; HttpOnly; SameSite=Lax; Path=/; Max-Age=300${origin.protocol==='https:'?'; Secure':''}`,{append:true});
+      const nonce=random();
+      c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+      return c.html(accountLinkPage(provider.id,nonce,existingAccountLogin(c.env)),200);
     }
-    const {auth,session,cookieValue,maxAge} = await completeFederatedLogin(c.env,identity,pending?.persistentSession === true);
-    if(pending&&typeof payload.nativeRequest==='string'){
-      pending.approved={sessionId:cookieValue,csrfToken:session.csrfToken,user:{id:session.userId,email:session.email,firstName:identity.firstName??'',lastName:identity.lastName??'',provider:'oidc'},expiresAt:session.expiresAt};
-      await c.env.USER_SESSIONS.put(nativeKey(payload.nativeRequest),JSON.stringify(pending),{expirationTtl:600});
-    }
-    const options = {secure:origin.protocol==='https:',sameSite:'Lax' as const,maxAgeSeconds:maxAge};
-    c.header('Set-Cookie',`${auth.getSessionCookieName()}=${auth.toBrowserTransferSessionCookieValue(session)}; ${auth.getSecureCookieOptions(options)}`,{append:true});
-    c.header('Set-Cookie',`${auth.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${auth.getCsrfCookieOptions(options)}`,{append:true});
-    if(c.env.__aglitReportLogin)c.executionCtx.waitUntil(c.env.__aglitReportLogin(identity.userEmail).catch(()=>{}));
-    if(pending)return c.html('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>');
-    return c.redirect(returnTarget(new URL(payload.returnTo).pathname + new URL(payload.returnTo).search,origin),303);
   });
   return app;
+}
+
+async function readLinkTransaction(c:AccountContext):Promise<LinkTransaction> {
+  const providerId=c.req.param('providerId');
+  if(!providerId)throw new AuthProviderError('invalid_link_request',400);
+  const origin=installation(c.env),provider=accountAuthProviders(c.env).get(providerId);
+  const actor=c.get('authContext'),user=c.get('authenticatedUser');
+  if(!deploymentPolicy(c.env).selfHosted || provider.protocol!=='oidc' || new URL(c.req.url).origin!==origin.origin ||
+      !user || actor?.source!=='session' || actor.isImpersonating || !c.get('sessionCsrfToken'))
+    throw new AuthProviderError('account_sign_in_required',401);
+  const cookie=getCookie(c,linkCookie(origin,provider.id));
+  if(!cookie || cookie.length>8192)throw new AuthProviderError('account_link_expired',401);
+  let payload:JWTPayload;
+  try{({payload}=await jwtDecrypt(cookie,transactionKey(c.env),{issuer:'aglit-oidc-link',audience:origin.origin}));}
+  catch{throw new AuthProviderError('account_link_expired',401);}
+  const transaction=payload as unknown as LinkTransaction,identity=transaction.identity;
+  if(!identity || !identity.authority || typeof identity.userEmail!=='string' || typeof transaction.returnTo!=='string' ||
+      identity.authority.issuer!==deploymentPolicy(c.env).oidc.find(p=>p.id===provider.id)?.issuer ||
+      (identity.tokenExpiresAt??0)*1000<=Date.now())throw new AuthProviderError('invalid_federated_identity');
+  federatedSubjectId(identity);
+  const target = new URL(transaction.returnTo);
+  if(target.origin!==origin.origin)throw new AuthProviderError('invalid_login_return_path',400);
+  returnTarget(target.pathname+target.search,origin);
+  if(user.email!==identity.userEmail.trim().toLowerCase())throw new AuthProviderError('account_link_mismatch',403);
+  return transaction;
+}
+async function finishFederatedLogin(c:AccountContext,providerId:string,transaction:LinkTransaction,json=false) {
+  const {identity}=transaction,origin=installation(c.env);
+  let pending:NativeLogin|null=null;
+  if(transaction.nativeRequest!==undefined){
+    if(!/^[A-Za-z0-9_-]{43}$/.test(transaction.nativeRequest))throw new AuthProviderError('invalid_native_login');
+    pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(transaction.nativeRequest),'json');
+    if(!pending||pending.providerId!==providerId||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
+  }
+  const {auth,session,cookieValue,maxAge}=await completeFederatedLogin(c.env,identity,pending?.persistentSession===true);
+  if(pending&&transaction.nativeRequest){
+    pending.approved={sessionId:cookieValue,csrfToken:session.csrfToken,user:{id:session.userId,email:session.email,firstName:identity.firstName??'',lastName:identity.lastName??'',provider:'oidc'},expiresAt:session.expiresAt};
+    await c.env.USER_SESSIONS.put(nativeKey(transaction.nativeRequest),JSON.stringify(pending),{expirationTtl:600});
+  }
+  const options={secure:origin.protocol==='https:',sameSite:'Lax' as const,maxAgeSeconds:maxAge};
+  c.header('Set-Cookie',`${auth.getSessionCookieName()}=${auth.toBrowserTransferSessionCookieValue(session)}; ${auth.getSecureCookieOptions(options)}`,{append:true});
+  c.header('Set-Cookie',`${auth.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${auth.getCsrfCookieOptions(options)}`,{append:true});
+  if(c.env.__aglitReportLogin)c.executionCtx.waitUntil(c.env.__aglitReportLogin(identity.userEmail).catch(()=>{}));
+  const redirectUrl=returnTarget(new URL(transaction.returnTo).pathname+new URL(transaction.returnTo).search,origin);
+  if(json)return c.json({redirectUrl,native:Boolean(pending)});
+  if(pending)return c.html('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>');
+  return c.redirect(redirectUrl,303);
 }
 
 type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
@@ -164,9 +255,7 @@ export function createNativeAccountAuthRoutes(){
   const policy=deploymentPolicy(c.env);if(!policy.selfHosted)return c.json({error:'not_found'},404);
   const origin=installation(c.env),caller=c.req.header('Origin');
   // Each internal installation uses its own Console, with no cross-environment fallback.
-  const builtinClients=origin.origin==='https://staging.aglit.ai'?['https://console.staging.aglit.ai']
-   :origin.origin==='https://dev.aglit.ai'?['https://console.dev.aglit.ai']
-   :['https://console.aglit.ai','https://console.aglit.app'];
+  const builtinClients=builtinClientOrigins(origin);
   if(new URL(c.req.url).origin!==origin.origin||caller&&![origin.origin,...builtinClients,...policy.clientOrigins].includes(caller))return c.json({error:'invalid_origin'},403);
   await next();
  });

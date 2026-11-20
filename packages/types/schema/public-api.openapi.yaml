@@ -190,6 +190,58 @@ paths:
         '302': {description: Redirect to the configured provider; sets an encrypted HttpOnly transaction cookie}
         '400': {description: Invalid request or installation origin}
         '403': {description: Provider is not enabled}
+  /auth/providers/{providerId}/link:
+    get:
+      operationId: get_auth_provider_link
+      summary: Review a browser-bound verified identity before explicitly linking it to the signed-in account
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: providerId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Matching account email, configured provider name and session CSRF token for explicit confirmation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [displayName, email, csrfToken]
+                properties:
+                  displayName: {type: string}
+                  email: {type: string, format: email}
+                  csrfToken: {type: string}
+        '401': {description: Existing account sign-in required}
+        '403': {description: Identity and authenticated account do not match}
+    post:
+      operationId: post_auth_provider_link
+      summary: Explicitly link the browser-bound OIDC identity after existing account authentication and CSRF validation
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: providerId, in: path, required: true, schema: {type: string}}
+        - {name: X-AGLIT-CSRF, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties:
+                confirm: {type: boolean, const: true}
+      responses:
+        '200':
+          description: Linked identity and completed browser or native login; sets session cookies and returns same-origin redirect URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirectUrl, native]
+                properties:
+                  redirectUrl: {type: string, format: uri}
+                  native: {type: boolean}
+        '401': {description: Existing account sign-in required}
+        '403': {description: Invalid origin, CSRF, second factor, identity or account}
+        '409': {description: Identity already belongs to a different account}
   /auth/providers/{providerId}/callback:
     get:
       operationId: get_auth_provider_callback
@@ -207,7 +259,7 @@ paths:
         '303': {description: Host-only Aglit session and CSRF cookies set; redirects within the installation}
         '401': {description: Missing, invalid, expired or replayed login transaction}
         '403': {description: Admission or additional verification required}
-        '409': {description: Explicit account linkage is required}
+        '200': {description: Explicit account connection review page or completed native sign-in}
   /me/folder-sync/groups: {"get":{"operationId":"get_me_folder_sync_groups","summary":"Authenticated user-service alias for List account-wide folder groups and enrolled owner computers","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Account metadata only; no paths or file contents","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountFolderSyncRegistry"}}}}}}}
   /me/folder-sync/groups/{groupId}: {"put":{"operationId":"put_me_folder_sync_groups_groupId","summary":"Authenticated user-service alias for Configure a folder for all enrolled computers on this account","security":[{"bearerAuth":[]}],"parameters":[{"name":"groupId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountFolderSyncGroupInput"}}}},"responses":{"200":{"description":"Saved group","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountFolderSyncGroup"}}}}}}}
   /api/users/me/folder-sync/groups: {"get":{"operationId":"get_api_users_me_folder_sync_groups","summary":"List account-wide folder groups and enrolled owner computers","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Account metadata only; no paths or file contents","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountFolderSyncRegistry"}}}}}}}
