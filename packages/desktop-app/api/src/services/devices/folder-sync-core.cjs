@@ -184,12 +184,62 @@ async function atomic(file, bytes) {
   const temporary = path.join(path.dirname(file),'.sync-'+crypto.randomUUID());
   try { await fs.writeFile(temporary,bytes,{mode:0o600,flag:'wx'}); await fs.rename(temporary,file); } finally { await fs.unlink(temporary).catch(error => { if(error.code !== 'ENOENT') throw error; }); }
 }
+const {serialize, deserialize} = require('node:v8');
+const blobNames = new WeakMap();
+
+// Commit immutable message bytes before their cursor. Retrying a frame only
+// rewrites the small cursor, the pending request or response, and new chunks.
+async function writeCheckpoint(dir, session) {
+  await directory(dir);
+  const capacity=await fs.statfs(dir);
+  if(capacity.bavail*capacity.bsize < 256*1024*1024+(session.outgoing?.length??0))
+    throw Error('Insufficient disk headroom for synchronization checkpoint');
+  const used = new Set();
+  async function blob(bytes) {
+    if (!bytes?.length) return null;
+    let name = blobNames.get(bytes);
+    if (name?.dir !== dir) {
+      const digest = hash(bytes);
+      await atomic(path.join(dir, digest), bytes);
+      name = {dir, digest};
+      blobNames.set(bytes, name);
+    }
+    used.add(name.digest);
+    return name.digest;
+  }
+  const incoming = [];
+  for (const bytes of session.incoming) if (bytes.length) incoming.push(await blob(bytes));
+  const outgoing = await blob(session.outgoing);
+  await atomic(path.join(dir, 'cursor'), serialize({...session, incoming, outgoing, busy:false, initializing:false}));
+  for (const name of await fs.readdir(dir)) {
+    if (/^[a-f0-9]{64}$/.test(name) && !used.has(name)) await fs.unlink(path.join(dir,name));
+  }
+}
+async function readCheckpoint(dir) {
+  let bytes;
+  try { ({bytes} = await readRegular(path.join(dir,'cursor'))); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  const session = deserialize(bytes);
+  async function blob(digest) {
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('Invalid synchronization checkpoint');
+    const {bytes} = await readRegular(path.join(dir,digest));
+    if (hash(bytes) !== digest) throw Error('Damaged synchronization checkpoint');
+    blobNames.set(bytes,{dir,digest});
+    return bytes;
+  }
+  session.outgoing = session.outgoing && await blob(session.outgoing);
+  const incoming = [];
+  for (const digest of session.incoming) incoming.push(await blob(digest));
+  session.incoming = incoming;
+  return session;
+}
+
 class FolderSyncCore {
   constructor({profile, root = folderSyncRoot(), authorize, request, connection, selectPeers, layout, now = Date.now}) {
     this.layout=layout;this.projectSources=new Map();this.layoutErrors=new Map();this.root=path.resolve(root); this.profile=hash('current-employee-layout-v2\0'+profile); this.authorize=authorize; this.request=request; this.now=now;
     this.index=path.join(this.root,'.profiles',this.profile+'.json'); this.jobs=new Map();  this.cache=new Map(); this.closed=false;
     this.savedDocuments=new WeakMap();
-    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.outbound=new Map();this.openingOutbound=0; this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
+    this.queue=Promise.resolve(); this.budgetQueue=Promise.resolve(); this.connection=connection; this.selectPeers=selectPeers; this.documents=new Map(); this.locks=new Map(); this.sessions=new Map(); this.checkpointWriters=new Set(); this.outbound=new Map();this.openingOutbound=0; this.watches=new Map(); this.dirty=new Set(); this.availableBlocks=new Set(); this.neededBlocks=new Map(); this.peerCursors=new Map(); this.blockSources=new Map(); this.updatePauseUntil=0;
   }
   locations(employeeId,folderId) {
     if (!id(employeeId) || !id(folderId)) throw Error('Invalid employee or folder identity');
@@ -903,6 +953,16 @@ class FolderSyncCore {
   async exchange(scope,input,sender) {
     if(this.updatePauseUntil>this.now())throw Error('Native update draining synchronization; retry later');
     const record=await this.shared(scope,input.folder_id);
+    const verifiedSender=typeof sender==='string'&&/^[a-f0-9]{64}$/.test(sender);
+    // One durable exchange per authenticated sender and configured replica.
+    const dir=path.join(this.locations(scope.employeeId,input.folder_id).state,'transfers','receive-'+hash(JSON.stringify([this.profile,scope,sender])));
+    if(!verifiedSender)return this.exchangeFrame(scope,input,sender,record);
+    if(this.checkpointWriters.has(dir))throw Error('Synchronization session is busy');
+    this.checkpointWriters.add(dir);
+    try{return await this.exchangeFrame(scope,input,sender,record,dir);}
+    finally{this.checkpointWriters.delete(dir);}
+  }
+  async exchangeFrame(scope,input,sender,record,dir) {
     const now=this.now();
     const verifiedSender=typeof sender==='string'&&/^[a-f0-9]{64}$/.test(sender);
     const bytes=Buffer.from(input.data,'base64');
@@ -910,6 +970,26 @@ class FolderSyncCore {
     for(const [key,session]of this.sessions)if(!session.busy&&!session.initializing&&session.expires<now)this.sessions.delete(key);
     const binding=JSON.stringify([scope.ownerId,scope.employeeId,scope.employeeId,input.folder_id,input.session_id]);
     let session=this.sessions.get(binding);
+    const config=hash(JSON.stringify(record));
+    if(input.frame_index!==undefined){
+      if(!dir||!Number.isSafeInteger(input.frame_index)||input.frame_index<1)throw Error('Invalid synchronization frame number');
+      if(!session) {
+        if(this.sessions.size>=MAX_RECEIVER_SESSIONS)throw Error('Synchronization receiver is at capacity; retry later');
+        session=await readCheckpoint(dir);
+      }
+      if(!session||session.sessionId!==input.session_id||session.config!==config||session.sender!==sender)
+        return {data:'',complete:true,idle:false,restart_required:true};
+      this.sessions.set(binding,session);
+      if(session.frameIndex===input.frame_index){
+        if(session.lastDigest!==hash(JSON.stringify(input)))throw Error('Synchronization replay differs');
+        return session.lastResponse;
+      }
+      if(session.frameIndex+1!==input.frame_index)throw Error('Unexpected synchronization frame number');
+    }
+    if(dir&&input.frame_index===undefined&&!session){
+      for(const [key,active] of this.sessions)
+        if(active.checkpointDir===dir)this.sessions.delete(key);
+    }
     if(input.replaces_session_id!==undefined){
       if(!verifiedSender||input.offset!==0||input.replaces_session_id!==input.session_id)throw Error('Verified synchronization session reset required');
       if(session){
@@ -944,7 +1024,7 @@ class FolderSyncCore {
       if(session.size!==input.offset)throw Error('Synchronization message offset changed');
       if(!Number.isSafeInteger(session.size+bytes.length))throw Error('Synchronization message exceeds limits');
       await this.reserve(bytes.length+this.blockBytes(input.blocks),true);
-      session.incoming.push(bytes);session.size+=bytes.length;
+      if(bytes.length)session.incoming.push(bytes);session.size+=bytes.length;
       const response=await this.locked(record,async context=>{
         await this.acceptBlocks(context,input.blocks,session.wantBlock);
         if(input.complete){
@@ -962,12 +1042,23 @@ class FolderSyncCore {
         return {data:data.toString('base64'),complete,idle:data.length===0&&!session.size&&!session.wantBlock.length&&!blocks.length,
           want_blocks:session.wantBlock,blocks};
       });
-      session.expires=this.now()+RECEIVER_SESSION_TTL_MS;if(response.idle&&input.complete)this.sessions.delete(binding);return response;
+      session.expires=this.now()+RECEIVER_SESSION_TTL_MS;
+      // The first ordinary reply advertises numbered frames. Older senders
+      // keep using the original in-memory protocol.
+      if(dir&&(session.frameIndex===undefined||input.frame_index!==undefined)){
+        response.frame_index=input.frame_index??0;
+        Object.assign(session,{checkpointDir:dir,sessionId:input.session_id,config,frameIndex:response.frame_index,
+          lastDigest:hash(JSON.stringify(input)),lastResponse:response});
+        await writeCheckpoint(dir,session);
+      }
+      if(response.idle&&input.complete)this.sessions.delete(binding);return response;
     }catch(error){this.sessions.delete(binding);throw error;}finally{session.busy=false;}
   }
   async synchronize(record,peer,authentication) {
     const binding=outboundBinding(record,peer);
     const sessionKey=hash(JSON.stringify([record.scope.ownerId,record.scope.deviceId,record.scope.employeeId,record.folder.id,peer.device_id,peer.employee_id,peer.folder_id,peer.identity_fingerprint]));
+    const dir=path.join(this.locations(record.employeeId,record.folder.id).state,'transfers','send-'+sessionKey);
+    const config=hash(JSON.stringify(record));
     const now=this.now();
     for(const [key,item]of this.outbound)if(item.pausedAt!==undefined&&item.expires<now)this.outbound.delete(key);
     let held=this.outbound.get(binding);
@@ -990,11 +1081,15 @@ class FolderSyncCore {
           if(saved!==undefined&&(!saved||typeof saved!=='object'||Array.isArray(saved)))throw Error('Invalid synchronization session receipt');
           const key=sessionKey,previous=saved?.[key];
           if(previous!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(previous))throw Error('Invalid synchronization session receipt');
+          if(previous){
+            held=await readCheckpoint(dir);
+            if(held?.sessionId===previous&&held.config===config)return;
+          }
           const sessionId=previous||crypto.randomUUID();
           context.receipt.peer_sessions={...saved,[key]:sessionId};
           // Commit the stream identity before network I/O, including first ACK loss.
           await atomic(context.location.receipt,JSON.stringify(context.receipt));
-          held={sessionId,replacesSessionId:previous?sessionId:undefined,state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};
+          held={config,sessionId,replacesSessionId:previous?sessionId:undefined,state:null,outgoing:null,offset:0,incoming:[],received:0,peerWant:[],expires:this.now()+600000};
           held.state=context.document.initSync();const generated=context.document.generate(held.state);held.state=generated[0];held.outgoing=generated[1];
         });
         this.outbound.set(binding,held);
@@ -1012,7 +1107,11 @@ class FolderSyncCore {
       if(this.closed)throw Error('Synchronization stopped');
       if(this.now()>=deadline)return pause();
       const data=outgoing?Buffer.from(outgoing.subarray(offset,offset+128*1024)):Buffer.alloc(0),complete=!outgoing||offset+data.length===outgoing.length;
-      const transfer=await this.locked(record,async context=>({want:await this.missingBlocks(record,context),blocks:await this.wireBlocks(context,peerWant)}));
+      const transfer=held.pending??await this.locked(record,async context=>({want:await this.missingBlocks(record,context),blocks:await this.wireBlocks(context,peerWant)}));
+      if(held.frameIndex!==undefined&&!held.pending){
+        held.pending=transfer;
+        await writeCheckpoint(dir,held);
+      }
       await this.reserve(data.length+this.blockBytes(transfer.blocks),true);
       if(JSON.stringify(await this.shared(record.scope,record.folder.id))!==JSON.stringify(record))throw Error('Folder configuration changed');
       const requestStarted=syncEngineTimingEnabled?performance.now():0;
@@ -1020,15 +1119,20 @@ class FolderSyncCore {
       reportSyncEnginePhase('request-started',requestStarted,requestCounts);
       let response;
       try{response=await this.request({...record,folder:{...record.folder,source:peer}},'exchange',
-        {folder_id:peer.folder_id,session_id:sessionId,...(held.replacesSessionId?{replaces_session_id:held.replacesSessionId}:{}),offset,data:data.toString('base64'),complete,
+        {folder_id:peer.folder_id,session_id:sessionId,...(held.frameIndex===undefined?{}:{frame_index:held.frameIndex}),...(held.replacesSessionId?{replaces_session_id:held.replacesSessionId}:{}),offset,data:data.toString('base64'),complete,
           want_blocks:transfer.want,blocks:transfer.blocks},authentication);}
       finally{reportSyncEnginePhase('request',requestStarted,requestCounts);}
       if(typeof response.data!=='string'||typeof response.complete!=='boolean'||typeof response.idle!=='boolean'||response.data.length>174764||
         response.want_blocks!==undefined&&(!Array.isArray(response.want_blocks)||response.want_blocks.length>256||response.want_blocks.some(h=>!/^[a-f0-9]{64}$/.test(h))))throw Error('Invalid synchronization response');
+      if(response.restart_required===true&&held.frameIndex!==undefined){
+        await fs.rm(dir,{recursive:true,force:true});
+        throw Error('Peer synchronization checkpoint changed; restarting the handshake');
+      }
+      if(held.frameIndex!==undefined&&response.frame_index!==held.frameIndex)throw Error('Unexpected synchronization frame acknowledgement');
       held.replacesSessionId=undefined;
       const bytes=Buffer.from(response.data,'base64');if(bytes.toString('base64')!==response.data||bytes.length>128*1024||!Number.isSafeInteger(received+bytes.length))throw Error('Invalid synchronization frame');
       await this.reserve(bytes.length+this.blockBytes(response.blocks));
-      incoming.push(bytes);received+=bytes.length;peerWant=response.want_blocks??[];
+      if(bytes.length)incoming.push(bytes);received+=bytes.length;peerWant=response.want_blocks??[];
       offset+=data.length;if(complete){outgoing=null;offset=0;}
       if(response.blocks?.length)await this.locked(record,context=>this.acceptBlocks(context,response.blocks,transfer.want));
       if(response.complete){
@@ -1058,8 +1162,13 @@ class FolderSyncCore {
             const key=sessionKey;
             if(context.receipt.peer_sessions?.[key]===sessionId){delete context.receipt.peer_sessions[key];await atomic(context.location.receipt,JSON.stringify(context.receipt));}
           });
+          await fs.rm(dir,{recursive:true,force:true});
           this.outbound.delete(binding);return false;
         }
+      }
+      if(Number.isSafeInteger(response.frame_index)){
+        Object.assign(held,{state,outgoing,offset,incoming,received,peerWant,frameIndex:response.frame_index+1,pending:undefined});
+        await writeCheckpoint(dir,held);
       }
     }}catch(error){this.outbound.delete(binding);throw error;}
   }
