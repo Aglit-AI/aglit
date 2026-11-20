@@ -409,13 +409,15 @@ async function main() {
   const authority=require('./pipeline-publication-source-admission.cjs');
   const supervised=staging&&authority.hasPipelineContext();
   if(supervised){
-    const live=authority.supervisedStaging({root,packageName:'cli',platform:'mac',source:revision});
+    const platform = process.platform === 'win32' ? 'win' : 'mac';
+    const live=authority.supervisedStaging({root,packageName:'cli',platform,source:revision});
     pairedDesktopPipeline = !live.branch && live.pairedDesktop === true;
     const macBranch = live.branch === 'staging-mac' || live.branch === 'mac';
     const windowsBranch = live.branch === 'staging-windows' || live.branch === 'windows';
     if (macBranch || windowsBranch) {
       need(advancePlatform === undefined && stagingIteration === undefined, 'RELEASE_STAGING_PLATFORM');
       stagingPlatform = macBranch ? 'mac' : 'win';
+      need(stagingPlatform === platform, 'RELEASE_STAGING_PLATFORM');
     }
     const tooling=require('./npm-desktop-runtime-release.cjs').capturePublicationSource(root,revision,process.env.AGLIT_DEPLOY_CONFIG_ROOT||root,false,true);
     stagingSourceSelection={assertUnchanged(){live.assertUnchanged();tooling();}};
