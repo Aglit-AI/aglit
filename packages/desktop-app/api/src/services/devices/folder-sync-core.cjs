@@ -515,7 +515,6 @@ class FolderSyncCore {
     const operation=previous.catch(()=>{}).then(async()=>{
       reportSyncEnginePhase('queue-wait',queuedAt);
       const admissionStarted=syncEngineTimingEnabled?performance.now():0;
-      await this.authorize(record.scope);
       const current=await this.shared(record.scope,record.folder.id);
       if(JSON.stringify(current)!==JSON.stringify(record))throw Error('Folder configuration changed');
       reportSyncEnginePhase('lock-admission',admissionStarted);

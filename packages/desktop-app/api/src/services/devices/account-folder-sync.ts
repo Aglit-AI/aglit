@@ -1,3 +1,4 @@
+import { folderSyncJson } from './folder-sync-response';
 import { watch, type FSWatcher } from 'node:fs';
 import { projectFolderName, type AglitProjectDrive } from './aglit-project-drive.cjs';
 import { realpath } from 'node:fs/promises';
@@ -58,12 +59,11 @@ export class AccountFolderSync {
     const response=await fetch(url,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
       headers:{...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),'content-type':'application/json'},
       ...(body?{body:JSON.stringify(body)}:{})});
-    const reader=response.body?.getReader();if(!reader)throw Error('Account folder registry unavailable');
-    const chunks:Uint8Array[]=[];let size=0;
-    try{for(;;){const n=await reader.read();if(n.done)break;size+=n.value.length;if(size>4*1024*1024)throw Error('Account folder metadata is too large');chunks.push(n.value);}}
-    finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
-    if(!response.ok)throw Error('Account folder registry rejected the request (HTTP '+response.status+')');
-    const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if(!response.ok){
+      await response.body?.cancel();
+      throw Error('Account folder registry rejected the request (HTTP '+response.status+')');
+    }
+    const result=await folderSyncJson(response,4*1024*1024,'Account folder metadata');
     const current=await currentModelOwner(this.storage);
     if(current.ownerId!==owner.ownerId||current.sessionId!==owner.sessionId)throw Error('Synchronization account changed');
     return {owner,result};
@@ -312,12 +312,7 @@ export class AccountFolderSync {
     if(!employee||employee.until<Date.now()){
       const roster=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint),'listAgents',{},AbortSignal.timeout(15000),authentication);
       if(!roster.ok){await roster.body?.cancel();throw Error('Private peer employee discovery denied (HTTP '+roster.status+')');}
-      const reader=roster.body?.getReader();if(!reader)throw Error('Missing private peer employee inventory');
-      const chunks:Uint8Array[]=[];let size=0;
-      try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
-        if(size>262144)throw Error('Private peer employee inventory exceeds limits');chunks.push(next.value);}}
-      finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
-      const view=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const view=await folderSyncJson(roster,256*1024,'Private peer employee inventory');
       const installed=view.installedEmployeeId??(Array.isArray(view.agents)&&view.agents.length===1?view.agents[0]?.id:undefined);
       if(typeof installed!=='string'||!installed||installed.length>128||!Array.isArray(view.agents)||view.agents.length>100||
         !view.agents.some((value:{id?:unknown})=>value?.id===installed))throw Error('Original installed peer employee unavailable');
@@ -325,12 +320,7 @@ export class AccountFolderSync {
     }
     const response=await requestPrivateDevice(privateAccountDeviceChannel(this.storage,endpoint,{employeeId:employee.id}),
       'exchangeFolderSync',{...input as Record<string,unknown>,account_group_id:record.folder.account_group_id},AbortSignal.timeout(60000),authentication);
-    const reader=response.body?.getReader();if(!reader)throw Error('Missing private folder response');
-    const chunks:Uint8Array[]=[];let size=0;
-    try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
-      if(size>512*1024)throw Error('Private folder response exceeds limits');chunks.push(next.value);}}
-    finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
-    const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const result=await folderSyncJson(response,512*1024,'Private folder response');
     if(!response.ok){
       const reason=typeof result?.error==='string'&&/^[A-Za-z ;]{1,160}$/.test(result.error)?': '+result.error:'';
       throw Error('Private tunnel rejected folder synchronization (HTTP '+response.status+')'+reason);
