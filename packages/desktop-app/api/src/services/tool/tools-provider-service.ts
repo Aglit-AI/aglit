@@ -103,7 +103,8 @@ export class ToolsProviderService extends ToolRegistry {
    * Called lazily before operations that might need it.
    */
   protected isToolEnabled(tool: ProviderTool): boolean {
-    return !getToolSchema(tool.id)?.isRetired &&
+    return !isRetiredCustomTool(tool.id) && !isRetiredCustomTool(tool.name) &&
+      !getToolSchema(tool.id)?.isRetired &&
       (areCustomToolsEnabled() || !isCustomToolIdentifier(tool.name || tool.id));
   }
 
