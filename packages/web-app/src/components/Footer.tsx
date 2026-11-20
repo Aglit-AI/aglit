@@ -62,10 +62,12 @@ function SocialBrandIcon({ linkKey }: { linkKey: string }) {
 export function Footer({ fixed = false, homepage = false }: FooterProps) {
   const { t } = useTypedTranslation();
   const positionClasses = fixed ? 'fixed bottom-0 left-0 right-0 z-20' : 'relative z-10';
+  // Safari samples the fixed footer's solid background for the bottom toolbar.
+  const appearanceClasses = homepage ? 'aglit-home-footer' : 'backdrop-blur-md';
 
   return (
     <footer
-      className={`${positionClasses} ${homepage ? 'aglit-home-footer' : ''} aglit-editorial-footer flex-shrink-0 border-t border-black/10 bg-white/86 py-5 text-black backdrop-blur-md`}
+      className={`${positionClasses} ${appearanceClasses} aglit-editorial-footer flex-shrink-0 border-t border-black/10 bg-white/86 py-5 text-black`}
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="home-page__footer grid grid-cols-1 items-center gap-3 text-black/54 md:grid-cols-[1fr_auto_1fr] md:gap-4">
