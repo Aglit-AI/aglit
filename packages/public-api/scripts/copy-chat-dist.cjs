@@ -379,6 +379,8 @@ if (shouldBuildDesktopBundle) {
     // The outer managed rollout intentionally uses a small heap. The Vite chat build has a
     // higher measured floor, so inherit unrelated Node flags while raising any lower heap cap.
     NODE_OPTIONS: ensureMinimumOldSpace(process.env.NODE_OPTIONS, minimumOldSpaceMb),
+    // A daemon started here outlives the release build inside its workspace.
+    NX_DAEMON: 'false',
     ...(isolatedDesktopBuildDir
       ? {
           AGLIT_VITE_BUILD_OUT_DIR: 'dist-remote-access',
