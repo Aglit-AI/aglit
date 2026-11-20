@@ -58,6 +58,11 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
       <label className="block">
         <span className="sr-only">Your clarification</span>
         <textarea value={answer} onChange={event => setAnswer(event.target.value)} disabled={busy}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            if (!event.repeat && !busy && answer.trim()) event.currentTarget.form?.requestSubmit();
+          }}
           rows={2} className="block w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-base text-neutral-950 focus:border-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-400"
           placeholder="Write your answer…" />
       </label>
@@ -70,7 +75,7 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
           className="min-h-10 rounded-lg px-3 text-sm font-medium text-neutral-600 hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400">Skip</button>}
       </div>
     </form> : action?.userInputRequest ?
-      <div><NativeUserInputCard request={action.userInputRequest} onAnswer={submit} />
+      <div><NativeUserInputCard request={action.userInputRequest} onAnswer={submit} answerInPlace />
         {onSkip && <button type="button" disabled={busy} onClick={onSkip} className="min-h-10 rounded-lg px-3 text-sm text-neutral-600 hover:bg-neutral-100">Skip</button>}</div> : null}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;

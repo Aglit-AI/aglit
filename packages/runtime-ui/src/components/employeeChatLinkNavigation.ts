@@ -44,7 +44,7 @@ export const openWindowedChat = (chat: MiniChatDescriptor): void => {
     });
     return;
   }
-  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
+  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true, highlight: true });
   if (current.deviceId === chat.deviceId && current.sessionId === chat.sessionId) {
     // The expanded route excludes this identity from the dock. Return it to
     // the windowed layout before the dock consumes the reveal request.
