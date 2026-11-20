@@ -12,7 +12,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { LocalModelConnection, ModelAccountQuotaSnapshot } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
-import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
+import { CodexAccountAuthorizationError, readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
 import { ensureModelPythonRuntime } from '../api/src/utils/model-python-runtime';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -43,7 +43,8 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       return bytes;
     } catch (error) { bytes.fill(0); throw error; }
   };
-  const freshCredential = async () => {
+  const revisionOf = (token: string) => createHash('sha256').update(token).digest('hex');
+  const freshCredential = async (rejectedRevision?: string) => {
     await assertOwner(); const bytes = await readCredential();
     const identity = admittedIdentity;
     if (!identity) { bytes.fill(0); throw Error('Original Codex account identity unavailable'); }
@@ -51,7 +52,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       const { codexAccessTokenExpiresSoon } = await import('../../model-proxy-service/src/server');
       const tokens = parseCustomerCodexSessionCredential(bytes, identity.accountId);
       // A fresh credential is a read; only rotation needs the exclusive owner.
-      if (!codexAccessTokenExpiresSoon(tokens.access_token)) {
+      if (!codexAccessTokenExpiresSoon(tokens.access_token) && revisionOf(tokens.access_token) !== rejectedRevision) {
         await assertOwner();
         return bytes;
       }
@@ -82,7 +83,16 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       } };
     const session = accountLifetime ? await acquireRetainedCustomerCodexSession(dependencies, accountLifetime)
       : await acquireCustomerCodexSession(dependencies);
-    try { return await session.credential(); } finally { if (!accountLifetime) await session.close(); }
+    try {
+      if (rejectedRevision) {
+        const latest = await session.credential();
+        try {
+          const token = parseCustomerCodexSessionCredential(latest, identity.accountId).access_token;
+          if (revisionOf(token) === rejectedRevision && !await session.refresh()) throw new CodexAccountAuthorizationError();
+        } finally { latest.fill(0); }
+      }
+      return await session.credential();
+    } finally { if (!accountLifetime) await session.close(); }
   };
   // Exact-model execution uses the saved account. Codex decides model access.
   let models: { id: string; name: string }[];
@@ -97,6 +107,13 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       else {
         let pending=catalogReads.get(key);
         if(!pending){const bytes=Buffer.from(credential);pending=readCodexAccountModels(bytes,AbortSignal.timeout(15000),assertOwner)
+          .catch(async error => {
+            if (!(error instanceof CodexAccountAuthorizationError)) throw error;
+            const rejected = parseCustomerCodexSessionCredential(bytes, admittedIdentity!.accountId);
+            const renewed = await freshCredential(revisionOf(rejected.access_token));
+            try { return await readCodexAccountModels(renewed, AbortSignal.timeout(15000), assertOwner); }
+            finally { renewed.fill(0); }
+          })
           .then(view=>{if(catalogs.size>=32)catalogs.delete(catalogs.keys().next().value!);catalogs.set(key,{models:view.models,until:Date.now()+60000});return view.models})
           .finally(()=>{bytes.fill(0);catalogReads.delete(key)});catalogReads.set(key,pending);}
         models=await pending;
@@ -119,14 +136,22 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     } finally { credential.fill(0); }
   };
   const readAccount = async () => {
-      const binding = await readBinding();
+      let binding = await readBinding();
+      let quota: ModelAccountQuotaSnapshot | undefined;
+      const available = models.length > 0 && await codexAccountQuotaAvailable(binding, assertOwner, sample => { quota = sample; }, async () => {
+        const renewed = await freshCredential(revisionOf(binding.apiKey));
+        try {
+          const token = parseCustomerCodexSessionCredential(renewed, binding.upstreamAccountId).access_token;
+          binding = { ...binding, apiKey: token };
+          return token;
+        }
+        finally { renewed.fill(0); }
+      });
       let expiresAt: number | undefined;
       try { const claims = JSON.parse(Buffer.from(binding.apiKey.split('.')[1], 'base64url').toString('utf8'));
         if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) expiresAt = claims.exp * 1000;
       } catch { /* Claims only determine skipping, never admission. */ }
-      let quota: ModelAccountQuotaSnapshot | undefined;
-      const available = models.length > 0 && await codexAccountQuotaAvailable(binding, assertOwner, sample => { quota = sample; });
-      return { ownerId, id: accountId, revision: createHash('sha256').update(binding.apiKey).digest('hex'),
+      return { ownerId, id: accountId, revision: revisionOf(binding.apiKey),
         available, expiresAt, quota, upstreamAccountId: binding.upstreamAccountId, models: models.map(value => value.id) };
   };
   const account = await readAccount();
@@ -159,7 +184,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     ...(quota ? { quota } : {}),
     models: models.map(value => ({ ...value, provider: 'codex' })),
     async readCredential(model) {
-      await assertOwner(); const binding = await readBinding(); const account = await readAccount();
+      await assertOwner(); const account = await readAccount(); const binding = await readBinding();
       if (!account.available || !binding.models.some(value => value.id === model) || (account.expiresAt ?? Infinity) <= Date.now()) throw Error('Current Codex credential unavailable');
       return { ...binding, expiresAt: account.expiresAt };
     },
@@ -171,7 +196,15 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       const transport = createLiteLLMAccountTransport({ ownerId, accountId, provider: 'codex',
         python: getVenvPythonPath('litellm'), prepare: ensureModelPythonRuntime, signal: lifetime.signal, assertOwner, readBinding });
       try {
-        const result = await transport.dispatch(Buffer.from(JSON.stringify(request)), signal);
+        const body = Buffer.from(JSON.stringify(request));
+        let result = await transport.dispatch(body, signal);
+        if (result.response.status === 401 && result.rejectedRevision) {
+          await result.release();
+          signal.throwIfAborted();
+          const renewed = await freshCredential(result.rejectedRevision);
+          renewed.fill(0);
+          result = await transport.dispatch(body, signal);
+        }
         if (result.response.status === 429) invalidateCodexAccountQuota(ownerId, accountId, current.upstreamAccountId);
         // Return failures to the owning pool so it can rotate before exposing a stream.
         return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };

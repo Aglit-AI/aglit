@@ -176,6 +176,7 @@ const LOCAL_POOL_OUTAGE_GRACE_MS = 60_000;
 type ConfirmedPool = { snapshot: PoolSnapshot; confirmedAt: number };
 const confirmedPools = new WeakMap<FileStorageManager, {
   scope: string;
+  teamId: string;
   confirmed?: ConfirmedPool;
   pending?: Promise<ConfirmedPool>;
   retryAt?: number;
@@ -193,20 +194,41 @@ export async function createTeamPoolConnection(deps: {
   storage: FileStorageManager;
   owner: Owner;
   assertOwner(): Promise<void>;
+  readOwnerToken?(): Promise<string>;
   local: LocalAccounts;
   acquireNativeVoice(connectionId: string): Promise<NativeVoiceAccount>;
   connectionId?: string;
 }): Promise<LocalModelConnection | undefined> {
   const { storage, owner, assertOwner } = deps;
   const deviceId = getLocalSessionDeviceId();
-  const enrollment = await currentEnrollmentTeam(storage, deviceId);
-  if (!enrollment) return;
-  const { teamId } = enrollment;
-  const id = teamPoolId(teamId);
-  if (deps.connectionId && deps.connectionId !== id) return;
-  const cacheScope = JSON.stringify([owner.ownerId, owner.sessionId, id, deviceId]);
+  const cacheScope = JSON.stringify([owner.ownerId, owner.sessionId, deviceId]);
   const previous = confirmedPools.get(storage);
-  const cache = previous?.scope === cacheScope ? previous : { scope: cacheScope };
+  let directoryUnavailable = false;
+  let enrollment: Awaited<ReturnType<typeof currentEnrollmentTeam>>;
+  try {
+    enrollment = await currentEnrollmentTeam(storage, deviceId);
+  } catch (error) {
+    if (!transientPoolFailure(error)) {
+      confirmedPools.delete(storage);
+      throw error;
+    }
+    if (!previous?.confirmed || previous.scope !== cacheScope || deps.connectionId !== teamPoolId(previous.teamId) ||
+        Date.now() - previous.confirmed.confirmedAt >= LOCAL_POOL_OUTAGE_GRACE_MS) throw error;
+    await assertOwner();
+    directoryUnavailable = true;
+    enrollment = { teamId: previous.teamId, computers: [] };
+  }
+  if (!enrollment) {
+    confirmedPools.delete(storage);
+    return;
+  }
+  const { teamId, computers } = enrollment;
+  const id = teamPoolId(teamId);
+  const cache = previous?.scope === cacheScope && previous.teamId === teamId ? previous : { scope: cacheScope, teamId };
+  if (deps.connectionId && deps.connectionId !== id) {
+    if (cache !== previous) confirmedPools.delete(storage);
+    return;
+  }
   confirmedPools.set(storage, cache);
 
   const readPool = async (allowCachedLocal = false) => {
@@ -216,13 +238,24 @@ export async function createTeamPoolConnection(deps: {
       ...confirmed.snapshot, accounts: confirmed.snapshot.accounts.filter(ref => ref.deviceId === deviceId),
     });
     const cachedLocal = async () => {
-      if ((await currentEnrollmentTeam(storage, deviceId))?.teamId !== teamId) return;
+      try {
+        if ((await currentEnrollmentTeam(storage, deviceId))?.teamId !== teamId) {
+          cache.confirmed = undefined;
+          return;
+        }
+      } catch (error) {
+        if (!transientPoolFailure(error)) {
+          cache.confirmed = undefined;
+          throw error;
+        }
+      }
       await assertOwner();
+      if (confirmedPools.get(storage) !== cache || getLocalSessionDeviceId() !== deviceId) return;
       if (cache.confirmed && Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_OUTAGE_GRACE_MS)
         return localOnly(cache.confirmed);
     };
     if (allowCachedLocal && cache.confirmed) {
-      if ((cache.retryAt ?? 0) > Date.now()) {
+      if (directoryUnavailable || (cache.retryAt ?? 0) > Date.now()) {
         const cached = await cachedLocal();
         if (cached) return cached;
       } else if (Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_FRESH_MS) {
@@ -232,7 +265,7 @@ export async function createTeamPoolConnection(deps: {
     const pending = cache.pending ??= (async () => {
       if ((await currentEnrollmentTeam(storage, deviceId, 'required'))?.teamId !== teamId)
         throw Error('Model Account Pool enrollment changed');
-      const snapshot = await readTeamAccountPool(owner.token, teamId);
+      const snapshot = await readTeamAccountPool(deps.readOwnerToken ? await deps.readOwnerToken() : owner.token, teamId);
       await assertOwner();
       cache.retryAt = undefined;
       return cache.confirmed = { snapshot, confirmedAt: Date.now() };
@@ -258,7 +291,7 @@ export async function createTeamPoolConnection(deps: {
   const snapshot = await readPool(true);
   const refKey = (ref: AccountRef) => JSON.stringify([ref.deviceId, ref.connectionId]);
   const channel = (target: string) => {
-    const peer = enrollment.computers.find(computer => computer.deviceId === target);
+    const peer = computers.find(computer => computer.deviceId === target);
     if (!peer) throw Error('Team computer is unavailable');
     const identity_fingerprint = createHash('sha256').update(createPublicKey(peer.publicKey).export({ type: 'spki', format: 'der' })).digest('hex');
     return privateAccountDeviceChannel(storage, { device_id: target, identity_fingerprint }, undefined, async () => {

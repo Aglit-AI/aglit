@@ -27,7 +27,8 @@ export function invalidateCodexAccountQuota(ownerId: string, accountId: string, 
 export async function codexAccountQuotaAvailable(
   binding: { ownerId: string; accountId: string; apiKey: string; upstreamAccountId?: string },
   assertOwner: () => Promise<unknown>,
-  observe?: (sample: ModelAccountQuotaSnapshot) => void
+  observe?: (sample: ModelAccountQuotaSnapshot) => void,
+  refreshRejectedToken?: () => Promise<string>
 ): Promise<boolean> {
   await assertOwner();
   const key = keyFor(binding.ownerId, binding.accountId);
@@ -52,11 +53,18 @@ export async function codexAccountQuotaAvailable(
   entry.pending = (async () => {
     let available = false;
     try {
-      const response = await fetch('https://chatgpt.com/backend-api/wham/usage', {
+      const readUsage = (token: string) => fetch('https://chatgpt.com/backend-api/wham/usage', {
         redirect: 'error', signal: AbortSignal.timeout(5000),
-        headers: { authorization: 'Bearer ' + binding.apiKey,
+        headers: { authorization: 'Bearer ' + token,
           ...(binding.upstreamAccountId ? { 'ChatGPT-Account-ID': binding.upstreamAccountId } : {}) },
       });
+      let response = await readUsage(binding.apiKey);
+      if (response.status === 401 && refreshRejectedToken) {
+        await response.body?.cancel();
+        const renewed = await refreshRejectedToken();
+        await assertOwner();
+        response = await readUsage(renewed);
+      }
       if (!response.ok) { await response.body?.cancel(); return; }
       const reader = response.body?.getReader();
       if (!reader) return;
@@ -71,8 +79,15 @@ export async function codexAccountQuotaAvailable(
       const status = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const limit = status?.rate_limit;
       const windows = [limit?.primary_window, limit?.secondary_window].filter(Boolean);
-      available = limit?.allowed === true && limit.limit_reached === false && windows.length > 0 &&
+      const planAvailable = limit?.allowed === true && limit.limit_reached === false && windows.length > 0 &&
         windows.every(window => typeof window.used_percent === 'number' && Number.isFinite(window.used_percent) && window.used_percent >= 0 && window.used_percent < 100);
+      // The plan window and prepaid credits are separate funding sources.
+      const credits = status?.credits;
+      const balance = typeof credits?.balance === 'string' && /^\d+(?:\.\d+)?$/.test(credits.balance)
+        ? Number(credits.balance) : credits?.balance;
+      const creditsAvailable = credits?.has_credits === true && credits.overage_limit_reached !== true &&
+        (credits.unlimited === true || (Number.isFinite(balance) && balance > 0));
+      available = planAvailable || creditsAvailable;
       const checkedAt = Date.now();
       const sample: ModelAccountQuotaSnapshot['windows'] = [];
       for (const window of windows) {
