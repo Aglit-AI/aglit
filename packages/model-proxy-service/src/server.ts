@@ -2793,6 +2793,7 @@ type CodexAuthJson = {
   tokens?: {
     access_token?: unknown;
     refresh_token?: unknown;
+    id_token?: unknown;
     expires_at?: unknown;
   };
   last_refresh?: unknown;
@@ -2930,7 +2931,8 @@ const refreshCodexAuthTokenDirect = async (
       signal: controller.signal,
     });
   } catch (error) {
-    if (!persist) console.warn('[ModelProxy] Direct Codex auth token refresh failed', {
+    if (persist) console.warn('[CodexRefresh] Provider exchange unavailable');
+    else console.warn('[ModelProxy] Direct Codex auth token refresh failed', {
       message: error instanceof Error ? error.message : String(error),
     });
     return false;
@@ -2938,7 +2940,11 @@ const refreshCodexAuthTokenDirect = async (
     clearTimeout(timeout);
   }
 
-  if (persist && !response.ok) { await response.body?.cancel(); return false; }
+  if (persist && !response.ok) {
+    await response.body?.cancel();
+    console.warn('[CodexRefresh] Provider rejected refresh', { status: response.status });
+    return false;
+  }
   const text = await response.text().catch(() => '');
   if (!response.ok) {
     const errorSummary = summarizeErrorBody(text);
@@ -2949,7 +2955,7 @@ const refreshCodexAuthTokenDirect = async (
     return false;
   }
 
-  let payload: { access_token?: unknown; refresh_token?: unknown } = {};
+  let payload: { access_token?: unknown; refresh_token?: unknown; id_token?: unknown } = {};
   try {
     payload = text ? JSON.parse(text) : {};
   } catch {
@@ -2970,6 +2976,8 @@ const refreshCodexAuthTokenDirect = async (
     tokens: {
       ...(authJson.tokens || {}),
       access_token: accessToken,
+      ...(typeof payload.id_token === 'string' && payload.id_token.trim()
+        ? { id_token: payload.id_token.trim() } : {}),
       refresh_token:
         typeof payload.refresh_token === 'string' && payload.refresh_token.trim()
           ? payload.refresh_token.trim()
@@ -2985,7 +2993,8 @@ const refreshCodexAuthTokenDirect = async (
     } finally { bytes.fill(0); }
     return true;
   } catch (error) {
-    if (!persist) console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
+    if (persist) console.warn('[CodexRefresh] Rotated credential failed native binding or write validation');
+    else console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
       message: error instanceof Error ? error.message : String(error),
     });
     return false;
