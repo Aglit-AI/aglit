@@ -114,6 +114,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
     gcTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     retry: false,
+    retryOnMount: false,
     queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
       (await loadPresentation(row, signal)) ?? null,
   });
