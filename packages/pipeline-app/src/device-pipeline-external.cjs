@@ -210,7 +210,6 @@ function createExternalNodeService(deps,options){
       previous.reason='Source attempt cancelled before native preparation';
       saveRow(previous);index.active=index.active.filter(id=>id!==previous.id);save();return previous;
     }
-    if(Object.keys(index.requests).length>=1000||index.active.length>=64)throw Error('Native receipt limit reached');
     const row={...copy(input),id:crypto.randomUUID(),request:copy(input),verified:copy(verified),requestSha256,sourceDeviceId:grant.sourceDeviceId,targetDeviceId:grant.targetDeviceId,status:'preparing',executionStarted:false,createdAt:instant(),packagePath:path.posix.dirname(path.posix.dirname(grant.configPath))};
     if(cancelBeforeStart){row.status='failed';row.closureConfirmed=true;row.completedAt=instant();row.reason='Source attempt cancelled before native preparation';}
     // Save the terminal row before its deduplication index. A successful reply
