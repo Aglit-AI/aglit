@@ -17,7 +17,7 @@ async function readWaitingChat(row: Pick<Reply, 'deviceId' | 'employeeId' | 'ses
   if (!chat.sessionContext.awaitingUserMessage ||
       [...(chat.pendingApprovals ?? []), chat.pausedAction].some(item =>
         item?.type === 'manual' && item.status === 'pending')) {
-    throw new Error('This reply request has changed. Refresh Notifications to see the current request.');
+    throw new Error('This reply request has changed. Reopen Notifications to see the current request.');
   }
   return chat;
 }
@@ -63,7 +63,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip }: {
       const inventory = await runtimeAPI.listApprovalOversight(sessionId, employeeId, { deviceId });
       if (!inventory.items?.some(item => item.kind === 'reply' && item.id === row.id &&
           item.deviceId === deviceId && item.employeeId === employeeId && item.sessionId === sessionId)) {
-        throw new Error('This reply request has changed. Refresh Notifications to see the current request.');
+        throw new Error('This reply request has changed. Reopen Notifications to see the current request.');
       }
       if (submission.current?.text !== text) submission.current = { text, id: crypto.randomUUID() };
       const client = new RuntimeAPI({ context: 'remote', employeeId, sessionId });
