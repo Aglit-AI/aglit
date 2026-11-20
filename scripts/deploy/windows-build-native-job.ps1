@@ -82,14 +82,14 @@ public static class AglitWindowsPackageBuildJob {
  }
  public static void WriteBytes(string path,byte[] bytes){using(var handle=new Microsoft.Win32.SafeHandles.SafeFileHandle(PrivateCreate(path,0x40000000,false),true))using(var f=new FileStream(handle,FileAccess.Write,4096,false)){f.Write(bytes,0,bytes.Length);f.Flush(true);}}
  static void Write(string path,string value){WriteBytes(path,new UTF8Encoding(false).GetBytes(value+"\n"));}
- public static Result Run(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha){
-  return RunOwned(app,args,directory,capsule,environment,ownerPid,ownerBirth,operationId,originSha,false);
+ public static Result Run(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha,bool normalPriority=false){
+  return RunOwned(app,args,directory,capsule,environment,ownerPid,ownerBirth,operationId,originSha,false,normalPriority);
  }
  public static Result RunCompiler(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha){
   Need(String.Equals(Path.GetFileName(app),"cl.exe",StringComparison.OrdinalIgnoreCase));
   return RunOwned(app,args,directory,capsule,environment,ownerPid,ownerBirth,operationId,originSha,true);
  }
- static Result RunOwned(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha,bool compilerLifetime){
+ static Result RunOwned(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha,bool compilerLifetime,bool normalPriority=false){
   IntPtr job=IntPtr.Zero,parent=IntPtr.Zero,attributes=IntPtr.Zero,handles=IntPtr.Zero,env=IntPtr.Zero,input=IntPtr.Zero,outFile=IntPtr.Zero,errFile=IntPtr.Zero;PI child=new PI();bool initialized=false,assigned=false,drained=false;
   try{
    parent=OpenProcess(0x101000,false,ownerPid);Need(Valid(parent)&&Birth(parent)==ownerBirth);
@@ -101,7 +101,10 @@ public static class AglitWindowsPackageBuildJob {
    var command=new StringBuilder("\""+app+"\"");foreach(string arg in args){Need(arg.IndexOf('"')<0&&arg.IndexOf('\0')<0&&!arg.EndsWith("\\",StringComparison.Ordinal));command.Append(" \"").Append(arg).Append("\"");}Need(command.Length<=16384);
    SIX startup=new SIX();startup.Startup.Size=Marshal.SizeOf(typeof(SIX));startup.Startup.Flags=0x100;startup.Startup.Input=input;startup.Startup.Output=outFile;startup.Startup.Error=errFile;startup.Attributes=attributes;
    // Suspended + explicit inherited handle list. Neither breakaway flag is set.
-   Need(CreateProcess(app,command,IntPtr.Zero,IntPtr.Zero,true,0x08080404,env,directory,ref startup,out child));
+   // The Host compiler verifies Normal priority on its canonical Windows queues.
+   const uint NORMAL_PRIORITY_CLASS=0x20;
+   uint creationFlags=0x08080404u | (normalPriority?NORMAL_PRIORITY_CLASS:0u);
+   Need(CreateProcess(app,command,IntPtr.Zero,IntPtr.Zero,true,creationFlags,env,directory,ref startup,out child));
    Need(AssignProcessToJobObject(job,child.Process));assigned=true;long childBirth=Birth(child.Process);
    Write(Path.Combine(capsule,"windows-build-job-child.json"),"{\"kind\":\"aglit-original-windows-build-job-child-v1\",\"version\":1,\"operationId\":\""+operationId+"\",\"originSha256\":\""+originSha+"\",\"childPid\":"+child.Pid+",\"childBirth\":\""+childBirth+"\",\"assignedBeforeResume\":true}");
    Need(Birth(parent)==ownerBirth&&ResumeThread(child.Thread)==1);
@@ -124,7 +127,7 @@ public static class AglitWindowsPackageBuildJob {
  $environment=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
  foreach($p in $r.environment.PSObject.Properties){Need ($p.Value-is[string]);$environment.Add($p.Name,$p.Value)}
  $arguments=@((Join-Path $r.sourceRoot 'scripts\deploy\with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',$r.node,(Join-Path $r.sourceRoot 'scripts\dev\low-resource-run.js'),'--',$r.node,(Join-Path $r.sourceRoot 'scripts\deploy\build-github-package.cjs'),'--inside',$r.packageName,'win','--windows-signing-policy',$r.policy)
- $result=[AglitWindowsPackageBuildJob]::Run($r.node,[string[]]$arguments,$r.sourceRoot,$r.capsule,$environment,$r.requesterPid,[long]$owner.birth,$r.operationId,$r.originSha256)
+ $result=[AglitWindowsPackageBuildJob]::Run($r.node,[string[]]$arguments,$r.sourceRoot,$r.capsule,$environment,$r.requesterPid,[long]$owner.birth,$r.operationId,$r.originSha256,($r.packageName -ceq 'host-app'))
  Need ($result.JobEmptyVerified-and$result.AssignedBeforeResume)
  $logs=@();foreach($name in @('windows-build.stdout','windows-build.stderr')){$p=Join-Path $r.capsule $name;$h=Hold $p $false $true;$b=[IO.File]::ReadAllBytes($p);Need ($b.Length-le65536);if($b.Length){Need ($h.Digest($b.Length)-ceq[AglitPublicationRetirement]::Hash($b))}else{$h.Current()};$logs+=,$b}
  Need ($logs[0].Length+$logs[1].Length-le65536)
