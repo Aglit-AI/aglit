@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
@@ -600,6 +600,30 @@
       "matchOffset": 20,
       "matchBytes": 37,
       "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "enterprise-sales-link-label",
+      "category": "email-address",
+      "sourcePath": "packages/root-workspace/skills/agentic-dev-swarm/SKILL.md",
+      "sourceSnippet": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "sourceSnippetSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "context": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "contextSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "matchOffset": 41,
+      "matchBytes": 14,
+      "matchSha256": "576350bbf710ae231252665444bb6b4b401d5a3693b5cb08160241edc5ce9abc"
+    },
+    {
+      "role": "enterprise-sales-mailto-target",
+      "category": "email-address",
+      "sourcePath": "packages/root-workspace/skills/agentic-dev-swarm/SKILL.md",
+      "sourceSnippet": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "sourceSnippetSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "context": "For enterprise self-hosted sales, email [sales@aglit.ai](mailto:sales@aglit.ai).",
+      "contextSha256": "63e239987f7dc84f2d9f5db249a2052e1dacdd0cc3e3d712709305103b16d1aa",
+      "matchOffset": 64,
+      "matchBytes": 14,
+      "matchSha256": "576350bbf710ae231252665444bb6b4b401d5a3693b5cb08160241edc5ce9abc"
     }
   ]
 }
