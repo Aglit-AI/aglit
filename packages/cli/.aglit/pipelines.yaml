@@ -1,5 +1,11 @@
 version: 1
 name: Desktop and CLI
+# Mac and Windows release independently. Each lane builds its Desktop app,
+# deploys Staging and publishes its own Staging CLI (staging-<platform> tag).
+# After Promote it deploys Desktop production and publishes its own production
+# CLI (latest-<platform> tag). Nothing joins the lanes, so one platform never
+# waits for or blocks the other. Installs and self-update follow the
+# platform tags (packages/cli/src/runtime-download.cjs, updates.cjs).
 stages:
   - parallel:
       mac:
@@ -11,26 +17,21 @@ stages:
         - id: staging-agle
           name: Staging (Mac)
           command: pnpm run deploy:staging
-          # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
-          # workflows:
-          #   - id: verify-staging-agle
-          #     name: Verify the Mac staging runtime
-          #     command: pnpm run deploy:staging-verify
-          #     retry: automatic
-          #     workingDirectory: packages/desktop-app
-          #     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
         - id: staging-cli
-          name: Publish Mac staging CLI
+          name: Staging CLI (Mac)
           command: pnpm run deploy:staging
-          # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
-          # workflows:
-          #   - id: verify-cli-staging
-          #     name: Verify Mac staging CLI
-          #     command: pnpm run deploy:staging-verify
-          #     retry: automatic
-          #     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        - id: production
+          name: Production (Mac)
+          command: pnpm run deploy
+          manualApproval: true
+          workingDirectory: packages/desktop-app
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        - id: production-cli
+          name: Production CLI (Mac)
+          command: pnpm run deploy:mac
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       windows:
         - id: build
@@ -38,89 +39,22 @@ stages:
           command: pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
-        # A new key prevents the retired manual gate from carrying forward.
         - id: staging-windows
           name: Staging (Windows)
           command: pnpm run deploy:staging
-          # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
-          # workflows:
-          #   - id: verify-staging
-          #     name: Verify the Windows staging runtime
-          #     command: pnpm run deploy:staging-verify
-          #     retry: automatic
-          #     workingDirectory: packages/desktop-app
-          #     employeeId: c539133b-97b3-4443-be69-dbdb77093857
           workingDirectory: packages/desktop-app
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
         - id: staging-cli
-          name: Publish Windows staging CLI
+          name: Staging CLI (Windows)
           command: pnpm run deploy:staging
-          # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
-          # workflows:
-          #   - id: verify-cli-staging
-          #     name: Verify Windows staging CLI
-          #     command: pnpm run deploy:staging-verify
-          #     retry: automatic
-          #     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-  - id: paired-cli-staging
-    name: Publish paired staging CLI
-    command: pnpm run deploy:staging
-    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-  # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
-  # - id: verify-paired-cli-staging
-  #   name: Verify paired staging CLI
-  #   command: pnpm run deploy:staging-verify
-  #   workflows:
-  #     - id: qa-mac
-  #       name: Mac npm installation, reconnect and self-update
-  #       acceptance:
-  #         target: cli
-  #       task:
-  #         employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-  #         message: |
-  #           Verify the paired CLI candidate from this run on the enrolled Mac runner.
-  #           Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
-  #           and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
-  #           Observe a real automatic update and verify every required functional journey, including the voice checks in
-  #           docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
-  #     - id: qa-windows
-  #       name: Windows npm installation, reconnect and self-update with SAC on
-  #       acceptance:
-  #         target: cli
-  #       task:
-  #         employeeId: c539133b-97b3-4443-be69-dbdb77093857
-  #         message: |
-  #           Verify the paired CLI candidate from this run on the enrolled Windows runner.
-  #           Follow the CLI lifecycle section of skills/aglit-remote-qa/references/pipeline-canary-acceptance.md
-  #           and packages/pipeline-app/src/pipeline-cli-acceptance.schema.json. Preserve the existing profile and access.
-  #           Observe a real automatic update and verify every required functional journey, including the voice checks in
-  #           docs/development/native-voice-chat-acceptance.md. Report missing native evidence as blocked.
-  #           Verify Smart App Control is enabled before and after the native check.
-  #   employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-  - parallel:
-      mac:
-        - id: production
-          name: Production (Mac)
-          command: pnpm run deploy
-          manualApproval: true
-          workingDirectory: packages/desktop-app
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-      windows:
         - id: production
           name: Production (Windows)
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
-  - id: production-cli
-    name: Promote the tested paired CLI to production
-    command: pnpm run deploy
-    manualApproval: true
-    # Paused 2026-11-19: workflows are off; only the final store/production step needs Promote.
-    # workflows:
-    #   - id: verify-production-cli
-    #     name: Verify the exact production CLI
-    #     command: pnpm run deploy:verify-production
-    #     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-    employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        - id: production-cli
+          name: Production CLI (Windows)
+          command: pnpm run deploy:windows
+          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

@@ -392,6 +392,9 @@ function stagingRuntimePending(error,revision,environment=process.env){
 }
 async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
+  const platformFlag = args.indexOf('--platform');
+  const releasePlatform = platformFlag >= 0 ? args[platformFlag + 1] : undefined;
+  if (platformFlag >= 0) { need(['mac', 'win'].includes(releasePlatform), 'RELEASE_PLATFORM'); args.splice(platformFlag, 2); }
   need(args.length === 0 || args.length === 1 && ['--check', '--verify', '--candidate', '--staging', '--staging-check', '--staging-verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const staging = args[0]?.startsWith('--staging') === true;
   let stagingPlatform = process.env.AGLIT_CLI_STAGING_PLATFORM;
@@ -411,20 +414,26 @@ async function main() {
   const authority=require('./pipeline-publication-source-admission.cjs');
   const supervised=staging&&authority.hasPipelineContext();
   if(supervised){
-    const platform = process.platform === 'win32' ? 'win' : 'mac';
-    const live=authority.supervisedStaging({root,packageName:'cli',platform,source:revision});
+    const live=authority.supervisedStaging({root,packageName:'cli',platform:process.platform === 'win32' ? 'win' : 'mac',source:revision});
     pairedDesktopPipeline = !live.branch && live.pairedDesktop === true;
     const macBranch = live.branch === 'staging-mac' || live.branch === 'mac';
     const windowsBranch = live.branch === 'staging-windows' || live.branch === 'windows';
     if (macBranch || windowsBranch) {
       need(advancePlatform === undefined && stagingIteration === undefined, 'RELEASE_STAGING_PLATFORM');
       stagingPlatform = macBranch ? 'mac' : 'win';
-      need(stagingPlatform === platform, 'RELEASE_STAGING_PLATFORM');
     }
     const tooling=require('./npm-desktop-runtime-release.cjs').capturePublicationSource(root,revision,process.env.AGLIT_DEPLOY_CONFIG_ROOT||root,false,true);
     stagingSourceSelection={assertUnchanged(){live.assertUnchanged();tooling();}};
   }
-  const tag = staging ? (stagingPlatform ? 'staging-' + require('./npm-runtime-contract.cjs').platformKey(stagingPlatform) : 'staging') : candidate ? 'cli-candidate' : 'latest';
+  // One platform's production release: its own version and tag, no shared state.
+  const productionPlatform = !staging && !check && !verify && !candidate ? releasePlatform : undefined;
+  need(releasePlatform === undefined || productionPlatform || staging && !stagingPlatform, 'RELEASE_PLATFORM');
+  if (staging && releasePlatform) stagingPlatform = releasePlatform;
+  const platformKey = value => require('./npm-runtime-contract.cjs').platformKey(value);
+  const tag = staging ? (stagingPlatform ? 'staging-' + platformKey(stagingPlatform) : 'staging')
+    : productionPlatform ? 'latest-' + platformKey(productionPlatform) : candidate ? 'cli-candidate' : 'latest';
+  // Staging and per-platform production publish a fresh version; shared production promotes a candidate.
+  const fresh = staging || Boolean(productionPlatform);
   if (staging && !supervised) {
     // Every package byte is read from this pushed revision, so unrelated shared
     // checkout edits are preserved and cannot enter the publication.
@@ -443,7 +452,7 @@ async function main() {
     }
   }
   let promotionCandidate;
-  if(!staging&&!candidate&&!check&&authority.hasPipelineContext()){const accepted=await require('./cli-device-acceptance.cjs').admit({sourceRoot:root,source:revision});try{await accepted.verify();promotionCandidate=accepted.candidate;}finally{await accepted.close();}}
+  if(!staging&&!candidate&&!check&&!productionPlatform&&authority.hasPipelineContext()){const accepted=await require('./cli-device-acceptance.cjs').admit({sourceRoot:root,source:revision});try{await accepted.verify();promotionCandidate=accepted.candidate;}finally{await accepted.close();}}
   const parent = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-cli');
   fs.mkdirSync(parent, {recursive: true, mode: 0o700});
   const directory = fs.mkdtempSync(path.join(parent, 'publication-'));
@@ -455,13 +464,23 @@ async function main() {
   const verifyMetadata = (value, expectedTag = tag) => {
     stagingSourceSelection?.assertUnchanged();
     registryMetadata(value, manifestForReadback, receiptForReadback, expectedTag);
-    if (staging) need(Object.entries(protectedTags).every(([name, version]) => value['dist-tags']?.[name] === version), 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
+    if (fresh) need(Object.entries(protectedTags).every(([name, version]) => value['dist-tags']?.[name] === version), 'RELEASE_STAGING_PROTECTED_TAG_CHANGED');
   };
   let manifestForReadback, receiptForReadback;
   try {
     const preparation = check && !staging ? {} : {revision};
     const manifest = prepare(stage, preparation);
     if(promotionCandidate?.tag==='staging')manifest.version=promotionCandidate.version;
+    if (productionPlatform) {
+      const target = productionPlatform === 'mac' ? { os: 'darwin', cpu: 'arm64' } : { os: 'win32', cpu: 'x64' };
+      need((manifest.os || ['darwin']).includes(target.os) && (manifest.cpu || ['arm64']).includes(target.cpu), 'RELEASE_PLATFORM_UNAVAILABLE');
+      manifest.os = [target.os]; manifest.cpu = [target.cpu];
+      manifest.bin = {aglit: 'bin/aglit.cjs'};
+      // The per-commit version keeps the platform tag moving forward.
+      manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', revision, true) +
+        '-production.' + revision.slice(0, 12) + '.' + platformKey(productionPlatform);
+      fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    }
     if (staging) {
       const cliCommand = process.env.AGLIT_CLI_COMMAND || (pairedDesktopPipeline ? 'aglit' : 'aglit-staging');
       need(['aglit', 'aglit-staging'].includes(cliCommand), 'RELEASE_CLI_COMMAND');
@@ -544,7 +563,7 @@ async function main() {
     }
     // Upload under a separate tag until the anonymous updater can download and
     // verify the package. npm can expose the manifest before the archive.
-    const uploadTag = staging ? tag + '-upload' : tag;
+    const uploadTag = fresh ? tag + '-upload' : tag;
     let registryConfigured = false;
     function authorizePublication() {
       if (registryConfigured) return;
@@ -582,13 +601,14 @@ async function main() {
     if (existing.ok) {
       const value = await existing.json();
       if (staging) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, ...(stagingPlatform ? {staging: value['dist-tags']?.staging} : {})};
+      if (productionPlatform) protectedTags = {latest: value['dist-tags']?.latest, canary: value['dist-tags']?.canary, staging: value['dist-tags']?.staging};
       previousStagingVersion = value['dist-tags']?.[tag];
       registryHasVersion = Boolean(value.versions?.[manifest.version]);
-      if (registryHasVersion && staging) {
+      if (registryHasVersion && fresh) {
         if (verify) verifyMetadata(value);
         if (await finishStaging(value)) return;
       }
-      if (registryHasVersion && !staging) {
+      if (registryHasVersion && !fresh) {
         registryMetadata(value, manifest, receipt, null);
         need(await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt), 'RELEASE_REGISTRY_ARCHIVE_READBACK');
         if (!candidate && !verify && value['dist-tags']?.latest !== manifest.version) {
@@ -599,16 +619,16 @@ async function main() {
         if (candidate) { await exposeCanaryCandidate(); candidateResult(manifest, receipt, revision); }
         console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, published: true, reused: true})); return;
       }
-    } else need(!staging && existing.status === 404, 'RELEASE_REGISTRY_READBACK');
+    } else need(!fresh && existing.status === 404, 'RELEASE_REGISTRY_READBACK');
     need(!verify || registryHasVersion, 'RELEASE_REGISTRY_VERSION_UNAVAILABLE');
-    need(candidate || staging, 'RELEASE_PAIRED_CANDIDATE_REQUIRED');
+    need(candidate || fresh, 'RELEASE_PAIRED_CANDIDATE_REQUIRED');
     const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
     if (!registryHasVersion && fs.existsSync(intentFile)) {
       const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
       need(previous.receipt?.integrity === receipt.integrity, 'RELEASE_RETAINED_PUBLICATION_DIFFERS');
       need(previous.accepted === true, 'RELEASE_RETAINED_PUBLICATION_UNCERTAIN');
     } else if (!registryHasVersion) {
-      if (staging) await require('./npm-desktop-runtime-release.cjs').publisherReady();
+      if (fresh) await require('./npm-desktop-runtime-release.cjs').publisherReady();
       if (assertPreviousStaging) assertPreviousStaging(await require('./npm-runtime-readiness.cjs').manifest('staging'));
       authorizePublication();
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
@@ -617,7 +637,7 @@ async function main() {
       fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
     }
     console.log(JSON.stringify({...receipt, sourceCommit: revision, candidate, tag, runtimePins: manifest.aglitDesktopRuntimeVersions, accepted: true, published: false, availability: 'registry scan pending'}));
-    if (!staging && require('./npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
+    if (!fresh && require('./npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
     // npm can delay availability while its own scanner runs. Never republish
     // after an accepted upload, or treat acceptance as a passing public check.
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -626,7 +646,7 @@ async function main() {
         const value = await response.json();
         if (value.versions?.[manifest.version]) {
           registryHasVersion = true;
-          if (staging) {
+          if (fresh) {
             if (await finishStaging(value)) return;
           } else if (await registryArchiveAvailable(value.versions[manifest.version], artifact, receipt)) {
             verifyMetadata(value);
