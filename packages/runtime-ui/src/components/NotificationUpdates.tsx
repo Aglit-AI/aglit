@@ -110,7 +110,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
   const presentation = useQuery({
     queryKey: ['notification-presentation', identityKey, account, row.id, row.attention],
     enabled: Boolean(row.attention?.eventId),
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
     gcTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     retry: false,
