@@ -35,21 +35,15 @@ function plannedOutputs(root, packageName, platform, suffix, allocation) {
   const customerOutput = packageName === 'host-app' ? path.join(root, 'release', 'customer-' + suffix) : null;
   return { workspace, outputDirectory: packageName === 'host-app' && platform === 'win' ? customerOutput : path.join(workspace, 'artifacts'), customerOutput, controllerOutput: packageName === 'host-app' ? path.join(root, 'packages/host-app/.build/customer-controller-' + suffix) : null };
 }
-function buildAssetNames(version, platform, packageName, environment, includeInstaller) {
-  const names = assetNames(version, platform, packageName, environment);
-  return platform === 'mac' && environment?.environment === 'staging' && !includeInstaller ? names.slice(1) : names;
-}
 function validateBuild(built, packageName, platform) {
   identity(packageName, platform);
   need(built && typeof built === 'object' && !Array.isArray(built) && Object.keys(built).filter(key=>key!=='aglitDesktopEnvironment').sort().join(',') === 'assets,continuous,directory,platform,source,version,windowsSigningPolicy' && (built.aglitDesktopEnvironment===undefined||packageName==='desktop-app'&&fields(built.aglitDesktopEnvironment,environmentSchema)) && built.platform === platform && /^[a-f0-9]{40}$/.test(built.source) && /^\d+\.\d+\.\d+$/.test(built.version) && typeof built.continuous === 'boolean' && buildSchema.properties.windowsSigningPolicy.enum.includes(built.windowsSigningPolicy) && (platform === 'win' || built.windowsSigningPolicy === 'signed') && typeof built.directory === 'string' && path.isAbsolute(built.directory) && path.normalize(built.directory) === built.directory && Array.isArray(built.assets), 'Exact native package build receipt required');
-  const names = buildAssetNames(built.version, platform, packageName, built.aglitDesktopEnvironment, built.assets.length === 3);
+  const names = assetNames(built.version, platform, packageName, built.aglitDesktopEnvironment);
   need(built.assets.length === names.length && built.assets.every((row, i) => row && Object.keys(row).sort().join(',') === 'name,sha256,size' && row.name === names[i] && Number.isSafeInteger(row.size) && row.size > 0 && /^[a-f0-9]{64}$/.test(row.sha256)), 'Exact native package asset receipt required');
 }
 async function assets(directory, version, packageName, platform, environment=selectedEnvironment(packageName)) {
   identity(packageName, platform);
-  const includeInstaller = platform === 'mac' && environment?.environment === 'staging' &&
-    fs.existsSync(path.join(directory, assetNames(version, platform, packageName, environment)[0]));
-  const held = await files.holdAssets(directory, buildAssetNames(version, platform, packageName, environment, includeInstaller), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
+  const held = await files.holdAssets(directory, assetNames(version, platform, packageName, environment), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
   try { return held.assets; } finally { held.close(); }
 }
 function assertBuildReservation(reference, packageName, platform, sourceRoot, source, resourceJobId) {
@@ -111,7 +105,7 @@ async function begin(options) {
       need(!closed && !published, 'Original pending package build required'); validateBuild(built, packageName, platform);
       need(JSON.stringify(built.aglitDesktopEnvironment)===JSON.stringify(environment),'Completed Desktop environment changed');
       need(built.source === source && built.version === version && built.directory === outputs.outputDirectory, 'Completed package build identity changed');
-      const names = buildAssetNames(version, platform, packageName, environment, built.assets.length === 3);
+      const names = assetNames(version, platform, packageName, environment);
       const held = await files.holdAssets(built.directory, names, (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
       try {
         need(JSON.stringify(held.assets) === JSON.stringify(built.assets), 'Completed package bytes differ from build receipt');

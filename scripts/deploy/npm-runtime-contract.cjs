@@ -45,7 +45,7 @@ function runtimeEvidence(value) {
   need(value.package === 'desktop-app' && value.platform === platform &&
     (environment === 'staging' || platform === 'mac' && environment === undefined), 'NPM_RUNTIME_STAGING_BUILD_CUSTODY');
   if (platform === 'mac' && environment === 'staging' && value.assets?.length === 2) {
-    const expected = release.assetNames(value.version, platform, value.package, value.aglitDesktopEnvironment).slice(1);
+    const expected = release.assetNames(value.version, platform, value.package, value.aglitDesktopEnvironment);
     need(release.fields(value, require('./github-package-release.schema.json')) &&
       !Object.hasOwn(value, 'publisher') && !Object.hasOwn(value, 'hostUpdateProtocol') &&
       !Object.hasOwn(value, 'windowsSigningPolicy') && value.assets.every((asset, index) => asset.name === expected[index]),
