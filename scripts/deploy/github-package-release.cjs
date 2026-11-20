@@ -361,6 +361,7 @@ function sourceInspectionInput(source,platform,environment) {
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
     'scripts/deploy/npm-runtime-readiness.cjs',
+    'packages/pipeline-app/src/device-pipeline-controls.cjs',
     'scripts/deploy/npm-runtime-contract.cjs',
     'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
     'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',

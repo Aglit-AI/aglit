@@ -118,6 +118,7 @@ TRAY_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
+    'packages/pipeline-app/src/device-pipeline-controls.cjs',
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
     'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
