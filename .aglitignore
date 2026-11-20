@@ -63,6 +63,9 @@ oauth-tokens.json
 /skills/aglit-connect-devices
 /skills/aglit-storybook-avatar
 
+# Accidental terminal help output has a nonportable diagnostic filename.
+/-iname \*upload\* -o -iname \*proof\*
+
 # Machine-local runtime cache and Python environment link.
 /packages/desktop-app/.cache/
 /packages/desktop-app/resources/python-venvs
