@@ -509,8 +509,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         connector = element('span', enabled ? '' : 'Paused');
         if (enabled) connector.setAttribute('aria-hidden', 'true');
       }
-      connector.className = 'step-connector' + (approval ? ' approval' : enabled ? '' : ' paused');
-      append(flow, connector);
+      if (enabled && !approval) { connector.className = 'step-connector'; append(flow, connector); }
+      else {
+        // A gate sits on the line between stages, with arrows showing the way it opens.
+        connector.className = 'gate-pill' + (approval ? ' approval' : ' paused');
+        const gate = element('div', undefined, 'step-gate' + (approval ? ' approval' : ' paused'));
+        const arrow = () => { const value = element('span', '↓', 'gate-arrow'); value.setAttribute('aria-hidden', 'true'); return value; };
+        append(gate, arrow(), connector, arrow());
+        append(flow, gate);
+      }
     }
     append(flow, next);
   }

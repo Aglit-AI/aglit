@@ -67,10 +67,16 @@ export const stageCardStyle = `
 .pipeline-flow .workflow-children>.workflow-child{margin-top:8px;overflow:visible}
 .pipeline-flow .workflow-children>.workflow-child:before{content:"";position:absolute;left:-13px;top:-9px;width:12px;height:calc(50% + 9px);border-left:1px solid #b8c0cc;border-bottom:1px solid #b8c0cc;border-bottom-left-radius:8px}
 .pipeline-flow .step-connector{display:block;align-self:flex-start;width:1px;height:8px;min-width:0;min-height:0;margin:0 0 0 32px;padding:0;border:0;border-radius:0;background:#b8c0cc;font-size:0}
-.pipeline-flow .step-connector.paused,.pipeline-flow .step-connector.approval{width:auto;height:auto;margin:6px 0 6px 12px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600}
-.pipeline-flow .step-connector.paused{background:#fef3c7;color:#92400e}
-.pipeline-flow .step-connector.approval{border:1px solid #1e293b;background:#1e293b;color:#fff;cursor:pointer}
-.pipeline-flow .step-connector.approval:disabled{opacity:.5;cursor:default}
+.pipeline-flow .step-gate{position:relative;display:flex;align-items:center;gap:8px;align-self:flex-start;padding:12px 0 12px 15px}
+.pipeline-flow .step-gate:before,.pipeline-flow .step-gate:after{content:"";position:absolute;left:32px;width:1px;height:10px;background:#b8c0cc}
+.pipeline-flow .step-gate:before{top:0}.pipeline-flow .step-gate:after{bottom:0}
+.pipeline-flow .gate-arrow{font-size:13px;line-height:1;font-weight:600;color:#94a3b8}
+.pipeline-flow .step-gate.approval .gate-arrow{color:#1e293b}
+.pipeline-flow .gate-pill{display:inline-block;margin:0;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;line-height:1.3}
+.pipeline-flow .gate-pill.paused{background:#fef3c7;color:#92400e}
+.pipeline-flow .gate-pill.approval{border:1px solid #1e293b;background:#1e293b;color:#fff;cursor:pointer}
+.pipeline-flow .gate-pill.approval:hover{background:#0f172a}
+.pipeline-flow .gate-pill.approval:disabled{opacity:.5;cursor:default}
 .pipeline-flow .platform-branches{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;width:100%;padding:0}
 .pipeline-flow .platform-branches>.platform-lane,.pipeline-flow .platform-branches>.release-workflow,.pipeline-flow .parallel-group{width:100%;max-width:none;border:0;background:none;padding:0;box-shadow:none}
 .pipeline-flow .platform-lane>.platform-name{align-self:flex-start;margin:0 0 8px 2px;padding:0;background:none;color:#64748b;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
