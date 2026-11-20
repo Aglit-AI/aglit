@@ -1690,7 +1690,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
         res.setHeader('Cache-Control', 'no-store');
         const result = await findNotificationPresentation({ deviceId, employeeId, sessionId, eventId },
-          recipientEmails => authorized.canAccessAttention!({ employeeId, sessionId, recipientEmails }));
+          recipientEmails => authorized.canAccessAttention!({ employeeId, sessionId, recipientEmails }), storageManager);
         return result ? res.json(result) : res.status(404).json({ error: 'Notification details unavailable' });
       },
     },

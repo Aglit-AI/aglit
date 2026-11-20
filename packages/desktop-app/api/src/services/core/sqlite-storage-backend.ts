@@ -8,6 +8,7 @@ import { PathManager } from '../../utils/path-manager';
 type StorageOperation =
   | 'get'
   | 'put'
+  | 'put-if-absent'
   | 'delete'
   | 'list'
   | 'entries'
@@ -308,6 +309,12 @@ export class SqliteStorageBackend {
       key,
       value: JSON.stringify(value) ?? 'null',
       updatedAt: Date.now(),
+    });
+  }
+
+  async putIfAbsent<T>(namespace: string, key: string, value: T): Promise<void> {
+    await this.request('put-if-absent', namespace, {
+      key, value: JSON.stringify(value) ?? 'null', updatedAt: Date.now(),
     });
   }
 

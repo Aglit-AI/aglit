@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { PathManager } from '../../utils/path-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 type NotificationTarget = { deviceId: string; employeeId: string; sessionId: string; eventId: string };
 type Presentation = { title: string; body: string; imageAssetUri?: string };
@@ -83,15 +84,69 @@ async function readJournal(filePath: string): Promise<Map<string, JournalEntry>>
   }
 }
 
+const presentationNamespace = 'notification-presentations';
+const initialization = new WeakMap<FileStorageManager, Promise<void>>();
+
+/** Import bounded legacy logs once at service startup, never rescan them per row. */
+export function initializeNotificationPresentations(storage: FileStorageManager): Promise<void> {
+  const pending = initialization.get(storage);
+  if (pending) return pending;
+  const ready = (async () => {
+    if (await storage.get(presentationNamespace, 'legacy-import-v1')) return;
+    const filePath = path.join(PathManager.getHelperLogDirectory(), 'notification-delivery.jsonl');
+    // Older file first; the latest delivery wins. Existing SQL records are authoritative.
+    const legacy = new Map<string, JournalEntry>();
+    for (const candidate of [filePath + '.1', filePath]) {
+      for (const [key, row] of await readJournal(candidate)) legacy.set(key, row);
+    }
+    for (const [key, row] of legacy) {
+      await storage.putIfAbsent(presentationNamespace, key, row);
+    }
+    await storage.put(presentationNamespace, 'legacy-import-v1', true);
+    cache.clear();
+  })();
+  initialization.set(storage, ready);
+  void ready.catch(() => {
+    if (initialization.get(storage) === ready) initialization.delete(storage);
+  });
+  return ready;
+}
+
+/** The diagnostic journal is no longer the source of notification contents. */
+export async function persistNotificationPresentation(
+  storage: FileStorageManager,
+  record: {
+    mode: string;
+    timestamp: string;
+    recipients: string[];
+    presentation?: NotificationTarget & Presentation;
+  }
+): Promise<void> {
+  const presentation = record.presentation;
+  const timestamp = Date.parse(record.timestamp);
+  if (record.mode !== 'relay' || !presentation || !Number.isFinite(timestamp) ||
+      !record.recipients.length || !record.recipients.every(email => email.includes('@'))) return;
+  await initializeNotificationPresentations(storage);
+  const imageAssetUri = notificationProofAssetUri(presentation.imageAssetUri, presentation);
+  await storage.put<JournalEntry>(presentationNamespace, keyOf(presentation), {
+    recipients: record.recipients,
+    timestamp,
+    details: {
+      title: presentation.title,
+      body: presentation.body,
+      ...(imageAssetUri ? { imageAssetUri } : {}),
+    },
+  });
+}
+
 export async function findNotificationPresentation(
   target: NotificationTarget,
-  authorize: (recipientEmails: readonly string[]) => boolean
+  authorize: (recipientEmails: readonly string[]) => boolean,
+  storage: FileStorageManager
 ): Promise<Presentation | null> {
-  const filePath = path.join(PathManager.getHelperLogDirectory(), 'notification-delivery.jsonl');
-  const key = keyOf(target);
-  for (const candidate of [filePath, filePath + '.1']) {
-    const row = (await readJournal(candidate)).get(key);
-    if (row) return Date.now() - row.timestamp <= retentionMs && authorize(row.recipients) ? row.details : null;
-  }
-  return null;
+  await initializeNotificationPresentations(storage);
+  // Composite namespace/key primary-key lookup in the shared SQLite worker.
+  const row = await storage.get<JournalEntry>(presentationNamespace, keyOf(target));
+  if (!row || Date.now() - row.timestamp > retentionMs || !authorize(row.recipients)) return null;
+  return row.details;
 }

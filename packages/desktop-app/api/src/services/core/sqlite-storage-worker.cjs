@@ -1998,6 +1998,12 @@ function execute(message) {
     const row = selectEntry.get(namespace, message.key);
     return !row || row.deleted ? null : row.value;
   }
+  if (operation === 'put-if-absent') {
+    database.prepare(`INSERT INTO storage_entries(namespace, key, value, deleted, updated_at)
+      VALUES (?, ?, ?, 0, ?) ON CONFLICT(namespace, key) DO NOTHING`)
+      .run(namespace, message.key, message.value, message.updatedAt);
+    return null;
+  }
   if (operation === 'put') {
     putEntry.run(namespace, message.key, message.value, message.updatedAt);
     return null;

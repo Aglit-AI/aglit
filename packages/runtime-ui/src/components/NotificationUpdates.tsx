@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { buildEmployeeChatPath, RuntimeApiEndpoint, type RuntimeApi, type PushNotificationAuditRecord } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../api/runtime-api';
@@ -49,6 +49,7 @@ async function loadPresentation(row: PushNotificationAuditRecord, signal: AbortS
 /** Reads the authenticated user's durable history and resolves private text on its owning device. */
 export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void }) {
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  const queryClient = useQueryClient();
   const [filter, setFilter] = useState<'participants' | 'all'>('all');
   const identity = useTaskQueryIdentity();
   const history = useInfiniteQuery({
@@ -70,7 +71,10 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
     getNextPageParam: page => page.nextCursor ?? undefined,
   });
   const visible = identity.ready && account
-    ? [...new Map((history.data?.pages.flatMap(page => page.records) ?? []).map(row => [row.id, row])).values()]
+    ? [...new Map((history.data?.pages.flatMap(page => page.records) ?? [])
+      // Legacy redacted events without an original chat cannot resolve any content.
+      .filter(row => row.body !== privatePushBody || Boolean(row.attention))
+      .map(row => [row.id, row])).values()]
     : [];
   const loading = history.isFetching;
   const error = history.error ? 'Updates are temporarily unavailable. Try again.' : '';
@@ -86,24 +90,29 @@ export function NotificationUpdates({ onOpenChat }: { onOpenChat?: () => void })
             <option value="all">All notifications</option>
           </select>
         </label>
-        <button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Refresh</button>
+        <button type="button" className={button} disabled={loading} onClick={() => {
+          void history.refetch();
+          void queryClient.invalidateQueries({ queryKey: ['notification-presentation', identity.key, account] });
+        }}>Refresh</button>
       </div>
       {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>{error}</p><button type="button" className={button} disabled={loading} onClick={() => void history.refetch()}>Try again</button></div>}
       {loading && visible.length === 0 && <p role="status" className="text-sm text-neutral-500">Loading updates…</p>}
       {!loading && !error && visible.length === 0 && <p className="py-8 text-center text-sm text-neutral-500">No updates yet.</p>}
       <VirtualList items={visible} itemKey={row => row.id} estimatedHeight={130}>
-        {row => <NotificationRow row={row} identityKey={identity.key} onOpenChat={onOpenChat} />}
+        {row => <NotificationRow row={row} identityKey={identity.key} account={account} onOpenChat={onOpenChat} />}
       </VirtualList>
       {history.hasNextPage && <button type="button" className={button} disabled={loading} onClick={() => void history.fetchNextPage()}>Load older updates</button>}
     </div>
   );
 }
 
-const NotificationRow = memo(function NotificationRow({ row, identityKey, onOpenChat }: { row: PushNotificationAuditRecord; identityKey: string; onOpenChat?: () => void }) {
+const NotificationRow = memo(function NotificationRow({ row, identityKey, account, onOpenChat }: { row: PushNotificationAuditRecord; identityKey: string; account: string | null; onOpenChat?: () => void }) {
   const presentation = useQuery({
-    queryKey: ['notification-presentation', identityKey, row.id, row.attention],
+    queryKey: ['notification-presentation', identityKey, account, row.id, row.attention],
     enabled: Boolean(row.attention?.eventId),
-    gcTime: 0,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     retry: false,
     queryFn: async ({ signal }): Promise<RuntimeApi.GetChatNotificationPresentationOutput | null> =>
       (await loadPresentation(row, signal)) ?? null,
@@ -113,7 +122,9 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, onOpen
           const details = presentation.data;
           const redacted = row.body === privatePushBody;
           const title = details?.title ?? (redacted ? notificationTitle[row.type] : row.title);
-          const body = details?.body ?? (redacted ? '' : row.body);
+          const body = details?.body || (redacted
+            ? (presentation.isPending ? 'Loading notification details…' : 'Notification details are unavailable on the original device.')
+            : row.body);
           const image = details?.imageAssetUri ?? (redacted ? undefined : row.imageUrl);
           const imageSrc = typeof image === 'string' && target && image.startsWith(`/session-assets/${encodeURIComponent(target.employeeId)}/${encodeURIComponent(target.sessionId)}/`) &&
             !/[?#]/.test(image)
