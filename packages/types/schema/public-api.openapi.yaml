@@ -120,6 +120,29 @@ paths:
           description: Browser sign-in pending
         '409':
           description: Exchange already used
+  /auth/native/browser-session:
+    post:
+      operationId: restoreNativeBrowserAccountSession
+      summary: Restore a browser transfer session from the existing account cookie
+      description: Requires the installation's allowed browser Origin and a valid HttpOnly account cookie. Does not create or grant account access.
+      security: []
+      responses:
+        '200':
+          description: Short-lived browser transfer session for the authenticated account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessionId, csrfToken, user, expiresAt]
+                properties:
+                  sessionId: {type: string}
+                  csrfToken: {type: string}
+                  user: {$ref: '#/components/schemas/GenericObject'}
+                  expiresAt: {type: string}
+        '401':
+          description: Existing account cookie is missing or invalid
+        '403':
+          description: Browser Origin is not allowed for this installation
   /auth/providers:
     get:
       operationId: get_auth_providers

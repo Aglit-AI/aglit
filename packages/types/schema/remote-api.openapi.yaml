@@ -989,6 +989,41 @@ paths:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1offer
   /chats/{sessionId}/voice/stop:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1stop
+  /chats/{sessionId}/follow-up-suggestions/displayed:
+    post:
+      operationId: acknowledgeFollowUpSuggestions
+      summary: Acknowledge a displayed follow-up suggestion batch
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [employeeId, revision]
+              properties:
+                employeeId:
+                  type: string
+                revision:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Acknowledged the displayed revision
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
