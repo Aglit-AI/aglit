@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -21,7 +22,7 @@ export type LiteLLMAccountBinding = Readonly<{
 }>;
 
 export type LiteLLMAccountTransport = {
-  dispatch(body: Buffer, signal?: AbortSignal, protocol?: 'responses'|'chat-completions'): Promise<{ response: Response; release(): Promise<void> }>;
+  dispatch(body: Buffer, signal?: AbortSignal, protocol?: 'responses'|'chat-completions'): Promise<{ response: Response; rejectedRevision?: string; release(): Promise<void> }>;
   close(): void;
 };
 
@@ -321,7 +322,8 @@ export function createLiteLLMAccountTransport(deps: {
           } finally { await release?.(); }
         })());
         const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: head.status, headers: head.headers });
-        return { response, release };
+        return { response, release, ...(head.status === 401 && deps.provider === 'codex'
+          ? { rejectedRevision: createHash('sha256').update(admitted.apiKey).digest('hex') } : {}) };
       } catch (error) {
         await release?.();
         if ((error as { code?: string })?.code === 'ACCOUNT_INFERENCE_DENIED' && error instanceof Error && error.message.includes(': ')) throw error;
