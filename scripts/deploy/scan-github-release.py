@@ -118,7 +118,6 @@ TRAY_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
-    'packages/pipeline-app/src/device-pipeline-controls.cjs',
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
     'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
@@ -138,6 +137,7 @@ OWNED_SOURCE_PATHS = (
     'scripts/deploy/npm-runtime-readiness.cjs',
     'scripts/deploy/npm-runtime-contract.cjs',
     'packages/types/schema/runtime-api.openapi.yaml',
+    'packages/pipeline-app/src/device-pipeline-controls.cjs',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 ICON_SOURCE_PATH = 'assets/icons/icon.icns'
