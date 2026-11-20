@@ -6,8 +6,7 @@ stages:
     command: pnpm run build
     employeeId: 56e31e1d-f5b5-42c8-b36b-de7a41424182
   - id: default
-    enabledByDefault: true
-    manualApproval: false
+    manualApproval: true
     name: Production
     command: pnpm run deploy
     metadata:
