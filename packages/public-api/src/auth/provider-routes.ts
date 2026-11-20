@@ -2,9 +2,7 @@ import type { PrivateDeviceTransportEnv } from '../worker/remote-access/private-
 import type { NativeBuiltinContext } from './native-builtin-context';
 import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
-import { Hono, type Context } from 'hono';
-import { accountLinkPage, federatedSubjectId, linkFederatedAccount } from './federated-account-link';
-import type { AccountAuthIdentity } from './provider-spi';
+import { Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { createAuthorizationService } from '../services/authorization-service';
 import { hasGmailSendCredentials } from '../worker/gmail-send-service';
@@ -12,6 +10,9 @@ import { deploymentPolicy, secureAuthUrl } from './deployment';
 import { accountAuthProviders, AuthProviderError } from './provider-spi';
 import { sameSecret } from './providers/oidc';
 import { completeFederatedLogin, type FederatedLoginEnv } from './federated-login';
+import type { Context } from 'hono';
+import { accountLinkPage, federatedSubjectId, linkFederatedAccount } from './federated-account-link';
+import type { AccountAuthIdentity } from './provider-spi';
 
 export function installation(env: FederatedLoginEnv): URL {
   const policy = deploymentPolicy(env);
@@ -201,53 +202,6 @@ export function createAccountAuthRoutes() {
   return app;
 }
 
-async function readLinkTransaction(c:AccountContext):Promise<LinkTransaction> {
-  const providerId=c.req.param('providerId');
-  if(!providerId)throw new AuthProviderError('invalid_link_request',400);
-  const origin=installation(c.env),provider=accountAuthProviders(c.env).get(providerId);
-  const actor=c.get('authContext'),user=c.get('authenticatedUser');
-  if(!deploymentPolicy(c.env).selfHosted || provider.protocol!=='oidc' || new URL(c.req.url).origin!==origin.origin ||
-      !user || actor?.source!=='session' || actor.isImpersonating || !c.get('sessionCsrfToken'))
-    throw new AuthProviderError('account_sign_in_required',401);
-  const cookie=getCookie(c,linkCookie(origin,provider.id));
-  if(!cookie || cookie.length>8192)throw new AuthProviderError('account_link_expired',401);
-  let payload:JWTPayload;
-  try{({payload}=await jwtDecrypt(cookie,transactionKey(c.env),{issuer:'aglit-oidc-link',audience:origin.origin}));}
-  catch{throw new AuthProviderError('account_link_expired',401);}
-  const transaction=payload as unknown as LinkTransaction,identity=transaction.identity;
-  if(!identity || !identity.authority || typeof identity.userEmail!=='string' || typeof transaction.returnTo!=='string' ||
-      identity.authority.issuer!==deploymentPolicy(c.env).oidc.find(p=>p.id===provider.id)?.issuer ||
-      (identity.tokenExpiresAt??0)*1000<=Date.now())throw new AuthProviderError('invalid_federated_identity');
-  federatedSubjectId(identity);
-  const target = new URL(transaction.returnTo);
-  if(target.origin!==origin.origin)throw new AuthProviderError('invalid_login_return_path',400);
-  returnTarget(target.pathname+target.search,origin);
-  if(user.email!==identity.userEmail.trim().toLowerCase())throw new AuthProviderError('account_link_mismatch',403);
-  return transaction;
-}
-async function finishFederatedLogin(c:AccountContext,providerId:string,transaction:LinkTransaction,json=false) {
-  const {identity}=transaction,origin=installation(c.env);
-  let pending:NativeLogin|null=null;
-  if(transaction.nativeRequest!==undefined){
-    if(!/^[A-Za-z0-9_-]{43}$/.test(transaction.nativeRequest))throw new AuthProviderError('invalid_native_login');
-    pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(transaction.nativeRequest),'json');
-    if(!pending||pending.providerId!==providerId||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
-  }
-  const {auth,session,cookieValue,maxAge}=await completeFederatedLogin(c.env,identity,pending?.persistentSession===true);
-  if(pending&&transaction.nativeRequest){
-    pending.approved={sessionId:cookieValue,csrfToken:session.csrfToken,user:{id:session.userId,email:session.email,firstName:identity.firstName??'',lastName:identity.lastName??'',provider:'oidc'},expiresAt:session.expiresAt};
-    await c.env.USER_SESSIONS.put(nativeKey(transaction.nativeRequest),JSON.stringify(pending),{expirationTtl:600});
-  }
-  const options={secure:origin.protocol==='https:',sameSite:'Lax' as const,maxAgeSeconds:maxAge};
-  c.header('Set-Cookie',`${auth.getSessionCookieName()}=${auth.toBrowserTransferSessionCookieValue(session)}; ${auth.getSecureCookieOptions(options)}`,{append:true});
-  c.header('Set-Cookie',`${auth.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${auth.getCsrfCookieOptions(options)}`,{append:true});
-  if(c.env.__aglitReportLogin)c.executionCtx.waitUntil(c.env.__aglitReportLogin(identity.userEmail).catch(()=>{}));
-  const redirectUrl=returnTarget(new URL(transaction.returnTo).pathname+new URL(transaction.returnTo).search,origin);
-  if(json)return c.json({redirectUrl,native:Boolean(pending)});
-  if(pending)return c.html('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>');
-  return c.redirect(redirectUrl,303);
-}
-
 const BROWSER_ACCOUNT_COOKIE = '__Host-aglit_account_server';
 const BROWSER_COOKIE_AGE_SECONDS = 30 * 24 * 60 * 60;
 const BROWSER_REQUEST_AGE_MS = 24 * 60 * 60 * 1000;
@@ -433,4 +387,51 @@ export async function handleBuiltinNativeCallback(request: Request, env: Federat
   }catch{
     return new Response(`<!doctype html><html><head><title>Sign-in incomplete</title></head><body><h1>Sign-in could not finish</h1><p>Additional verification may be required. Return to Aglit and retry. No device access was granted.</p><p>Reference: ${failureStage}${sessionResultDiagnostic}</p></body></html>`,{status:403,headers:{...headers,'X-Aglit-Native-Error-Stage':failureStage}});
   }
+}
+
+async function readLinkTransaction(c:AccountContext):Promise<LinkTransaction> {
+  const providerId=c.req.param('providerId');
+  if(!providerId)throw new AuthProviderError('invalid_link_request',400);
+  const origin=installation(c.env),provider=accountAuthProviders(c.env).get(providerId);
+  const actor=c.get('authContext'),user=c.get('authenticatedUser');
+  if(!deploymentPolicy(c.env).selfHosted || provider.protocol!=='oidc' || new URL(c.req.url).origin!==origin.origin ||
+      !user || actor?.source!=='session' || actor.isImpersonating || !c.get('sessionCsrfToken'))
+    throw new AuthProviderError('account_sign_in_required',401);
+  const cookie=getCookie(c,linkCookie(origin,provider.id));
+  if(!cookie || cookie.length>8192)throw new AuthProviderError('account_link_expired',401);
+  let payload:JWTPayload;
+  try{({payload}=await jwtDecrypt(cookie,transactionKey(c.env),{issuer:'aglit-oidc-link',audience:origin.origin}));}
+  catch{throw new AuthProviderError('account_link_expired',401);}
+  const transaction=payload as unknown as LinkTransaction,identity=transaction.identity;
+  if(!identity || !identity.authority || typeof identity.userEmail!=='string' || typeof transaction.returnTo!=='string' ||
+      identity.authority.issuer!==deploymentPolicy(c.env).oidc.find(p=>p.id===provider.id)?.issuer ||
+      (identity.tokenExpiresAt??0)*1000<=Date.now())throw new AuthProviderError('invalid_federated_identity');
+  federatedSubjectId(identity);
+  const target = new URL(transaction.returnTo);
+  if(target.origin!==origin.origin)throw new AuthProviderError('invalid_login_return_path',400);
+  returnTarget(target.pathname+target.search,origin);
+  if(user.email!==identity.userEmail.trim().toLowerCase())throw new AuthProviderError('account_link_mismatch',403);
+  return transaction;
+}
+async function finishFederatedLogin(c:AccountContext,providerId:string,transaction:LinkTransaction,json=false) {
+  const {identity}=transaction,origin=installation(c.env);
+  let pending:NativeLogin|null=null;
+  if(transaction.nativeRequest!==undefined){
+    if(!/^[A-Za-z0-9_-]{43}$/.test(transaction.nativeRequest))throw new AuthProviderError('invalid_native_login');
+    pending=await c.env.USER_SESSIONS.get<NativeLogin>(nativeKey(transaction.nativeRequest),'json');
+    if(!pending||pending.providerId!==providerId||pending.expiresAt<=Date.now()||pending.approved)throw new AuthProviderError('invalid_native_login');
+  }
+  const {auth,session,cookieValue,maxAge}=await completeFederatedLogin(c.env,identity,pending?.persistentSession===true);
+  if(pending&&transaction.nativeRequest){
+    pending.approved={sessionId:cookieValue,csrfToken:session.csrfToken,user:{id:session.userId,email:session.email,firstName:identity.firstName??'',lastName:identity.lastName??'',provider:'oidc'},expiresAt:session.expiresAt};
+    await c.env.USER_SESSIONS.put(nativeKey(transaction.nativeRequest),JSON.stringify(pending),{expirationTtl:600});
+  }
+  const options={secure:origin.protocol==='https:',sameSite:'Lax' as const,maxAgeSeconds:maxAge};
+  c.header('Set-Cookie',`${auth.getSessionCookieName()}=${auth.toBrowserTransferSessionCookieValue(session)}; ${auth.getSecureCookieOptions(options)}`,{append:true});
+  c.header('Set-Cookie',`${auth.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${auth.getCsrfCookieOptions(options)}`,{append:true});
+  if(c.env.__aglitReportLogin)c.executionCtx.waitUntil(c.env.__aglitReportLogin(identity.userEmail).catch(()=>{}));
+  const redirectUrl=returnTarget(new URL(transaction.returnTo).pathname+new URL(transaction.returnTo).search,origin);
+  if(json)return c.json({redirectUrl,native:Boolean(pending)});
+  if(pending)return c.html('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title></head><body><h1>Sign-in complete</h1><p>Return to Aglit. You can close this window.</p></body></html>');
+  return c.redirect(redirectUrl,303);
 }
