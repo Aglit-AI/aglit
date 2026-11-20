@@ -1,9 +1,10 @@
+import type { NativeTeamClientIdentity } from '../remote/private-account-device-channel';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { PathManager } from '../../utils/path-manager';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
-import { createECDH, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createECDH, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
 import { verifyDeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
 import { prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
@@ -25,6 +26,7 @@ type ClientSession = {
   signing: { privateKey: KeyObject; publicKey: KeyObject }; signingPublicKey: string;
   auth?: { sessionToken: string; serverEncryptionPublicKey: string };
   pending?: Promise<void>; usedAt: number;
+  grantSignature?: string;
   challenge?: RemoteModelAuthenticationRequired;
   challengeExpiresAt?: number;
 };
@@ -60,6 +62,7 @@ export async function requestPrivateDevice(deps: {
   endpoint: Pick<RegisteredModelEndpoint, 'device_id' | 'identity_fingerprint'>; origin: string; consoleOrigin?: string;
   identity(): Promise<{ ownerId: string; email: string; token: string; sessionId?: string }>;
   assertDevice(deviceId: string): Promise<void>;
+  approvedClient?(ownerId: string): Promise<{ identity: NativeTeamClientIdentity; certificate: RemoteClientEnrollment } | null>;
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
   routeParameters?: { employeeId: string };
   nativeRuntimeOperation?: unknown;
@@ -98,15 +101,24 @@ export async function requestPrivateDevice(deps: {
   const scope = JSON.stringify([owner.ownerId,owner.email,owner.sessionId ?? '',deviceIdentity.fingerprint]);
   if (currentScope !== scope) { clients.clear(); currentScope = scope; }
   const cacheKey = JSON.stringify([original.origin,deps.endpoint.device_id,deps.endpoint.identity_fingerprint]);
+  const approved = await deps.approvedClient?.(owner.ownerId);
   let client = clients.get(cacheKey);
+  if (client?.grantSignature !== approved?.certificate.signature) client = undefined;
   if (client && Date.now()-client.usedAt > 12*60*60*1000) { clients.delete(cacheKey); client=undefined; }
   // Lists/settings poll this path. Discovery must never start a security-code
   // challenge. Only explicit registration or a foreground response may connect.
   if (!client) {
-    const ecdh = createECDH('prime256v1'), raw = ecdh.generateKeys();
+    const ecdh = createECDH('prime256v1');
+    if (approved) {
+      const key = createPrivateKey(approved.identity.encryptionPrivateKey).export({ format: 'jwk' });
+      if (key.crv !== 'P-256' || !key.d) throw Error('Invalid approved client encryption key');
+      ecdh.setPrivateKey(Buffer.from(key.d, 'base64url'));
+    } else ecdh.generateKeys();
+    const raw = ecdh.getPublicKey();
     const encryptionPublicKey = createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1,33).toString('base64url'), y: raw.subarray(33).toString('base64url') } }).export({type:'spki',format:'der'}).toString('base64');
-    const signing = { privateKey: deviceIdentity.key, publicKey: createPublicKey(deviceIdentity.key) };
-    client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: randomUUID(),usedAt:Date.now() };
+    const privateKey = approved ? createPrivateKey(approved.identity.privateKey) : deviceIdentity.key;
+    const signing = { privateKey, publicKey: createPublicKey(privateKey) };
+    client = { ecdh, encryptionPublicKey, signing, signingPublicKey: signing.publicKey.export({type:'spki',format:'der'}).toString('base64'), clientId: approved?.identity.clientInstanceId ?? randomUUID(), grantSignature: approved?.certificate.signature, usedAt:Date.now() };
     if (clients.size >= 32) clients.delete(clients.keys().next().value!);
     clients.set(cacheKey,client);
   }
@@ -116,8 +128,8 @@ export async function requestPrivateDevice(deps: {
   const lifetime = signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000);
   if (!held.auth) {
     waitingPhase = 'enrollment';
-    const enrollment = !authentication && deps.enrollment
-      ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null;
+    const enrollment = approved?.certificate ?? (!authentication && deps.enrollment
+      ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null);
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
     if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment)
