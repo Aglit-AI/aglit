@@ -724,6 +724,15 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiEmailVerifyCodeRequest'];
     output: components['schemas']['PublicApiEmailVerifyCodeResponse'];
   };
+  '/auth/native/browser-session': {
+    input: {};
+    output: {
+  "sessionId": string;
+  "csrfToken": string;
+  "user": components['schemas']['GenericObject'];
+  "expiresAt": string;
+};
+  };
   '/auth/native/exchange': {
     input: {
   "requestId": string;
@@ -1988,6 +1997,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["email","code"],
+  },
+  '/auth/native/browser-session': {
+    pathTemplate: '/auth/native/browser-session',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/auth/native/exchange': {
     pathTemplate: '/auth/native/exchange',
