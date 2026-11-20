@@ -34,6 +34,9 @@ x-aglit-public-api-client:
     - /remote-access/api/pipelines
     - /_sites/context
     - /api/team/access
+    - /api/team/retire
+    - /api/team/retirement
+    - /api/team/membership
     - /api/team/setup
     - /api/team/account-pool
     - /api/team/enrollment
@@ -92,6 +95,7 @@ paths:
     post:
       operationId: restoreBrowserAccountSession
       summary: Restore a request session from the selected installation's browser cookie
+      description: Requires the installation's allowed browser Origin and a valid HttpOnly account cookie. Does not create or grant account access.
       security: []
       responses:
         '200':
@@ -108,6 +112,8 @@ paths:
                   expiresAt: {type: string}
         '401':
           description: The browser session is missing, expired, or revoked
+        '403':
+          description: Browser Origin is not allowed for this installation
   /auth/native/exchange:
     post:
       operationId: exchangeNativeAccountLogin
@@ -734,6 +740,84 @@ paths:
         '403': { description: Accepted team administrator and enrolled team computers required }
         '409': { description: Stale revision or changed team assignment }
         '503': { description: Team account pool storage unavailable }
+  /api/team/retirement:
+    get:
+      operationId: get_computer_team_retirement
+      summary: Look up a retired enrollment belonging to the signed-in owner
+      parameters:
+        - {in: query, name: deviceId, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: A confirmed former team or null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, teamId]
+                properties:
+                  deviceId: {type: string}
+                  teamId: {type: string, nullable: true}
+  /api/team/retire:
+    post:
+      operationId: retire_account_team
+      summary: Retire a team registry entry as an accepted administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [teamId, expectedRevision]
+              properties:
+                teamId: {type: string, minLength: 1, maxLength: 128}
+                expectedRevision: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: The team is absent from the active registry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teamId, status]
+                properties:
+                  teamId: {type: string}
+                  status: {type: string, const: absent}
+        '400': {description: Invalid input}
+        '401': {description: Authentication required}
+        '403': {description: Accepted administrator or same origin required}
+        '409': {description: Membership changed}
+  /api/team/membership:
+    post:
+      operationId: end_own_team_membership
+      summary: Leave a team or decline a pending invitation as the signed-in member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, teamId, expectedRevision]
+              properties:
+                action: { type: string, enum: [leave, decline] }
+                teamId: { type: string, minLength: 1, maxLength: 128 }
+                expectedRevision: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: The caller no longer has access to this team
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teamId, status]
+                properties:
+                  teamId: { type: string }
+                  status: { type: string, const: revoked }
+        '400': { description: Invalid membership change }
+        '401': { description: Human authentication required }
+        '403': { description: Only a non-admin can end their own membership }
+        '409': { description: Refresh the changed invitation or membership }
   /api/team/access:
     get:
       operationId: team_management_snapshot
@@ -6369,7 +6453,7 @@ components:
       additionalProperties: false
       required: [requestId, teamName, managerDeviceId, managerEmployeeId, deviceIds]
       properties:
-        requestId: { type: string, format: uuid }
+        requestId: { type: string, format: uuid, description: Retry identifier for this operation. The server issues the team UUID. }
         teamId: { type: string, minLength: 1, maxLength: 128, description: Existing team to update; omission creates a new account-owned team. }
         companyId: { type: string, minLength: 1, maxLength: 128, description: Existing policy scope when importing an existing team. The backend independently verifies accepted administration and device ownership; this identifier grants no access. }
         teamName: { type: string, minLength: 1, maxLength: 120, description: Unique for this owner after trimming and case folding. Different owners may use the same name; presentation disambiguates them by owner email. }
@@ -6416,6 +6500,8 @@ components:
         companyId: { type: string }
         canManage: { type: boolean, description: Fresh accepted team_admin membership. }
         emailDeliveryAvailable: { type: boolean }
+        kind: { type: string, enum: [personal, managed], description: Server-assigned team kind independent of its identifier. }
+        canLeave: { type: boolean, description: Caller can leave their accepted membership. }
         canManageDevices: { type: boolean, description: Current team owner with accepted admin membership. }
         managerDeviceId: { type: string }
         teamId: { type: string }
@@ -6451,6 +6537,7 @@ components:
               email: { type: string, format: email }
               role: { type: string, enum: [team_admin, member] }
               status: { type: string, enum: [pending, accepted, revoked] }
+              isSelf: { type: boolean, description: This row belongs to the signed-in account. }
               scope: { type: string, const: team, description: Access is granted only by accepted team membership. }
               invitedBy: { type: string }
               acceptedAt: { type: string }
@@ -6507,6 +6594,8 @@ components:
         teamName: { type: string }
         managerName: { type: string }
         managerEmail: { type: string, format: email }
+        revision: { type: integer, minimum: 0 }
+        canDecline: { type: boolean }
         status: { type: string, enum: [pending, eligible, accepted] }
         conversation:
           type: object

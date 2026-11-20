@@ -11,6 +11,8 @@ import {
   decryptPayload,
   deriveAESKey,
   type DeviceIdentityProof,
+  type RemoteClientEnrollment,
+  logRemoteAuthDiagnostic,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
@@ -164,7 +166,11 @@ export async function bootstrapVerifiedMobileDeviceSession(
   // A pinned computer key establishes the destination, not this client's
   // pairing. Never send an unpaired silent bootstrap while native identity is
   // restoring: older computers may turn that request into a desktop approval.
-  if (!resume && !enrollment) throw sessionError('Device pairing required', 403);
+  if (!resume && !enrollment) {
+    logRemoteAuthDiagnostic('native_restore_result', { reason: 'missing_pairing',
+      hadSession: Boolean(previous?.sessionToken), hadGrant: false, native: true });
+    throw sessionError('Device pairing required', 403);
+  }
 
   const authenticate = async () => {
     assertCurrent();
@@ -186,6 +192,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
     if (resume && enrollment && response.status === 401) {
       const failure = await response.clone().json().catch(() => null);
       assertCurrent();
+      logRemoteAuthDiagnostic('native_restore_result', { reason: failure?.reason,
+        status: response.status, hadSession: true, hadGrant: true, native: true });
       // A short-lived session can expire independently of the saved pairing.
       // Retry once using its signed certificate; the server still checks current
       // account access, key possession, destination and enrollment revocation.
@@ -197,6 +205,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
     }
   } catch (error) {
     assertCurrent();
+    logRemoteAuthDiagnostic('native_restore_result', { reason: 'transport_failed',
+      hadSession: Boolean(resume), hadGrant: Boolean(enrollment), native: true });
     throw sessionError('Native device authentication transport failed',
       error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name) ? 408 :
         error instanceof TypeError ? 503 : 403);
@@ -207,6 +217,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
       const failure: unknown = await response.json();
       assertCurrent();
       const value = failure && typeof failure === 'object' ? (failure as { reason?: unknown }).reason : null;
+      logRemoteAuthDiagnostic('native_restore_result', { reason: value, status: response.status,
+        hadSession: Boolean(resume), hadGrant: Boolean(enrollment), native: true });
       if (typeof value === 'string' && /^session_resume_denied_(scope|destination|session|keys|missing_server_key|signing_key|signing_algorithm|encryption_key|encryption_algorithm|possession(_(invalid_signature|signature_expired|nonce_reused))?|account|context)$/.test(value)) reason = ' (' + value + ')';
     } catch { assertCurrent(); }
     const failure = sessionError('Device authentication failed HTTP ' + response.status + reason, response.status);
@@ -224,6 +236,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
       throw sessionError('Verified device bootstrap required', 403);
     }
     if ((value as Record<string, unknown>).requiresTwoFactor === true) {
+      logRemoteAuthDiagnostic('verification_prompt', { reason: (value as Record<string, unknown>).reason,
+        status: response.status, hadSession: Boolean(resume), hadGrant: Boolean(enrollment), native: true });
       throw sessionError('Device pairing required', 403);
     }
     payload = await openRemoteBootstrapEnvelope<Record<string, unknown>>(value, {
@@ -267,7 +281,10 @@ export async function bootstrapVerifiedMobileDeviceSession(
     fingerprint = await verifyMobileDeviceIdentity({
       accountId,
       proof,
-      clientEnrollment: enrollment?.request.certificate,
+      // The authenticated response may renew the team grant or its roster.
+      // Verify and persist that certificate instead of re-saving the old one.
+      clientEnrollment: (payload.clientEnrollment as RemoteClientEnrollment | undefined) ??
+        enrollment?.request.certificate,
       expected: {
         deviceId,
         sessionId: payload.sessionId,

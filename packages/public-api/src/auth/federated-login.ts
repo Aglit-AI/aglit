@@ -3,12 +3,14 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { createAuthorizationService } from '../services/authorization-service';
 import { accountPasskeyPolicy, type PasskeyEnv } from '../services/passkey-service';
+import { provisionLoginTeam } from '../worker/team-access-catalog';
+import type { TeamAccessEnv } from '../worker/team-access-state';
 import { accountLoginAllowed } from '../worker/account-login-access';
 import { deploymentPolicy, selfHostedIdentityProvisioningAllowed, type DeploymentEnv } from './deployment';
 import { AuthProviderError, type AccountAuthIdentity } from './provider-spi';
 import { linkedFederatedUser } from './federated-account-link';
 
-export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & {
+export type FederatedLoginEnv = DeploymentEnv & PasskeyEnv & TeamAccessEnv & {
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?:string;
   __aglitReportLogin?: (email: string) => Promise<void>;
   __aglitLoginReporting?: { enabled: boolean; localRetentionDays: number; remoteCollector: boolean };
@@ -51,6 +53,7 @@ export async function completeFederatedLogin(
   const expires = Math.min(Date.now() + 3600000, (identity.tokenExpiresAt ?? 0) * 1000);
   if (expires <= Date.now()) throw new AuthProviderError('identity_expired');
   const session = await auth.createSession(user, { persistentNative });
+  await provisionLoginTeam(env, session);
   if (!persistentNative) session.expiresAt = new Date(expires).toISOString();
   return { auth, session, cookieValue: auth.toSessionCookieValue(session), maxAge: Math.max(1, Math.floor((expires-Date.now())/1000)) };
 }

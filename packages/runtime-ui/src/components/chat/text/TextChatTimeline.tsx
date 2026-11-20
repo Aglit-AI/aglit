@@ -4286,6 +4286,44 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     </>
   );
 
+  let totalTodos = 0;
+  let completedTodos = 0;
+  for (const todo of todos ?? []) {
+    if (todo.status === 'cancelled') continue;
+    totalTodos++;
+    if (todo.status === 'completed') completedTodos++;
+  }
+  const todoProgressLabel = `${completedTodos}/${totalTodos} todos`;
+  const todoProgress = todos ? (
+    <div className="flex w-full shrink-0 items-center gap-1.5 px-5 sm:px-6">
+      <button
+        type="button"
+        onClick={handleOpenTodoDialog}
+        aria-label={t('chat.viewChecklist')}
+        title={t('chat.viewChecklist')}
+        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-500/10 hover:text-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 dark:text-slate-300"
+      >
+        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      <div
+        role="progressbar"
+        aria-label="Todo progress"
+        aria-valuemax={Math.max(totalTodos, 1)}
+        aria-valuenow={completedTodos}
+        aria-valuetext={todoProgressLabel}
+        className="h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-slate-500/20"
+      >
+        <div
+          className="h-full rounded-full bg-emerald-500 transition-[width] duration-300 ease-out motion-reduce:transition-none"
+          style={{ width: `${totalTodos ? (completedTodos / totalTodos) * 100 : 0}%` }}
+        />
+      </div>
+      <span className="shrink-0 whitespace-nowrap text-[11px] leading-none tabular-nums text-slate-600 dark:text-slate-300">
+        {todoProgressLabel}
+      </span>
+    </div>
+  ) : null;
+
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState =
       conversationLoading &&
@@ -4294,7 +4332,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     // Use swipeable mode for compact/narrow layouts and whenever more than one page exists.
     const useSwipeableCarousel = shouldUseSwipeableCarousel;
 
-    return (
+    const emptyTimeline = (
       <div
         className={`flex w-full flex-1 min-h-0 flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
       >
@@ -4435,6 +4473,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       </div>
     );
+    return (
+      <Fragment>
+        {emptyTimeline}
+        {todoProgress}
+      </Fragment>
+    );
   }
   // Streaming text element - styled to match regular assistant messages
   // Keep the latest streamed message readable as its content grows.
@@ -4542,6 +4586,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           {userActionCardElement}
         </div>
       </div>
+      {todoProgress}
 
       {/* Assistant Chain Dialog */}
       {assistantDialogPayload && (
@@ -4552,6 +4597,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           fallbackToolExecutions={assistantDialogToolExecutions}
           formatTimestamp={formatTimestamp}
           sessionId={session.id ?? sessionId}
+          employeeId={session.employeeId ?? employeeId}
+          deviceId={deviceId ?? session.sessionContext?.deviceId}
           onStreamPreviewClick={handleStreamPreviewOpen}
           onToolClick={handleToolBadgeClick}
           onOpenTodoDialog={handleOpenTodoDialog}

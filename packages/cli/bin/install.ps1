@@ -25,7 +25,7 @@ param([ValidateSet('production', 'staging')][string]$Channel = 'production')
         $bootstrap = Join-Path $work 'bootstrap.cjs'
         $origin = 'https://unpkg.com/@aglit-ai/cli'
         $command = 'aglit'
-        $marker = '^if \(require.main === module\) bootstrapCli\('
+        $marker = '(^|[;,}])((if\s*\(require\.main\s*===\s*module\)\s*)|(require\.main\s*===\s*module\s*&&\s*))[A-Za-z_$][A-Za-z0-9_$]*\(process\.argv\[2\],\s*process\.argv\[3\]\)\.catch\('
         $tag = 'latest'
         if ($Channel -eq 'staging') {
             $command = 'aglit-staging'

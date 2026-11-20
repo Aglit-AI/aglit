@@ -31,7 +31,7 @@ import { selectScopedConversation, useSessionConversationStore } from '../../../
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
-import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
+import { StreamAuditDialog } from '../dialog/StreamAuditDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
 import { resolveStreamTerminalCommand, resolveStreamToolPresentation } from '../shared/streamToolPresentation';
@@ -556,7 +556,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const openAudit = onOpenAudit ?? (() => setLocalAuditOpen(true));
   const localAuditDialog =
     localAuditOpen && displayEntry ? (
-      <ActivityStreamDialog
+      <StreamAuditDialog
         isOpen
         stream={displayEntry}
         sessionId={displayEntry.sessionId ?? sessionId}

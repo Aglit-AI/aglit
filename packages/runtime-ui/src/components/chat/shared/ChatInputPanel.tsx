@@ -84,6 +84,7 @@ export interface ChatInputPanelProps {
   showUnsafeWarning: boolean;
   followUpMessage: string;
   suggestedFollowUps?: readonly string[];
+  onSuggestedFollowUpsDisplayed?: () => void;
   awaitingSuggestedReply?: boolean;
   placeholder?: string;
   onMessageChange: (value: string) => void;
@@ -108,6 +109,7 @@ export interface ChatInputPanelProps {
   todo?: TodoProps;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
+  modelPicker?: React.ReactNode;
 }
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
@@ -115,6 +117,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   showUnsafeWarning,
   followUpMessage,
   suggestedFollowUps,
+  onSuggestedFollowUpsDisplayed,
   awaitingSuggestedReply = false,
   placeholder,
   onMessageChange,
@@ -136,6 +139,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   todo,
   quotaNotice,
   provider,
+  modelPicker,
 }: ChatInputPanelProps) {
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
   const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
@@ -365,8 +369,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) && !hasContent &&
+  const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
     !hasAttachment && Boolean(suggestedFollowUps?.length);
+  useEffect(() => {
+    if (showSuggestedFollowUps && suggestionsRef.current?.getClientRects().length) {
+      onSuggestedFollowUpsDisplayed?.();
+    }
+  }, [showSuggestedFollowUps, onSuggestedFollowUpsDisplayed]);
   useEffect(() => {
     const row = suggestionsRef.current;
     if (!row) return;
@@ -849,6 +858,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             )}
           </div>
         </div>
+        {modelPicker ? <div className="mt-1 flex items-center justify-start">{modelPicker}</div> : null}
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
       {/* Todo List Dialog */}

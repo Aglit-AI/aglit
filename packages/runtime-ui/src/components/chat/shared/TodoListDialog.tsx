@@ -337,7 +337,7 @@ const TodoItemCard = memo(function TodoItemCard({
               </div>
             )}
           </div>
-          {item.status === 'completed' && item.proof && !isManualUserCompletionProof && (
+          {item.status === 'completed' && item.proof && (!isManualUserCompletionProof || proofFrameSrc) && (
             <div className="w-full overflow-hidden border-t border-neutral-200 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
               <div
                 {...(canExpandProofStream ? { role: 'button', tabIndex: 0 } : {})}
@@ -357,7 +357,7 @@ const TodoItemCard = memo(function TodoItemCard({
                   <div className={`${glassInsetClassName} overflow-hidden`}>
                     <ExpandableSecureImage
                       src={proofFrameSrc}
-                      alt={`${proofLabel} screenshot proof`}
+                      alt={isManualUserCompletionProof ? item.proof.description || proofLabel : `${proofLabel} screenshot proof`}
                       dialogTitle={item.content}
                       containerClassName="w-full"
                       className="block h-auto w-full object-contain"

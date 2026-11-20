@@ -146,9 +146,9 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
                   onClick={() => void accept()}
                   className="mt-5 w-full rounded-xl bg-neutral-900 px-4 py-3 text-white disabled:opacity-50"
                 >
-                  {busy ? 'Accepting…' : 'Accept invitation'}
+                  {busy ? 'Please wait…' : 'Accept invitation'}
                 </button>
-                <button type="button" disabled={busy} onClick={() => void reject()} className="mt-3 w-full rounded-xl border border-neutral-300 px-4 py-3 disabled:opacity-50">Reject invitation</button></>
+                {invitation.canDecline && <button type="button" disabled={busy} onClick={() => void reject()} className="mt-3 w-full rounded-xl border border-neutral-300 px-4 py-3 disabled:opacity-50">Reject invitation</button>}</>
               )}
             </>
           ) : rejected ? <p role="status">Invitation rejected.</p> : busy ? (

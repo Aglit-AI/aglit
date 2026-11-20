@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { LiveStream, ProviderModelSettings } from '@aglit-ai/types';
+import { ChatModelFields, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import { ShieldCheck, Users } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
@@ -102,6 +103,7 @@ interface ChatSessionSettingsDialogProps {
   /** Callback when a tool row is clicked */
   onToolClick?: (toolId: string) => void;
   sessionProviderSettings?: ProviderModelSettings | null;
+  chatModelPicker?: ChatModelPickerProps;
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
@@ -145,6 +147,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   analyticsContext,
   participants = [],
   auditStreams = [],
+  chatModelPicker,
   onOpenAuditStream,
   deviceId,
 }: ChatSessionSettingsDialogProps) {
@@ -291,6 +294,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 kind={identity.kind} loading={identity.isLoading || Boolean(identity.error)}
                 onSaved={taskId => { if (sessionId && taskId) setSavedTask({ scope: identityScope, taskId }); }}
               />
+              {chatModelPicker ? <div className="mt-4 rounded-lg border border-neutral-200 bg-white p-3">
+                <ChatModelFields key={identityScope} {...chatModelPicker} />
+              </div> : null}
             </div>
           ) : null}
           {selectedTab === 'participants' ? (

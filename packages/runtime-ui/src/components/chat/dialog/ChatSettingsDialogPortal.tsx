@@ -17,7 +17,10 @@ import type {
 import type { SessionProfilesSummary } from './SessionSecurityTab';
 import { DEFAULT_SESSION_CONFIG_SUMMARY, useChatSettingsStore } from './chatSettingsStore';
 
+import type { ChatModelPickerProps } from '../shared/ChatModelPicker';
+
 interface ChatSettingsDialogPortalProps {
+  chatModelPicker?: ChatModelPickerProps;
   sessionId?: string | null;
   employeeId?: string | null;
   allowSessionActions?: boolean;
@@ -74,6 +77,7 @@ const normalizeModelValue = (value?: string | null): string | undefined => {
 };
 
 export function ChatSettingsDialogPortal({
+  chatModelPicker,
   sessionId,
   employeeId,
   allowSessionActions,
@@ -409,6 +413,7 @@ export function ChatSettingsDialogPortal({
       deleteDisabled={dialogProps.deleteDisabled}
       onToolClick={handleToolClick}
       sessionProviderSettings={effectiveSessionProviderSettings}
+      chatModelPicker={chatModelPicker}
       onProviderSettingsChange={handleProviderSettingsChange}
       providerSettingsDisabled={effectiveProviderSettingsDisabled}
       providerSettingsDisabledReason={effectiveProviderSettingsDisabledReason}

@@ -128,6 +128,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
   variant = 'full',
   allowPreviewWebRtc = false,
   onClose,
+  onLiveOpened,
   showControls = true,
   showAuditFramesByDefault = false,
   auditAnnotation,
@@ -200,7 +201,11 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
       [event.appId, event.sessionId, event.streamId, event.windowId, event.tabId]
     )
   );
-  const effectiveLiveEvent = liveTargetEvent ?? event;
+  const effectiveLiveEvent = useMemo(() => liveTargetEvent ? {
+    ...liveTargetEvent,
+    employeeId: liveTargetEvent.employeeId ?? event.employeeId,
+    sessionId: liveTargetEvent.sessionId ?? event.sessionId,
+  } : event, [event, liveTargetEvent]);
   const { appId } = effectiveLiveEvent;
   const effectiveVisualStreamType = getVisualStreamType(
     effectiveLiveEvent.appId,
@@ -223,6 +228,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
     return latestTimestamp;
   }, [effectiveLiveEvent.frames]);
   const eligibleForDedicatedWebRtcViewer =
+    !showAuditFramesByDefault &&
     !deferWebRtc &&
     shouldUseDedicatedWebRtcVisualStream({
       captureTransport: effectiveLiveEvent.captureTransport,
@@ -514,6 +520,7 @@ const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
         />
       ) : (
         <VisualLiveStreamWindow
+          onLiveOpened={onLiveOpened}
           event={effectiveLiveEvent}
           interactionBlocked={interactionBlocked}
           suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}

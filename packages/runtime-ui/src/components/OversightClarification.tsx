@@ -42,17 +42,21 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
     }
   };
   const question = getChatReplyQuestion(action?.userInputRequest);
+  const submitReply = (text: string) => {
+    const reply = text.trim();
+    if (question && reply) void submit({ [question.id]: { answers: [reply] } }).catch(() => {});
+  };
   if (sent) return <p role="status" className="text-sm text-emerald-700">Answer sent to the original chat.</p>;
   return <div className="space-y-3">
     {question ? <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
-      if (answer.trim()) void submit({ [question.id]: { answers: [answer.trim()] } }).catch(() => {});
+      submitReply(answer);
     }}>
       <p className="whitespace-pre-wrap break-words text-sm leading-5">{question.question}</p>
-      {question.options?.length ? <div className="flex flex-wrap gap-1.5">{question.options.map(option =>
+      {question.options?.length ? <div className="flex min-w-0 gap-1 overflow-x-auto">{question.options.map(option =>
         <button key={option.label} type="button" disabled={busy} title={option.description}
-          onClick={() => setAnswer(option.label)}
-          className={`min-h-9 rounded-lg border px-2.5 text-xs font-medium ${answer === option.label ? 'border-neutral-900 bg-neutral-100' : 'border-neutral-200'}`}>
+          onClick={() => submitReply(option.label)}
+          className="min-h-9 shrink-0 whitespace-nowrap rounded-lg border border-neutral-200 px-2 text-xs font-medium hover:enabled:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-400 disabled:opacity-50">
           {option.label}
         </button>)}</div> : null}
       <label className="block">

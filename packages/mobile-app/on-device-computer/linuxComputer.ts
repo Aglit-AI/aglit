@@ -1,3 +1,4 @@
+import { mobileDriveName } from './mobileProjectDrive';
 import { holdPrivateMetroRefresh } from '../voice/privateMetroRefresh';
 import { NativeModules } from 'react-native';
 import { randomUUID } from 'expo-crypto';
@@ -98,7 +99,7 @@ export class LinuxComputer {
   }
   async syncStorage(operation: unknown) {
     if (this.nativeAndroid) throw Error('This Android native runtime needs a sync-storage update before mini computer projects can synchronize');
-    await this.ready(); return this.rawRequest('sync',{operation});
+    await this.ready(); return this.rawRequest('sync', mobileDriveName === 'aglit-ai' ? {operation} : {operation, driveName: mobileDriveName});
   }
   readonly workspace: ComputerWorkspace = {
     list: async path => {

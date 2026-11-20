@@ -12,25 +12,33 @@ jest.mock('../../../stores/liveStreamStore', () => ({
 }));
 jest.mock('../dialog/chatDialogStateLiveStreams', () => ({ snapshotToLiveStreamEvent: jest.fn() }));
 jest.mock('../tool-previews/preview-focus', () => ({ focusLiveStreamPreviewTarget: (...args: unknown[]) => mockFocus(...args) }));
-jest.mock('../dialog/ActivityStreamDialog', () => ({
-  ActivityStreamDialog: ({ audit, deviceId }: { audit: boolean; deviceId: string }) => <div role="dialog" data-mode={audit ? 'audit' : 'live'} data-device={deviceId}>Target viewer</div>,
-}));
 jest.mock('../dialog/TerminalMirroringDialog', () => ({ TerminalMirroringDialog: () => null }));
 const scope = { employeeId: 'owner-one', sessionId: 'chat-one', deviceId: 'target-device' };
 const href = '/session-resources/owner-one/chat-one/browser-one?deviceId=target-device';
 beforeEach(() => mockFocus.mockReset());
 
-test('opens the live viewer only after the exact saved target is focused', async () => {
+test('opens the mounted device stage only after the exact saved target is focused', async () => {
   let finish!: (value: boolean) => void;
+  const selections: CustomEvent[] = [];
+  const selectStage = (event: Event) => {
+    selections.push(event as CustomEvent);
+    event.preventDefault();
+  };
+  window.addEventListener('aglit-session-event-chat-one', selectStage);
   mockFocus.mockReturnValue(new Promise(resolve => { finish = resolve; }));
   render(<SessionResourceLink href={href} scope={scope}>Open browser</SessionResourceLink>);
   fireEvent.click(screen.getByRole('link'));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(mockFocus).toHaveBeenCalledWith({ stream: mockStream, ...scope });
+  expect(mockFocus).toHaveBeenCalledWith({ stream: mockStream, ...scope, reveal: false });
+  expect(selections).toHaveLength(0);
   finish(true);
-  const dialog = await screen.findByRole('dialog');
-  expect(dialog.getAttribute('data-mode')).toBe('live');
-  expect(dialog.getAttribute('data-device')).toBe('target-device');
+  await waitFor(() => expect(selections).toHaveLength(1));
+  expect(selections[0].detail).toEqual({
+    type: 'live_stream_expand', streamId: 'browser-one',
+    targetSessionId: 'chat-one', targetDeviceId: 'target-device',
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  window.removeEventListener('aglit-session-event-chat-one', selectStage);
 });
 
 test('reports a failed focus without presenting an unrelated live target', async () => {

@@ -1,3 +1,4 @@
+import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 import { nativeWorkspaceRequestScope } from '../stores/nativeWorkspaceStore';
 import { nativeWorkspaceResponse } from './native-workspace-transport';
 import { getPublicAppOrigin } from '../config/service-endpoints';
@@ -1721,6 +1722,14 @@ const repairRemoteSessionAuth = async (
           }),
         });
         const payload = await readRemoteAuthPayload(response);
+        if (!response.ok || payload?.requiresTwoFactor === true || authBody.enrollment) {
+          logRemoteAuthDiagnostic('grant_restore_result', {
+            reason: payload?.authenticated === true ? 'authenticated' : payload?.reason,
+            status: response.status, hadGrant: Boolean(authBody.enrollment),
+            hadSession: Boolean(getRemoteSessionToken()), hasChallenge: Boolean(payload?.challenge),
+            native: isMobileRemoteEmbedContext(),
+          });
+        }
         if (payload?.requiresTwoFactor === true && payload?.reason === 'challenge_required') {
           authFailureReason = 'challenge_required';
           return null;
@@ -3850,6 +3859,22 @@ export class RuntimeAPI {
     return makeRequest<StopChatResponse>(this.context, 'POST', path, options, {
       sessionId: targetSessionId,
     });
+  }
+
+  async acknowledgeFollowUpSuggestions(
+    sessionId: string,
+    employeeId: string,
+    revision: string,
+    deviceId?: string | null
+  ): Promise<{ success: boolean }> {
+    const chatPath = this.getRoutePath(RuntimeApiEndpoint.GET_CHAT, { sessionId });
+    return makeRequest<{ success: boolean }>(
+      isPrivateNativeRuntimeView() ? 'desktop' : this.context,
+      'POST',
+      appendDeviceIdIfProvided(`${chatPath}/follow-up-suggestions/displayed`, deviceId),
+      { employeeId, revision },
+      { sessionId }
+    );
   }
 
   async updateVoiceMode(

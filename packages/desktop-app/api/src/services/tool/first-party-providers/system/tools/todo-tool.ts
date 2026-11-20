@@ -1,4 +1,3 @@
-import { FOLLOW_UP_TODO } from '../follow-up-suggestions';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type {
   CallToolResult,
@@ -20,6 +19,7 @@ import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-mess
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
+import { createManualTodoProof, manualTodoActor } from '../../../../chat/todo-manual-completion';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -186,7 +186,8 @@ export class TodoTool extends BaseTool {
           sessionId,
           args as TodoMarkDoneInput,
           context?.id,
-          Date.now()
+          Date.now(),
+          (context as (ToolExecutionContext & { [manualTodoActor]?: string }) | undefined)?.[manualTodoActor]
         );
       case 'view': {
         const viewArgs = args as TodoViewInput;
@@ -220,11 +221,6 @@ export class TodoTool extends BaseTool {
     }
 
     try {
-      const existing = await this.todoService.list(employeeId, sessionId);
-      if (!existing.some(item => item.content === FOLLOW_UP_TODO &&
-          !['completed', 'cancelled'].includes(item.status)) && !validItems.includes(FOLLOW_UP_TODO)) {
-        validItems.push(FOLLOW_UP_TODO);
-      }
       const { addedItems, allItems } = await this.todoService.addTodos(
         employeeId,
         sessionId,
@@ -274,7 +270,8 @@ export class TodoTool extends BaseTool {
     sessionId: string,
     args: TodoMarkDoneInput,
     completionExecutionId: string | undefined,
-    completionStartedAt: number
+    completionStartedAt: number,
+    manualActorEmail?: string
   ): Promise<CallToolResult> {
     const {
       todoId,
@@ -307,7 +304,15 @@ export class TodoTool extends BaseTool {
     const hasMediaProof = Boolean(proofReference || proofToolExecutionId);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
-    const trimmedCompletionSummary = completionSummary?.trim();
+    const manualCompletion = (args as TodoMarkDoneInput & { manualCompletion?: true }).manualCompletion === true;
+    if (manualCompletion && (!manualActorEmail || hasCancellation || cancelledReason !== undefined || explicitProofInput !== undefined || completionSummary !== undefined)) {
+      return this.createErrorResult('Manual todo completion requires an authenticated user action in the app.', {
+        windowId: 'system',
+      });
+    }
+    const trimmedCompletionSummary = manualCompletion
+      ? `${manualActorEmail} marked task as complete`
+      : completionSummary?.trim();
 
     if (proofToolExecutionId && proofToolExecutionId === completionExecutionId) {
       return this.createErrorResult(
@@ -383,7 +388,7 @@ export class TodoTool extends BaseTool {
       );
     }
 
-    if (!hasCancellation && !hasMediaProof) {
+    if (!hasCancellation && !hasMediaProof && !manualCompletion) {
       return this.createErrorResult(
         `Completion requires a notification image. ${TODO_COMPLETION_GUIDANCE}`,
         {
@@ -480,7 +485,7 @@ export class TodoTool extends BaseTool {
         }[typedCancelledType];
 
         await this.emitTodosUpdated(employeeId, sessionId);
-        await this.notifyCancelledTodo(
+        void this.notifyCancelledTodo(
           employeeId,
           sessionId,
           updatedItem.id,
@@ -503,7 +508,9 @@ export class TodoTool extends BaseTool {
       }
 
       // Handle completion with proof
-      const proof = proofToolExecutionId
+      const proof: ProofResolutionResult = manualCompletion && manualActorEmail
+        ? { proof: await createManualTodoProof(employeeId, sessionId, manualActorEmail) }
+        : proofToolExecutionId
         ? await this.resolveExecutionProof(
             employeeId,
             sessionId,
@@ -870,7 +877,8 @@ export class TodoTool extends BaseTool {
                     item.proof.toolName === 'user_action' ||
                     item.proof.id.startsWith('user-completed-');
                   if (isManualUserCompletion) {
-                    line += '\n   Completed manually by user (no captured proof artifact)';
+                    line += `\n   ${item.proof.description || 'Completed manually by user'}`;
+                    if (item.proof.assetUri) line += `\n   Completion image: ${item.proof.assetUri}`;
                   } else {
                     const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
                     line += `\n   Proof: ${proofSummary}`;

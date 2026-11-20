@@ -5532,6 +5532,12 @@ ${toolsList}
           coverImageAssetUri: coverImageAssetUri ?? null,
           providerSettings: {
             chatProvider: normalizedProvider,
+            ...(sessionConfig?.providerSettings?.chatEndpointId
+              ? { chatEndpointId: sessionConfig.providerSettings.chatEndpointId }
+              : {}),
+            ...(typeof sessionConfig?.providerSettings?.useModelProxy === 'boolean'
+              ? { useModelProxy: sessionConfig.providerSettings.useModelProxy }
+              : {}),
             ...(sessionConfig?.providerSettings?.reasoningEffort
               ? { reasoningEffort: sessionConfig.providerSettings.reasoningEffort }
               : {}),
@@ -6441,6 +6447,7 @@ export async function updateSessionTitle(
 export interface SessionProviderSettingsPayload {
   chatProvider?: ProviderModelSettings['chatProvider'] | null;
   chatModel?: string | null;
+  chatEndpointId?: string;
   useModelProxy?: boolean;
   reasoningEffort?: ProviderModelSettings['reasoningEffort'] | null;
   visionProvider?: ProviderModelSettings['visionProvider'] | null;
@@ -6449,9 +6456,11 @@ export interface SessionProviderSettingsPayload {
 
 export async function updateSessionProviderSettings(
   sessionPath: string,
-  providerSettings: SessionProviderSettingsPayload
+  providerSettings: SessionProviderSettingsPayload,
+  options: { requireSaved?: boolean } = {}
 ): Promise<SessionProviderSettingsPayload> {
   if (!sessionPath) {
+    if (options.requireSaved) throw new Error('Chat session is missing.');
     return providerSettings;
   }
 
@@ -6459,7 +6468,10 @@ export async function updateSessionProviderSettings(
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
     // A state patch never establishes a chat. Only its creator persists the owner.
     const existing = await readExistingSessionConfig(configPath);
-    if (!existing) return providerSettings;
+    if (!existing) {
+      if (options.requireSaved) throw new Error('Chat settings do not exist yet.');
+      return providerSettings;
+    }
     let config: SessionConfigPayload = existing;
 
     const currentProviderSettings =
@@ -6475,6 +6487,14 @@ export async function updateSessionProviderSettings(
     if (typeof providerSettings.useModelProxy === 'boolean') {
       nextProviderSettings.useModelProxy = providerSettings.useModelProxy;
     }
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'chatEndpointId')) {
+      if (providerSettings.chatEndpointId) {
+        nextProviderSettings.chatEndpointId = providerSettings.chatEndpointId;
+      } else {
+        delete nextProviderSettings.chatEndpointId;
+        if (typeof providerSettings.useModelProxy !== 'boolean') delete nextProviderSettings.useModelProxy;
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'reasoningEffort')) {
       nextProviderSettings.reasoningEffort = providerSettings.reasoningEffort ?? null;
       config.reasoningEffortOverride = providerSettings.reasoningEffort ?? null;
@@ -6489,7 +6509,7 @@ export async function updateSessionProviderSettings(
     const now = new Date().toISOString();
     config.providerSettings = nextProviderSettings as ProviderModelSettings;
     config.providerSource = 'session';
-    config.visionProviderSource = 'session';
+    if ('visionProvider' in providerSettings || 'visionModel' in providerSettings) config.visionProviderSource = 'session';
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;
@@ -6500,6 +6520,7 @@ export async function updateSessionProviderSettings(
     console.log(`✅ [SessionConfig] Updated provider settings for ${sessionPath}`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session provider settings:', error);
+    if (options.requireSaved) throw error;
   }
 
   return providerSettings;

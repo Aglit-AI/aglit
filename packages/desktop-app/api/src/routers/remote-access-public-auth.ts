@@ -813,21 +813,34 @@ const handleRemoteDevicePairing = async (
     res.locals.devicePairing = { exchangeId: result.pairingExchangeId, sessionKey: result.pairingKey };
     // Issue only after successful mutual code pairing, never login/repair alone.
     // Optional delivery cannot invalidate successful physical-code pairing.
+    let enrollmentIssueStage = 'team_roster';
     res.locals.clientEnrollment = await (async () => {
       const storage = getStorageManager();
       const team = body.teamEnrollment ?? await currentEnrollmentTeam(storage, deviceId);
+      enrollmentIssueStage = 'certificate';
       const certificate = await issueClientEnrollment({ profile: storage.userDataPath,
         deviceId, account: authenticatedEmail, team,
         clientInstanceId: binding.clientInstanceId, signingPublicKey: binding.clientSigningPublicKey,
         signingKeyAlgorithm: body.signingKeyAlgorithm!, encryptionPublicKey: binding.clientEncryptionPublicKey,
         ...(body.teamEnrollment ? { teamRequestId: body.teamEnrollment.requestId, ...(body.teamEnrollment.security ? {security:body.teamEnrollment.security} : {}) } : {}) });
+      if (!certificate) console.warn('[RemoteAccessAuth] client_enrollment_unavailable', {
+        at: Date.now(), stage: enrollmentIssueStage, explicitTeam: Boolean(body.teamEnrollment),
+      });
+      enrollmentIssueStage = 'team_approval';
       if (body.teamEnrollment && !body.teamEnrollment.security) {
         if (!certificate) throw Error('Local team approval unavailable');
         await rememberTeamApproval(storage, body.teamEnrollment, certificate);
       } else if (!body.teamEnrollment?.security && certificate && team) await broadcastClientEnrollment(storage, certificate, team).catch(() => undefined);
       void rememberNativeMemoryClientEnrollment(storage,result.session!,certificate);
       return certificate;
-    })().catch(() => null);
+    })().catch(() => {
+      // Pairing can succeed without a reusable grant. Keep that distinct from a
+      // later restore denial without logging account, key or certificate data.
+      console.warn('[RemoteAccessAuth] client_enrollment_issue_failed', {
+        at: Date.now(), stage: enrollmentIssueStage, explicitTeam: Boolean(body.teamEnrollment),
+      });
+      return null;
+    });
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
       ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedEmployeeId })),
@@ -934,7 +947,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
           resolvedEmployeeId: await resolveDeviceAuthEmployeeId(req) })) });
     } catch {
       // Closed stage identifiers only: no accounts, tokens, keys or exception text.
-      console.warn('[RemoteAccessAuth] session_resume_denied:' + stage);
+      console.warn('[RemoteAccessAuth] session_resume_denied:' + stage, {
+        at: Date.now(), status: 401,
+      });
       res.status(401).json({ authenticated: false, reason: 'session_resume_denied_' + stage });
     }
     return true;
@@ -1016,7 +1031,12 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
       const revoked = error instanceof RemoteClientEnrollmentRevokedError;
       const unavailable = unavailableOnError && !revoked;
       console.warn('[RemoteAccessAuth] enrollment_restore_' +
-        (unavailable ? 'unavailable:' : 'denied:') + (revoked ? 'revoked' : stage));
+        (unavailable ? 'unavailable:' : 'denied:') + (revoked ? 'revoked' : stage), {
+          at: Date.now(), status: unavailable ? 503 : 401, requiresTwoFactor: !unavailable,
+          expired: typeof body.enrollment?.certificate?.expiresAt === 'number' &&
+            body.enrollment.certificate.expiresAt <= Date.now(),
+          explicitTeam: Boolean(body.teamEnrollment),
+        });
       if (unavailable) {
         res.status(503).json({ authenticated: false, requiresTwoFactor: false, reason: 'enrollment_unavailable',
           message: 'The existing device enrollment could not be checked. Retry the connection.' });

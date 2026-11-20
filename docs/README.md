@@ -13,6 +13,7 @@ Keep internal docs (hostnames, device IDs, credential locations) out of the web-
 - [Memories](agent-guidance/memories.md) — durable facts from past sessions
 - [Operational reference](agent-guidance/operational-reference.md)
 - [Product and tool architecture](agent-guidance/product-and-tool-architecture.md) · [Architecture overview](../architecture.md)
+- [Tool preview translation protocol](development/tool-preview-translation-protocol.md) — proposed request, result and evidence contract
 - [Workspace and task conventions](agent-guidance/workspace-and-task-conventions.md)
 
 ## Devices, access and SSH

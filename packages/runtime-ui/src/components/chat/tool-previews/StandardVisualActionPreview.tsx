@@ -194,7 +194,6 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
         streamSessionId={streamSessionId}
         resolveStreamById={resolveStreamById}
         resolveAssetUrl={resolveAssetUrl}
-        preferLiveStreamFrames
         proofImagePath={
           fallbackFrame && 'path' in fallbackFrame && isTerminalProofImagePath(fallbackFrame.path)
             ? fallbackFrame.path

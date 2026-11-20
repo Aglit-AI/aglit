@@ -61,6 +61,17 @@ function cleanupUploadedWork(work,candidate,observed){
  try{files.exclusive(path.join(work,'upload-cleanup-'+randomUUID()+'.json'),JSON.stringify({...result,checkedAt:new Date().toISOString()})+'\n');}catch{}
  return result;
 }
+// Each run allocates a new build number, so an older build that never reached
+// Apple is never uploaded later. Free its producer outputs before the next build;
+// keep its small intents and log. A build with an upload intent stays as evidence.
+function retireUnuploadedBuilds(parent,current){
+ for(const name of fs.readdirSync(parent)){
+  const work=path.join(parent,name),match=/^(\d+\.\d+\.\d+)-([1-9][0-9]{0,3})$/.exec(name);
+  if(!match||work===current||fs.existsSync(path.join(work,'upload-intent.json')))continue;
+  for(const directory of [path.join(work,'distribution'),path.join(work,'runtime'),path.join(work,'oauth-proxy'),controllerOutput(match[1],match[2])])
+   fs.rmSync(directory,{recursive:true,force:true});
+ }
+}
 async function macAppStore({source,nativeAdmission},buildOnly){
  need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{64}$/.test(nativeAdmission?.identity||''));
  if(buildOnly&&require('./mac-store-release-allocation.cjs').sourceIdentity(root))await require('./mac-store-release-allocation.cjs').allocate(root,source,nativeAdmission);
@@ -71,6 +82,7 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  const work=path.join(parent,value.marketingVersion+'-'+value.buildNumber),recordFile=path.join(work,'build-complete.json');
  await nativeAdmission.verify();
  if(!fs.existsSync(work)){
+  retireUnuploadedBuilds(parent,work);
   process.env.CSC_KEYCHAIN=require('../../../scripts/deploy/mac-store-signing-keychain.cjs').prepare().keychainPath;
   files.exclusiveDirectory(work);
   files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,createdAt:Date.now()})+'\n');

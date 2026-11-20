@@ -27,11 +27,24 @@ async function start() {
   const stat = fs.lstatSync(envFile);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private development signing keys required');
   const packageRoot = path.join(root, 'packages/public-api');
+  // The package's normal compile paths resolve generated types from dist.
+  // Private Dev must consume the authored schema output while it is changing.
+  const tsconfigFile = path.join(state, 'tsconfig.json');
+  const packageTsconfig = JSON.parse(fs.readFileSync(path.join(packageRoot, 'tsconfig.json'), 'utf8'));
+  fs.writeFileSync(tsconfigFile, JSON.stringify({
+    extends: path.join(packageRoot, 'tsconfig.json'),
+    compilerOptions: {
+      baseUrl: packageRoot,
+      paths: {...packageTsconfig.compilerOptions.paths,
+        '@aglit-ai/types/generated/*': [path.join(root, 'packages/types/src/generated/*')]},
+    },
+  }, null, 2), {mode: 0o600});
   const original = parse(fs.readFileSync(path.join(packageRoot, 'wrangler.toml'), 'utf8'));
   const development = parse(fs.readFileSync(path.join(packageRoot, 'wrangler.public-api.dev.toml'), 'utf8'));
   const httpConfig = original.vars.PUBLIC_API_HTTP_CONFIG ?? original.vars;
   const config = {
     name: 'aglit-private-development-api',
+    tsconfig: path.basename(tsconfigFile),
     // Wrangler watches the loaded API source graph and reloads this local Worker.
     // Signing keys, accounts and storage remain in the original private state.
     main: path.join(packageRoot, 'src/worker/public-api-worker.ts'),

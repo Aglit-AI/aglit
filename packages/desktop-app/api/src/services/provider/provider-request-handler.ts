@@ -3294,6 +3294,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let hasSessionReasoningEffortOverride = false;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigUseModelProxy: boolean | undefined;
+      let sessionChatEndpointId: string | undefined;
       let sessionModelConnectionSource: 'device' | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
@@ -3312,6 +3313,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               chatProvider?: string;
               chatModel?: string;
               useModelProxy?: boolean;
+              chatEndpointId?: string;
               reasoningEffort?: string | null;
             };
             providerSource?: string;
@@ -3338,6 +3340,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             parsed.reasoningEffortOverride
           );
           sessionConfigUseModelProxy = parsed.providerSettings?.useModelProxy;
+          sessionChatEndpointId = parsed.providerSettings?.chatEndpointId || undefined;
           sessionModelConnectionSource = parsed.modelConnectionSource === 'device' ? 'device' : undefined;
           sessionConfigProviderTransport =
             parsed.providerTransport === 'public-model-proxy' ||
@@ -3541,7 +3544,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       try {
         if (hasUserModelConnectionBroker()) {
           selectedConnection = await resolveUserModelConnection(storageManager, selectedAccountProvider,
-            useModelProxy, useModelProxy ? connectionSettings?.chatEndpointId : undefined, configuredAccountModel);
+            useModelProxy, useModelProxy ? sessionChatEndpointId ?? connectionSettings?.chatEndpointId : undefined, configuredAccountModel);
         }
       } catch (error) {
         // Account rotation can temporarily remove the selected connection. Accept the
@@ -4075,6 +4078,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             providerSettings: {
               chatProvider: selectedAccountProvider,
               useModelProxy,
+              ...(sessionChatEndpointId ? { chatEndpointId: sessionChatEndpointId } : {}),
               chatModel: selectedModelForSession ?? effectiveModelForAgent,
               ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               visionProvider: effectiveVisionProvider,

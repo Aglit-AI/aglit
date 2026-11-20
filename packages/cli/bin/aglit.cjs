@@ -405,7 +405,7 @@ async function main() {
       registrationTeam = await ui.step('Verify computer team registration', () => control('register-team', {
         teamId, deviceId: state.deviceId, accountEmail, ...(sourceTeamId ? { sourceTeamId } : {}),
       }));
-    } else if (teamSelection && teamSelection.teamId !== 'personal' && !teamSelection.teamId.startsWith('personal:')) {
+    } else if (teamSelection && !teamSelection.personal) {
       ui.info('Enable Anywhere Access to register this computer with the selected team.');
     }
     const ssh = useAnywhereAccess ? await require('../src/ssh.cjs').setupSsh(control, ui) : undefined;

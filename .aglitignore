@@ -1,6 +1,6 @@
 # Source sharing keeps machine-local dependencies, credentials and generated
-# runtime/build state on their original computer. Git metadata is included by
-# the shared synchronization policy independently of these exclusions.
+# runtime/build state on their original computer. Agle owns the Git checkout.
+/.git
 node_modules/
 !packages/desktop-app/api/src/services/agent/scenario-defaults/**/node_modules/
 !packages/published-agents/src/scenarios/**/node_modules/

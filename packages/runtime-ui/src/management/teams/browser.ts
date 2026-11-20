@@ -1,3 +1,4 @@
+import { isPersonalTeam } from '@aglit-ai/runtime-api/provider/teams';
 import { DISCONNECTED_COMPUTER_WARNING, TEAM_PAIRING_REQUIRED_WARNING } from '../../utils/employeeConnectionError';
 import type { TeamSecuritySnapshot } from './index';
 import type { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
@@ -11,9 +12,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
   const { element: el, append, actionButton, confirmDialog: confirm, statusBadge, dialogFrame, dialogActions } = management();
-  const request = async (body?: unknown) => {
+  const request = async (body?: unknown, routeOverride?: string) => {
     const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
-    const route = accessRoute ?? (window as unknown as { teamManagementRoutes: Record<string, string> }).teamManagementRoutes.access;
+    const route = routeOverride ?? accessRoute ?? (window as unknown as { teamManagementRoutes: Record<string, string> }).teamManagementRoutes.access;
     const headers = new Headers(authHeaders());
     if (body) {
       headers.set('Content-Type', 'application/json');
@@ -256,7 +257,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
       const canTransfer = team.canManage && team.canManageDevices && !snapshot.partial && team.agents.length < 50;
       const transfer = canTransfer ? action('Transfer', async () => {
         const movable = snapshot.teams.filter(source => source.teamId !== team.teamId && source.canManage && source.canManageDevices)
-          .flatMap(source => source.agents.filter(agent => source.teamId.startsWith('personal:') || agent.deviceId !== source.managerDeviceId)
+          .flatMap(source => source.agents.filter(agent => isPersonalTeam(source) || agent.deviceId !== source.managerDeviceId)
             .map(agent => ({ source, agent })));
         const { dialog, content } = dialogFrame('Transfer a computer');
         const form = el('form'), picker = el('select');
@@ -332,7 +333,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
 
     if (selectedId === null) {
       const managers = snapshot.partial ? [] : snapshot.teams
-        .filter(team => team.teamId.startsWith('personal:') && team.canManageDevices).flatMap(team => team.agents);
+        .filter(team => isPersonalTeam(team) && team.canManageDevices).flatMap(team => team.agents);
       const createButton = create(managers); createButton.className = 'primary team-create';
       append(root, createButton, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
@@ -530,6 +531,21 @@ export async function teamManagementBrowser(management: typeof managementCompone
         pairingActions.set(pairing, team.agents);
         card.insertBefore(pairing, tabList);
       }
+      if (team.canManage) append(card, action('Delete team', async () => {
+        const details = el('p', 'This removes the team from the registry and ends team access for everyone. When an enrolled computer reconnects, its user can erase the local Drive, keys and sessions.');
+        if (!await confirm('Delete ' + team.teamName + '?', details, 'Delete team')) return;
+        await request({ teamId: team.teamId, expectedRevision: team.revision }, '/api/team/retire');
+        if (!current()) return;
+        if (navigation) navigation.select(null);
+        else { location.hash = ''; await load(); }
+      }));
+      if (team.canLeave) append(card, action('Leave team', async () => {
+        if (!await confirm('Leave ' + team.teamName + '?', el('p', 'You will lose access to this team and its computers.'), 'Leave team')) return;
+        await request({ action: 'leave', teamId: team.teamId, expectedRevision: team.revision }, '/api/team/membership');
+        if (!current()) return;
+        if (navigation) navigation.select(null);
+        else { location.hash = ''; await load(); }
+      }));
       const write = async (body: Record<string, unknown>, revision = team.revision) => access.update({ ...body, teamId: team.teamId, expectedRevision: revision } as Parameters<typeof access.update>[0]) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
       let sending = false;
@@ -618,7 +634,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (team.canManage && team.emailDeliveryAvailable && member.status === 'pending') append(controls, action('Resend', async () => {
           await sendInvitation(member.email, 'resend_invitation');
         }));
-        if (team.canManage && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
+        if (team.canManage && !member.isSelf && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
           if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) await finish(await write({ action: 'revoke', email: member.email }));
         }));
         controls.className = 'team-human-actions';

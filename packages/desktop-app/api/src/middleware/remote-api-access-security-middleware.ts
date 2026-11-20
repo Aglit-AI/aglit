@@ -1636,6 +1636,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
+        const isSuggestionAcknowledgement = req.method === 'POST' &&
+          /^\/chats\/[^/]+\/follow-up-suggestions\/displayed\/?$/.test(normalizedSecurityPath);
         const isAgentSettingsOwnerRequest = (req.method === 'POST' && /^\/(?:chats|sessions)\/init\/?$/.test(normalizedSecurityPath) && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'workingDirectory')) || (/^\/agents\/[^/]+\/folder-sync(?:\/(?:run|exchange))?\/?$/.test(normalizedSecurityPath) && ['GET', 'PUT', 'POST'].includes(req.method)) || (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
           (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         const isPasswordSettingsRequest = /^\/agents\/[^/]+\/passwords\/?$/.test(normalizedSecurityPath) &&
@@ -1644,7 +1646,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || /^\/chats\/[^/]+\/notification-presentation\//.test(normalizedSecurityPath) || /^\/chats\/[^/]+\/voice\/(?:offer|stop)\/?$/.test(normalizedSecurityPath) || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest || isPasswordSettingsRequest)
+            (viewedUpdateMatch || isSuggestionAcknowledgement || /^\/chats\/[^/]+\/notification-presentation\//.test(normalizedSecurityPath) || /^\/chats\/[^/]+\/voice\/(?:offer|stop)\/?$/.test(normalizedSecurityPath) || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest || isPasswordSettingsRequest)
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,

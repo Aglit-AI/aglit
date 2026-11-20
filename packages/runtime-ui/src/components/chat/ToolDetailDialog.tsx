@@ -30,7 +30,7 @@ import {
   hasMeaningfulFormattedRequest,
   isSystemPromptRequest,
 } from './FormattedToolRequestAndResponse';
-import { ActivityStreamDialog } from './dialog/ActivityStreamDialog';
+import { StreamAuditDialog } from './dialog/StreamAuditDialog';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolPillDisplay } from './shared/ToolPillDisplay';
 import {
@@ -89,6 +89,9 @@ interface ToolDetailDialogProps {
   resolveAssetUrl?: (path: string) => string;
   /** Session ID hint for store-backed stream resolution */
   sessionId?: string | null;
+  /** Explicit owner of the chat containing this execution. */
+  employeeId?: string | null;
+  deviceId?: string | null;
   /** Optional initial tab override for visual previews/tests */
   initialTab?: TabType;
   /** Optional flag to skip deferred formatted tab mounting for static renders */
@@ -155,6 +158,8 @@ function ToolDetailDialogComponent({
   isRejecting = false,
   resolveAssetUrl,
   sessionId = null,
+  employeeId = null,
+  deviceId = null,
   initialTab,
   renderInline = false,
   allowBackgroundInteraction = false,
@@ -598,7 +603,16 @@ function ToolDetailDialogComponent({
   const auditStream = useMemo<LiveStream | null>(() => {
     if (!allowStreamPreview) return null;
     const existing = detailPreviewStreamId ? detailSessionStreams?.[detailPreviewStreamId] : null;
-    if (existing?.frames?.length) return existing;
+    if (existing?.frames?.length) {
+      const metadata = detailExecution ? resolveToolPreviewMetadata(detailExecution) : undefined;
+      return {
+        ...existing,
+        sessionId: existing.sessionId || derivedSessionId || undefined,
+        employeeId: existing.employeeId ||
+          (typeof metadata?.employeeId === 'string' ? metadata.employeeId : undefined) ||
+          employeeId || undefined,
+      };
+    }
     if (!auditEvidence?.path || !/\.(png|jpe?g|webp|gif)(?:[?#]|$)/i.test(auditEvidence.path) || !detailExecution) return null;
     const timestamp = toAuditTimestamp(auditEvidence.timestamp ?? detailExecution.timestamp);
     if (timestamp === undefined) return null;
@@ -612,10 +626,11 @@ function ToolDetailDialogComponent({
       sessionId: derivedSessionId ?? undefined,
       timestamp,
       status: 'ended',
+      targetAvailability: 'unavailable',
       captureTransport: 'native-screenshot-frames',
       frames: [{ type: 'visual', path: auditEvidence.path, timestamp }],
     };
-  }, [allowStreamPreview, auditEvidence, detailExecution, detailPresentation.actionTitle, detailPreviewStreamId, detailSessionStreams, derivedSessionId]);
+  }, [allowStreamPreview, auditEvidence, detailExecution, detailPresentation.actionTitle, detailPreviewStreamId, detailSessionStreams, derivedSessionId, employeeId]);
   const matchingAuditFrame = auditStream?.frames?.find(frame =>
     frame.type !== 'file' && frame.path === auditEvidence?.path
   );
@@ -843,16 +858,17 @@ function ToolDetailDialogComponent({
       ) : null}
       {auditOpen && auditStream ? (
         <OverlayLayerContext.Provider value={overlayZIndex}>
-          <ActivityStreamDialog
+          <StreamAuditDialog
             isOpen
             stream={auditStream}
             sessionId={derivedSessionId}
             employeeId={auditStream.employeeId}
-            deviceId={auditStream.registeredDeviceId}
+            deviceId={auditStream.registeredDeviceId ?? deviceId}
             startFrame={auditTimestamp}
             auditCaption={auditCaption}
             auditExecution={detailExecution}
             interactionBlocked
+            onLiveOpened={() => { setAuditOpen(false); onClose(); }}
             onClose={() => setAuditOpen(false)}
           />
         </OverlayLayerContext.Provider>
@@ -861,7 +877,7 @@ function ToolDetailDialogComponent({
         <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
           {tabBar}
           <div
-            className={`min-h-0 overflow-y-auto px-3 py-2 ${isApprovalMode ? '' : 'flex-1 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh]'}`}
+            className={`min-h-0 overflow-y-auto px-3 py-2 ${isApprovalMode ? '' : 'flex-1 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh] [&_[data-file-preview-image]_img]:max-h-none'}`}
             style={{ WebkitTouchCallout: 'none' }}
             onContextMenu={event => event.preventDefault()}
             data-tool-detail-artifact-content

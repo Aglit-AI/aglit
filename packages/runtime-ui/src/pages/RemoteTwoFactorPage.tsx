@@ -1,3 +1,5 @@
+import { TeamApprovalRecovery } from '../components/settings/TeamApprovalRecovery';
+import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { authenticateRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
@@ -199,6 +201,7 @@ function SingleDeviceVerification({ onComplete, onCancel, externalPublicKey, emb
           className="w-full rounded-lg border border-neutral-200 p-2 font-mono text-sm" />
       </label>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error === noApprovalDevicesMessage && account.current && <TeamApprovalRecovery account={account.current} onDeleted={() => setRetry(value => value + 1)} />}
       {stage === 'cancelled' && <p role="status">Sign-in canceled.</p>}
       {stage === 'complete' && <CheckCircle2 className="mx-auto text-emerald-600" />}
       {(stage === 'loading' || stage === 'connecting') && <div role="status" className="flex items-center gap-3 text-sm text-neutral-600">
@@ -276,7 +279,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
       account.current = email;
       const teams = await listAccountApprovalTeams(email, destination, current);
       if (!current()) return;
-      if (!teams.length) throw Error('No computers are available to verify.');
+      if (!teams.length) throw Error(noApprovalDevicesMessage);
       remaining.current = teams.filter(team => !team.verified)
         .sort((a, b) => Number(Boolean(destination && b.deviceIds.includes(destination))) -
           Number(Boolean(destination && a.deviceIds.includes(destination))))
@@ -376,6 +379,7 @@ function AccountTeamVerification({ onComplete, onCancel, embedded }: RemoteTwoFa
         {stage === 'loading' ? 'Loading teams…' : stage === 'requesting' ? 'Requesting device approval…' : 'Opening Aglit…'}
       </div>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error === noApprovalDevicesMessage && account.current && <TeamApprovalRecovery account={account.current} teamId={prompt?.team.teamId} onDeleted={() => setRetry(value => value + 1)} />}
       {stage === 'cancelled' && <p role="status">Sign-in canceled.</p>}
       {stage !== 'cancelled' && <div className="flex justify-end gap-3">
         <button type="button" disabled={verifying || stage === 'opening'} onClick={cancel}

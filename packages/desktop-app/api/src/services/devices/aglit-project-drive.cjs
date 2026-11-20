@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const {drivePaths} = require('./folder-sync-storage.cjs');
 const {promisify} = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -55,8 +56,10 @@ class AglitDriveReplicaSourceConflict extends Error {
 }
 class AglitProjectDrive {
   constructor(home=os.homedir()) {
-    this.root=path.join(home,'aglit-ai');
-    this.privateRoot=path.join(home,'.aglit-ai','drive');
+    const layout = drivePaths(home);
+    this.root=layout.root;
+    this.privateRoot=layout.privateRoot;
+    this.otherDriveRoots=['aglit-ai','aglit-ai-dev','aglit-ai-staging'].map(name=>path.join(home,name)).filter(root=>root!==this.root);
     this.stateRoot=path.join(this.privateRoot,'state');
     this.legacyRoot=path.join(this.root,'folder-sync');
     this.pending=new Map();this.queue=Promise.resolve();this.resolved=new Map();
@@ -219,9 +222,16 @@ class AglitProjectDrive {
     }
     return {own,foreign:false};
   }
+  isOtherDrive(source) {
+    return this.otherDriveRoots.some(root => {
+      const relative = path.relative(root, source);
+      return !relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+    });
+  }
   async claimSource(owner,source) {
     if(!await stat(source))return;
     source=await fs.realpath(source);
+    if (this.isOtherDrive(source)) throw Error('Project belongs to another Aglit Drive environment');
     // Explicit project selection may reuse a local source across accounts/profiles.
     // Keep the first claim for conservative automatic discovery; never transfer it.
     const info=await fs.stat(source,{bigint:true}),inode=String(info.dev)+':'+String(info.ino);
@@ -317,7 +327,7 @@ class AglitProjectDrive {
       let source,s;
       try {source=await fs.realpath(visible);s=await fs.stat(source);}catch(error){if(['ENOENT','ELOOP'].includes(error.code))continue;throw error;}
       if(!s.isDirectory() || process.getuid && s.uid!==process.getuid())continue;
-      if(source===path.parse(source).root || source===path.dirname(this.root) || source===this.root || source.startsWith(this.privateRoot+path.sep) || isPrivateHomePath(path,path.dirname(this.root),source))continue;
+      if(this.isOtherDrive(source) || source===path.parse(source).root || source===path.dirname(this.root) || source===this.root || source.startsWith(this.privateRoot+path.sep) || isPrivateHomePath(path,path.dirname(this.root),source))continue;
       const ownership=await this.sourceOwnership(owner,source,bindings);
       // A missing foreign source may have been renamed, including with its
       // parent. Unknown folders are not implicit consent to share its bytes.
@@ -343,7 +353,7 @@ class AglitProjectDrive {
     const info=await fs.lstat(target,{bigint:true});
     if(!info.isDirectory()||info.isSymbolicLink()||process.getuid&&info.uid!==BigInt(process.getuid()))throw Error('Original user-owned project directory required');
     const home=path.dirname(this.root),nested=(parent,child)=>{const r=path.relative(parent,child);return !r||r!=='..'&&!r.startsWith('..'+path.sep)&&!path.isAbsolute(r);};
-    if([path.parse(target).root,home,this.root].includes(target)||isPrivateHomePath(path,home,target))throw Error('Private application and credential directories cannot be shared');
+    if(this.isOtherDrive(target) || [path.parse(target).root,home,this.root].includes(target)||isPrivateHomePath(path,home,target))throw Error('Private application and credential directories cannot be shared');
     const file=this.groupFile(owner,group),before=await read(file);
     if(before?.owner!==owner||before.group!==group||!before.inode)throw Error('Original registered project binding required');
     if(before.source===target)return {source:target,recovery:before.rebindRecovery};

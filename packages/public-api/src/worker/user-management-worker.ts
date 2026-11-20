@@ -12,8 +12,7 @@ import { getTeamManagementActor } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
 import { createPublicKey, createHash } from 'node:crypto';
-import { accountTeamDirectory, accountTeams, teamDefinition, type TeamDefinition } from './team-access-catalog';
-import { personalTeamId } from './account-team-directory';
+import { accountTeamDirectory, accountTeams, type TeamDefinition } from './team-access-catalog';
 import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
@@ -1927,8 +1926,9 @@ const getAccountTeamDeviceCatalog = async (
   if (!user?.id || !user.email) return { devices: [], teams: [] };
   const actor = { userId: user.id, email: user.email };
   // Persist a versioned migration once; do not keep merging a second catalog.
-  const personal = await teamDefinition(env, personalTeamId(user.id));
-  if (personal?.ownerRegistrationVersion !== 1) {
+  let catalog = await accountTeams(env, actor);
+  const personal = catalog.find(team => team.ownerUserId === user.id && team.kind === 'personal');
+  if (personal && personal.ownerRegistrationVersion !== 1) {
     const legacy = await env.USER_TUNNELS.get<UserTunnelRecord>(user.id, 'json');
     const candidates = legacy ? getEnabledDevices(legacy) : [];
     const devices: { deviceId: string; deviceName: string }[] = [];
@@ -1940,10 +1940,11 @@ const getAccountTeamDeviceCatalog = async (
       });
     }
     await accountTeamDirectory(env, { action: 'migrate_personal', actor, devices });
+    catalog = await accountTeams(env, actor);
   }
   const teams: TeamDefinition[] = [];
   const allowed = new Set<string>();
-  for (const team of await accountTeams(env, { userId: user.id, email: user.email })) {
+  for (const team of catalog) {
     const ids = await authorizedDevicesInTeam(env, team, team.deviceIds, user.email);
     if (ids.size || team.ownerUserId === user.id) teams.push(team);
     for (const id of ids) allowed.add(id);

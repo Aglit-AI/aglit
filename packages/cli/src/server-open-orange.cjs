@@ -1,0 +1,73 @@
+'use strict';
+
+// Self-contained so Staging preflight can run the same checks on each target.
+// Credentials are returned for the server child only; never print this result.
+function readSharedEngine(state, required = false, configurationFile) {
+  const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto');
+  function privateFile(file) {
+    if (!path.isAbsolute(file) || fs.realpathSync(file) !== file) throw Error('Original private OpenOrange file required');
+    for (let directory = path.dirname(file); ; directory = path.dirname(directory)) {
+      if (fs.existsSync(path.join(directory, '.git'))) throw Error('Keep OpenOrange configuration and tokens outside source checkouts');
+      if (path.dirname(directory) === directory) break;
+    }
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 131072 ||
+          !process.getuid || stat.uid !== process.getuid() || stat.mode & 0o077)
+        throw Error('Owner-only OpenOrange file required');
+      return fs.readFileSync(fd, 'utf8');
+    } finally { fs.closeSync(fd); }
+  }
+  const file = configurationFile || path.join(state, 'open-orange.json');
+  // Shared storage must not inherit an ambient switch that disables Node's
+  // certificate verification, including during CLI validation and OIDC probes.
+  if ((required || configurationFile || fs.existsSync(file)) && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
+    throw Error('Shared OpenOrange refuses disabled TLS certificate verification');
+  if (!fs.existsSync(file)) {
+    if (required || configurationFile) throw Error('Private shared OpenOrange configuration required');
+    return null;
+  }
+  let config;
+  try { config = JSON.parse(privateFile(file)); } catch { throw Error('Cannot read private OpenOrange configuration'); }
+  const name = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value);
+  if (!config || typeof config !== 'object' || Array.isArray(config) || config.version !== 1 ||
+      Object.keys(config).some(key => !['version', 'endpoint', 'namespace', 'pool', 'tokenFile'].includes(key)) ||
+      typeof config.endpoint !== 'string' || !name(config.namespace) ||
+      config.pool !== undefined && !name(config.pool) || typeof config.tokenFile !== 'string')
+    throw Error('Invalid shared OpenOrange configuration');
+  let endpoint;
+  try { endpoint = new URL(config.endpoint); } catch { throw Error('Invalid shared OpenOrange endpoint'); }
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+    throw Error('Shared OpenOrange requires an HTTPS engine endpoint without embedded credentials');
+  const token = privateFile(config.tokenFile).trim();
+  if (!token || /[\r\n\0]/.test(token)) throw Error('Invalid private OpenOrange token');
+  if (['kv', 'r2', 'do'].some(name => fs.existsSync(path.join(state, name)) || fs.existsSync(path.join(state, 'server', name))))
+    throw Error('Migrate and verify the original store offline before selecting shared OpenOrange');
+  // OpenOrange 1.0.3 can retain path-dependent identities from older releases.
+  // Those clients would silently address different stores on the same engine.
+  const identities = new Map(['aglit-enterprise-server', 'aglit-enterprise-notification'].map(worker => {
+    const digest = createHash('sha256').update('open-orange-deployment\0\0' + worker + '\0').digest('hex');
+    return [digest.slice(0, 32), digest];
+  }));
+  for (const directory of [path.join(state, 'open-orange'), path.join(state, 'server', 'open-orange')]) {
+    const root = path.join(directory, '.open-orange', 'rivetkit');
+    if (!fs.existsSync(root)) continue;
+    if (fs.realpathSync(root) !== root) throw Error('Original OpenOrange identity directory required');
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      const expected = identities.get(entry.name), saved = path.join(root, entry.name, 'deployment-identity');
+      if (!entry.isDirectory() || !expected || fs.existsSync(path.join(root, entry.name, '.rivetkit')))
+        throw Error('Offline OpenOrange storage and identity migration required before shared storage');
+      const stat = fs.lstatSync(saved);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 128 || fs.readFileSync(saved, 'utf8').trim() !== expected)
+        throw Error('OpenOrange client identity differs from the shared deployment');
+    }
+  }
+  const identity = JSON.stringify({ endpoint: endpoint.href, namespace: config.namespace, pool: config.pool ?? 'default' });
+  return {
+    sha256: createHash('sha256').update(identity).digest('hex'),
+    environment: { NODE_TLS_REJECT_UNAUTHORIZED: '1', RIVET_ENDPOINT: endpoint.href, RIVET_TOKEN: token, RIVET_NAMESPACE: config.namespace,
+      ...(config.pool === undefined ? {} : { RIVET_POOL: config.pool }) },
+  };
+}
+module.exports = { readSharedEngine };

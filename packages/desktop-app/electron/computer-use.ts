@@ -6,12 +6,12 @@ import { getPublicApiBaseUrl } from '../api/src/config/remote-config';
 import { createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { openRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 import { decryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
-import { createTeamAccessClient } from '@aglit-ai/runtime-api/provider/teams';
+import { createTeamAccessClient, isPersonalTeam, noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import type { EmployeeManagementService } from '../api/src/services/agent/employee-management-service';
 import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
-import { app, shell, systemPreferences } from 'electron';
+import { app, dialog, shell, systemPreferences } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
@@ -160,9 +160,61 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       redirect: 'error', signal: AbortSignal.timeout(15000),
     });
     if (response.status === 404 && method === 'DELETE' && route === '/users/me/devices/:deviceId') return { deleted: true, alreadyAbsent: true };
+    if (route === '/team/enrollment' && response.status === 503) {
+      const failure = await response.json().catch(() => null) as {error?: unknown} | null;
+      if (failure?.error === noApprovalDevicesMessage) throw Error(noApprovalDevicesMessage);
+    }
     if (!response.ok) throw new Error(`Account/team request denied (${response.status})`);
     return response.json();
   }
+
+  const reset = require('../shared/retired-computer-reset.cjs');
+  const environment = development ? 'dev' : scope?.environment ?? 'production';
+  let checkingRetirement = false;
+  let retryRetirementAfter = 0;
+  async function retirement() {
+    const registered = await storage.get<{userId: string; deviceId: string}>('computer-use', 'registration-owner');
+    if (!registered || (await settings.getSettings()).remoteAccessDeviceId !== registered.deviceId) return;
+    const result = await publicRequest('/team/retirement', {deviceId: registered.deviceId}, 'GET', registered.userId) as {deviceId?: unknown; teamId?: unknown} | null;
+    if (result?.deviceId === registered.deviceId && typeof result.teamId === 'string' && result.teamId)
+      return { ...registered, teamId: result.teamId };
+  }
+  async function checkRetiredComputer() {
+    if (checkingRetirement || Date.now() < retryRetirementAfter) return;
+    checkingRetirement = true;
+    let confirmed = false;
+    retryRetirementAfter = Date.now() + 300000;
+    try {
+      const retired = await retirement();
+      if (!retired) return;
+      const [drive] = reset.resetRoots(profile, environment);
+      const choice = await dialog.showMessageBox({
+        type: 'warning', buttons: ['Keep local data', 'Erase this installation'], defaultId: 0, cancelId: 0,
+        message: 'This computer’s team was deleted.',
+        detail: 'Erase the local Computer Use profile, including device keys, sessions and local history, and every file in ' + drive +
+          '? Linked folders outside the Drive are preserved. The application will restart signed out.',
+      });
+      if (choice.response !== 1) { retryRetirementAfter = Date.now() + 86400000; return; }
+      confirmed = true;
+      const current = await retirement();
+      if (!current || current.teamId !== retired.teamId || current.userId !== retired.userId || current.deviceId !== retired.deviceId)
+        throw Error('The enrollment changed. Local data was preserved.');
+      const protectedPaths = [process.cwd(), process.execPath, __dirname, ...(development?.sourceRoot ? [development.sourceRoot] : [])];
+      const expected = reset.inspect(profile, environment, current.userId, protectedPaths);
+      await disable();
+      reset.prepare(root, profile, environment, current.userId, protectedPaths, expected);
+      try { await local('POST', '/oauth/logout'); }
+      finally { app.relaunch(); app.quit(); }
+    } catch (failure) {
+      // An unavailable registry or signed-out session provides no evidence of deletion.
+      if (confirmed) await dialog.showMessageBox({ type: 'error', message: 'Could not complete the local reset',
+        detail: failure instanceof Error ? failure.message : 'Retry when the computer is online.' });
+    } finally { checkingRetirement = false; }
+  }
+  const retirementTimer = setInterval(() => void checkRetiredComputer(), 300000);
+  retirementTimer.unref();
+  app.once('before-quit', () => clearInterval(retirementTimer));
+  void checkRetiredComputer();
 
   async function readRepairActivity() {
     try {
@@ -185,7 +237,9 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
     let email: string | null = null, userId: string | null = null, accountOrigin: string | null = null;
     try { const current = await account(); email = current.email; userId = current.userId; accountOrigin = current.origin; } catch { /* Signed out is a real status. */ }
     const employee = await container.resolve<EmployeeManagementService>('EmployeeManagementService').getInstalledEmployee();
-    const teamId = (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null;
+    const storedTeam = userId ? await storage.get<{ teamId?: string; accountUserId?: string }>('computer-use', 'team') : undefined;
+    const teamOwner = storedTeam?.accountUserId ?? (storedTeam && (await storage.get<{ userId: string }>('computer-use', 'registration-owner'))?.userId);
+    const teamId = teamOwner && teamOwner === userId ? storedTeam?.teamId : undefined;
     const requireTwoFactor = await settings.isAnywhereAccessTwoFactorRequired();
     const setupRepair = await (async () => {
       if (!userId || !accountOrigin) return { preservationAvailable: false, reason: 'model-owner-unavailable' };
@@ -198,7 +252,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
       return { preservationAvailable: true, configuration: {
         accountUserId: userId, accountEmail: email,
         accountServer: { selectedOrigin: server.origin, revision: server.revision, effectiveOrigin: accountOrigin },
-        deviceId: config.remoteAccessDeviceId || null, employeeId: employee.id, name: employee.name, teamId,
+        deviceId: config.remoteAccessDeviceId || null, employeeId: employee.id, name: employee.name, teamId: teamId ?? null,
         anywhereAccessEnabled: config.enableAnywhereAccess === true, requireTwoFactor,
         systemModel: modelIdentity(config.providerSettings, model.preferred_connection_id ?? null),
         employeeModel: modelIdentity(employee.providerSettings, employee.providerSettings?.chatEndpointId ?? null),
@@ -379,7 +433,11 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
           isDisabled: async () => !(await settings.getSettings()).enableAnywhereAccess,
           revoke: async (deviceId: string) => publicRequest('/users/me/devices/:deviceId', {deviceId}, 'DELETE'),
           logout: () => local('POST','/oauth/logout'),
-          forgetRegistration: () => storage.delete('computer-use','registration-owner'),
+          forgetRegistration: async () => {
+            await storage.delete('computer-use', 'team');
+            await storage.delete('computer-use', 'pending-team-setup');
+            await storage.delete('computer-use', 'registration-owner');
+          },
         });
         return status();
       }
@@ -611,19 +669,19 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const assigned = teams.filter(team => team.agents.some(agent => agent.deviceId === input.deviceId));
         const [source] = assigned;
         const target = teams.find(team => input.teamId === 'personal'
-          ? team.canManageDevices && team.teamId.startsWith('personal:')
+          ? team.canManageDevices && isPersonalTeam(team)
           : team.teamId === input.teamId);
         if (partial || assigned.length !== 1 || !source?.canManageDevices || !target?.canManageDevices)
           throw Error('Could not verify team registration and current device administration. Rerun aglit init to retry.');
         if (source.teamId !== target.teamId) {
-          if (input.sourceTeamId ? source.teamId !== input.sourceTeamId : !source.teamId.startsWith('personal:'))
+          if (input.sourceTeamId ? source.teamId !== input.sourceTeamId : !isPersonalTeam(source))
             throw Error('The computer changed teams during setup. Rerun aglit init to review its registration.');
           const moved = await client.update({ action: 'move_device', sourceTeamId: source.teamId, teamId: target.teamId, deviceId: input.deviceId });
           if (moved.teamId !== target.teamId || !moved.agents.some(agent => agent.deviceId === input.deviceId))
             throw Error('Team registration could not be confirmed. Rerun aglit init to check the assignment.');
         }
         if ((await account()).userId !== actor.userId) throw Error('The setup account changed during team registration.');
-        await storage.put('computer-use', 'team', { teamId: target.teamId });
+        await storage.put('computer-use', 'team', { teamId: target.teamId, accountUserId: actor.userId });
         return { teamId: target.teamId, teamName: target.teamName };
       }
       case 'setup-team': {
@@ -635,7 +693,7 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
         const team = await createAccountTeam(storage, settings, { name: input.name,
           teamId: input.teamId, requestId }, body => publicRequest('/team/setup', body, 'POST')) as { teamId: string };
-        await storage.put('computer-use', 'team', { teamId: team.teamId });
+        await storage.put('computer-use', 'team', { teamId: team.teamId, accountUserId: actor.userId });
         await storage.delete('computer-use', 'pending-team-setup');
         return { ...team, managementUrl: `${getAppBaseUrl()}/?settings=teams` };
       }
@@ -662,11 +720,17 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
         const codes = JSON.parse(input.codes);
         if (Object.keys(codes).some(id => !workflow.proposal.computers.some((peer: any) => peer.deviceId === id)))
           throw Error('A code targets a computer outside this team');
-        const clientSigningPublicKey = createPublicKey(client.privateKey)
+        const localDeviceId = (await settings.getSettings()).remoteAccessDeviceId;
+        const registered = workflow.proposal.computers.find((peer: { deviceId: string }) => peer.deviceId === localDeviceId);
+        const device = registered ? await readRemoteDeviceIdentity(storage.userDataPath) : undefined;
+        if (registered && registered.publicKey !== device?.publicKey)
+          throw Error('The registered computer identity changed during enrollment.');
+        const signingKey = device?.key ?? client.privateKey;
+        const clientSigningPublicKey = createPublicKey(signingKey)
           .export({ type: 'spki', format: 'der' }).toString('base64');
         const adapter = nodeTeamEnrollmentAdapter({ account: actor.email.toLowerCase(),
           clientInstanceId: workflow.clientInstanceId, encryptionPublicKey: workflow.encryptionPublicKey,
-          privateKey: client.privateKey,
+          privateKey: signingKey,
           request: async (deviceId, body, resetChallenge) => {
             const url = new URL('/remote-access/api/auth', getPublicApiBaseUrl());
             url.searchParams.set('deviceId', deviceId);

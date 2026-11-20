@@ -29,6 +29,7 @@ import { Loader2, MessageCircle } from 'lucide-react';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
+import { getRegisteredDeviceStreamId, openLiveStreamDesktop } from './registeredDeviceStreamNavigation';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import {
@@ -52,7 +53,6 @@ import {
   hasVisualStreamInteractionContext,
   resolveBrowserStreamTarget,
   resolveDesktopDisplayId,
-  shouldUseDedicatedWebRtcVisualStream,
 } from './visualStreamIdentity';
 import { getTouchDistance } from './visualStreamTouchUtils';
 
@@ -298,6 +298,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   variant = 'full',
   fitPreviewToContent = false,
   onClose,
+  onLiveOpened,
   showControls = true,
   showAuditFramesByDefault = false,
   auditAnnotation,
@@ -395,21 +396,32 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }),
     [employeeId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType, captureTransport]
   );
-  const shouldOfferLiveWebRtc = useMemo(
-    () =>
-      shouldUseDedicatedWebRtcVisualStream({
-        captureTransport,
-        appId,
-        variant,
-        status,
-        sessionId,
-        streamId,
-        streamType,
-        windowId,
-      }),
-    [appId, sessionId, status, streamId, streamType, variant, windowId, captureTransport]
-  );
-  const canSwitchToLiveWebRtc = shouldOfferLiveWebRtc && typeof onChangeStartFrame === 'function';
+  const canOpenLiveDesktop = variant === 'full' && Boolean(sessionId && employeeId) &&
+    (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
+    event.targetAvailability !== 'unavailable';
+  const [openingLiveDesktop, setOpeningLiveDesktop] = useState(false);
+  const [liveDesktopError, setLiveDesktopError] = useState<string | null>(null);
+  const handleOpenLiveDesktop = useCallback(async () => {
+    if (openingLiveDesktop) return;
+    setOpeningLiveDesktop(true);
+    setLiveDesktopError(null);
+    try {
+      if (!getRegisteredDeviceStreamId(event) && (streamType === 'app' || streamType === 'browser')) {
+        const focused = await focusLiveStreamPreviewTarget({
+          stream: event, employeeId, sessionId, deviceId, reveal: false,
+        });
+        if (!focused) throw new Error('The original target is unavailable.');
+      }
+      if (!openLiveStreamDesktop(event, { employeeId, sessionId, deviceId })) {
+        throw new Error('The owning device is unavailable.');
+      }
+      if (showAuditFramesByDefault) (onLiveOpened ?? onClose)?.();
+    } catch {
+      setLiveDesktopError('Could not open this live target. It may have closed or disconnected.');
+    } finally {
+      setOpeningLiveDesktop(false);
+    }
+  }, [deviceId, employeeId, event, onClose, onLiveOpened, openingLiveDesktop, sessionId, showAuditFramesByDefault, streamType]);
 
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
@@ -1670,7 +1682,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Show timeline in full variant with multiple frames, or with a Live slot that can switch back to WebRTC.
   const canToggleFramesVisible =
     !isPreview &&
-    (hasMultipleFrames || (filteredFrames.length > 0 && canSwitchToLiveWebRtc) || !framesVisible);
+    (hasMultipleFrames || (filteredFrames.length > 0 && canOpenLiveDesktop) || !framesVisible);
   const showTimeline = canToggleFramesVisible && framesVisible;
 
   return (
@@ -2065,16 +2077,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 </div>
               );
             })}
-            {canSwitchToLiveWebRtc && filteredFrames.length > 0 ? (
+            {canOpenLiveDesktop && filteredFrames.length > 0 ? (
               <button
                 type="button"
-                onClick={() => {
-                  const latestIndex = Math.max(0, filteredFrames.length - 1);
-                  setPinnedFrameTimestamp(null);
-                  setAutoScrollFrames(true);
-                  setCurrentFrameIndex(latestIndex);
-                  onChangeStartFrame?.(null);
-                }}
+                onClick={() => void handleOpenLiveDesktop()}
+                disabled={openingLiveDesktop}
+                aria-label="Open live device stream"
                 className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
               >
                 <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">LIVE</div>
@@ -2085,7 +2093,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                       : 'border-neutral-300 ring-1 ring-black/5'
                   }`}
                 >
-                  Live
+                  {openingLiveDesktop ? 'Opening…' : 'Live'}
                 </div>
               </button>
             ) : null}
@@ -2094,6 +2102,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       )}
 
       {/* Footer with annotation - hidden in borderless mode */}
+      {liveDesktopError ? <p role="alert" className="px-3 py-2 text-xs text-red-700">{liveDesktopError}</p> : null}
       {!borderless && !hideWindowChrome && (
         <LiveStreamWindowFooter text={footerText} variant={variant} />
       )}

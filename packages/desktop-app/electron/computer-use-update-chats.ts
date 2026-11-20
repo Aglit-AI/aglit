@@ -77,6 +77,23 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
   let unsubscribe: (() => void) | undefined;
   let holdWatcher: fs.FSWatcher | undefined;
   const retryAfter = new Map<string, number>();
+  const sessionWatchers = new Map<string, fs.FSWatcher>();
+
+  function watchSession(chat: InterruptedChat) {
+    if (sessionWatchers.has(chat.sessionId)) return;
+    // A provider can publish its exit before its terminal config write completes.
+    // The original session directory survives atomic config replacement.
+    const directory = resolveSessionPath(storage, chat);
+    const watcher = fs.watch(directory, { persistent: false }, (_event, name) => {
+      if (!name || name === 'session-config.json') schedule(0);
+    });
+    watcher.on('error', () => {
+      watcher.close();
+      sessionWatchers.delete(chat.sessionId);
+      schedule(1000);
+    });
+    sessionWatchers.set(chat.sessionId, watcher);
+  }
 
   function read(): InterruptedChat[] {
     let stat: fs.Stats;
@@ -140,6 +157,8 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
   }
 
   function remove(chat: InterruptedChat) {
+    sessionWatchers.get(chat.sessionId)?.close();
+    sessionWatchers.delete(chat.sessionId);
     retryAfter.delete(chat.sessionId);
     write(read().filter(value => value.employeeId !== chat.employeeId ||
       value.sessionId !== chat.sessionId || value.startedAt !== chat.startedAt));
@@ -181,6 +200,7 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
           remove(chat);
           continue;
         }
+        watchSession(chat);
         if (hasProviderInvocationOwnerForSession(chat.sessionId)) continue;
         const wait = Math.max(codexFailureCooldownRemaining(current.sessionPath, providerCooldownMs),
           (retryAfter.get(chat.sessionId) ?? 0) - Date.now());
@@ -299,6 +319,8 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     stop() {
       stopped = true;
       unsubscribe?.();
+      for (const watcher of sessionWatchers.values()) watcher.close();
+      sessionWatchers.clear();
       holdWatcher?.close();
       clearTimeout(timer);
     },

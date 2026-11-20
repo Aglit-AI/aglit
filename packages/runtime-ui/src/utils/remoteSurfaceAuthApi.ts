@@ -1,5 +1,6 @@
 import { RuntimeApiEndpoint, type RuntimeApiEndpointType } from '@aglit-ai/types';
 import { remoteSessionBytesToBase64 } from '@aglit-ai/crypto/remote-session-crypto';
+import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { runtimeAPI } from '../api/runtime-api';
@@ -224,7 +225,11 @@ export async function authenticateRemoteSurfaceSession({
   if (deviceId && authenticatedEmail && !isNativeRemoteSessionContext()) {
     const keys = await getTeamApprovalKeys(deviceId, authenticatedEmail);
     if (!isCurrent() || getRemoteUserEmail()?.trim().toLowerCase() !== authenticatedEmail) return null;
-    if (teamApprovalOnly && !keys) return null;
+    if (teamApprovalOnly && !keys) {
+      logRemoteAuthDiagnostic('grant_restore_result', { reason: 'missing_pairing', hadGrant: false,
+        hadSession: Boolean(getRemoteSessionToken()) });
+      return null;
+    }
     clientInstanceId = keys?.clientInstanceId;
   }
 
@@ -237,6 +242,10 @@ export async function authenticateRemoteSurfaceSession({
       response = await authenticateRemoteSurface({
         deviceId, bootstrapNonce: requestNonce, headers: { 'X-Aglit-Client-Instance': body.clientInstanceId },
         body: deviceId ? { ...body, deviceId } : body,
+      });
+      if (isCurrent() && body.enrollment) logRemoteAuthDiagnostic('grant_restore_result', {
+        reason: response.payload?.authenticated === true ? 'authenticated' : response.payload?.reason,
+        status: response.status, hadGrant: true, hasChallenge: Boolean(response.payload?.challenge),
       });
       return isCurrent() && response.ok ? response.payload : null;
     },

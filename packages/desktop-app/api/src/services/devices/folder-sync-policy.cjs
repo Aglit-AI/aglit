@@ -28,8 +28,8 @@ function ignored(value, excludes) {
   if (parts.some(part => /^\.sync-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(part))) return true;
   // Dev profiles can contain VM disks, and worker variables can contain credentials.
   if (parts.some(part => /^\.dev(?:\.vars(?:\..*)?)?$/i.test(part))) return true;
-  // Git state and the policy itself must reach every project participant.
-  if (parts[0].toLowerCase() === '.git' || value === '.aglit-config' || value === '.aglitignore') return false;
+  // The project policy must reach every participant.
+  if (value === '.aglit-config' || value === '.aglitignore') return false;
   if (!excludes?.length) return false;
   let matcher = matchers.get(excludes);
   if (!matcher) { matcher = createIgnore({ignorecase:false}).add(excludes); matchers.set(excludes,matcher); }

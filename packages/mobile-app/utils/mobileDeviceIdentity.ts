@@ -3,7 +3,7 @@ import { sha256 } from '@noble/hashes/sha256';
 // @ts-ignore -- node-forge has no bundled declarations in the mobile workspace.
 import forge from 'node-forge';
 import * as SecureStore from 'expo-secure-store';
-import { enrollmentData, verifyClientEnrollment, buildRemoteRequestProof, signRaw, generateNonce,
+import { enrollmentData, verifyClientEnrollment, buildRemoteRequestProof, signRaw, generateNonce, logRemoteAuthDiagnostic,
   type RemoteClientEnrollment } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   normalizeDeviceFingerprint,
@@ -74,14 +74,34 @@ const enrollmentStorageKey = (account: string) => scopedMobileStorageKey(`aglit_
 async function cachedNativeEnrollments(account: string, storage: Pick<typeof SecureStore, 'getItemAsync'> = SecureStore): Promise<RemoteClientEnrollment[]> {
   try {
     const raw = await storage.getItemAsync(enrollmentStorageKey(account));
-    if (!raw || raw.length > 1500000) return [];
+    if (!raw) return [];
+    if (raw.length > 1500000) {
+      logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_oversized', native: true });
+      return [];
+    }
     const saved = JSON.parse(raw);
     // Read the original single-certificate format without discarding its grant.
     const values = Array.isArray(saved) ? saved : [saved];
-    return values.length <= 4 ? values.filter(value => {
-      try { enrollmentData(value); return value.account === account; } catch { return false; }
-    }) : [];
-  } catch { return []; }
+    if (values.length > 4) {
+      logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_invalid_shape', native: true });
+      return [];
+    }
+    let expired = 0;
+    const valid = values.filter(value => {
+      try { enrollmentData(value); return value.account === account; } catch {
+        if (typeof value?.expiresAt === 'number' && value.expiresAt <= Date.now()) expired += 1;
+        return false;
+      }
+    });
+    if (valid.length !== values.length) logRemoteAuthDiagnostic('grant_cache_rejected', {
+      reason: 'cache_entries_rejected', candidates: values.length, rejected: values.length - valid.length,
+      expired, native: true,
+    });
+    return valid;
+  } catch {
+    logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_read_failed', native: true });
+    return [];
+  }
 }
 
 /** A presentation hint from the phone's own saved, verified grants. */
@@ -98,7 +118,10 @@ export async function verifyNativeClientEnrollment(certificate: RemoteClientEnro
 }) {
   const stored = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(input.account, certificate.issuerDeviceId));
   const issuerFingerprint = stored;
-  if (!issuerFingerprint) throw Error('Native enrollment issuer is not paired');
+  if (!issuerFingerprint) {
+    logRemoteAuthDiagnostic('grant_proof_unavailable', { reason: 'issuer_unpinned', native: true });
+    throw Error('Native enrollment issuer is not paired');
+  }
   return verifyClientEnrollment(certificate, { ...input, issuerFingerprint }, nativeIdentityCrypto);
 }
 
@@ -108,8 +131,11 @@ export async function prepareMobileClientEnrollment(input: {
   signingPublicKey: string; encryptionPublicKey: string; privateKey: string;
   algorithm: 'Ed25519' | 'RSA-SHA256';
 }) {
-  for (const certificate of await cachedNativeEnrollments(input.account)) {
+  const certificates = await cachedNativeEnrollments(input.account);
+  let matchingClients = 0;
+  for (const certificate of certificates) {
     if (certificate.clientInstanceId !== input.clientInstanceId) continue;
+    matchingClients += 1;
     try {
       const fingerprint = await verifyNativeClientEnrollment(certificate, input);
       const body = { certificate, targetDeviceId: input.targetDeviceId };
@@ -121,6 +147,10 @@ export async function prepareMobileClientEnrollment(input: {
         signature: signRaw(input.privateKey, data, input.algorithm) } } };
     } catch { /* Try another existing grant; none can expand the signed roster. */ }
   }
+  logRemoteAuthDiagnostic('grant_proof_unavailable', {
+    reason: !certificates.length ? 'missing_pairing' : !matchingClients ? 'no_matching_client' : 'grant_verification_failed',
+    candidates: certificates.length, native: true,
+  });
   return null;
 }
 

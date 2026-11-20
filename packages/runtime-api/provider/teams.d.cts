@@ -1,3 +1,4 @@
+export const noApprovalDevicesMessage: string;
 import type { components, operations } from '@aglit-ai/types/generated/public-api-types';
 type Snapshot = components['schemas']['TeamManagementSnapshot'];
 type Team = components['schemas']['TeamManagementTeam'];
@@ -7,6 +8,7 @@ export declare function createTeamAccessClient(request: (body?: Update) => Promi
   update(body: Update): Promise<Team>;
   invite(teamId: string, email: string): Promise<Team>;
 };
+export declare function isPersonalTeam(team: Pick<Team, 'kind' | 'teamId'>): boolean;
 export declare function formatTeamDisplayName(name: string, ownerEmail?: string): string;
 import type { TeamEnrollmentProposal, RemoteClientEnrollment } from '@aglit-ai/types';
 export type TeamEnrollmentProgress = { approvals: RemoteClientEnrollment[]; activated: string[]; requested?: string[] };

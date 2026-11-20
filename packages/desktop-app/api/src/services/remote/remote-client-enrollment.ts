@@ -37,13 +37,14 @@ export async function issueClientEnrollment(input: {
   if (input.team?.account && input.team.account !== input.account) throw new Error('Native enrollment account changed');
   const trusted = await trustedComputers(input.profile, input.deviceId, input.team);
   if (!trusted) return null;
+  const issuedAt = Date.now();
   const certificate: RemoteClientEnrollment = { version: 1, teamId: trusted.teamId, issuerDeviceId: input.deviceId,
     ...(input.teamRequestId ? { teamRequestId: input.teamRequestId } : {}),
     ...(input.security ? { security: input.security } : {}),
     issuerPublicKey: trusted.identity.publicKey, account: input.account,
     clientInstanceId: input.clientInstanceId, signingPublicKey: input.signingPublicKey,
     signingKeyAlgorithm: input.signingKeyAlgorithm, encryptionPublicKey: input.encryptionPublicKey,
-    issuedAt: Date.now(), expiresAt: Date.now() + ENROLLMENT_LIFETIME_MS,
+    issuedAt, expiresAt: issuedAt + ENROLLMENT_LIFETIME_MS,
     computers: trusted.computers, signature: 'AA==' };
   certificate.signature = sign('RSA-SHA256', Buffer.from(enrollmentData(certificate)), trusted.identity.key).toString('base64');
   return certificate;

@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {promisify} = require('node:util');
 const run = promisify(require('node:child_process').execFile);
-const {aglitDriveRoot} = require('./folder-sync-storage.cjs');
+const {drivePaths} = require('./folder-sync-storage.cjs');
 const {functions:windowsFunctions,script:windowsScript} = require('./aglit-drive-windows.cjs');
 const macScript = require('./aglit-drive-macos.cjs');
 
@@ -13,10 +13,11 @@ const macScript = require('./aglit-drive-macos.cjs');
 function createDriveDiscovery(options = {}) {
  const platform = options.platform ?? process.platform, home = options.home ?? os.homedir();
  const io = options.fs ?? fs, execute = options.run ?? run;
- const root = aglitDriveRoot(home);
+
  let pending;
  return function setup() {
   if (pending) return pending;
+  const {root, label} = drivePaths(home);
   pending = (async () => {
    if (!['win32','darwin'].includes(platform)) return {status:'skipped',reason:'unsupported-platform'};
    if (!options.home && (platform === 'darwin' && process.getuid?.() === 0 ||
@@ -35,7 +36,7 @@ function createDriveDiscovery(options = {}) {
    const env = {};
    for (const key of ['SystemRoot','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','TMP','TEMP','PATH','PATHEXT','ComSpec','LANG','LC_ALL'])
     if (process.env[key]) env[key] = process.env[key];
-   env.AGLIT_DRIVE_ROOT = root; env.AGLIT_DRIVE_HOME = home;
+   env.AGLIT_DRIVE_LABEL = label; env.AGLIT_DRIVE_ROOT = root; env.AGLIT_DRIVE_HOME = home;
    const executable = platform === 'win32' ? path.win32.join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe') : '/usr/bin/osascript';
    const args = platform === 'win32' ? ['-NoProfile','-NonInteractive','-Command',windowsScript] : ['-l','JavaScript','-e',macScript];
    const result = await execute(executable,args,{env,windowsHide:true,timeout:20000,maxBuffer:65536});

@@ -509,7 +509,7 @@ export class OnDeviceComputer {
         try {
         if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
         const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.fileWorkspace(input.path).list(input.path);
-        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles && !entries.some(entry => entry.path === MOBILE_PROJECT_DRIVE)) entries.unshift({ kind: 'directory', name: 'aglit-ai', path: MOBILE_PROJECT_DRIVE });
+        if ((input.path === '/' || input.path === '/home/mobile') && this.storage.syncedFiles && !entries.some(entry => entry.path === MOBILE_PROJECT_DRIVE)) entries.unshift({ kind: 'directory', name: MOBILE_PROJECT_DRIVE.split('/').pop()!, path: MOBILE_PROJECT_DRIVE });
         if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
         recordNativeFilesListing('complete',{...diagnostic,resultDriveIncluded:entries.some(entry=>entry.path===MOBILE_PROJECT_DRIVE)});
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };

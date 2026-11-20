@@ -110,6 +110,7 @@ export type TeamMember = {
   deliveryStartedAt?: number;
 };
 export type TeamPolicy = {
+  retiredBy?: string;
   companyId?: string;
   teamId: string;
   teamName: string;
@@ -143,6 +144,8 @@ export type TeamOperation = {
     | 'authorize_notification'
     | 'mine'
     | 'accept'
+    | 'retire'
+    | 'leave'
     | 'decline'
     | 'invite'
     | 'approve_invite'
@@ -157,6 +160,7 @@ export type TeamOperation = {
   value?: string;
   reason?: string;
   requestId?: string;
+  actorUserId?: string;
   deviceId?: string;
   deviceIds?: string[];
   expectedRevision?: number;
@@ -224,6 +228,8 @@ export function applyTeamOperation(
     teamName: team.teamName,
     managerName: team.managerName,
     managerEmail: team.managerEmail,
+    revision: policy.accessRevision ?? 0,
+    canDecline: member?.role === 'member' && member.status === 'pending',
     status:
       accepted
         ? 'accepted'
@@ -256,12 +262,26 @@ export function applyTeamOperation(
   if (op.action === 'mine')
     return !member || member.status === 'revoked' || Object.hasOwn(member, 'legacyAccess')
       ? null : invitation();
-  if (op.action === 'decline') {
+  if (op.action === 'decline' && op.expectedRevision === undefined) {
     if (!member || !member.invitationId || Object.hasOwn(member, 'legacyAccess'))
       throw new TeamPolicyError('Explicit invitation required');
+    if (member.role === 'team_admin') throw new TeamPolicyError('Team administrators cannot leave their team');
     if (accepted) throw new TeamPolicyError('Accepted membership cannot be rejected', 409);
     member.status = 'revoked';
     return { rejected: true };
+  }
+  if (op.action === 'leave' || op.action === 'decline') {
+    if (!member || Object.hasOwn(member, 'legacyAccess'))
+      throw new TeamPolicyError('Team membership required');
+    if (member.role === 'team_admin') throw new TeamPolicyError('Team administrators cannot leave their team');
+    if (member.status === 'revoked') return policy;
+    if (op.expectedRevision !== (policy.accessRevision ?? 0))
+      throw new TeamPolicyError('Membership changed. Refresh and try again.', 409);
+    if (member.status !== (op.action === 'leave' ? 'accepted' : 'pending'))
+      throw new TeamPolicyError('Membership status changed', 409);
+    member.status = 'revoked';
+    delete member.conversation;
+    return policy;
   }
   if (op.action === 'accept') {
     // Only an explicit invitation can become accepted whole-team membership.
@@ -411,6 +431,7 @@ export function applyTeamOperation(
     return policy;
   }
   if (op.action === 'revoke') {
+    if (value === email) throw new TeamPolicyError('Team administrators cannot leave their team');
     if (
       target?.role === 'team_admin' &&
       target.status === 'accepted' &&
@@ -477,6 +498,7 @@ export function applyTeamOperation(
   throw new TeamPolicyError('Unknown action', 400);
 }
 function assertTeamScope(policy: TeamPolicy, team: TeamDefinition) {
+  if (policy.retiredBy) throw new TeamPolicyError('Team has been deleted');
   if (policy.teamId !== team.teamId || (policy.companyId && policy.companyId !== team.companyId))
     throw new TeamPolicyError('Mismatched team scope');
 }
@@ -778,6 +800,23 @@ export class TeamAccessState {
       return await this.ctx.storage.transaction(async transaction => {
         const existing = await transaction.get<TeamPolicy>('policy');
         const policy = existing ?? initialTeamPolicy(body.team);
+        if (body.operation.action === 'retire') {
+          const email = normalizedEmail(body.operation.email);
+          if (!body.operation.actorUserId) throw new TeamPolicyError('Authenticated administrator required');
+          if (policy.retiredBy === email) return Response.json({ retired: true });
+          const view = applyTeamOperation(policy, body.team, { action: 'view', email }) as TeamPolicyView;
+          if (!view.canManage) throw new TeamPolicyError('Accepted team administrator required');
+          if (body.operation.expectedRevision !== (policy.accessRevision ?? 0))
+            throw new TeamPolicyError('Team membership changed. Refresh before deleting.', 409);
+          await transaction.put('pending-directory-retirement', { teamId: body.team.teamId,
+            actor: { userId: body.operation.actorUserId, email } });
+          await transaction.setAlarm(Date.now() + 30000);
+          policy.retiredBy = email;
+          for (const member of policy.members) member.status = 'revoked';
+          policy.accessRevision = (policy.accessRevision ?? 0) + 1;
+          await transaction.put('policy', policy);
+          return Response.json({ retired: true });
+        }
         assertTeamScope(policy, body.team);
         const before = JSON.stringify(existing);
         const operation = body.operation;
@@ -803,7 +842,7 @@ export class TeamAccessState {
             requests.push(archived);
         }
         let result = applyTeamOperation(policy, body.team, body.operation);
-        if (['invite', 'decline', 'revoke', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'revoke', 'leave', 'decline', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),
@@ -874,7 +913,7 @@ export async function requestTeamPolicy<T = TeamPolicy>(
       );
     throw new Error('Team access storage failed');
   }
-  if (['invite', 'approve_invite', 'accept', 'revoke'].includes(operation.action)) {
+  if (['invite', 'approve_invite', 'accept', 'revoke', 'leave', 'decline'].includes(operation.action)) {
     const members = (data as { members?: TeamMember[] }).members;
     if (Array.isArray(members)) await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId,
       emails: members.filter(member => member.status !== 'revoked').map(member => member.email) });

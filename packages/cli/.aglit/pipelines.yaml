@@ -9,52 +9,56 @@ name: Desktop and CLI
 stages:
   - parallel:
       mac:
-        - id: build
-          name: Build (Mac)
+        - id: desktop-cli/build
+          name: Build
           command: pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: staging-agle
-          name: Staging (Mac)
+        - id: desktop-cli/staging
+          name: Staging
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: staging-cli
-          name: Staging CLI (Mac)
-          command: pnpm run deploy:staging
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: production
-          name: Production (Mac)
+          workflows:
+            - id: desktop-cli/publish-staging
+              name: Publish CLI
+              command: pnpm run deploy:staging
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        - id: desktop-cli/production
+          name: Production
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
           employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: production-cli
-          name: Production CLI (Mac)
-          command: pnpm run deploy:mac
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          workflows:
+            - id: desktop-cli/publish-production
+              name: Publish CLI
+              command: pnpm run deploy:mac
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
       windows:
-        - id: build
-          name: Build (Windows)
+        - id: desktop-cli/build
+          name: Build
           command: pnpm run build
           workingDirectory: packages/desktop-app
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
-        - id: staging-windows
-          name: Staging (Windows)
+        - id: desktop-cli/staging
+          name: Staging
           command: pnpm run deploy:staging
           workingDirectory: packages/desktop-app
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
-        - id: staging-cli
-          name: Staging CLI (Windows)
-          command: pnpm run deploy:staging
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
-        - id: production
-          name: Production (Windows)
+          workflows:
+            - id: desktop-cli/publish-staging
+              name: Publish CLI
+              command: pnpm run deploy:staging
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+        - id: desktop-cli/production
+          name: Production
           command: pnpm run deploy
           manualApproval: true
           workingDirectory: packages/desktop-app
           employeeId: c539133b-97b3-4443-be69-dbdb77093857
-        - id: production-cli
-          name: Production CLI (Windows)
-          command: pnpm run deploy:windows
-          employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
+          workflows:
+            - id: desktop-cli/publish-production
+              name: Publish CLI
+              command: pnpm run deploy:windows
+              employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372

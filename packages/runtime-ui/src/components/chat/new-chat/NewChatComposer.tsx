@@ -40,6 +40,7 @@ interface NewChatComposerProps {
   canSend: boolean;
   voiceAvailable?: boolean;
   autoFocus?: boolean;
+  modelPicker?: React.ReactNode;
 }
 
 export const NewChatComposer = React.memo(function NewChatComposer({
@@ -59,6 +60,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   canSend,
   voiceAvailable = false,
   autoFocus = false,
+  modelPicker,
 }: NewChatComposerProps) {
   useMobileChatViewport();
   React.useEffect(() => { reportStartupTiming('Mini computer composer mounted'); }, []);
@@ -670,10 +672,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className="aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent py-[13px] pl-4 pr-[11.25rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
+        className={`aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent py-[13px] pl-4 ${modelPicker ? 'pr-4' : 'pr-[11.25rem]'} text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500`}
       />
 
-      <div className="aglit-new-chat-composer-actions absolute bottom-3 right-3 flex items-center gap-2">
+      <div className={modelPicker ? 'flex min-h-10 items-center justify-between gap-2 px-2 pb-1' : 'contents'}>
+      {modelPicker}
+      <div className={`aglit-new-chat-composer-actions flex shrink-0 items-center gap-2 ${modelPicker ? '' : 'absolute bottom-3 right-3'}`}>
         <div className="flex items-center gap-1.5">
           <ChatAttachmentControls
             sessionId={attachmentSessionId}
@@ -724,6 +728,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             <Send className="shrink-0" size={14} />
           </button>
         ) : null}
+      </div>
       </div>
     </NewChatComposerFrame>
   );

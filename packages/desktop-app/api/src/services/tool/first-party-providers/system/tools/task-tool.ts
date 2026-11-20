@@ -1063,7 +1063,27 @@ export class TaskTool extends BaseTool {
     });
     const imageUrl =
       imageAttachments[0]?.imageAssetUri ?? parseOptionalNonEmptyString(args.imageUrl);
-    const defaultSequence = sequence ?? buildDefaultChatTaskSequence(args, !delegatedCreate);
+    const agentChatTask =
+      Boolean(args._contextEmployeeId && args._contextSessionId) &&
+      !delegatedCreate && !sequence && args.kind !== 'project' && args.isSystemTask !== true;
+    const activateOnCreate = agentChatTask && (status == null || status === 'draft');
+    const taskStatus = activateOnCreate ? 'active' : status;
+    const startOnAvailability = agentChatTask && taskStatus === 'active' && !trigger?.length;
+    const requestedAt = startOnAvailability ? new Date().toISOString() : undefined;
+    const taskTrigger: CreateTaskRequest['trigger'] = requestedAt
+      ? [{
+          type: 'time',
+          frequency: 'once',
+          startDate: requestedAt.slice(0, 10),
+          timeOfDay: requestedAt.slice(11, 16),
+          timezone: 'UTC',
+          runOnNextAvailability: true,
+        }]
+      : trigger as CreateTaskRequest['trigger'];
+    const defaultSequence = sequence ?? buildDefaultChatTaskSequence(
+      args,
+      !delegatedCreate && !activateOnCreate && !startOnAvailability
+    );
     const baseSequence = defaultSequence;
     let chatProject: { binding: ReassignmentProject; workingDirectory: string } | undefined;
     if (syncedProject) {
@@ -1202,8 +1222,8 @@ export class TaskTool extends BaseTool {
       complexity: args.complexity,
       resolution: parseOptionalTaskResolution((args as Record<string, unknown>).resolution),
       resolutionNote: parseOptionalNonEmptyString((args as Record<string, unknown>).resolutionNote),
-      status: status as TaskStatus | undefined,
-      trigger: trigger as CreateTaskRequest['trigger'],
+      status: taskStatus as TaskStatus | undefined,
+      trigger: taskTrigger,
       sequence: sequenceWithPreview as CreateTaskRequest['sequence'],
       ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
     };

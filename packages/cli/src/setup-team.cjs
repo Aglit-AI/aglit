@@ -1,6 +1,7 @@
 'use strict';
 
-const personal = { id: 'personal', label: 'Personal Team' };
+// Older servers identify the personal team through its legacy ID.
+const isPersonal = team => team.kind === 'personal' || (team.kind === undefined && team.teamId.startsWith('personal:'));
 
 async function chooseSetupTeam(control, ui, state, interactive) {
   if (!interactive || !state.email || state.teamRegistrationVersion !== 1) return;
@@ -21,14 +22,15 @@ async function chooseSetupTeam(control, ui, state, interactive) {
   }
 
   const eligible = teams.filter(team => team.canManage && team.canManageDevices);
-  const defaultTeam = eligible.find(team => team.teamId.startsWith('personal:'));
-  const options = [
-    defaultTeam ? { id: defaultTeam.teamId, label: defaultTeam.teamName } : personal,
-    ...eligible.filter(team => !team.teamId.startsWith('personal:'))
-      .map(team => ({ id: team.teamId, label: team.teamName })),
-  ];
+  const defaultTeam = eligible.find(isPersonal);
+  const ordered = defaultTeam ? [defaultTeam, ...eligible.filter(team => team !== defaultTeam)] : eligible;
+  if (!ordered.length) {
+    ui.info('Sign in again to provision your default team before registering a computer.');
+    return;
+  }
+  const options = ordered.map(team => ({ id: team.teamId, label: team.teamName }));
   const teamId = await ui.registrationTeam(options, current?.teamId || options[0].id);
-  return { teamId, sourceTeamId: current?.teamId, accountEmail: state.email, deviceId: state.deviceId };
+  return { teamId, personal: teamId === defaultTeam?.teamId, sourceTeamId: current?.teamId, accountEmail: state.email, deviceId: state.deviceId };
 }
 
 module.exports = { chooseSetupTeam };

@@ -2,7 +2,7 @@ import { getPublicAppOrigin } from '../config/service-endpoints';
 import { withLocalUserMessageIdentity } from '../components/chat/dialog/localUserMessage';
 import { navigateWithinApp } from '../utils/appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
@@ -2668,7 +2668,9 @@ function ResolvedRemoteChatPage({
     const isScopedRemoteRoute = isScopedRemoteChatRoute();
     if (isScopedRemoteRoute) {
       let didRewriteWorkspaceQuery = false;
-      if (params.has('deviceId')) {
+      // Employee links use this query to select an attached phone or simulator.
+      // Only a concrete device route already carries the same target in its path.
+      if (matchRemoteRoute(window.location.pathname).deviceId && params.has('deviceId')) {
         params.delete('deviceId');
         didRewriteWorkspaceQuery = true;
       }
@@ -3687,6 +3689,11 @@ function ResolvedRemoteChatPage({
             setTwoFactorCode('');
             setTwoFactorChallenge(null);
             setTwoFactorError(t('webApp.sidebar.finishVerification'));
+            logRemoteAuthDiagnostic('verification_prompt', {
+              reason: 'missing_session_after_bootstrap', status: response.status,
+              hadSession: Boolean(sessionTokenFromPayload && sessionIdFromPayload), hasChallenge: false,
+              native: isMobileNativeRuntimeView(), wasAuthenticated: isAuthenticatedRef.current,
+            });
             return;
           }
 
@@ -3980,6 +3987,12 @@ function ResolvedRemoteChatPage({
           const hasChallengePayload = Boolean(payload?.challenge);
           const isReconnectableReason = Boolean(reason && RECONNECTABLE_AUTH_REASONS.has(reason));
           const shouldKeepTwoFactorVisible = requiresTwoFactorRef.current;
+          logRemoteAuthDiagnostic('grant_restore_result', {
+            reason, status: response.status, hasChallenge: hasChallengePayload,
+            forceReset: options?.forceChallengeReset === true,
+            hadSession: Boolean(getRemoteSessionToken()), wasAuthenticated: isAuthenticatedRef.current,
+            native: isMobileNativeRuntimeView(),
+          });
 
           // Do not switch to the 2FA waiting screen on reconnectable auth errors when
           // the backend did not provide a challenge payload. These are commonly transient
@@ -4094,6 +4107,12 @@ function ResolvedRemoteChatPage({
             }
             return;
           }
+          logRemoteAuthDiagnostic('verification_prompt', {
+            reason: reason ?? 'active_challenge', status: response.status, hasChallenge: true,
+            forceReset: options?.forceChallengeReset === true,
+            hadSession: Boolean(getRemoteSessionToken()), wasAuthenticated: isAuthenticatedRef.current,
+            native: isMobileNativeRuntimeView(),
+          });
           reconnectableAuthRetryRef.current = 0;
           clearRetryState();
           if (

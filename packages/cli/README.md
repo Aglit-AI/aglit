@@ -207,7 +207,8 @@ aglit repos rename ./website --name "Company website"
 aglit repos remove ./website
 ```
 
-**Aglit Drive** is backed by `~/aglit-ai/`. Copy a folder directly into
+**Aglit Drive** uses `~/aglit-ai/` in Production, `~/aglit-ai-dev/` in Dev, and
+`~/aglit-ai-staging/` in Staging. Copy a folder directly into
 the drive to register it for sync, or use `aglit repos register DIRECTORY`
 to sync an existing folder in place. `aglit repos init` can create a new
 directory. Both commands use the current directory if you omit the path.
@@ -527,8 +528,10 @@ aglit server validate company
 aglit server start company
 ```
 
-Select `open-orange` in the setup wizard. Set the server options in the private
-`.env` profile so the API can reach enrolled desktops directly. For example:
+Select `open-orange` in the setup wizard. The wizard asks for direct device routing:
+choose `tailscale` and enter your registered device tailnet DNS domain, or choose
+`public` and enter your private HTTPS device-origin template containing `{deviceId}`.
+It saves the server options in the private `.env` profile. For example:
 
 ```dotenv
 AGLIT_TARGET=open-orange
@@ -541,18 +544,80 @@ listeners on the tailnet. For a company VPN with managed device DNS, select the
 template. The built-in outbound relay and native APNs adapter require the
 standalone server.
 
-For local evaluation, leave `RIVET_ENDPOINT` unset. OpenOrange starts a local
-Rivet Engine and stores its data in the Aglit state directory. For a managed
-runner process, set `RIVET_ENDPOINT` to the organization's Rivet Engine HTTPS URL
-and inject its `RIVET_TOKEN` through the runner's secret store. Aglit starts both
-Workers together and serves the bundled Console. Use the same installation keys
-and OIDC settings on every runner connected to the same engine.
+For local evaluation, choose local storage in the wizard and leave `RIVET_ENDPOINT`
+unset. OpenOrange starts a local Rivet Engine in the Aglit state directory.
+This mode does not need the shared-engine JSON file or its token file.
+
+For multiple API devices sharing one storage device, choose shared storage in
+`aglit server init company`. Each Unix API host needs OpenOrange and the installed,
+pinned `aglit-server` runtime. Provision a private Rivet Engine on the storage host
+first; the wizard connects to an existing engine and does not install or manage it.
+The engine can run on your own computer. `tokenFile` is the credential for that
+self-hosted engine, not a requirement to use Rivet Cloud or obtain a cloud account.
+Clients on other computers still need an authenticated connection to the engine.
+Set `AGLIT_OPEN_ORANGE_CONFIG_FILE` in each private profile to an absolute JSON
+configuration path. The wizard also prompts for this path:
+
+```dotenv
+AGLIT_TARGET=open-orange
+AGLIT_OPEN_ORANGE_CONFIG_FILE=/absolute/private/open-orange.json
+```
+
+```json
+{
+  "version": 1,
+  "endpoint": "https://storage.example.com",
+  "namespace": "company",
+  "tokenFile": "/absolute/private/rivet-token"
+}
+```
+
+The optional `pool` selects an existing engine pool. Keep both files owned by the
+server account, mode `0600`, outside source checkouts and without symlinks or hard links. `tokenFile` contains
+only the engine token; keep it out of shell arguments, source, logs and shared
+configuration examples. The CLI validates the files and passes engine credentials
+only to the installed server process. If the profile pins `AGLIT_SERVER_VERSION`,
+install that version separately and pass `--runtime-bin /absolute/path/aglit-server`;
+the CLI does not give engine credentials to an npm installer.
+
+Every API host must use the same endpoint, namespace, pool, installation keys,
+OIDC settings and server version. Provision the common installation identity at
+`<state-dir>/installation-keys.json` through your existing protected secret
+management before starting additional clients. The CLI refuses to invent a new
+identity when a shared-engine profile is selected. Do not share complete state
+directories between running processes. Use one public API origin and an existing
+HTTPS ingress/load balancer, with the same registered OAuth callbacks.
+
+```sh
+aglit server validate company --probe-auth --runtime-bin /absolute/path/aglit-server
+aglit server start company --runtime-bin /absolute/path/aglit-server
+```
+
+Shared storage requires authenticated HTTPS with valid certificates. It can use
+Tailscale, a company VPN, or another correctly secured network; Tailscale is not
+required by the engine connection. Keep the engine private with firewall/access
+policy and restrict its token to the intended deployment. Aglit does not configure
+those policies. API ingress, device transport and OIDC login are separate choices.
+
+HTTPS encrypts the API-to-engine link. This is not whole-database end-to-end
+encryption: existing device-encrypted envelopes retain their application
+protection, while the API/storage hosts can read server-side account, session and
+routing metadata. Treat all API/storage hosts as trusted infrastructure. Configure
+disk and backup encryption on the storage host, restrict administrator access,
+protect installation keys and rotate compromised engine credentials. One storage
+device remains a single point of failure. Verify authenticated cross-client
+reads/writes and authorization before directing users to a multi-device setup.
 
 Use a fresh state directory for OpenOrange. Migration from a standalone
-installation is a separate operation. See the
+installation or an existing local OpenOrange engine is a separate operation.
+Shared profiles reject legacy path-dependent Worker identities rather than
+silently selecting a different store. See the
 [OpenOrange deployment guide](https://openorange.dev/docs/deploy/#self-host)
-for provisioning a private Rivet Engine. Aglit's OpenOrange path has been
-exercised locally. Cloud deployment and live desktop streaming require validation.
+for provisioning a private Rivet Engine. An isolated two-computer OpenOrange
+qualification verified shared reads/writes, authorization rejection and persistence
+through one client restart using authenticated SSH loopback forwards. This does not
+qualify the final HTTPS ingress, complete Aglit application journeys or a live data
+migration. Cloud deployment and live desktop streaming require validation.
 
 ### Check or connect to your server
 
