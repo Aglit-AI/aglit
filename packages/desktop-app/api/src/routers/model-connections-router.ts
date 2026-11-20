@@ -68,7 +68,7 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       const body = remote.decryptedBody ?? req.body;
       if (operation) { try { validateModelOperation(operation,body); } catch { return res.status(400).json({error:'Invalid or unknown model inputs'}); } }
       const teamId = (body as { team_id?: string } | undefined)?.team_id;
-      if (teamId && (operation === 'getModelEndpointCatalog' || operation === 'proxyModelResponses')) {
+      if (teamId && (operation === 'syncProviderAccountFolder' || operation === 'proxyModelResponses')) {
         const team = await teamSession(remote.remoteUser!.email, teamId);
         return handle(team.service, { ...req, body, team }, res);
       }
@@ -90,15 +90,17 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
     if (!/^[A-Za-z0-9._:-]{1,200}$/.test(req.params.connection_id) || !/^\d{1,12}$/.test(req.query.expected_revision ?? '')) return res.status(400).json({error:'Invalid model removal'});
     return res.json(await service.remove(req.params.connection_id,Number(req.query.expected_revision)));
   }));
-  router.post('/catalog',action('getModelEndpointCatalog',async(service,req,res)=>{
-    if (!req.team) return res.json(await service.catalog());
-    const ids: string[] = await req.team.read();
-    const accounts = ids.length ? await service.detectedAccounts(ids) : [];
-    const current: string[] = await req.team.read();
-    return res.json(teamPoolCatalog(accounts.filter(account => ids.includes(account.id) && current.includes(account.id))));
+  router.post('/provider-accounts/sync',action('syncProviderAccountFolder',async(service,req,res)=>{
+    if (req.body.part === 'manifest') {
+      if (!req.team) return res.json(await service.catalog());
+      const ids: string[] = await req.team.read();
+      const accounts = ids.length ? await service.detectedAccounts(ids) : [];
+      const current: string[] = await req.team.read();
+      return res.json(teamPoolCatalog(accounts.filter(account => ids.includes(account.id) && current.includes(account.id))));
+    }
+    const { issueProviderAccounts } = await import('../services/provider/provider-account-grants');
+    return res.json(await issueProviderAccounts(container.resolve(FileStorageManager),service,req.body));
   }));
-  router.post('/credentials',action('getModelEndpointCredential',async(service,req,res)=>
-    res.json(await service.credential(req.body.model,req.body.request_id,req.body.connection_id))));
   // Original req/res are retained for abort and backpressure; the existing sole
   // response writer seals all JSON and SSE records after this handler writes them.
   router.post('/responses',action('proxyModelResponses',async(service,req,res)=> {

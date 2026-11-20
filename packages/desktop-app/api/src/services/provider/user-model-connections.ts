@@ -1,3 +1,6 @@
+import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
+import { localGrantModels, localGrantedCredential, syncProviderGrants } from './provider-account-grants';
+import { providerCatalogFolder } from './provider-catalog-folder';
 import { restoreConsumerVoiceAccounts, selectedConsumerVoiceConnection, prepareConsumerVoiceConnection } from './consumer-voice-connections';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../system-settings-service';
@@ -10,12 +13,12 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-stor
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { accountModelEndpoints, privateAccountDeviceChannel } from '../remote/private-account-device-channel';
-import { requestRemoteModel } from './remote-model-connection-client';
+import { requestPrivateDevice, requestRemoteModel } from './remote-model-connection-client';
 import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
 import { getVenvPythonPath } from '../../utils/python-env';
 import { ensureModelPythonRuntime } from '../../utils/model-python-runtime';
 
-import { createTeamPoolConnection, migrateTeamAccountPool, shareNewTeamModelAccounts } from './team-model-account-pool';
+import { createTeamPoolConnection, migrateTeamAccountPool } from './team-model-account-pool';
 import {currentApplicationAuthorization} from '../user/account-server-service';
 
 export async function currentModelOwner(storage: FileStorageManager) {
@@ -61,15 +64,21 @@ export async function userModelConnections(storage: FileStorageManager, expected
     const accounts = await readLocalModelConnections(owner.ownerId, connectionIds, codexModel);
     const endpoints = await customModelConnections({ assertOwner,ownerEmail:owner.email,ownerId:owner.ownerId,connectionIds,
       readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
-    const connected = [...accounts, ...endpoints];
-    // Only the original local owner enrolls newly connected/imported accounts.
-    // Authenticated peer catalog reads keep their existing read-only scope.
-    if (!expectedEmail) void shareNewTeamModelAccounts(storage, owner, assertOwner, connected).catch(() => {
-      console.warn('[Model Account Pool] Connected account sharing is pending; retrying on the next preparation.');
-    });
-    return connected;
+    return [...accounts, ...endpoints];
   };
+  const catalogFolder = providerCatalogFolder(storage.userDataPath, owner.ownerId, owner.sessionId);
   const service: ModelConnectionService = new ModelConnectionService({ ownerId: owner.ownerId, employee:{name:employee?.name??'This computer',email:owner.email}, scopeId: owner.sessionId, assertOwner,
+    syncGrants: endpoint => syncProviderGrants(storage, owner, endpoint, assertOwner,
+      body => requestPrivateDevice({...privateAccountDeviceChannel(storage,endpoint), identity}, 'syncProviderAccountFolder', body, AbortSignal.timeout(15000))),
+    grantModels: endpoint => localGrantModels(storage, owner, endpoint),
+    readGrant: (endpoint, account, model) => localGrantedCredential(storage, owner, endpoint, account, model, assertOwner),
+    catalogFolder,
+    originalEndpoint: async () => {
+      const device = getLocalSessionDeviceId();
+      const { fingerprint } = await readRemoteDeviceIdentity(storage.userDataPath);
+      await assertOwner();
+      return { id: 'remote:' + device, device_id: device, name: 'This computer', identity_fingerprint: fingerprint };
+    },
     state: (action,payload) => storage.modelConnections(action,payload),
     dispatchCredential: async (body, signal, readBinding) => {
       const binding = await readBinding();
@@ -83,6 +92,9 @@ export async function userModelConnections(storage: FileStorageManager, expected
     },
     nativeVoiceConnection: async () => { await assertOwner(); return selectedConsumerVoiceConnection(storage, owner); },
     prepareNativeVoice: id => prepareConsumerVoiceConnection(storage, owner, id, assertOwner),
+    syncTeamCatalogs: async () => {
+      await createTeamPoolConnection({ storage, owner, assertOwner, local, syncCatalogs: true, acquireNativeVoice: id => service.acquireNativeVoiceAccount(id), readOwnerToken: async () => (await identity()).token });
+    },
     endpoints: async () => { await assertOwner();const endpoints=await accountModelEndpoints(storage);await assertOwner();return endpoints; },
     local,
     teamPool: async connectionId => {

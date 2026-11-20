@@ -66,7 +66,7 @@ export async function requestPrivateDevice(deps: {
   enrollment?(client: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }): Promise<RemoteClientEnrollment | null>;
   routeParameters?: { employeeId: string };
   nativeRuntimeOperation?: unknown;
-}, operation: 'getModelEndpointCatalog' | 'getModelEndpointCredential' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
   if (nativeOperation) body = nativeOperation.body;
@@ -133,7 +133,7 @@ export async function requestPrivateDevice(deps: {
       ? await deps.enrollment({clientInstanceId: held.clientId, signingPublicKey, encryptionPublicKey}) : null);
     completePhase('enrollment'); waitingPhase = 'bootstrap';
     // Passive discovery must not create pairing approvals for untrusted/unregistered peers.
-    if (['listAgents','getModelEndpointCatalog','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment)
+    if (['listAgents','syncProviderAccountFolder','codexMemoryBackend','publishCodexMemorySnapshot','exchangeTaskReassignment','nativeRuntimeRequest'].includes(operation) && !authentication && !enrollment)
       throw new RemoteModelAuthenticationRequired(held.challenge?.challengeId, consoleUrl);
     if (held.challenge && !authentication && !enrollment) {
       if (!held.challengeExpiresAt || Date.now() < held.challengeExpiresAt) throw held.challenge;
@@ -278,8 +278,9 @@ export async function requestPrivateDevice(deps: {
 }
 
 /** Models and SSH share the same verified viewer bootstrap and encrypted channel. */
-export function requestRemoteModel(deps: Parameters<typeof requestPrivateDevice>[0], path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }) {
-  return requestPrivateDevice(deps, path === 'catalog' ? 'getModelEndpointCatalog' : path === 'credentials' ? 'getModelEndpointCredential' : 'proxyModelResponses', body, signal, authentication);
+export function requestRemoteModel(deps: Parameters<typeof requestPrivateDevice>[0], path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }) {
+  return requestPrivateDevice(deps, path === 'catalog' ? 'syncProviderAccountFolder' : 'proxyModelResponses',
+    path === 'catalog' ? { ...(body as Record<string, unknown>), part: 'manifest' } : body, signal, authentication);
 }
 
 /** Bootstrap and host-key exchange remain on the authenticated encrypted HTTP

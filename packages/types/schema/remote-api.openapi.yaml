@@ -2564,8 +2564,7 @@ paths:
   /models/codex-memory-snapshots: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1codex-memory-snapshots/post"}}
 
   /models/codex-memories: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1codex-memories/post"}}
-  /models/catalog: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1catalog/post"}}
-  /models/credentials: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1credentials/post"}}
+  /models/provider-accounts/sync: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1provider-accounts~1sync/post"}}
 
   /agents/{employeeId}/memories:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{employeeId}~1memories'

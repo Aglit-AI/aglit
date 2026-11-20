@@ -326,7 +326,14 @@ Use `models setup` to choose the provider account and model for this
 computer’s assistant. To add an account or API key, follow the setup
 prompt to Desktop’s AI Models settings. `models list` shows model
 connections, including those available through enrolled devices.
-`models accounts` shows the connected local accounts.
+`models accounts` shows the connected local accounts. On the original computer, use the account’s local connection ID and the enrolled recipient’s device ID and SHA-256 key fingerprint to grant or revoke use on that computer.
+
+```sh
+aglit models grant LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256
+aglit models revoke LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256
+```
+
+A connected recipient picks up changes on its next folder sync. Offline access lasts up to ten minutes and expires sooner if the provider token expires. The original computer owns OAuth refresh. After replacing an API key, grant the replacement explicitly.
 
 Aglit discovers a signed-in Codex account from the usual local Codex home.
 

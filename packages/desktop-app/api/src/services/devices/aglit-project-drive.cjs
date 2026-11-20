@@ -8,10 +8,11 @@ const {promisify} = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const identity = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value) && !['.','..'].includes(value);
+const {isPrivateHomePath}=require('./folder-sync-policy.cjs');
 function projectFolderName(value) {
   let name = String(value).normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().slice(0,100).replace(/[. ]+$/,'');
   if(!name)name='Project';
-  if(name.startsWith('.') || name.toLowerCase()==='folder-sync' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
+  if(name.startsWith('.') || ['folder-sync','provider accounts'].includes(name.toLowerCase()) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
   return name.slice(0,100).replace(/[. ]+$/,'');
 }
 const collisionFolderName=(name,owner,group)=>projectFolderName(name).slice(0,80)+' ('+hash(owner+'\0'+group).slice(0,12)+')';
@@ -316,7 +317,7 @@ class AglitProjectDrive {
       }
     }
     for(const entry of await fs.readdir(this.root,{withFileTypes:true})) {
-      if(entry.name.startsWith('.') || entry.name==='folder-sync' || !entry.isDirectory()&&!entry.isSymbolicLink())continue;
+      if(entry.name.startsWith('.') || ['folder-sync','provider accounts'].includes(entry.name.toLowerCase()) || !entry.isDirectory()&&!entry.isSymbolicLink())continue;
       const visible=path.join(this.root,entry.name);
       if(compatibility.has(visible)&&entry.isSymbolicLink()) {
         const target=await fs.realpath(visible).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
@@ -326,7 +327,7 @@ class AglitProjectDrive {
       let source,s;
       try {source=await fs.realpath(visible);s=await fs.stat(source);}catch(error){if(['ENOENT','ELOOP'].includes(error.code))continue;throw error;}
       if(!s.isDirectory() || process.getuid && s.uid!==process.getuid())continue;
-      if(this.isOtherDrive(source) || source===path.parse(source).root || source===path.dirname(this.root) || source===this.root || source.startsWith(this.privateRoot+path.sep) || ['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData'].some(name=>{const root=path.join(path.dirname(this.root),name);return source===root||source.startsWith(root+path.sep);}))continue;
+      if(this.isOtherDrive(source) || source===path.parse(source).root || source===path.dirname(this.root) || source===this.root || source.startsWith(this.privateRoot+path.sep) || isPrivateHomePath(path,path.dirname(this.root),source))continue;
       const ownership=await this.sourceOwnership(owner,source,bindings);
       // A missing foreign source may have been renamed, including with its
       // parent. Unknown folders are not implicit consent to share its bytes.
@@ -352,7 +353,7 @@ class AglitProjectDrive {
     const info=await fs.lstat(target,{bigint:true});
     if(!info.isDirectory()||info.isSymbolicLink()||process.getuid&&info.uid!==BigInt(process.getuid()))throw Error('Original user-owned project directory required');
     const home=path.dirname(this.root),nested=(parent,child)=>{const r=path.relative(parent,child);return !r||r!=='..'&&!r.startsWith('..'+path.sep)&&!path.isAbsolute(r);};
-    if(this.isOtherDrive(target) || [path.parse(target).root,home,this.root].includes(target)||['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData'].some(name=>nested(path.join(home,name),target)))throw Error('Private application and credential directories cannot be shared');
+    if(this.isOtherDrive(target) || [path.parse(target).root,home,this.root].includes(target)||isPrivateHomePath(path,home,target))throw Error('Private application and credential directories cannot be shared');
     const file=this.groupFile(owner,group),before=await read(file);
     if(before?.owner!==owner||before.group!==group||!before.inode)throw Error('Original registered project binding required');
     if(before.source===target)return {source:target,recovery:before.rebindRecovery};
@@ -519,4 +520,4 @@ class AglitProjectDrive {
     }
   }
 }
-module.exports={AglitProjectDrive,AglitDriveReplicaSourceConflict,projectFolderName};
+module.exports={readPrivateDriveRecord:read,writePrivateDriveRecord:write,AglitProjectDrive,AglitDriveReplicaSourceConflict,projectFolderName};
