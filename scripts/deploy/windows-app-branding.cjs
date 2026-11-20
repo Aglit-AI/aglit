@@ -14,7 +14,8 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
   if (!(identity?appInfo.productName===identity.productName:['Aglit Mini Computer', 'Aglit Computer Use'].includes(appInfo.productName)) || appInfo.productFilename !== expectedFilename) {
     throw new Error('Expected Aglit product and executable required');
   }
-  const builderRequire = createRequire(packageRequire.resolve('app-builder-lib'));
+  const electronBuilderRequire = createRequire(packageRequire.resolve('electron-builder'));
+  const builderRequire = createRequire(electronBuilderRequire.resolve('app-builder-lib'));
   // The pinned builder edits PE resources through resedit; builder-util no longer
   // exports executeAppBuilder. Use that same editor without invoking signing.
   const { editWindowsResources } = builderRequire('./util/resEdit');
