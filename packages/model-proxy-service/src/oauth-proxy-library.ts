@@ -121,6 +121,23 @@ export async function startOAuthProxyLibrary(deps: {
   let active = true, closing: Promise<void> | undefined, loginState: string | undefined;
   let oauthAuthorized = false, loginPending = false;
   let persisted: string | undefined, flushPending: Promise<void> | undefined;
+  const originalIdentity = new Map<string, string>();
+  const assertAccountIdentity = (auth: Record<string, unknown>) => {
+    const identity = [
+      ['sub', auth.sub],
+      ['account_id', auth.account_id],
+      ['email', typeof auth.email === 'string' ? auth.email.trim().toLowerCase() : undefined],
+    ] as const;
+    for (const [key, value] of identity) {
+      if (typeof value !== 'string' || !value || value.length > 512) continue;
+      const expected = originalIdentity.get(key);
+      if (expected && expected !== value) throw failure('invalid-response');
+    }
+    for (const [key, value] of identity) {
+      if (!originalIdentity.has(key) && typeof value === 'string' && value && value.length <= 512)
+        originalIdentity.set(key, value);
+    }
+  };
   let refreshPending: Promise<void> | undefined;
   let refreshUncertain = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -164,8 +181,10 @@ export async function startOAuthProxyLibrary(deps: {
       if (!oauthAuthorized) throw failure();
       const fingerprint = hash(bytes);
       if (fingerprint !== persisted) {
+        const auth = JSON.parse(bytes.toString('utf8'));
+        assertAccountIdentity(auth);
         const sealedInput = Buffer.from(JSON.stringify({ kind: 'aglit-oauth-library-credential-v1',
-          provider: deps.provider, auth: JSON.parse(bytes.toString('utf8')) }));
+          provider: deps.provider, auth }));
         try { await deps.persistCredential(sealedInput); persisted = fingerprint; }
         finally { sealedInput.fill(0); }
       }
@@ -178,6 +197,7 @@ export async function startOAuthProxyLibrary(deps: {
   if (deps.credential) {
     preparingPhase = 'credential-import';
     const envelope = parseOAuthProxyCredential(deps.credential,deps.provider);
+    assertAccountIdentity(envelope.auth);
     const bytes = Buffer.from(JSON.stringify(envelope.auth));
     try {
       fs.writeFileSync(path.join(authDirectory, 'account.json'), bytes, { flag: 'wx', mode: 0o600 });
@@ -379,7 +399,9 @@ export async function startOAuthProxyLibrary(deps: {
         if (!bytes) throw failure();
         try {
           await live(); await (deps.assertCredentialOwner ?? deps.assertOwner)();
-          const result = Buffer.from(JSON.stringify({kind:'aglit-oauth-library-credential-v1',provider:deps.provider,auth:JSON.parse(bytes.toString('utf8'))}));
+          const auth = JSON.parse(bytes.toString('utf8'));
+          assertAccountIdentity(auth);
+          const result = Buffer.from(JSON.stringify({kind:'aglit-oauth-library-credential-v1',provider:deps.provider,auth}));
           parseOAuthProxyCredential(result,deps.provider);
           return result;
         } finally { bytes.fill(0); }

@@ -7,7 +7,7 @@ import type { LocalModelConnection } from '@aglit-ai/runtime-api/node/providers/
 
 const unavailable = () => Error('Native Copilot account unavailable');
 const endpoints = new Set(['api.githubcopilot.com', 'api.individual.githubcopilot.com', 'api.business.githubcopilot.com', 'api.enterprise.githubcopilot.com']);
-type Credential = { token: string; baseUrl: string };
+type Credential = { token: string; baseUrl: string; expiresAt: number };
 type Model = { id: string; name: string; supportedEndpoints: readonly string[]; available: boolean; legacyChat: boolean };
 const tokenValid = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 65536 && !/[\x00-\x20\x7f]/.test(value);
 const headers = {
@@ -59,7 +59,8 @@ export function createNativeCopilotAccount(deps: {
         if (!tokenValid(data.token) || typeof data.expires_at !== 'number' || !Number.isFinite(data.expires_at)) throw unavailable();
         const base = new URL(data.endpoints?.api ?? 'https://api.githubcopilot.com');
         if (base.protocol !== 'https:' || !endpoints.has(base.hostname) || base.port || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw unavailable();
-        return { value: { token: data.token, baseUrl: base.origin }, expiresAt: data.expires_at * 1000 };
+        const expiresAt = data.expires_at * 1000;
+        return { value: { token: data.token, baseUrl: base.origin, expiresAt }, expiresAt };
       }, { force });
       await live(); return value;
     } catch { cache.clear(); throw unavailable(); }
@@ -125,12 +126,12 @@ export function createNativeCopilotModelConnection(deps: {
       await live(); const models = await catalog(), auth = await broker.credential(); await live();
       return {
         id: 'local:copilot:' + accountId, name: deps.name ?? 'GitHub Copilot', kind: 'local', available: models.length > 0,
-        accountRevision: createHash('sha256').update(auth.token).digest('hex'),
+        accountRevision: createHash('sha256').update(auth.token).digest('hex'), expiresAt: auth.expiresAt,
         models: models.map(model => ({ id: model.id, name: model.name, provider: 'copilot' })),
         async readCredential(model) {
           await live(); const models = await catalog(), auth = await broker.credential(); await live();
           if (!models.some(value => value.id === model)) throw Error('Copilot model unavailable');
-          return { ownerId, accountId, provider: 'openai', credentialKind: 'github-copilot', baseUrl: auth.baseUrl, apiKey: auth.token,
+          return { ownerId, accountId, provider: 'openai', credentialKind: 'github-copilot', baseUrl: auth.baseUrl, apiKey: auth.token, expiresAt: auth.expiresAt,
             models: models.map(value => ({ id: value.id, gatewayModel: value.gatewayModel })) };
         },
         async dispatch(request, signal) {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {startOAuthProxyLibrary,oauthProxyLibraryRelease} from '../../model-proxy-service/src/oauth-proxy-library';
 
-type Library=Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'persistRefresh'|'close'|'readInferenceCredential'>;
+type Library=Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'persistRefresh'|'close'|'readInferenceCredential'|'refreshCredential'>;
 type Dependencies={home:string;binding:string;legacyRoots:readonly string[];executable:string;signal:AbortSignal;
   assertOwner():Promise<unknown>;credential():Buffer;rotateCredential(bytes:Buffer):void};
 type Session={binding:string;references:number;ready:Promise<Library>;closing?:Promise<void>;assertCurrent():Promise<void>;release():Promise<void>};
@@ -93,6 +93,7 @@ export async function acquireCustomerGrokSession(deps:Dependencies):Promise<Cust
     async readInferenceCredential(){const done=hold();try{await live();return await library.readInferenceCredential()}finally{done()}},
     async models(){const done=hold();try{await live();return await library.models()}finally{done()}},
     async persistRefresh(){const done=hold();try{await live();await library.persistRefresh()}finally{done()}},
+    async refreshCredential(){const done=hold();try{await live();await library.refreshCredential()}finally{done()}},
     close(){return closing??=(async()=>{released=true;await Promise.all(pending);await original.release()})()},
   });
 }

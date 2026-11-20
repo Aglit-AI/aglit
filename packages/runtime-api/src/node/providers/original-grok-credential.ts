@@ -8,6 +8,8 @@ export function createOriginalGrokCredentialReader(deps: {
     try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')); }
     catch { throw Error('Original Grok account refresh unavailable'); }
   };
+  const email = (value: unknown) => typeof value === 'string' && value.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value.toLowerCase() : undefined;
   const refresh = async () => {
     await deps.assertOwner();
     const bytes = await deps.read(); let replacement: Buffer | undefined;
@@ -33,14 +35,28 @@ export function createOriginalGrokCredentialReader(deps: {
       if (typeof result.access_token !== 'string' || !result.access_token || result.access_token.length > 65536 ||
           /[\x00-\x20\x7f]/.test(result.access_token)) throw Error('Original Grok account refresh unavailable');
       const next = claims(result.access_token);
-      if (typeof next.exp !== 'number' || next.exp * 1000 <= Date.now() + 30000 ||
+      const priorEmail = email(original.email) ?? email(record.email);
+      const idToken = result.id_token;
+      let nextEmail = email(next.email);
+      if (idToken !== undefined) {
+        if (typeof idToken !== 'string' || !idToken || idToken.length > 65536 || /[\x00-\x20\x7f]/.test(idToken))
+          throw Error('Original Grok account refresh unavailable');
+        const identity = claims(idToken);
+        if (identity.iss !== next.iss || identity.sub !== next.sub ||
+            nextEmail && email(identity.email) && nextEmail !== email(identity.email))
+          throw Error('Original Grok account refresh unavailable');
+        nextEmail ??= email(identity.email);
+      }
+      if (!Number.isFinite(next.exp) || next.exp * 1000 <= Date.now() + 30000 ||
           original.sub !== undefined && next.sub !== original.sub ||
-          original.iss !== undefined && next.iss !== original.iss)
+          original.iss !== undefined && next.iss !== original.iss ||
+          priorEmail && nextEmail && nextEmail !== priorEmail)
         throw Error('Original Grok account refresh unavailable');
       const refreshToken = result.refresh_token === undefined ? record.refresh_token : result.refresh_token;
       if (typeof refreshToken !== 'string' || !refreshToken || refreshToken.length > 65536)
         throw Error('Original Grok account refresh unavailable');
       value[deps.record] = { ...record, key: result.access_token, refresh_token: refreshToken,
+        ...(idToken === undefined ? {} : { id_token: idToken }),
         expires_at: new Date(next.exp * 1000).toISOString() };
       replacement = Buffer.from(JSON.stringify(value));
       await deps.assertOwner(); await deps.rotate(bytes, replacement); await deps.assertOwner();
