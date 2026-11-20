@@ -73,6 +73,9 @@ and a custom hostname do not select it either.
 | `CLOUDFLARE_*` | Existing proxy deployment configuration | Not required by the local self-hosting launcher |
 
 Other explicitly enabled native providers require their existing credentials.
+Local Dev (`ENVIRONMENT=development`) omits Microsoft and X from login discovery
+when their registrations are absent, so those optional logins do not block startup.
+Staging and production retain their explicit provider configuration checks.
 Email-code login requires its existing real delivery transport; an OIDC-only
 installation needs no Google/Gmail sender configuration. Google workspace/model
 integration credentials are separate from Google account-login credentials.

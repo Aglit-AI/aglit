@@ -44,12 +44,21 @@ export function deploymentPolicy(env: DeploymentEnv) {
   const allowLoopback = selfHosted && env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP === '1';
   if (env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP !== undefined && !['0','1'].includes(env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP) ||
       env.AGLIT_AUTH_ALLOW_LOOPBACK_HTTP === '1' && !selfHosted) throw Error('Loopback auth is self-hosted only');
-  const builtinIds = env.AGLIT_AUTH_BUILTIN_PROVIDERS === undefined
+  let builtinIds = env.AGLIT_AUTH_BUILTIN_PROVIDERS === undefined
     ? (selfHosted ? [] : [...BUILTIN_AUTH_IDS])
     : env.AGLIT_AUTH_BUILTIN_PROVIDERS.split(',').map(value => value.trim()).filter(Boolean);
   if (new Set(builtinIds).size !== builtinIds.length || builtinIds.some(id => !BUILTIN_AUTH_IDS.includes(id as BuiltinAuthId)))
     throw Error('Invalid AGLIT_AUTH_BUILTIN_PROVIDERS');
   if (!selfHosted && !builtinIds.includes('google')) throw Error('Hosted Aglit requires Google login');
+  // Local Dev can run without optional social registrations. Omit unavailable
+  // adapters from discovery as well as installation validation.
+  if (env.ENVIRONMENT === 'development') {
+    const values = env as Record<string, unknown>;
+    const configured = (...keys: string[]) => keys.some(key => typeof values[key] === 'string' && (values[key] as string).trim());
+    builtinIds = builtinIds.filter(id =>
+      (id !== 'microsoft' || configured('MICROSOFT_LOGIN_CLIENT_ID', 'MICROSOFT_CLIENT_ID', 'AZURE_CLIENT_ID')) &&
+      (id !== 'x' || configured('X_CLIENT_ID') || (configured('X_CONSUMER_KEY') && configured('X_CONSUMER_SECRET'))));
+  }
   let oidc: OidcConfig[] = [];
   if (env.AGLIT_AUTH_PROVIDERS) {
     let parsed: unknown;
