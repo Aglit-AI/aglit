@@ -46,11 +46,11 @@ function existingAccountLogin(env: FederatedLoginEnv): string {
   url.searchParams.set('login','1');
   return url.href;
 }
-function signInFailurePage(taggedDevice = false) {
+function signInFailurePage(loginUrl: string, taggedDevice = false) {
   const message = taggedDevice
     ? 'This Tailscale connection belongs to a tagged device, so it cannot identify your personal account. Try a device signed in to Tailscale as you, or choose another sign-in method.'
     : 'Your identity provider could not complete sign-in. Try again or choose another sign-in method.';
-  return '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in could not complete | Aglit</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;padding:48px 24px;color:#171717;background:#fafafa}main{max-width:400px;margin:8vh auto;padding:28px;background:white;border:1px solid #e5e5e5;border-radius:16px}h1{font-size:24px;line-height:1.25}a{display:block;margin-top:24px;padding:12px 16px;border-radius:8px;background:#171717;color:white;text-align:center;text-decoration:none}</style></head><body><main><h1>Sign-in could not complete</h1><p>' + message + '</p><a href="/?login=1">Back to sign-in</a></main></body></html>';
+  return '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in could not complete | Aglit</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;padding:48px 24px;color:#171717;background:#fafafa}main{max-width:400px;margin:8vh auto;padding:28px;background:white;border:1px solid #e5e5e5;border-radius:16px}h1{font-size:24px;line-height:1.25}a{display:block;margin-top:24px;padding:12px 16px;border-radius:8px;background:#171717;color:white;text-align:center;text-decoration:none}</style></head><body><main><h1>Sign-in could not complete</h1><p>' + message + '</p><a href="' + loginUrl.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;') + '">Back to sign-in</a></main></body></html>';
 }
 type AccountRouteEnv = {Bindings: FederatedLoginEnv & PrivateDeviceTransportEnv; Variables: {
   authenticatedUser?: {id:string; email:string}; authContext?: {source:string; isImpersonating:boolean}; sessionCsrfToken?:string|null;
@@ -73,9 +73,9 @@ export function createAccountAuthRoutes() {
     else console.warn('[Account auth] Provider operation unavailable', {
       type: error.name, frames: error.stack?.split('\n').slice(1,5),
     });
-    if (c.req.path.endsWith('/callback')) {
+    if (c.req.path.endsWith('/callback') || c.req.path.endsWith('/start')) {
       c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
-      return c.html(signInFailurePage(), error instanceof AuthProviderError ? error.status : 503);
+      return c.html(signInFailurePage(existingAccountLogin(c.env)), error instanceof AuthProviderError ? error.status : 503);
     }
     return c.json({error: error instanceof AuthProviderError ? error.code : 'authentication_unavailable'},
       error instanceof AuthProviderError ? error.status : 503);
@@ -176,7 +176,7 @@ export function createAccountAuthRoutes() {
       }
       c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
       const taggedDevice = provider.id === 'tailscale' && c.req.query('error_description') === "tagged node doesn't have a user identity";
-      return c.html(signInFailurePage(taggedDevice), 403);
+      return c.html(signInFailurePage(existingAccountLogin(c.env),taggedDevice), 403);
     }
     const code = c.req.query('code');
     if (!code || code.length > 4096) throw new AuthProviderError('authorization_code_required',400);
