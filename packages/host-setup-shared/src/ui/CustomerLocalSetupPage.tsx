@@ -37,7 +37,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const newEmployeeName = useRef<string | null>(null);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
-  const [manageAccounts, setManageAccounts] = useState(false);
+  const checkProviderAccounts = embedded || accountsOnly || state?.vm.state === 'enrolled';
   const [grokConnecting,setGrokConnecting]=useState(false);
   const [grokCode,setGrokCode]=useState('');
   const [grokSubmitting,setGrokSubmitting]=useState(false);
@@ -107,7 +107,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         const employeeName = newEmployeeName.current;
         setDraft(draft => draft.employeeName ? draft : { ...draft, employeeName });
       }
-      if (current.vm.manuallyStopped === true) return;
+      if (!checkProviderAccounts || current.vm.manuallyStopped === true) return;
       // A configured computer keeps its guest account; host detection is for new setup.
       if(current.vm.selectionLocked && current.vm.configuration?.employeeId)return;
       if (current.vm.configuration?.state === 'bootstrapping' ||
@@ -127,7 +127,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       if (!cancelled) setError(customerSetupFailureDetails(new Error('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.')));
     }).finally(() => { if (!cancelled) setInitializing(false); });
     return () => { cancelled = true; live.current = false; };
-  }, [bridge, loadAttempt]);
+  }, [bridge, loadAttempt, checkProviderAccounts]);
 
   const factorySetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'factory';
   const vendorSetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'vendor';
@@ -268,10 +268,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration || state.draft ? 3 : 1 : 0;
   const lastAvailableStep = embedded ? Math.max(2, currentStep) : state?.vm.state === 'enrolled'
     ? state.draft || state.vm.configuration ? 3 : 2 : currentStep;
-  const canManageAccounts = !embedded && !accountsOnly && !initializing && state?.configurationAvailable === true && state.platform.supported === true &&
-    state.vm.state === 'new' && state.vm.runtime?.state === 'stopped';
-  const managingAccounts = manageAccounts && canManageAccounts;
-  const step = managingAccounts ? 2 : selectedStep !== null && selectedStep <= lastAvailableStep
+  const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
   useEffect(() => {
     if (embedded || accountsOnly || initializing || !bridge || busy || error ||
@@ -305,7 +302,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     state?.vm.configuration?.state === 'installed' && draftComplete && !requiresConfigurationSave);
   const backNavigation = !accountsOnly && !reconnecting && step > 0 && <button type="button" aria-label="Back" title="Back"
     className="absolute left-5 top-5 flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-40"
-    disabled={busy} onClick={() => managingAccounts ? setManageAccounts(false) : setSelectedStep(step - 1)}>
+    disabled={busy} onClick={() => setSelectedStep(step - 1)}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
   </button>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
@@ -355,9 +352,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       `}</style>
       <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-[420px]"} space-y-8 text-center`}>
       {!embedded && <CustomerSetupStateHeader active={initializing || centeredProgress || busy || progressing && step !== 1}
-        title={managingAccounts ? 'Manage AI accounts' : centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}
+        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}
         titleClassName={step===0&&!centeredProgress?'text-4xl font-semibold leading-tight tracking-[-0.035em]':'text-[28px] font-semibold leading-tight tracking-[-0.035em]'}
-        description={managingAccounts ? 'Sign in to your AI providers now. Your accounts will be ready when you set up a mini computer.' : centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
+        description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
       {state?.platform.os === 'windows' && centeredProgress && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
       {!embedded && error && <SetupFailureAlert failure={error} />}
@@ -369,8 +366,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{steps[0]}</h2>
-        <p className="text-sm text-neutral-500">An AI provider is required. An Aglit account is optional for local use and recommended for secure remote control.</p>
-        {canManageAccounts && <button type="button" className="text-sm underline underline-offset-2" disabled={busy || initializing} onClick={() => setManageAccounts(true)}>Manage AI accounts</button>}
         {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Open Windows settings, choose More Windows features, and turn on Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.' : 'Restore the Windows features required by this existing mini computer on its original host.'}</p>
@@ -488,7 +483,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               disabled={!aiChoicesEditable} models={models.map(id => ({ id, name: modelName(id) }))} model={draft.model ?? ''}
               onModelChange={model => setDraft({ ...draft, model: model || null })}
               showModels={selectedAvailable && models.length > 0} optionalModel={!accountsOnly}>
-            {!managingAccounts&&state?.platform.os==='windows'&&draft.primaryProvider&&draft.primaryProvider!=='codex'&&!windowsBrowserAccountReady&&<p role="status" className="pt-3 text-center text-xs text-neutral-500">Also connect OpenAI for browser access, then select your preferred AI provider.</p>}
+            {state?.platform.os==='windows'&&draft.primaryProvider&&draft.primaryProvider!=='codex'&&!windowsBrowserAccountReady&&<p role="status" className="pt-3 text-center text-xs text-neutral-500">Also connect OpenAI for browser access, then select your preferred AI provider.</p>}
             {state?.platform.os==='windows'&&grokConnecting&&bridge?.completeOAuthCode&&<form className="space-y-2 pt-3" onSubmit={event=>{event.preventDefault();if(grokSubmitting||!grokCode.trim())return;setGrokSubmitting(true);void bridge.completeOAuthCode!({provider:'grok',code:grokCode.trim()}).catch(failure=>setError(customerSetupFailureDetails(failure))).finally(()=>setGrokSubmitting(false));}}>
               <label className="block text-sm" htmlFor="grok-sign-in-code">If Grok shows a completion code, paste it here.</label>
               <input id="grok-sign-in-code" disabled={grokSubmitting||stopping} className="w-full rounded-lg border p-2" type="password" autoComplete="off" value={grokCode} maxLength={8192} onChange={event=>setGrokCode(event.target.value)} />
@@ -505,15 +500,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             <p className="text-sm text-neutral-500"><a className="underline underline-offset-2" href={CUSTOMER_HOST_CONSOLE_ORIGIN + '/'}>Log in to use your existing models</a></p>
             </CustomerProviderModelSelection>
           </div>
-          {!managingAccounts && !selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">{draft.providers.some(provider => guestProviderPreserved(provider)) ? 'Your mini computer keeps its existing account session. Retry setup to verify the original handoff; do not sign in again.' : 'A selected account is unavailable. Check its connection or sign in again to continue.'}</p>}
-          {!managingAccounts && <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => !managingAccounts && bridge && void run(accountsOnly ? 'Saving AI settings…' : 'Getting your mini computer ready…', async () => {
+          {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">{draft.providers.some(provider => guestProviderPreserved(provider)) ? 'Your mini computer keeps its existing account session. Retry setup to verify the original handoff; do not sign in again.' : 'A selected account is unavailable. Check its connection or sign in again to continue.'}</p>}
+          <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run(accountsOnly ? 'Saving AI settings…' : 'Getting your mini computer ready…', async () => {
             const value = { ...draft, employeeName: draft.employeeName.trim() };
             await bridge.saveConfiguration(value);
             if (accountsOnly) { if (live.current) setSavedAccountDraft(JSON.stringify(value)); return; }
             if (live.current) setSelectedStep(3);
             await bridge.activateVm();
-          })}>{accountsOnly ? 'Save settings' : 'Continue'}</button></div>}
-          {managingAccounts && selectedAvailable && <p role="status" className="text-sm text-neutral-600">Your account is connected. You can return to mini computer setup whenever you’re ready.</p>}
+          })}>{accountsOnly ? 'Save settings' : 'Continue'}</button></div>
           {accountsOnly && savedAccountDraft === JSON.stringify(draft) && <p role="status" className="text-sm text-neutral-500">AI settings saved.</p>}
         </fieldset>
         {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your account and model are saved. Stop setup to edit the name or model.</p>}
