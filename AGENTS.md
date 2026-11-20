@@ -23,8 +23,10 @@ durable facts go in [docs/agent-guidance/memories.md](docs/agent-guidance/memori
   state, no GitHub Actions or external CI/runners.**
 - **No new Cloudflare resources** (DO, KV, D1, R2, Queues, Workers, tunnels, plan changes)
   without explicit human approval for that resource.
-- **Don't start deploys, publication, promotion, rollback or gate changes** unless asked
-  in this conversation. After merge, registered package Pipelines deliver; verify the live run.
+- **Production deployments, publication, promotion and rollback require explicit human approval.**
+  Staging deployments do not require separate approval for authorized work; use registered
+  package Pipelines and verify the live run. Preserve existing release gates and holds;
+  gate changes still require explicit approval.
 - **Staging is the internal team's primary environment** across all apps; Production is for
   selected external demo teams.
 - **No automated tests, test runners or formatters.** Use targeted compile checks and real product checks.
