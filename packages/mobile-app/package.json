@@ -4,7 +4,7 @@
   "private": true,
   "main": "./index.js",
   "expo": {
-    "autolinking": { "exclude": ["expo-iap"], "ios": { "exclude": ["expo-iap", "expo-task-manager"] } }
+    "autolinking": { "exclude": ["expo-iap"], "ios": { "exclude": ["expo-iap", "expo-task-manager", "unimodules-app-loader"] } }
   },
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
   "scripts": {
