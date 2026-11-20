@@ -644,10 +644,13 @@ function createDevicePipelineService(options = {}) {
           sendCancellation = cancellationAt > 0 && Boolean(canCancel) && !cancellationAcknowledged &&
             (!Number.isFinite(lastObservation) || cancellationAt > lastObservation ||
              observedAt < lastObservation || observedAt - lastObservation >= 60_000);
-          // After the first recovery read, wait for a runner event or a
-          // requested cancellation that has not reached the original runner.
+          // Once the reference is known, the runner's receipt event drives
+          // observation. A lost admission reply can precede the durable row,
+          // so occasionally repeat the lookup using the original attempt ID.
           if (Number.isFinite(lastObservation) && cancellationAt <= lastObservation && !sendCancellation) {
-            if (!attempt.remoteReceiptReady) continue;
+            const retryMissingReference = !attempt.execution &&
+              (observedAt < lastObservation || observedAt - lastObservation >= 5 * 60_000);
+            if (!attempt.remoteReceiptReady && !retryMissingReference) continue;
             if (attempt.observationError && observedAt >= lastObservation && observedAt - lastObservation < 60_000) continue;
           }
           attempt.lastRemoteObservationAt = observedAt;
