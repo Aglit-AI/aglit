@@ -167,6 +167,9 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       cancellationRequested: Boolean(commands.get(node.key)!.cancelRequestedAt) } : {}),
     ...(node.employeeId ? { employeeId: node.employeeId } : {}), ...(node.platform ? { platform: node.platform } : {}),
     ...(node.manualApproval === true ? { manualApproval: true } : {}),
+    ...(run && run.promotions?.[node.key]?.runId === run.id &&
+      run.promotions[node.key].sourceCommit === run.sourceCommit &&
+      run.promotions[node.key].configRevision === run.configRevision ? { promoted: true } : {}),
     ...(node.agent ? { agent: node.agent } : { script: node.command }) }));
   const stages = nodes.filter((node: Json) => !node.workflow).map((node: Json) => ({
     id: node.key, name: node.name, branch: node.branch,
@@ -422,6 +425,13 @@ async function api(name: string, body?: unknown, query = '', parameters: Record<
     if (!result.success || result.isError || result.deferred || result.data?.cancelled !== true)
       throw Error(result.error || 'Task cancellation has not been confirmed. Check the original task before retrying.');
     return { handled: true, value: result.data };
+  }
+  if (name === 'devicePromote') {
+    const owner = owners.get(parameters.pipelineId);
+    if (!owner || !body || typeof body !== 'object' || Array.isArray(body)) throw Error('Pipeline candidate is unavailable.');
+    const value = await pipeline<Json>(owner.device, 'promote', { ...body, pipeline_id: owner.pipeline.id });
+    assertScope(owner.device.deviceId, requestEpoch);
+    return { handled: true, value };
   }
   if (['deviceRun', 'deviceGate', 'deviceRetry', 'deviceCancelRun', 'deviceCancelStep'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
