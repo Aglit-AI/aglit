@@ -102,7 +102,7 @@ function observe(binding){
     need(fs.realpathSync(process.execPath)===resolved.executable&&
       plan.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY===(binding.supervisedStaging?binding.configuredStateDirectory:path.dirname(stateRoot)));
     files.unchanged(launchPath,launchHeld);
-    return {pipelineId,nodeKey:node.key,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,pairedDesktop:require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').isPairedDesktopRun(run),branch:node.branch||''};
+    return {pipelineId,attemptId:attempt.id,supervisorPid:identity.pid,birth:identity.birth,launchSha256:launchHeld.sha256,launchStamp:launchHeld.stamp,pairedDesktop:require('../../packages/pipeline-app/src/pipeline-cli-origin-acceptance.cjs').isPairedDesktopRun(run),branch:node.branch||''};
   }
   throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_UNAVAILABLE');
 }
@@ -121,7 +121,7 @@ function admitPipelinePublication(input){
   const binding={...input,supervisedStaging,registeredContext:configured.commandContext,registeredPipelineId:registered?.pipelineId,configuredStateDirectory:configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
     configurationSha256:configured.commandContext.reference.sha256,stateRoot:registered?.stateRoot??path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
   const original=observe(binding);
-  const capability=Object.freeze({branch:original.branch,nodeKey:original.nodeKey,pairedDesktop:original.pairedDesktop,assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
+  const capability=Object.freeze({branch:original.branch,pairedDesktop:original.pairedDesktop,assertUnchanged(){binding.assertSource?.();const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
   capabilities.set(capability,binding);return capability;
 }
 function closedPublisherAttempts(binding,pipelineId,script,attempts){
@@ -229,7 +229,7 @@ function remoteStaging(input,assertSource){
  };
  read();
  const pairedDesktop = pairedDesktopFromFrozenGraph(input, original);
- const capability=Object.freeze({branch:original.graphBranch,nodeKey:original.workflow.nodeKey,pairedDesktop,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
+ const capability=Object.freeze({branch:original.graphBranch,pairedDesktop,assertUnchanged(){read();}});capabilities.set(capability,{...input,remote:true,read});return capability;
 }
 async function readNativePublication(){
  let body='';for await(const chunk of process.stdin){body+=chunk;need(body.length<=16384);}const input=JSON.parse(body);
