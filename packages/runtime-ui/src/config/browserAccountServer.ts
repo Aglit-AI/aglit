@@ -19,7 +19,42 @@ function session(origin:string):NativeAccountSession|null{
 export function browserAccountServerHeaders(origin:string):Record<string,string>{
  if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');const value=session(origin);return value?{'x-aglit-public-chat-session':value.sessionId,'X-AGLIT-CSRF':value.csrfToken}:{};
 }
-export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SESSION);}
+function canRestoreBrowserSession(origin: string): boolean {
+ const page = window.location.origin;
+ return origin.startsWith('https:') && (page === origin ||
+  origin === 'https://staging.aglit.ai' && page === 'https://console.staging.aglit.ai' ||
+  origin === 'https://dev.aglit.ai' && page === 'https://console.dev.aglit.ai');
+}
+
+let restoreEpoch = 0;
+let restoreAttempt: {revision:string; retryAt:number; result:Promise<NativeAccountSession|null>} | undefined;
+async function restoreBrowserSession(origin: string): Promise<NativeAccountSession | null> {
+ const existing = session(origin);
+ if (existing || !canRestoreBrowserSession(origin)) return existing;
+ const selected = browserAccountServerSelection();
+ if (selected.origin !== origin) return null;
+ if (restoreAttempt?.revision === selected.revision && restoreAttempt.retryAt > Date.now()) return restoreAttempt.result;
+ const epoch = restoreEpoch;
+ const result = (async () => {
+  try {
+   const response = await fetch(new URL('/auth/native/browser-session', origin), {
+    method:'POST', credentials:'include', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(8000)
+   });
+   if (!response.ok) return null;
+   const value = await response.json() as NativeAccountSession;
+   if (epoch !== restoreEpoch || browserAccountServerSelection().revision !== selected.revision ||
+       typeof value.sessionId !== 'string' || !value.sessionId ||
+       typeof value.csrfToken !== 'string' || !value.csrfToken || typeof value.user?.email !== 'string' ||
+       !(Date.parse(value.expiresAt) > Date.now())) return null;
+   sessionStorage.setItem(SESSION, JSON.stringify({origin,session:value}));
+   return value;
+  } catch { return null; }
+ })();
+ restoreAttempt = {revision:selected.revision,retryAt:Date.now()+10000,result};
+ return result;
+}
+
+export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SESSION);restoreAttempt=undefined;restoreEpoch++;}
 /** Adopt only the selected installation's verified account response. */
 export function saveBrowserAccountServerSession(origin:string,value:NativeAccountSession){
  if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');
@@ -32,7 +67,8 @@ export function browserAccountServerController(isAuthenticated?:()=>boolean){
  if(!controller)controller=createAccountServerController({
   defaultOrigin:isStandaloneServer()?window.location.origin:typeof window==='undefined'?'https://console.aglit.ai':['localhost','127.0.0.1'].includes(window.location.hostname)?getLocalPublicApiOrigin(window.location.hostname):window.location.origin,allowLoopback:import.meta.env.DEV||isStandaloneServer(),read:async()=>browserAccountServerSelection(),
   save:async value=>{clearBrowserAccountServerSession();localStorage.setItem(SELECTION,JSON.stringify(value));dispatchEvent(new Event('aglit-account-server-changed'));},
-  hasAccount:async()=>hasAccount(),hasAccountSession:async()=>{const origin=browserAccountServerOrigin();return Boolean(origin&&session(origin));},user:async()=>{const origin=browserAccountServerOrigin();const value=origin?session(origin):null;return value?{email:String(value.user.email)}:null;},
+  hasAccount:async()=>hasAccount(),hasAccountSession:async()=>{const origin=browserAccountServerOrigin();return Boolean(origin&&await restoreBrowserSession(origin));},user:async()=>{const origin=browserAccountServerOrigin();const value=origin?await restoreBrowserSession(origin):null;return value?{email:String(value.user.email)}:null;},
+  allowBrowserSession:canRestoreBrowserSession,
   random:()=>{const bytes=crypto.getRandomValues(new Uint8Array(32));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
   challenge:async verifier=>{const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
   saveSession:async(origin,value)=>saveBrowserAccountServerSession(origin,value),
@@ -43,6 +79,7 @@ export function browserAccountServerController(isAuthenticated?:()=>boolean){
  * headers must never carry a prior Aglit account into a company deployment. */
 export function accountServerFetch(origin:string):typeof fetch{return async(input,init)=>{
  if(browserAccountServerOrigin()!==origin||new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).origin!==origin)throw Error('Account server changed.');
+ await restoreBrowserSession(origin);
  const headers=new Headers(init?.headers);for(const name of [...headers.keys()])if(name.toLowerCase().startsWith('x-aglit-')||['authorization','cookie'].includes(name.toLowerCase()))headers.delete(name);
  for(const [name,value]of Object.entries(browserAccountServerHeaders(origin)))headers.set(name,value);
  return fetch(input,{...init,headers,credentials:'omit',redirect:'error'});
