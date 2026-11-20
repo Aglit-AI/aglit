@@ -73,11 +73,11 @@ export async function userModelConnections(storage: FileStorageManager, expected
     grantModels: endpoint => localGrantModels(storage, owner, endpoint),
     readGrant: (endpoint, account, model) => localGrantedCredential(storage, owner, endpoint, account, model, assertOwner),
     catalogFolder,
-    syncOriginalCatalog: async catalog => {
+    originalEndpoint: async () => {
       const device = getLocalSessionDeviceId();
       const { fingerprint } = await readRemoteDeviceIdentity(storage.userDataPath);
       await assertOwner();
-      await catalogFolder.write({ id: 'remote:' + device, device_id: device, name: 'This computer', identity_fingerprint: fingerprint }, catalog);
+      return { id: 'remote:' + device, device_id: device, name: 'This computer', identity_fingerprint: fingerprint };
     },
     state: (action,payload) => storage.modelConnections(action,payload),
     dispatchCredential: async (body, signal, readBinding) => {

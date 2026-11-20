@@ -50,7 +50,7 @@ export type ModelConnectionDependencies = {
     write(endpoint: RegisteredModelEndpoint, catalog: ModelEndpointCatalog): Promise<void>;
   };
   syncTeamCatalogs?(): Promise<void>;
-  syncOriginalCatalog?(catalog: ModelEndpointCatalog): Promise<void>;
+  originalEndpoint?(): Promise<RegisteredModelEndpoint>;
   syncGrants(endpoint: RegisteredModelEndpoint): Promise<ModelEndpointCatalog | undefined>;
   grantModels(endpoint: RegisteredModelEndpoint): Promise<Map<string,string[]>>;
   readGrant(endpoint: RegisteredModelEndpoint, account: string, model: string): Promise<ModelAccessCredential>;
@@ -85,6 +85,7 @@ export function projectCatalog(data: ModelEndpointCatalog): ModelEndpointCatalog
       return {object:'list',...(data.name?{name:data.name}:{}),data:data.data.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:model.transport})),
         ...(data.accounts?{accounts:data.accounts.map(account=>({id:account.id,name:account.name,kind:'local' as const,available:account.available,
           ...(account.account_key?{account_key:account.account_key}:{}),
+          ...(typeof account.native_voice==='boolean'?{native_voice:account.native_voice}:{}),
           models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!}))}))}:{})};
   }
 
@@ -244,8 +245,17 @@ export class ModelConnectionService {
     const chosen = routing?.connectionId || state.preferred_connection_id;
     const codexModel = routing?.configuredCodexModel && routing.provider === 'codex' ? model : undefined;
     const requestedRemote = routing && chosen?.startsWith('remote:') ? chosen : undefined;
-    const local = requestedRemote ? [] : await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel);
-    const localViews = local.map(connection => this.accountView(connection));
+    const original = !routing && this.deps.originalEndpoint
+      ? await this.deps.originalEndpoint().then(endpoint => this.deps.catalogFolder.read(endpoint)).catch(() => undefined)
+      : undefined;
+    let localViews = original?.accounts;
+    if (localViews) {
+      const pool = await this.deps.teamPool?.();
+      if (pool) localViews = [...localViews, this.accountView(pool)];
+    } else {
+      const local = requestedRemote ? [] : await this.local(routing && chosen?.startsWith('local:') ? chosen : undefined, codexModel);
+      localViews = local.map(connection => this.accountView(connection));
+    }
     const localAccount = routing && chosen?.startsWith('account:') &&
       flattenModelConnections(localViews, model).some(connection =>
         connection.id === chosen && connection.available && connection.models.some(entry =>
@@ -285,12 +295,12 @@ export class ModelConnectionService {
     const requested = routing?.connectionId || state.preferred_connection_id;
     const preferred = connections.find(value => value.id === requested ||
       value.connection_ids?.includes(requested ?? ''))?.id ?? requested;
-    const published = this.publications(local.filter(connection => !connection.id.startsWith('local:team-pool:')));
+    const published = this.publications(localViews.filter(connection => !connection.id.startsWith('local:team-pool:')));
     return { revision: state.revision, proxying_enabled: true, serving_enabled: published.length > 0,
       preferred_connection_id: state.preferred_connection_id, published_models: published, connections,
       selection: selectModelConnection(connections, preferred, model) };
   }
-  private publications(local: LocalModelConnection[]) {
+  private publications(local: Array<Pick<LocalModelConnection, 'id' | 'models' | 'available' | 'expiresAt'>>) {
     return local.filter(value => value.available && (value.expiresAt ?? Infinity) > Date.now()).flatMap(value =>
       value.models.map(model => ({ connection_id: value.id, model_id: model.id })));
   }
@@ -305,7 +315,11 @@ export class ModelConnectionService {
   }
   async syncPeerCatalogs() {
     await Promise.all([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.(),
-      this.deps.syncOriginalCatalog && this.catalog().then(this.deps.syncOriginalCatalog)]);
+      this.deps.originalEndpoint && this.deps.originalEndpoint().then(async endpoint => {
+        const catalog = await this.catalog(undefined, true);
+        await this.deps.assertOwner();
+        await this.deps.catalogFolder.write(endpoint, catalog);
+      })]);
   }
   private async syncOwnerCatalogs() {
     const state = await this.state();
@@ -372,10 +386,10 @@ export class ModelConnectionService {
   async detectedAccounts(connectionIds?: readonly string[]): Promise<LocalModelConnection[]> {
     return this.readLocalAccounts(connectionIds);
   }
-  async catalog(accounts?: LocalModelConnection[]): Promise<ModelEndpointCatalog> {
+  async catalog(accounts?: LocalModelConnection[], includeUnavailable = false): Promise<ModelEndpointCatalog> {
     const local = accounts ?? await this.readLocalAccounts();
     await this.deps.assertOwner();
-    const serving = local.filter(connection => connection.available && connection.models.length &&
+    const serving = includeUnavailable ? local : local.filter(connection => connection.available && connection.models.length &&
       (connection.expiresAt ?? Infinity) > Date.now());
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
     for (const connection of serving) for (const model of connection.models)
