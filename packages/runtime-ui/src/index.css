@@ -277,6 +277,10 @@ body,
   line-height: 1;
 }
 
+.aglit-count-badge.aglit-notification-count-badge {
+  background: #dc2626;
+}
+
 .settings-section-shell {
   color: #111827;
 }
