@@ -201,6 +201,10 @@ export function useLiveStreamUI({
           typeof snapshot.desktopPlatform === 'string' ? snapshot.desktopPlatform : undefined,
         appId,
         appName,
+        displayId:
+          typeof snapshot.displayId === 'number' && Number.isFinite(snapshot.displayId)
+            ? snapshot.displayId
+            : undefined,
         appIcon: typeof snapshot.appIcon === 'string' ? snapshot.appIcon : null,
         windowId:
           typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0

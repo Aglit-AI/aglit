@@ -126,7 +126,7 @@ export const focusLiveStreamPreviewTarget = async ({
     const result = streamType === 'browser'
       ? await p1_browser_useTools.browser({ action: 'focus', stream_id: stream.streamId }, reason, context)
       : windowId && await p1_computer_useTools.computer(
-          { action: 'focus', stream_id: stream.streamId, window_id: windowId }, reason, context
+          { action: 'focus', stream_id: stream.streamId }, reason, context
         );
     if (!result) return false;
     assertNativeFocusSucceeded(result, { streamId: stream.streamId,
