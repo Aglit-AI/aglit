@@ -44,6 +44,7 @@ const parseNativeAglitUrl = (
 };
 
 export type DeepLinkTarget =
+  | { type: 'pipeline'; deviceId: string; employeeId: string; pipelineId: string; runId: string; attemptId: string }
   | { type: 'invitation'; teamId: string }
   | {
       type: 'session';
@@ -100,6 +101,12 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     const followUp = readQueryParam(queryParams.followup) ?? null;
     const taskId = readQueryParam(queryParams.taskId) ?? null;
 
+    if (host === 'dashboard' && queryParams.settings === 'pipelines') {
+      const { employeeId, pipelineId, pipelineRunId: runId, pipelineAttemptId: attemptId } = queryParams;
+      if (!deviceId || ![deviceId, employeeId, pipelineId, runId, attemptId].every(value =>
+        typeof value === 'string' && /^[A-Za-z0-9._:-]{1,200}$/.test(value))) return null;
+      return { type: 'pipeline', deviceId, employeeId, pipelineId, runId, attemptId };
+    }
     if ((host === 'dashboard' || host === 'home') && taskId) {
       return {
         type: 'task',

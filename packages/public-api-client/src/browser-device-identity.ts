@@ -15,17 +15,39 @@ export { getOrCreateRemoteEnrollmentKeys, readBrowserEnrollmentKeys } from './br
 import { getSigningHeaders, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import { isRemoteBootstrapEnvelope } from '@aglit-ai/crypto/remote-bootstrap-envelope';
 
+import { logRemoteAuthDiagnostic } from './remote-auth-diagnostics';
+export { logRemoteAuthDiagnostic, readRemoteAuthDiagnostics } from './remote-auth-diagnostics';
+
 const MAX_TEAM_ENROLLMENTS = 100;
 const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
 function cachedEnrollments(account: string): RemoteClientEnrollment[] {
   try {
     const raw = localStorage.getItem(enrollmentKey(account));
-    if (!raw || raw.length > 1500000) return [];
+    if (!raw) return [];
+    if (raw.length > 1500000) {
+      logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_oversized' });
+      return [];
+    }
     const values = JSON.parse(raw);
-    return Array.isArray(values) && values.length <= MAX_TEAM_ENROLLMENTS ? values.filter(value => {
-      try { enrollmentData(value); return value.account === account; } catch { return false; }
-    }) : [];
-  } catch { return []; }
+    if (!Array.isArray(values) || values.length > MAX_TEAM_ENROLLMENTS) {
+      logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_invalid_shape' });
+      return [];
+    }
+    let expired = 0;
+    const valid = values.filter(value => {
+      try { enrollmentData(value); return value.account === account; } catch {
+        if (typeof value?.expiresAt === 'number' && value.expiresAt <= Date.now()) expired += 1;
+        return false;
+      }
+    });
+    if (valid.length !== values.length) logRemoteAuthDiagnostic('grant_cache_rejected', {
+      reason: 'cache_entries_rejected', candidates: values.length, rejected: values.length - valid.length, expired,
+    });
+    return valid;
+  } catch {
+    logRemoteAuthDiagnostic('grant_cache_rejected', { reason: 'cache_read_failed' });
+    return [];
+  }
 }
 
 export async function forgetSignedOutBrowserEnrollment(account: string, clientInstanceId: string): Promise<void> {
@@ -73,17 +95,25 @@ export async function getRemoteClientEnrollmentKeys(deviceId: string, account: s
   const certificates = cachedEnrollments(account)
     .filter(certificate => certificate.computers.some(computer => computer.deviceId === deviceId))
     .sort((a, b) => Number(b.clientInstanceId === clientInstanceId) - Number(a.clientInstanceId === clientInstanceId));
+  let matchingClients = 0, missingKeys = 0, missingPins = 0, invalidGrants = 0;
   for (const certificate of certificates) {
     const approvedClientId = certificate.clientInstanceId;
     if (approvedClientId !== clientInstanceId && !options?.reuseOtherTrustedClients) continue;
+    matchingClients += 1;
     const keys: BrowserEnrollmentKeys | null = await readBrowserEnrollmentKeys(account, approvedClientId).catch(() => null);
-    if (!keys || keys.account !== account || keys.clientInstanceId !== approvedClientId) continue;
+    if (!keys || keys.account !== account || keys.clientInstanceId !== approvedClientId) { missingKeys += 1; continue; }
+    if (!readVerifiedDeviceFingerprint(certificate.issuerDeviceId, JSON.stringify([account, certificate.issuerDeviceId]))) missingPins += 1;
     try {
       await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
         signingPublicKey: keys.signing.publicKeyBase64, encryptionPublicKey: keys.encryption.publicKeyBase64 });
       return keys;
-    } catch { /* No provider claim may select a client identity. */ }
+    } catch { invalidGrants += 1; /* No provider claim may select a client identity. */ }
   }
+  logRemoteAuthDiagnostic('grant_keys_unavailable', {
+    reason: !certificates.length ? 'no_target_grant' : !matchingClients ? 'no_matching_client' :
+      missingKeys === matchingClients ? 'keys_unavailable' : missingPins ? 'issuer_unpinned' : 'grant_verification_failed',
+    candidates: certificates.length, missingKeys, missingPins, invalidGrants,
+  });
   return null;
 }
 
@@ -135,6 +165,7 @@ export async function prepareRemoteClientEnrollment(deviceId: string, account: s
         nonce: headers['x-aglit-request-nonce'], signature: headers['x-aglit-request-signature'] } };
     } catch { /* Changed keys or stale enrollment require ordinary local pairing. */ }
   }
+  logRemoteAuthDiagnostic('grant_proof_unavailable', { reason: 'proof_unavailable' });
   return null;
 }
 

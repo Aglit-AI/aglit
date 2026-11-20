@@ -342,7 +342,13 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else if (employeeId && (deviceId || sourceRoute.employeeId === employeeId)) {
     const sessionId = nextState.view === 'chat' ? nextState.sessionId : null;
     url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
-    const selectedDeviceId = sameEmployee ? trimString(sourceUrl.searchParams.get('deviceId')) : null;
+    // The employee's transport can be unresolved during bootstrap. Its query
+    // may select an attached phone, so retain that presentation target until
+    // the owner resolves instead of silently replacing it with the desktop.
+    const preserveSelectedDevice = sameEmployee ||
+      (replace && !deviceId && sourceRoute.employeeId === employeeId);
+    const selectedDeviceId = preserveSelectedDevice
+      ? trimString(sourceUrl.searchParams.get('deviceId')) : null;
     const usesDefaultDevice = employeeId === rosterEmployeeId &&
       roster?.filter(device => device.employeeId === employeeId).length === 1;
     if (selectedDeviceId && (selectedDeviceId !== deviceId || !usesDefaultDevice)) {
@@ -350,7 +356,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     } else if (deviceId && !usesDefaultDevice && !sameEmployee) {
       url.searchParams.set('deviceId', deviceId);
     }
-    if (sameEmployee && sourceUrl.searchParams.get('desktopFullscreen') === '1') {
+    if (preserveSelectedDevice && sourceUrl.searchParams.get('desktopFullscreen') === '1') {
       url.searchParams.set('desktopFullscreen', '1');
     }
   } else if (deviceId) {
