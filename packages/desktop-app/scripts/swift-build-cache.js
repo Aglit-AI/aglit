@@ -119,4 +119,21 @@ function forceRebuild() {
     process.env.AGLIT_FORCE_REBUILD === '1';
 }
 
-module.exports = { needsRebuild, forceRebuild, getNewestSourceMtime, swiftBuildArguments };
+/**
+ * SwiftPM links a search path into its own toolchain (for example
+ * /Users/<name>/Applications/Xcode.app/.../usr/lib/swift-6.2/macosx) even with
+ * -no-toolchain-stdlib-rpath. That path exists only on the build machine, so a
+ * public helper drops every absolute runtime search path outside the system's
+ * Swift libraries. Run before signing; install_name_tool rewrites the binary.
+ */
+function removeBuildHostRpaths(binaryPath) {
+  if (!isPublicDesktopRelease()) return [];
+  const { execFileSync } = require('node:child_process');
+  const loadCommands = execFileSync('/usr/bin/otool', ['-l', binaryPath], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const rpaths = [...loadCommands.matchAll(/cmd LC_RPATH\n\s+cmdsize \d+\n\s+path (.+?) \(offset \d+\)/g)].map(match => match[1]);
+  const buildHost = rpaths.filter(rpath => path.isAbsolute(rpath) && !/^\/(?:usr\/lib|System)\//.test(rpath + '/'));
+  for (const rpath of buildHost) execFileSync('/usr/bin/xcrun', ['install_name_tool', '-delete_rpath', rpath, binaryPath], { stdio: 'inherit' });
+  return buildHost;
+}
+
+module.exports = { needsRebuild, forceRebuild, getNewestSourceMtime, swiftBuildArguments, removeBuildHostRpaths };
