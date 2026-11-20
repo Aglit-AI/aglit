@@ -74,7 +74,9 @@ function minifyCli(directory, members, version) {
   const fromCli = createRequire(path.join(root, 'packages/cli/package.json'));
   need(fromCli('terser/package.json').version === version, 'RELEASE_CLI_MINIFIER_VERSION');
   const {minify_sync} = fromCli('terser');
-  for (const name of members.filter(name => name.endsWith('.cjs'))) {
+  // Published terminal installers recognize the standalone bootstrap by its
+  // main guard. Keep that entry readable for already-installed bootstrappers.
+  for (const name of members.filter(name => name.endsWith('.cjs') && name !== 'src/runtime-download.cjs')) {
     const file = path.join(directory, name);
     const source = fs.readFileSync(file, 'utf8');
     // Preserve public properties and the exact updater predicate inspected by

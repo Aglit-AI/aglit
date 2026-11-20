@@ -4,8 +4,8 @@ set -eu
 install_aglit() {
   channel=${1:-production}
   case "$channel" in
-    production) tag=latest; command=aglit ;;
-    staging) tag=staging-darwin-arm64; command=aglit-staging ;;
+    production) tag=latest-darwin-arm64; shared_tag=latest; command=aglit ;;
+    staging) tag=staging-darwin-arm64; shared_tag=staging; command=aglit-staging ;;
     *) printf '%s\n' 'Choose production or staging.' >&2; return 1 ;;
   esac
   if [ "$(uname -s)" != Darwin ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
@@ -38,9 +38,7 @@ install_aglit() {
   marker='^if (require.main === module) bootstrapCli('
   if ! curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@$tag/src/runtime-download.cjs" ||
       ! grep -q "$marker" "$work/bootstrap.cjs"; then
-    if [ "$channel" = staging ]; then
-      curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@staging/src/runtime-download.cjs"
-    fi
+    curl -fsSL --proto '=https' --retry 2 -o "$work/bootstrap.cjs" "$origin@$shared_tag/src/runtime-download.cjs"
   fi
   if ! grep -q "$marker" "$work/bootstrap.cjs" 2>/dev/null; then
     printf '%s\n' 'The selected release does not include the terminal installer yet.' >&2
