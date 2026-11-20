@@ -277,8 +277,13 @@ function createExternalNodeService(deps,options){
       const repository=await deps.externalRepository(grant);
       const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
       await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);
-      const definitions=await deps.discover(repository,input.sourceCommit),definition=definitions.find(item=>item.configPath===grant.configPath);
-      if(!definition||definition.configRevision!==input.configRevision)throw Error('Frozen native configuration differs from the selected repository commit');
+      const definitions=await deps.discover(repository,input.sourceCommit);
+      // Split definitions share a YAML path and revision. Their qualified node
+      // keys select the immutable platform plan on the destination runner.
+      const matchingDefinitions=definitions.filter(item=>item.configPath===grant.configPath&&
+        item.configRevision===input.configRevision&&item.nodes.some(node=>node.key===input.nodeKey));
+      if(matchingDefinitions.length!==1)throw Error('Frozen native configuration differs from the selected repository commit');
+      const [definition]=matchingDefinitions;
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
       if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
       const packagePath = node.packageSource || definition.packagePath;
