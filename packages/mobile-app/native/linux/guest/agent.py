@@ -25,7 +25,7 @@ MAX_LINE = 8 * 1024 * 1024  # Two 256K text fields, including escaped Unicode.
 MAX_OUTPUT = 32768
 MAX_FILE = 262144
 SYNC_CHUNK = 24 * 1024
-SYNC_ROOT = Path('/home/mobile/aglit-ai/folder-sync')
+DRIVE_NAMES = ('aglit-ai', 'aglit-ai-dev', 'aglit-ai-staging')
 FIELDS = {
     'execute': {'command', 'cwd'}, 'poll': {'job'}, 'cancel': {'job'},
     'read': {'path'}, 'list': {'path'}, 'write': {'path', 'content'},
@@ -44,6 +44,10 @@ def validate(message):
     allowed = {'version', 'id', 'action'} | FIELDS[action]
     if action == 'write':
         allowed.add('expected_content')
+    if action == 'sync':
+        allowed.add('driveName')
+        if message.get('driveName', 'aglit-ai') not in DRIVE_NAMES:
+            raise ValueError('Unknown native Drive')
     if set(message) - allowed or not ({'version', 'id', 'action'} | FIELDS[action]) <= set(message):
         raise ValueError('Unknown or missing guest fields')
     if type(message['version']) is not int or message['version'] != 1:
@@ -104,26 +108,26 @@ def validate_sync(value):
             raise ValueError('Canonical binary sync chunk required')
 
 
-def sync_root():
+def sync_root(root):
     # The native computer handle selects this unprivileged container. Never a
     # host mount, account path, browser-supplied root, or provider home.
-    parent = SYNC_ROOT.parent
+    parent = root.parent
     if not parent.exists():
         parent.mkdir(mode=0o700)
     parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
-            os.mkdir(SYNC_ROOT.name, mode=0o700, dir_fd=parent_fd)
+            os.mkdir(root.name, mode=0o700, dir_fd=parent_fd)
         except FileExistsError:
             pass
-        return os.open(SYNC_ROOT.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        return os.open(root.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
     finally:
         os.close(parent_fd)
 
 
-def sync_parent(value):
+def sync_parent(value, root):
     parts = sync_parts(value)
-    fd = sync_root()
+    fd = sync_root(root)
     try:
         for part in parts[:-1]:
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
@@ -142,21 +146,21 @@ def sync_regular(fd):
     return info
 
 
-def sync_io(value):
+def sync_io(value, root):
     validate_sync(value)
     method = value['method']
     if method in ('binding', 'free'):
-        fd = sync_root()
+        fd = sync_root(root)
         try:
             if method == 'binding':
-                return {'version': 1, 'projectRoot': str(SYNC_ROOT)}
+                return {'version': 1, 'projectRoot': str(root)}
             disk = os.fstatvfs(fd)
             return {'bytes': disk.f_bavail * disk.f_frsize}
         finally:
             os.close(fd)
     parent = None
     try:
-        parent, name = sync_parent(value['path'])
+        parent, name = sync_parent(value['path'], root)
         if method == 'stat':
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
@@ -201,7 +205,7 @@ def sync_io(value):
             if method == 'unlink':
                 os.unlink(name, dir_fd=parent)
             else:
-                target_parent, target = sync_parent(value['target'])
+                target_parent, target = sync_parent(value['target'], root)
                 try:
                     if target == '.':
                         raise ValueError('Cannot replace the sync root')
@@ -270,7 +274,7 @@ def kill(job):
 def handle(message):
     action = validate(message)  # Validate before any subprocess or filesystem write.
     if action == 'sync':
-        return sync_io(message['operation'])
+        return sync_io(message['operation'], Path('/home/mobile') / message.get('driveName', 'aglit-ai') / 'folder-sync')
     if action == 'execute':
         if len(JOBS) >= 8:
             raise ValueError('Finish or cancel an existing command first')

@@ -9,7 +9,8 @@ import { computerStorageBinding, type LocalComputerRef } from './computerRegistr
 import type { WorkspaceEntry, WorkspaceSnapshot } from './workspace';
 import type { TerminalDriveWorkspace } from './terminalWorkspaceFs';
 
-export const MOBILE_PROJECT_DRIVE = '/home/mobile/aglit-ai';
+import { MOBILE_PROJECT_DRIVE } from './mobileProjectDrive';
+export { MOBILE_PROJECT_DRIVE } from './mobileProjectDrive';
 export const isSyncedFilePath = (path: string) => path === MOBILE_PROJECT_DRIVE || path.startsWith(MOBILE_PROJECT_DRIVE + '/') || path === '/synced-folders' || path.startsWith('/synced-folders/');
 export const mobileFolderSyncAvailable = () => typeof NativeModules.MobileComputerExecutionModule?.replaceSyncFile === 'function';
 async function replaceFile(source: string, target: string) {

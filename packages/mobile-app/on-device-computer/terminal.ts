@@ -1,5 +1,6 @@
 import { Bash, InMemoryFs, MountableFs } from 'just-bash/browser';
 import { MobileWorkspace, resolveWorkspacePath, type ComputerWorkspace, type WorkspaceSnapshot } from './workspace';
+import { MOBILE_PROJECT_DRIVE } from './mobileProjectDrive';
 import { TerminalWorkspaceFs } from './terminalWorkspaceFs';
 
 export const TERMINAL_HELP = `Aglit mobile shell · just-bash
@@ -62,14 +63,14 @@ export class MobileTerminal {
       }
       const fs = new MountableFs({base});
       if (this.driveWorkspace) {
-        const mount = new TerminalWorkspaceFs(this.driveWorkspace, '/home/mobile/aglit-ai', signal, this.driveChanged);
-        fs.mount('/home/mobile/aglit-ai', mount);
+        const mount = new TerminalWorkspaceFs(this.driveWorkspace, MOBILE_PROJECT_DRIVE, signal, this.driveChanged);
+        fs.mount(MOBILE_PROJECT_DRIVE, mount);
         fs.mount('/synced-folders', mount);
         const move = fs.mv.bind(fs);
         fs.mv = async (source, target) => {
           const mounted = (value: string) => {
             const path = resolveWorkspacePath(value, '/');
-            return path === '/home/mobile/aglit-ai' || path.startsWith('/home/mobile/aglit-ai/') || path === '/synced-folders' || path.startsWith('/synced-folders/');
+            return path === MOBILE_PROJECT_DRIVE || path.startsWith(MOBILE_PROJECT_DRIVE + '/') || path === '/synced-folders' || path.startsWith('/synced-folders/');
           };
           // A cross-mount move could remove native bytes before the virtual
           // snapshot commits. Copying preserves the original on either side.

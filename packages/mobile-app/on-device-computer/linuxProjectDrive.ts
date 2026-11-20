@@ -9,7 +9,7 @@ const quote = (value:string) => "'" + value.replace(/'/g, "'\"'\"'") + "'";
 // This runs inside the selected unprivileged guest through its existing private
 // execution capability. Sync IO keeps its original no-follow storage boundary.
 const projectLinks = String.raw`import json,os,re,stat,sys,uuid
-root='/home/mobile/aglit-ai'
+root=${JSON.stringify(MOBILE_PROJECT_DRIVE)}
 projects=json.loads(sys.argv[1])
 valid=lambda name:isinstance(name,str) and 0<len(name)<=100 and not name.startswith('.') and name!='folder-sync' and not re.search(r'[<>:"/\\|?*\x00-\x1f]',name)
 source=re.compile(r'^folder-sync/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/source$')
