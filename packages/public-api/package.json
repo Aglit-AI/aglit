@@ -39,6 +39,7 @@
     "deploy:staging:artifact": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared",
     "deploy:staging": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs",
     "deploy:production": "pnpm run deploy",
+    "deploy:production:fresh": "pnpm run build && node ../cli/bin/aglit.cjs server deploy production --apply",
     "tail": "wrangler tail",
     "types": "wrangler types",
     "build:compile": "node ../../scripts/deploy/verify-public-api-release-source.cjs && pnpm exec nx run @aglit-ai/public-api:build-compile --outputStyle=static --skip-nx-cache",

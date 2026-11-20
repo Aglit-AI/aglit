@@ -88,6 +88,14 @@ function snapshot(){
     if(prepared){variableNames.add('AGLIT_PRIVATE_DEVICE_PORTS');variableNames.add('AGLIT_HOSTED_SITES');}
     const held=artifact(path.join(root,binding.bundle));return {...binding,...(prepared?{deploymentConfig:prepared.file,deploymentConfigSha256:prepared.sha256,routingSetupSha256:prepared.setupSha256}:{}),variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
+  // Publish only Worker bundles built from this exact checkout (scripts/staging/record-build.cjs);
+  // a stale dist/ from an earlier source must stop the deploy, not ship.
+  let built;try{built=JSON.parse(fs.readFileSync(path.join(os.homedir(),'.aglit-ai/pipelines/public-api-staging/worker-build.json'),'utf8'));}catch{fail();}
+  if(built?.sourceSha!==sourceCommit||!built.files||typeof built.files!=='object')fail();
+  for(const key of ['public-api/public-api-worker.js','notification/notification-capability-worker.js']){
+    const worker=workers.find(row=>row.bundle==='packages/public-api/dist/bundle/'+key);
+    if(!worker||built.files[key]!==worker.bundleSha256)fail();
+  }
   const uiRoot=path.join(packageRoot,'remote-access-dist'),uiEntries=['index.html','chat.html'].map(name=>{
     const held=artifact(path.join(uiRoot,name),2*1024*1024);return {name,sha256:held.sha256,size:held.bytes.length,custody:held.custody};
   });
