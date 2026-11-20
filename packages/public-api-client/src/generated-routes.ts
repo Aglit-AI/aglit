@@ -740,6 +740,7 @@ export interface GeneratedPublicApiRoutes {
     input: {
   "providerId": string;
   "codeChallenge": string;
+  "browserSession"?: boolean;
 };
     output: {
   "requestId": string;
@@ -776,6 +777,7 @@ export interface GeneratedPublicApiRoutes {
   "version": 1;
   "deploymentMode": "hosted" | "self-hosted";
   "capabilities"?: {
+  "browserAccountSession"?: boolean;
   "email": {
   "enabled": boolean;
 };
@@ -2001,7 +2003,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'root',
     responseKind: 'json',
-    requestBodyKeys: ["providerId","codeChallenge"],
+    requestBodyKeys: ["providerId","codeChallenge","browserSession"],
   },
   '/auth/passkeys/complete': {
     pathTemplate: '/auth/passkeys/complete',

@@ -75,6 +75,7 @@ paths:
               properties:
                 providerId: {type: string}
                 codeChallenge: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                browserSession: {type: boolean}
       responses:
         '200':
           description: Open authorizationUrl in the system browser; poll exchange privately
@@ -142,6 +143,7 @@ paths:
                     additionalProperties: false
                     required: [email]
                     properties:
+                      browserAccountSession: {type: boolean}
                       email:
                         type: object
                         additionalProperties: false

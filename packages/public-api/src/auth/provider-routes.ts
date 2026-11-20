@@ -3,7 +3,8 @@ import type { NativeBuiltinContext } from './native-builtin-context';
 import { createHash, randomBytes } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose';
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { getCookie, setCookie } from 'hono/cookie';
+import { createAuthorizationService } from '../services/authorization-service';
 import { hasGmailSendCredentials } from '../worker/gmail-send-service';
 import { deploymentPolicy, secureAuthUrl } from './deployment';
 import { accountAuthProviders, AuthProviderError } from './provider-spi';
@@ -58,7 +59,8 @@ export function createAccountAuthRoutes() {
   app.get('/', c => {
     const policy = deploymentPolicy(c.env);
     return c.json({ version: 1, deploymentMode: policy.mode, billing: { provider: policy.billing, enabled: policy.billing !== 'disabled' },
-      capabilities: { email: { enabled: hasGmailSendCredentials(c.env) } },
+      capabilities: { email: { enabled: hasGmailSendCredentials(c.env) },
+        ...(policy.selfHosted ? { browserAccountSession: true } : {}) },
       ...(c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER ? { deviceTransport: {
         provider: c.env.AGLIT_DEVICE_TRANSPORT_PROVIDER,
         ...(c.env.AGLIT_TAILSCALE_DOMAIN ? { tailnet: c.env.AGLIT_TAILSCALE_DOMAIN,
@@ -155,7 +157,18 @@ export function createAccountAuthRoutes() {
   return app;
 }
 
-type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
+const BROWSER_ACCOUNT_COOKIE = '__Host-aglit_account_server';
+const BROWSER_COOKIE_AGE_SECONDS = 30 * 24 * 60 * 60;
+const BROWSER_REQUEST_AGE_MS = 24 * 60 * 60 * 1000;
+
+function isAccountBrowserOrigin(installationOrigin: string, caller?: string): caller is string {
+  if (!installationOrigin.startsWith('https:') || !caller) return false;
+  return caller === installationOrigin ||
+    installationOrigin === 'https://staging.aglit.ai' && caller === 'https://console.staging.aglit.ai' ||
+    installationOrigin === 'https://dev.aglit.ai' && caller === 'https://console.dev.aglit.ai';
+}
+
+type NativeLogin={providerId:string;challenge:string;expiresAt:number;persistentSession?:boolean;browserOrigin?:string;failed?:'additional_verification_required'|'identity_provider_denied';approved?:{sessionId:string;csrfToken:string;user:Record<string,unknown>;expiresAt:string}};
 const nativeKey=(id:string)=>'native-login:'+createHash('sha256').update(id).digest('hex');
 export function createNativeAccountAuthRoutes(){
  const app=new Hono<{Bindings:FederatedLoginEnv}>({strict:false});
@@ -174,10 +187,16 @@ export function createNativeAccountAuthRoutes(){
  app.post('/start',async c=>{
   if(!c.env.AGLIT_ARTIFACTS) return c.json({error:'native_login_unavailable'},503);
   const raw=await c.req.text();if(raw.length>2048)return c.json({error:'invalid_request'},400);
-  const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!=='codeChallenge,providerId'||typeof body.codeChallenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.codeChallenge)||typeof body.providerId!=='string')return c.json({error:'invalid_request'},400);
+  const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!==(body.browserSession === true ? 'browserSession,codeChallenge,providerId' : 'codeChallenge,providerId')||typeof body.codeChallenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.codeChallenge)||typeof body.providerId!=='string')return c.json({error:'invalid_request'},400);
   const provider=accountAuthProviders(c.env).get(body.providerId);if(provider.protocol!=='oidc'&&!(provider.protocol==='native'&&['google','apple'].includes(provider.id)))return c.json({error:'unsupported_provider'},400);
   const requestId=random(),expiresAt=Date.now()+300000;
-  await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,challenge:body.codeChallenge,expiresAt,persistentSession:c.req.header('X-Aglit-Native-Session')==='persistent-v1'}),{expirationTtl:600});
+  const caller = c.req.header('Origin');
+  const browserOrigin = body.browserSession === true ? caller : undefined;
+  if (body.browserSession === true && !isAccountBrowserOrigin(installation(c.env).origin, caller))
+    return c.json({error:'invalid_origin'},403);
+  await c.env.USER_SESSIONS.put(nativeKey(requestId),JSON.stringify({providerId:provider.id,
+    challenge:body.codeChallenge,expiresAt,browserOrigin,
+    persistentSession:Boolean(browserOrigin)||c.req.header('X-Aglit-Native-Session')==='persistent-v1'}),{expirationTtl:600});
   const url=new URL('/auth/providers/'+provider.id+'/start',installation(c.env));url.searchParams.set('native_request',requestId);
   return c.json({requestId,authorizationUrl:url.href,expiresAt:new Date(expiresAt).toISOString()});
  });
@@ -186,11 +205,34 @@ export function createNativeAccountAuthRoutes(){
   const body=JSON.parse(raw);if(!body||Object.keys(body).sort().join(',')!=='codeVerifier,requestId'||typeof body.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.requestId)||typeof body.codeVerifier!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(body.codeVerifier))return c.json({error:'invalid_request'},400);
   const key=nativeKey(body.requestId),pending=await c.env.USER_SESSIONS.get<NativeLogin>(key,'json');
   if(!pending||pending.expiresAt<=Date.now()||!sameSecret(pending.challenge,createHash('sha256').update(body.codeVerifier).digest('base64url')))return c.json({error:'invalid_native_login'},401);
+  if (pending.browserOrigin && pending.browserOrigin !== c.req.header('Origin'))
+    return c.json({error:'invalid_origin'},403);
   if(pending.failed)return c.json({error:'native_login_failed'},403);
   if(!pending.approved)return c.json({pending:true},202);
   const claim=await c.env.AGLIT_ARTIFACTS?.put('native-login/used/'+key,'1',{onlyIf:{etagDoesNotMatch:'*'}});if(!claim)return c.json({error:'native_login_used'},409);
   await c.env.USER_SESSIONS.delete(key);
-  return c.json(pending.approved);
+  if (!pending.browserOrigin) return c.json(pending.approved);
+
+  const auth = createAuthorizationService(c.env);
+  const session = await auth.validateSession(pending.approved.sessionId);
+  if (!session || session.email !== pending.approved.user.email) return c.json({error:'invalid_native_login'},401);
+  setCookie(c, BROWSER_ACCOUNT_COOKIE, auth.toSessionCookieValue(session),
+    { secure:true, httpOnly:true, sameSite:'Strict', path:'/', maxAge:BROWSER_COOKIE_AGE_SECONDS });
+  return c.json({ sessionId:auth.toBrowserTransferSessionCookieValue(session), csrfToken:session.csrfToken,
+    user:pending.approved.user, expiresAt:new Date(Math.min(Date.parse(session.expiresAt), Date.now() + BROWSER_REQUEST_AGE_MS)).toISOString() });
+ });
+ app.post('/browser-session', async c => {
+  if (!isAccountBrowserOrigin(installation(c.env).origin, c.req.header('Origin')))
+    return c.json({error:'invalid_origin'},403);
+  const cookie = getCookie(c, BROWSER_ACCOUNT_COOKIE);
+  const auth = createAuthorizationService(c.env);
+  const session = cookie ? await auth.validateSession(cookie) : null;
+  if (!session) return c.json({error:'browser_session_unavailable'},401);
+  setCookie(c, BROWSER_ACCOUNT_COOKIE, auth.toSessionCookieValue(session),
+    { secure:true, httpOnly:true, sameSite:'Strict', path:'/', maxAge:BROWSER_COOKIE_AGE_SECONDS });
+  return c.json({ sessionId:auth.toBrowserTransferSessionCookieValue(session), csrfToken:session.csrfToken,
+    user:{ id:session.userId,email:session.email },
+    expiresAt:new Date(Math.min(Date.parse(session.expiresAt), Date.now() + BROWSER_REQUEST_AGE_MS)).toISOString() });
  });
  return app;
 }
