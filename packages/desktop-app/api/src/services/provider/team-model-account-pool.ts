@@ -169,6 +169,26 @@ export async function shareNewTeamModelAccounts(storage: FileStorageManager, own
 
 const policies = new Map<string, ReturnType<typeof createModelAccountPoolPolicyState>>();
 
+// A confirmed membership can bridge a short control-plane outage for accounts
+// whose provider credential is already on this computer.
+const LOCAL_POOL_FRESH_MS = 5_000;
+const LOCAL_POOL_OUTAGE_GRACE_MS = 60_000;
+type ConfirmedPool = { snapshot: PoolSnapshot; confirmedAt: number };
+const confirmedPools = new WeakMap<FileStorageManager, {
+  scope: string;
+  confirmed?: ConfirmedPool;
+  pending?: Promise<ConfirmedPool>;
+  retryAt?: number;
+}>();
+
+function transientPoolFailure(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status;
+  return status !== undefined ? status >= 500 && status <= 599
+    : error instanceof Error && (error.name === 'TimeoutError' ||
+      error.message === 'fetch failed' || /^Managed-device Realtime request timed out after \d+ms$/.test(error.message));
+}
+
+
 export async function createTeamPoolConnection(deps: {
   storage: FileStorageManager;
   owner: Owner;
@@ -184,16 +204,58 @@ export async function createTeamPoolConnection(deps: {
   const { teamId } = enrollment;
   const id = teamPoolId(teamId);
   if (deps.connectionId && deps.connectionId !== id) return;
-  const snapshot = await readTeamAccountPool(owner.token, teamId);
+  const cacheScope = JSON.stringify([owner.ownerId, owner.sessionId, id, deviceId]);
+  const previous = confirmedPools.get(storage);
+  const cache = previous?.scope === cacheScope ? previous : { scope: cacheScope };
+  confirmedPools.set(storage, cache);
 
-  const readPool = async () => {
+  const readPool = async (allowCachedLocal = false) => {
     await assertOwner();
-    if (deviceId !== getLocalSessionDeviceId() || (await currentEnrollmentTeam(storage, deviceId, true))?.teamId !== teamId)
-      throw Error('Model Account Pool enrollment changed');
-    const pool = await readTeamAccountPool(owner.token, teamId);
-    await assertOwner();
-    return pool;
+    if (deviceId !== getLocalSessionDeviceId()) throw Error('Model Account Pool enrollment changed');
+    const localOnly = (confirmed: ConfirmedPool) => ({
+      ...confirmed.snapshot, accounts: confirmed.snapshot.accounts.filter(ref => ref.deviceId === deviceId),
+    });
+    const cachedLocal = async () => {
+      if ((await currentEnrollmentTeam(storage, deviceId))?.teamId !== teamId) return;
+      await assertOwner();
+      if (cache.confirmed && Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_OUTAGE_GRACE_MS)
+        return localOnly(cache.confirmed);
+    };
+    if (allowCachedLocal && cache.confirmed) {
+      if ((cache.retryAt ?? 0) > Date.now()) {
+        const cached = await cachedLocal();
+        if (cached) return cached;
+      } else if (Date.now() - cache.confirmed.confirmedAt < LOCAL_POOL_FRESH_MS) {
+        return cache.confirmed.snapshot;
+      }
+    }
+    const pending = cache.pending ??= (async () => {
+      if ((await currentEnrollmentTeam(storage, deviceId, 'required'))?.teamId !== teamId)
+        throw Error('Model Account Pool enrollment changed');
+      const snapshot = await readTeamAccountPool(owner.token, teamId);
+      await assertOwner();
+      cache.retryAt = undefined;
+      return cache.confirmed = { snapshot, confirmedAt: Date.now() };
+    })();
+    try {
+      return (await pending).snapshot;
+    } catch (error) {
+      if (transientPoolFailure(error)) {
+        cache.retryAt = Date.now() + LOCAL_POOL_FRESH_MS;
+        if (allowCachedLocal && cache.confirmed) {
+          const cached = await cachedLocal();
+          if (cached) return cached;
+        }
+      } else {
+        cache.confirmed = undefined;
+        cache.retryAt = undefined;
+      }
+      throw error;
+    } finally {
+      if (cache.pending === pending) cache.pending = undefined;
+    }
   };
+  const snapshot = await readPool(true);
   const refKey = (ref: AccountRef) => JSON.stringify([ref.deviceId, ref.connectionId]);
   const channel = (target: string) => {
     const peer = enrollment.computers.find(computer => computer.deviceId === target);
@@ -299,20 +361,21 @@ export async function createTeamPoolConnection(deps: {
       const combined = AbortSignal.any([signal, cancellation.signal]);
       const router = createModelAccountPool({
         ownerId: owner.ownerId, poolId: id, signal: combined, assertOwner, policyState: policy,
-        readAccounts: async () => (await readPool()).accounts.flatMap(ref => {
+        readAccounts: async () => (await readPool(true)).accounts.flatMap(ref => {
           const account = accounts.get(refKey(ref));
           return account ? [{ ownerId: owner.ownerId, id: account.key, revision: account.revision,
             available: account.available, expiresAt: account.expiresAt, models: account.models.map(model => model.id) }] : [];
         }),
         transport: account => ({ close() {}, async dispatch(body) {
-          const ref = (await readPool()).accounts.find(value => refKey(value) === account.id);
+          const local = snapshot.accounts.some(ref => ref.deviceId === deviceId && refKey(ref) === account.id);
+          const ref = (await readPool(local)).accounts.find(value => refKey(value) === account.id);
           if (!ref) throw Error('Model Account Pool membership changed');
           const payload = JSON.parse(body.toString('utf8')) as RuntimeApi.ModelResponseRequest;
           let validating = false;
           const timer = setInterval(() => {
             if (validating) return;
             validating = true;
-            void readPool().then(pool => {
+            void readPool(local).then(pool => {
               if (!pool.accounts.some(value => refKey(value) === account.id)) cancellation.abort();
             }, () => cancellation.abort()).finally(() => { validating = false; });
           }, 5000);

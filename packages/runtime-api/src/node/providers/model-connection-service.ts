@@ -375,16 +375,20 @@ export class ModelConnectionService {
     const selectedConnection=candidates.find(value=>value.id===selection.connection_id);
     if (!selectedConnection?.device_id) throw unavailable();
     const endpoint = (await this.endpoints(state)).find(value => value.device_id === selectedConnection?.device_id && value.identity_fingerprint===selectedConnection.identity_fingerprint); if (!endpoint) throw unavailable();
-    const assertRegistered = async () => {
-      const current = await this.state();
-      if (!(await this.endpoints(current)).some(value => value.id === endpoint.id &&
-          value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint)) throw unavailable();
-    };
     if (!this.deps.dispatchCredential) throw unavailable();
-    const requestId = randomUUID();
+    const matchesEndpoint = (value: RegisteredModelEndpoint) => value.id === endpoint.id &&
+      value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint;
+    const savedEndpoint = state.endpoints.some(matchesEndpoint);
+    // The original device authorizes the credential handoff. Keep that access
+    // token in native memory for this response and check local authorization
+    // during streaming without repeatedly calling the original device.
+    const credential = await this.readRemoteCredential(request.model, selectedConnection, endpoint, randomUUID());
     return this.deps.dispatchCredential(request as ModelResponseRequest, signal, async () => {
-      await assertRegistered();
-      return this.accessCredential(request.model, selection.connection_id!, requestId);
+      const current = await this.state();
+      if (signal.aborted || (credential.expiresAt ?? Infinity) <= Date.now() ||
+          savedEndpoint && !current.endpoints.some(matchesEndpoint) ||
+          !body.connection_id && current.preferred_connection_id !== preferred) throw unavailable();
+      return credential;
     });
   }
 
@@ -407,7 +411,12 @@ export class ModelConnectionService {
     const state = await this.state();
     const endpoint = (await this.endpoints(state)).find(value => value.device_id === selected?.device_id &&
       value.identity_fingerprint === selected?.identity_fingerprint);
-    if (!endpoint) throw unavailable();
+    if (!endpoint || !selected) throw unavailable();
+    return this.readRemoteCredential(model, selected, endpoint, requestId);
+  }
+
+  private async readRemoteCredential(model: string, selected: ModelConnection, endpoint: RegisteredModelEndpoint,
+    requestId: string): Promise<ModelAccessCredential> {
     // Task chats have composite IDs. Preserve their request identity within the
     // credential endpoint's UUID-shaped transport contract without changing chat identity.
     let credentialRequestId = requestId;
