@@ -1,6 +1,13 @@
 import { Buffer } from 'buffer/';
+import { serialize, deserialize } from '@ungap/structured-clone';
 import { deflateSync, Inflate } from 'fflate';
 export { Buffer };
+// Cursors stay in the device's own store. Preserve typed arrays and Sets in
+// Automerge sync state when the browser process closes between frames.
+export const checkpoint = {
+  serialize: value => Buffer.from(JSON.stringify(serialize(value)), 'utf8'),
+  deserialize: bytes => deserialize(JSON.parse(Buffer.from(bytes).toString('utf8'))),
+};
 export { default as crypto } from './crypto.cjs';
 const normalize = value => {
   const parts = [];
