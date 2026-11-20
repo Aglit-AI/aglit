@@ -242,6 +242,10 @@ function persistScopedMobileChatTarget(target: ScopedMobileChatTarget, email: st
 
 function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
   const target = parseDeepLink(url);
+  if (target?.type === 'pipeline') {
+    const { deviceId, employeeId, pipelineId, runId, attemptId } = target;
+    return { deviceId, employeeId, title: 'Pipeline logs', surface: 'chat', pipeline: { pipelineId, runId, attemptId } };
+  }
   if (!target || (target.type !== 'start' && target.type !== 'session')) {
     return null;
   }
@@ -644,7 +648,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         signingKeysRef.current?.privateKeyBase64 &&
         encryptionKeysRef.current?.privateKeyBase64
       );
-      const routeKey = [target.deviceId, target.employeeId, target.sessionId ?? ''].join('|');
+      const routeKey = [target.deviceId, target.employeeId, target.sessionId ?? '',
+        ...(target.pipeline ? [target.pipeline.pipelineId, target.pipeline.runId, target.pipeline.attemptId] : [])].join('|');
       const isAlreadySelected = activeRemoteDeviceIdRef.current === target.deviceId;
       if (
         isAlreadySelected &&

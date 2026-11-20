@@ -2049,14 +2049,14 @@ export class ChatHistoryService {
         ? Math.max(1, Math.floor(options.candidateLimit))
         : undefined;
 
-    if (!candidateLimit && employeeId) {
+    if (!includeHidden && !candidateLimit && employeeId) {
       const cached = lightweight
         ? this.sessionMetadataCache.byAgentLightweight.get(employeeId)
         : this.sessionMetadataCache.byAgent.get(employeeId);
       if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
         return cached.data;
       }
-    } else if (!candidateLimit) {
+    } else if (!includeHidden && !candidateLimit) {
       const cached = lightweight
         ? this.sessionMetadataCache.allAgentsLightweight
         : this.sessionMetadataCache.allAgents;
@@ -2094,6 +2094,10 @@ export class ChatHistoryService {
           typeof sessionConfig?.employeeId === 'string' && sessionConfig.employeeId.trim().length > 0
             ? sessionConfig.employeeId.trim()
             : fallbackEmployeeId?.trim() || '';
+        // CLI promotions require a durable approval record. Keep a tool-only
+        // promotion out of ordinary history until someone actually chats there.
+        if (!includeHidden && sessionConfig?.context === 'CLI Pipeline promotion' &&
+            sessionConfig.hiddenUntilUserMessage === true && sessionConfig.userInitiated !== true) return null;
         if (!resolvedEmployeeId || (employeeId && resolvedEmployeeId !== employeeId)) {
           return null;
         }
@@ -2189,13 +2193,13 @@ export class ChatHistoryService {
     }
     const result = [...metadataByIdentity.values()];
 
-    if (!candidateLimit && employeeId) {
+    if (!includeHidden && !candidateLimit && employeeId) {
       if (lightweight) {
         this.sessionMetadataCache.byAgentLightweight.set(employeeId, { data: result, timestamp: now });
       } else {
         this.sessionMetadataCache.byAgent.set(employeeId, { data: result, timestamp: now });
       }
-    } else if (!candidateLimit) {
+    } else if (!includeHidden && !candidateLimit) {
       if (lightweight) {
         this.sessionMetadataCache.allAgentsLightweight = { data: result, timestamp: now };
       } else {

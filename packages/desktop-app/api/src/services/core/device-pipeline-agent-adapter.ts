@@ -304,7 +304,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           input.scope.ownerEmail !== owner.ownerEmail || input.scope.ownerId !== account.ownerId ||
           account.email !== owner.ownerEmail) throw Error('Original Pipeline notification owner differs');
       const { PushNotificationService } = await import('../remote/push-notification-service');
-      const query = new URLSearchParams({ deviceId: owner.deviceId });
+      const query = new URLSearchParams({
+        settings: 'pipelines', deviceId: owner.deviceId, employeeId: owner.employeeId,
+        pipelineId: input.pipelineId, pipelineRunId: input.runId, pipelineAttemptId: input.attemptId,
+      });
       return dependencies.resolve(PushNotificationService).sendPipelineStepCompletedNotification({
         ...input, deepLink: `${APP_SCHEME}://dashboard?${query}`,
       });
