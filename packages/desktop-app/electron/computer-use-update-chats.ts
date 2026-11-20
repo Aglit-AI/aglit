@@ -219,18 +219,25 @@ export function createComputerUseUpdateChatRecovery(storage: FileStorageManager)
     timer.unref();
   }
 
+  function checkpoint() {
+    const chats = new Map(read().map(chat => [chat.sessionId, chat]));
+    for (const turn of getActiveProviderInvocations(false, 'runtime')) {
+      if (turn.provider !== 'codex' || !validId(turn.sessionId) || !validId(turn.employeeId) ||
+          (turn.status !== 'active' && turn.status !== 'starting') || turn.pausedByUser ||
+          turn.awaitingUserMessage || turn.hasPendingApproval || turn.prewarm) continue;
+      const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
+      const threadId = inspect(chat)?.threadId;
+      if (threadId) chats.set(chat.sessionId, { ...chat, threadId });
+    }
+    write([...chats.values()]);
+  }
+
   return {
-    checkpoint() {
-      const chats = new Map(read().map(chat => [chat.sessionId, chat]));
-      for (const turn of getActiveProviderInvocations(false, 'runtime')) {
-        if (turn.provider !== 'codex' || !validId(turn.sessionId) || !validId(turn.employeeId) ||
-            (turn.status !== 'active' && turn.status !== 'starting') || turn.pausedByUser ||
-            turn.awaitingUserMessage || turn.hasPendingApproval || turn.prewarm) continue;
-        const chat = { employeeId: turn.employeeId, sessionId: turn.sessionId, startedAt: turn.startTime };
-        const threadId = inspect(chat)?.threadId;
-        if (threadId) chats.set(chat.sessionId, { ...chat, threadId });
-      }
-      write([...chats.values()]);
+    checkpoint,
+    beforeQuit() {
+      // Electron can cancel a quit. Keep recovery active until will-quit.
+      try { checkpoint(); }
+      catch (error) { console.warn('[Update chat recovery] Could not checkpoint chats before quit', error); }
     },
     start(interrupted: Omit<InterruptedChat, 'threadId'>[]) {
       try {
