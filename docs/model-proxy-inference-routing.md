@@ -34,8 +34,17 @@ publication before and after reading credentials. The request ID is routing
 metadata, never authorization. Unknown inputs are rejected before account reads.
 A pool retains the selected account throughout one request, skips unavailable
 or expired accounts, and must never substitute another model or another owner's
-account. Credentials are reread for each dispatch. Reconnecting one account must
-preserve the other accounts in the pool.
+account. A remote provider credential is acquired once per inference request and held
+in native memory through the response. Local owner and expiry checks still run
+during streaming. A new request asks the account host for authorization again.
+
+The Desktop team pool reuses recently confirmed membership for up to five
+seconds. A transient control-plane failure can reuse membership for up to one
+minute since the last confirmation for accounts hosted on the requesting
+computer. It still reads the selected local provider credential and requires
+the current local owner and approved enrollment. Remote pool accounts require a
+live membership check. Reconnecting one account preserves the other accounts
+in the pool.
 
 ## Custom endpoints
 
