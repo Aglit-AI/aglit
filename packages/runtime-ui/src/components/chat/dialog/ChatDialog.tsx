@@ -914,7 +914,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setRejectingToolId,
     queuedMessages,
     setQueuedMessages,
-    queuedPendingCount,
     setQueuedPendingCount,
     queueSubmitting,
     setQueueSubmitting,
@@ -7308,7 +7307,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           quotaNotice={providerQuotaNotice ?? undefined}
           todo={{
-            onQueueClick: handleQueue,
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
             onOpenDialogRequest: () => {
@@ -7319,7 +7317,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             },
             queueing,
             queuedMessages,
-            queuedPendingCount,
             dialogProps: {
               sessionId: sessionIdForStreams,
               onCancelTodo: handleCancelTodo,
