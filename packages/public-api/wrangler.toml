@@ -59,8 +59,6 @@ ENVIRONMENT = "production"
 #   wrangler secret put SESSION_HMAC_SECRET
 # Datadog (logs/metrics) - set AGLIT_DATADOG_API_KEY via `wrangler secret put`
 AGLIT_DATADOG_SITE = "us5.datadoghq.com"
-AGLIT_DATADOG_SERVICE = "aglit-public-api"
-AGLIT_DATADOG_LOGS_ENABLED = "0"
 # FCM Push Notification Configuration (Android)
 # Set one of:
 # - FCM_SERVICE_ACCOUNT_JSON (secret) with project_id/client_email/private_key
@@ -70,9 +68,7 @@ AGLIT_DATADOG_LOGS_ENABLED = "0"
 # Web Push Notification Configuration (browser)
 # Set WEB_PUSH_VAPID_PRIVATE_KEY as a secret via `wrangler secret put WEB_PUSH_VAPID_PRIVATE_KEY`.
 WEB_PUSH_VAPID_PUBLIC_KEY = "BE_0NC-DIvGyFB4RsXeBOVeCZCHf7WxuYHXfvhNDP_VTm-RSnC1gYmJymiZKfygg6fuLgGCYIdt1ROGuta-RgQ8"
-WEB_PUSH_VAPID_SUBJECT = "mailto:support@aglit.ai"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
-CLOUDFLARE_ZONE_ID = "0d1ce5c68fda9e17f96156139169d973"
 DOMAIN_NAME = "aglit.ai"
 AGLIT_DEVICE_API_ORIGIN = "https://{deviceId}-api.aglit.ai"
 AGLIT_APP_ORIGIN = "https://console.aglit.ai"
@@ -80,6 +76,7 @@ AGLIT_APP_ORIGIN = "https://console.aglit.ai"
 # HTTP-only public settings share one JSON binding to fit the Workers Free variable limit.
 # Credentials and settings used by Durable Objects retain their original bindings.
 [vars.PUBLIC_API_HTTP_CONFIG]
+CLOUDFLARE_ZONE_ID = "0d1ce5c68fda9e17f96156139169d973"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 GOOGLE_IOS_CLIENT_ID = "457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com"
 GOOGLE_ANDROID_CLIENT_ID = "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com"

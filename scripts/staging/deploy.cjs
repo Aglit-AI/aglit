@@ -3,10 +3,11 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {privateJson,stagingServerRuntime,ORIGIN}=require('./runtime.cjs');
+const {readSharedEngine}=require('./open-orange.cjs');
 const STAGING_ARTIFACT_UPLOAD_TIMEOUT_MS=10*60*1000;
 const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
-function target(){
- const value=privateJson(path.join(os.homedir(),'.aglit-ai/staging/target.json'));
+function validateTarget(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Explicit staging target required');
  if(value.version!==1||!/^\/[a-zA-Z0-9_./ -]+$/.test(value.nodeBinary)||value.nodeBinary.split('/').includes('..'))throw Error('Explicit staging target and Node binary required');
  if(value.mode==='local'){
   const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
@@ -15,6 +16,32 @@ function target(){
   if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.deviceId||''))throw Error('Enrolled Staging device ID required');
  }else if(value.mode!=='ssh'||!/^[-a-zA-Z0-9_.]+@[-a-zA-Z0-9_.]+$/.test(value.sshTarget))throw Error('Existing authorized staging SSH target required');
  return value;
+}
+function rollingGateway(primary,clients){
+ const gateway=primary.gateway;
+ const absolute=value=>typeof value==='string'&&/^\/[a-zA-Z0-9_./ -]+$/.test(value)&&!value.split('/').includes('..');
+ if(!gateway||Object.keys(gateway).sort().join()!=='cli,configFile'||
+    !absolute(gateway.cli)||!absolute(gateway.configFile)||
+    /\/server-install-[ab]\//.test(gateway.cli))
+  throw Error('Shared Staging requires a separately retained gateway installation and explicit private configuration');
+ const ids=clients.map(client=>client.upstreamId);
+ if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id))||new Set(ids).size!==ids.length)
+  throw Error('Every shared Staging target requires a unique gateway upstreamId');
+ return primary;
+}
+function gatewayControl(primary,action,id,token){
+ const gateway=primary.gateway;
+ const args=[gateway.cli,'ingress','--config',gateway.configFile,action,id,...(token?['--drain-token',token]:[])];
+ return readOnTarget(primary,quote(primary.nodeBinary)+' '+args.map(quote).join(' ')).trim();
+}
+function target(){return validateTarget(privateJson(path.join(os.homedir(),'.aglit-ai/staging/target.json')));}
+function targets(){
+ const primary=target(),clients=primary.clients??[];
+ if(!Array.isArray(clients)||clients.length>7)throw Error('At most eight explicit Staging clients are supported');
+ const selected=[primary,...clients.map(validateTarget)];
+ const identities=selected.map(value=>value.mode==='local'?'local':value.mode==='aglit-ssh'?value.deviceId:value.sshTarget);
+ if(new Set(identities).size!==selected.length)throw Error('Duplicate Staging deployment client');
+ return selected;
 }
 function command(executable,args,input='inherit',timeout=180000){
  const result=spawnSync(executable,args,{stdio:[input,'inherit','inherit'],timeout});
@@ -95,7 +122,13 @@ async function uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,time
  const receiver='('+receiveArchivePart.toString()+')(...'+JSON.stringify([part,bytes.length,frameSize,digest])+')'+
   '.catch(error=>{console.error(error.message);process.exitCode=1;});';
  const [executable,args]=targetCommand(selected,'cd '+remoteIntake+' && '+quote(selected.nodeBinary)+' -e '+quote(receiver));
- const child=require('node:child_process').spawn(executable,args,{stdio:['pipe','pipe','inherit']});
+ const child=require('node:child_process').spawn(executable,args,{stdio:['pipe','pipe','pipe']});
+ child.stderr.pipe(process.stderr,{end:false});
+ let registrationUnavailable=false;
+ const diagnostics=createInterface({input:child.stderr});
+ diagnostics.on('line',line=>{
+  if(/^aglit: SSH owner registration unavailable \(HTTP (?:502|503|504)\)$/.test(line))registrationUnavailable=true;
+ });
  const closed=new Promise(resolve=>{
   child.once('error',()=>resolve(false));
   child.once('close',code=>resolve(code===0));
@@ -114,6 +147,10 @@ async function uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,time
   if(first.value===complete){
    child.stdin.end();
   }else{
+   if(first.done){
+    await closed;
+    if(registrationUnavailable)throw Object.assign(Error('Staging SSH registration temporarily unavailable'),{code:'STAGING_REGISTRATION_UNAVAILABLE'});
+   }
    if(first.done||first.value!=='READY')throw Error('Staging upload start was not acknowledged');
    for(let offset=0;offset<bytes.length;){
     const next=Math.min(offset+frameSize,bytes.length);
@@ -152,7 +189,12 @@ async function uploadPrivateArchive(selected,remoteIntake,archive) {
     if(remaining<=0)throw Error('Staging upload exceeded its retry window');
     try{await uploadArchivePart(selected,remoteIntake,part,bytes,frameSize,Math.min(remaining,120000));break;}
     catch(error){
-     if(attempt>=3)throw error;
+     if(error.code==='STAGING_REGISTRATION_UNAVAILABLE'){
+      // No receiver acknowledged this part. Reconnect within the original transfer deadline.
+      const delay=Math.min(15000,1000*2**Math.min(attempt-1,4),deadline-Date.now());
+      if(delay<=0)throw error;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+     }else if(attempt>=3)throw error;
      console.warn('Reconnecting to resume Staging upload at part '+(part+1));
     }
    }
@@ -227,22 +269,47 @@ function recoverClosedFailures(selected,producer){
   onTarget(selected,remote('recoverCandidate',[leaseSha256,producer,proof]));
  }
 }
-async function deploy(reuseOnly=false){
- const selected=target();
- // Confirm the target is already provisioned before spending resources on a build.
+function preflight(selected,shared){
+ // Confirm every target is provisioned before building or installing any client.
  const provisioned='test -f "$HOME/.aglit-ai/staging/serverconfig.json" && test -f "$HOME/.aglit-ai/staging/auth.env"';
  const receiver=JSON.parse(readOnTarget(selected,provisioned+' && '+quote(selected.nodeBinary)+' -e '+quote(receiverScript('identity',[]))));
- const runtimeState="const fs=require('node:fs'),path=require('node:path');"+
-  "console.log(JSON.stringify({serverRuntime:("+stagingServerRuntime.toString()+")(path.join(require('node:os').homedir(),'.aglit-ai/staging'))}));";
- const {serverRuntime}=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
- if(!['miniflare','open-orange'].includes(serverRuntime))throw Error('Original Staging storage engine required');
+ const runtimeState="const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');"+
+  "const state=path.join(require('node:os').homedir(),'.aglit-ai/staging');"+
+  "const shared=("+readSharedEngine.toString()+")(state,"+JSON.stringify(shared)+");"+
+  "const keys=shared?("+privateJson.toString()+")(path.join(state,'server/installation-keys.json')):null;"+
+  "console.log(JSON.stringify({serverRuntime:("+stagingServerRuntime.toString()+")(state),"+
+  "engineSha256:shared?.sha256??null,installationSha256:keys?crypto.createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(keys).sort().map(key=>[key,keys[key]])))).digest('hex'):null}));";
+ const runtime=JSON.parse(readOnTarget(selected,quote(selected.nodeBinary)+' -e '+quote(runtimeState)));
+ if(!['miniflare','open-orange'].includes(runtime.serverRuntime)||shared&&runtime.serverRuntime!=='open-orange')throw Error('Shared Staging requires OpenOrange on every client');
+ if(shared&&(!/^[a-f0-9]{64}$/.test(runtime.engineSha256||'')||!/^[a-f0-9]{64}$/.test(runtime.installationSha256||'')))throw Error('Provision the shared Staging engine and installation identity before deployment');
+ return {selected,receiver,...runtime};
+}
+async function deploy(reuseOnly=false,shared=false,checkOnly=false){
+ const selected=targets();
+ shared ||= selected.length>1;
+ const clients=selected.map(value=>preflight(value,shared));
+ const gateway=selected.length>1?rollingGateway(selected[0],selected):null;
+ if(new Set(clients.map(client=>client.receiver.hardwareUuid)).size!==clients.length)throw Error('Staging clients must identify distinct original devices');
+ if(shared&&clients.some(client=>client.engineSha256!==clients[0].engineSha256||client.installationSha256!==clients[0].installationSha256))
+  throw Error('Staging clients must use the same shared engine and preprovisioned installation identity');
+ if(checkOnly){console.log('Staging preflight passed for '+clients.length+' client(s); shared OpenOrange '+(shared?'required':'optional')+'. No build or deployment started.');return;}
  const artifact=await require('./prepare.cjs').prepare({reuseOnly});
+ for(const client of clients){
+  const current=preflight(client.selected,shared);
+  if(current.receiver.hardwareUuid!==client.receiver.hardwareUuid||current.serverRuntime!==client.serverRuntime||
+     current.engineSha256!==client.engineSha256||current.installationSha256!==client.installationSha256)
+   throw Error('Original Staging client provisioning changed after preflight');
+  await deployClient(current,artifact,gateway);
+ }
+ console.log('Staging deployment completed for '+clients.length+' client(s); product acceptance remains separate');
+}
+async function deployClient({selected,receiver,serverRuntime},artifact,gateway){
  const source=JSON.parse(fs.readFileSync(path.join(artifact,'manifest.json'),'utf8'));
  const owner=require('node:crypto').randomUUID(),binding={version:1,owner,receiverHardwareUuid:receiver.hardwareUuid,sourceSha:source.sourceSha,artifactSha256:transfer.sha(fs.readFileSync(path.join(artifact,'manifest.json'))),producer:transfer.currentProducer(source.sourceSha)};
  const bindingHash=transfer.sha(JSON.stringify(binding));
  const archive=path.join(artifact,'../transfer.tar.gz');
  const intake='.aglit-ai/staging/incoming/transfers/'+owner,remoteIntake='"$HOME/'+intake+'"';
- let installStarted=false,uploadAdmitted=false;
+ let installStarted=false,uploadAdmitted=false,drainToken;
  try{
   recoverClosedFailures(selected,binding.producer);
   onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('reserve',[binding])));
@@ -259,6 +326,12 @@ async function deploy(reuseOnly=false){
     onTarget(selected,'cd '+remoteIntake+' && /usr/bin/tar -xzf transfer.tar.gz && /bin/rm transfer.tar.gz');
    }
   }
+  if(gateway){
+   drainToken=gatewayControl(gateway,'--drain-client',selected.upstreamId);
+   if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(drainToken))
+    throw Error('Original gateway drain acknowledgment differs; no client restart was admitted');
+   console.log('Staging API client drained; another healthy client remains admitted');
+  }
   installStarted=true;
   try{
    const install=remoteIntake+'/artifact/install.cjs';
@@ -266,28 +339,35 @@ async function deploy(reuseOnly=false){
     // The installer restarts the service carrying its own SSH session. Keep
     // its lifetime and original log on the receiver and verify the receipt.
     const detached="const fs=require('node:fs'),path=require('node:path');"+
-     "const [entry,owner,hash]=process.argv.slice(1),root=path.dirname(path.dirname(entry));"+
+     "const [entry,owner,hash,mode]=process.argv.slice(1),root=path.dirname(path.dirname(entry));"+
      "const log=fs.openSync(path.join(root,'install.log'),'wx',0o600);"+
-     "const child=require('node:child_process').spawn(process.execPath,[entry,owner,hash],"+
+     "const child=require('node:child_process').spawn(process.execPath,[entry,owner,hash,...(mode?[mode]:[])],"+
      "{detached:true,stdio:['ignore',log,log]});fs.closeSync(log);"+
      "child.once('spawn',()=>child.unref());";
-    onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(detached)+' '+install+' '+quote(owner)+' '+quote(bindingHash));
+    onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(detached)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+(gateway?' --api-only':''));
     if(!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime))
      throw Error('The original detached Staging install is unconfirmed; inspect the receiver install log.');
-   }else onTarget(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash));
+   }else onTarget(selected,quote(selected.nodeBinary)+' '+install+' '+quote(owner)+' '+quote(bindingHash)+(gateway?' --api-only':''));
   }catch(error){
    if(selected.mode!=='aglit-ssh'||error.exitCode!==255||!await confirmInstallAfterDisconnect(selected,binding,bindingHash,serverRuntime))throw error;
    console.log('Staging install confirmed from the original receiver receipt after SSH disconnected');
   }
+  if(gateway)gatewayControl(gateway,'--resume-client',selected.upstreamId,drainToken);
  }catch(error){
   // A failed local copy does not establish that the remote writer has exited.
   // Fence late installer admission and retain custody until closure is proven.
   if(uploadAdmitted&&!installStarted){
    try{onTarget(selected,quote(selected.nodeBinary)+' -e '+quote(receiverScript('abortUpload',[owner,bindingHash])));}catch(recovery){error.message+='; transfer cleanup requires inspection: '+recovery.message;}
   }
+  if(drainToken)error.message+='; gateway client drain retained for original-owner inspection';
   throw error;
  }finally{if(fs.existsSync(archive))fs.unlinkSync(archive);}
  console.log('Staging deployment submitted for '+source.sourceSha+' at '+ORIGIN+'; staging acceptance is pending');
 }
-module.exports={target,quote,onTarget,receiverScript,readOnTarget,recoverTransfer};
-if(require.main===module){const args=process.argv.slice(2);(async()=>{if(!args.length)return deploy();if(args.length===1&&args[0]==='--prepared')return deploy(true);if(args.length===3&&args[0]==='--recover-transfer')return recoverTransfer(args[1],args[2]);throw Error('Use deploy, --prepared or --recover-transfer OWNER BINDING_SHA256');})().catch(e=>{console.error(e.message);process.exitCode=1;});}
+module.exports={target,targets,validateTarget,preflight,quote,onTarget,receiverScript,readOnTarget,recoverTransfer};
+if(require.main===module){const args=process.argv.slice(2);(async()=>{
+ if(args.length===3&&args[0]==='--recover-transfer')return recoverTransfer(args[1],args[2]);
+ if(args.every(arg=>['--prepared','--shared-open-orange','--check'].includes(arg))&&new Set(args).size===args.length)
+  return deploy(args.includes('--prepared'),args.includes('--shared-open-orange'),args.includes('--check'));
+ throw Error('Use deploy [--prepared] [--shared-open-orange] [--check] or --recover-transfer OWNER BINDING_SHA256');
+})().catch(e=>{console.error(e.message);process.exitCode=1;});}

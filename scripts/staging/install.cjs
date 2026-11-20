@@ -5,6 +5,7 @@ const {execFileSync}=require('node:child_process');
 const https=require('node:https');
 const {manifestAt,privateJson,ORIGIN,digest,
  stagingServerRuntime,installedOpenOrange,OPEN_ORANGE_VERSION}=require('./runtime.cjs');
+const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -153,10 +154,14 @@ async function install(){
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
+ const sharedEngine=readSharedEngine(state);
  const serverRuntime=stagingServerRuntime(state);
  const useOpenOrange=serverRuntime==='open-orange';
  const artifact=manifestAt(__dirname);
- const args=process.argv.slice(2);if(args.length!==2)throw Error('Explicit original transfer owner and binding digest required');
+ const args=process.argv.slice(2);
+ const apiOnly=args.length===3&&args[2]==='--api-only';
+ if(args.length!==2&&!apiOnly)throw Error('Explicit original transfer owner and binding digest required');
+ if(apiOnly&&!sharedEngine)throw Error('API-only rolling activation requires the private shared engine');
  const custody=require('./transfer-custody.cjs').createCustody();
  custody.claim(state,args[0],args[1],artifact.sourceSha,digest(path.join(__dirname,'manifest.json')));
  const current=path.join(state,'current'),slots=path.join(state,'releases');
@@ -204,14 +209,14 @@ async function install(){
  }
  const classification=JSON.parse(fs.readFileSync(path.join(installed,'dist/build-classification.json'),'utf8'));
  if(classification.qualificationOnly!==true)throw Error('Nonpublished staging qualification package required');
- fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,serverRuntime,qualificationOnly:true}),{mode:0o600});
+ fs.writeFileSync(path.join(installRoot,'installation.json'),JSON.stringify({version:1,sourceSha:artifact.sourceSha,artifactSha256:digest(path.join(next,'manifest.json')),packageSha256:digest(path.join(next,'server.tgz')),lockSha256:digest(path.join(installRoot,'package-lock.json')),packageFiles,serverRuntime,sharedEngineSha256:sharedEngine?.sha256??null,qualificationOnly:true}),{mode:0o600});
  const cli=path.join(installed,'dist/cli.cjs');
- execFileSync(process.execPath,[cli,'check',...(useOpenOrange?['--open-orange']:[]),'--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:environment,stdio:'inherit',timeout:60000});
+ execFileSync(process.execPath,[cli,'check',...(useOpenOrange?['--open-orange']:[]),'--probe-auth','--config',path.join(state,'serverconfig.json'),'--state-dir',path.join(state,'server'),'--secrets-file',path.join(state,'auth.env')],{cwd:installRoot,env:{...environment,...sharedEngine?.environment},stdio:'inherit',timeout:60000});
 
  const gatewayFile=path.join(os.homedir(),'.aglit-ai/development/private-dev-access/gateway.json');
- const gateway=privateJson(gatewayFile);
- if(gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
- const ingress=ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
+ const gateway=apiOnly?null:privateJson(gatewayFile);
+ if(gateway&&gateway.stagingPort!==host.port)throw Error('Staging ingress target differs from the original renderer port');
+ const ingress=apiOnly?null:ingressRelease({domain,cli,configFile:gatewayFile,lock,install:installRoot,environment});
  const temp=current+'.next';if(fs.existsSync(temp))throw Error('Unfinished staging activation requires inspection');
  fs.symlinkSync(next,temp);fs.renameSync(temp,current);
  const label='ai.aglit.staging.api',plist=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
@@ -221,8 +226,10 @@ async function install(){
   if (agentIsLoaded(domain,label)) run(['kickstart','-k',domain+'/'+label]);
   else run(['bootstrap',domain,plist]);
   const ready=await completeWhenReady(host.port,artifact.sourceSha,artifactSha256,async()=>{
-   await ingress.activate();
-   await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256,serverRuntime);
+   if(ingress){
+    await ingress.activate();
+    await waitForIngress(gateway.tlsPort,artifact.sourceSha,artifactSha256,serverRuntime);
+   }
    custody.complete(state,args[0],args[1],artifact.sourceSha,artifactSha256);
   },serverRuntime);
   if (!ready) throw Error('Staging candidate did not become ready');
@@ -238,7 +245,7 @@ async function install(){
     if (fs.realpathSync(current)===next) fs.unlinkSync(current);
    }
   } catch {failures.push('renderer/API');}
-  try {await ingress.rollback();} catch {failures.push('TLS ingress');}
+  try {await ingress?.rollback();} catch {failures.push('TLS ingress');}
   if (failures.length)
    throw Error(error.message+'; could not restore '+failures.join(' and ')+'; preserved the candidate lease for inspection');
   throw Error(error.message+'; preserved the candidate lease for inspection'+(previous?' and restored the prior release':''));
@@ -248,7 +255,7 @@ async function install(){
   try{fs.rmSync(intake,{recursive:true});}
   catch(error){console.warn('Could not retire installed Staging intake: '+error.code);}
  }
- console.log('Staging activated '+artifact.sourceSha+' with its packaged TLS ingress; candidate lease remains held for acceptance');
+ console.log('Staging activated '+artifact.sourceSha+(apiOnly?' as a drained API client; shared ingress preserved':' with its packaged TLS ingress')+'; candidate lease remains held for acceptance');
 }
 module.exports={completeWhenReady};
 if(require.main===module)install().catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('node:http');
+const https = require('node:https');
 const http2 = require('node:http2');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -10,6 +11,7 @@ const {randomUUID, X509Certificate} = require('node:crypto');
 const {parseArgs} = require('node:util');
 const {createGzip} = require('node:zlib');
 const {createPrivate, privateDirectory, readPrivate} = require('./private-files.cjs');
+const {loadPool, createPool, controlDrain} = require('./staging-upstreams.cjs');
 
 const stagingHost = 'staging.aglit.ai';
 const consoleHost = 'console.staging.aglit.ai';
@@ -27,12 +29,17 @@ const hopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'proxy-authe
 function loadIngress(filename) {
   const config = JSON.parse(readPrivate(filename, 32 * 1024));
   const fields = ['consoleCertFile', 'consoleKeyFile', 'stagingCertFile', 'stagingKeyFile', 'stagingPort', 'tlsPort', 'version'];
+  if (config && Object.hasOwn(config, 'upstreamsFile')) fields.push('upstreamsFile');
+  fields.sort();
   if (!config || config.version !== 4 || Object.keys(config).sort().join() !== fields.join()) {
     throw Error('invalid_ingress_config');
   }
   if (config.tlsPort === config.stagingPort ||
       ![config.tlsPort, config.stagingPort].every(port => Number.isInteger(port) && port >= 1024 && port <= 65535)) {
     throw Error('invalid_ingress_ports');
+  }
+  if (config.upstreamsFile !== undefined) {
+    loadPool(config.upstreamsFile, config.tlsPort);
   }
   function loadTls(certFile, keyFile, hostname) {
     const cert = readPrivate(certFile);
@@ -47,6 +54,7 @@ function loadIngress(filename) {
   return {
     tlsPort: config.tlsPort,
     stagingPort: config.stagingPort,
+    upstreamsFile: config.upstreamsFile,
     stagingTls: loadTls(config.stagingCertFile, config.stagingKeyFile, stagingHost),
     consoleTls: loadTls(config.consoleCertFile, config.consoleKeyFile, consoleHost),
   };
@@ -269,6 +277,7 @@ function createDrain(file) {
 
 function startIngress(config) {
   const {stagingTls, consoleTls, stagingPort} = config;
+  const pool = createPool(config.upstreamsFile, stagingPort, config.tlsPort);
   const drain = createDrain(config.drainFile);
   const metrics = {peakEvents: 0, peakResponseBytes: 0, peakBufferedBytes: 0, eventRejections: 0,
     eventCloses: 0, bufferLimit: 0, stalledWrites: 0};
@@ -333,20 +342,34 @@ function startIngress(config) {
         return;
       }
       let upstream;
+      const client = pool.pick();
+      if (!client) {
+        release();
+        request.resume();
+        response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
+        return;
+      }
+      let untrackClient = pool.track(client, close, false);
+      response.once('close', () => untrackClient());
+      response.once('finish', () => untrackClient());
       function fail() {
         if (request.aborted || response.destroyed) return;
         if (response.headersSent) response.destroy();
         else response.writeHead(503, retryHeaders).end('Staging service unavailable. Retry shortly.');
       }
       try {
-        upstream = http.request({
-          host: '127.0.0.1', port: stagingPort, agent: false, method: request.method,
+        const transport = client.origin.protocol === 'https:' ? https : http;
+        upstream = transport.request({
+          hostname: client.origin.hostname, servername: client.origin.hostname, rejectUnauthorized: true,
+          port: Number(client.origin.port) || 443, agent: false, method: request.method,
           path: route.path, headers: incomingHeaders(request, route),
         }, result => {
           if (request.method === 'GET' &&
               /^text\/event-stream\b/i.test(String(result.headers['content-type'] || ''))) {
             untrack();
             untrack = drain.track(close, true);
+            untrackClient();
+            untrackClient = pool.track(client, close, true);
           }
           result.once('error', fail);
           const headers = outgoingHeaders(result, request, route, stagingPort);
@@ -375,6 +398,8 @@ function startIngress(config) {
           });
         });
       } catch {
+        pool.failed(client);
+        untrackClient();
         release();
         response.writeHead(502, {'cache-control': 'no-store'}).end('Staging service unavailable.');
         return;
@@ -383,7 +408,7 @@ function startIngress(config) {
         release();
         if (kind === 'events') metrics.eventCloses++;
       });
-      upstream.once('error', fail);
+      upstream.once('error', () => { pool.failed(client); fail(); });
       const cancel = () => upstream.destroy();
       request.once('aborted', cancel);
       response.once('close', cancel);
@@ -397,14 +422,17 @@ function startIngress(config) {
 
   server.on('upgrade', (request, socket, head) => {
     const route = routeRequest(request);
-    const release = route && !drain.isDraining() ? admit('upgrades') : null;
+    const client = route && !drain.isDraining() ? pool.pick() : null;
+    const release = client ? admit('upgrades') : null;
     socket.on('error', () => socket.destroy());
     if (!route) { socket.destroy(); return; }
     if (!release) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 2\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
-    const upstream = net.connect({host: '127.0.0.1', port: stagingPort}, () => {
+    const secure = client.origin.protocol === 'https:';
+    const upstream = (secure ? tls.connect : net.connect)({host: client.origin.hostname,
+      port: Number(client.origin.port) || 443, ...(secure ? {servername: client.origin.hostname, rejectUnauthorized: true} : {})}, () => {
       const headers = request.rawHeaders;
       const forwarded = [];
       for (let i = 0; i < headers.length; i += 2) {
@@ -424,12 +452,14 @@ function startIngress(config) {
       upstream.destroy();
       socket.destroy();
     }, true);
+    const untrackClient = pool.track(client, () => { upstream.destroy(); socket.destroy(); }, true);
     upstream.once('close', () => {
       release();
       untrack();
+      untrackClient();
       socket.destroy();
     });
-    upstream.on('error', () => { upstream.destroy(); socket.destroy(); });
+    upstream.on('error', () => { pool.failed(client); upstream.destroy(); socket.destroy(); });
     socket.once('close', () => upstream.destroy());
   });
 
@@ -454,6 +484,7 @@ function startIngress(config) {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   function stopMonitoring() {
+    pool.close();
     monitor.close();
     clearInterval(report);
   }
@@ -475,12 +506,23 @@ function startIngress(config) {
   return server;
 }
 
-function runIngress(args) {
+async function runIngress(args) {
   try {
     const {values} = parseArgs({args, options: {
       config: {type: 'string'}, 'drain-file': {type: 'string'}, check: {type: 'boolean'},
+      'drain-client': {type: 'string'}, 'resume-client': {type: 'string'}, 'drain-token': {type: 'string'},
     }});
     const config = loadIngress(values.config);
+    const client = values['drain-client'] || values['resume-client'];
+    if (client) {
+      if (!config.upstreamsFile || values.check || values['drain-file'] ||
+          values['drain-client'] && values['resume-client'] ||
+          Boolean(values['resume-client']) !== Boolean(values['drain-token'])) throw Error('invalid_client_drain_command');
+      const token = await controlDrain(config.upstreamsFile, config.tlsPort, client, values['drain-token']);
+      console.log(token || 'Staging API client resumed');
+      return;
+    }
+    if (values['drain-token']) throw Error('invalid_client_drain_command');
     if (values['drain-file'] !== undefined) {
       if (!path.isAbsolute(values['drain-file'])) throw Error('invalid_drain_file');
       privateDirectory(path.dirname(values['drain-file']));

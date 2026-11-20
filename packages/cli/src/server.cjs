@@ -43,12 +43,12 @@ function init(configFile) {
     + 'Run aglit server check, then aglit server start.\n');
 }
 
-function run(command, args, companion) {
+function run(command, args, companion, environment) {
   return new Promise((resolve, reject) => {
     if (companion && (companion.exitCode !== null || companion.signalCode)) {
       reject(Error('Managed tsidp stopped before server startup.')); return;
     }
-    const child = spawn(command, args, { stdio: 'inherit' });
+    const child = spawn(command, args, { stdio: 'inherit', ...(environment ? { env: environment } : {}) });
     let companionFailed = false, requestedStop = false;
     const companionExit = () => { companionFailed = !requestedStop; child.kill('SIGTERM'); };
     companion?.once('exit', companionExit);
@@ -71,10 +71,23 @@ async function runLocal(action, file, config, values, authEnv) {
   if (process.platform === 'win32') throw Error('The self-hosted server requires Unix; deploy can run from Windows.');
   if (Number(process.versions.node.split('.')[0]) < 24 && !values['runtime-bin'])
     throw Error('Install Node 24 or newer, or pass an installed aglit-server with --runtime-bin.');
-  const { deployment, runtimeVersion, managedTsidp, ...serverConfig } = config;
+  const { deployment, runtimeVersion, managedTsidp, openOrangeConfigFile, ...serverConfig } = config;
   const directory = path.dirname(file);
   const secretFile = path.resolve(values['secrets-file'] || path.join(directory, 'auth.env'));
   const state = path.resolve(values['state-dir'] || path.join(directory, 'state'));
+  const sharedEngine = openOrangeConfigFile
+    ? require('./server-open-orange.cjs').readSharedEngine(state, true, openOrangeConfigFile) : null;
+  if (sharedEngine) {
+    if (deployment?.provider !== 'open-orange') throw Error('Shared storage requires the open-orange target.');
+    // Never create a different installation identity on another client by accident.
+    require('./server-profile-file.cjs').privateText(path.join(state, 'installation-keys.json'));
+    if (runtimeVersion && !values['runtime-bin'])
+      throw Error('Install the pinned server first and pass --runtime-bin; engine credentials are never given to npm.');
+  }
+  const runtimeEnvironment = sharedEngine ? {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !['RIVET_ENDPOINT', 'RIVET_TOKEN', 'RIVET_NAMESPACE', 'RIVET_POOL'].includes(key))),
+    ...sharedEngine.environment,
+  } : undefined;
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-server-')));
   let identity;
   try {
@@ -100,13 +113,13 @@ async function runLocal(action, file, config, values, authEnv) {
     }
     if (values.license) args.push('--license', path.resolve(values.license));
     if (values['probe-auth']) args.push('--probe-auth');
-    if (values['runtime-bin']) return await run(path.resolve(values['runtime-bin']), args, identity?.child);
+    if (values['runtime-bin']) return await run(path.resolve(values['runtime-bin']), args, identity?.child, runtimeEnvironment);
     if (runtimeVersion !== undefined) {
       if (!/^\d+\.\d+\.\d+(?:-staging\.g[a-f0-9]{12})?$/.test(runtimeVersion))
         throw Error('Set runtimeVersion to an exact @aglit-ai/server version.');
       return await run('npm', ['exec', '--yes', '--package=@aglit-ai/server@' + runtimeVersion, '--', 'aglit-server', ...args], identity?.child);
     }
-    return await run('aglit-server', args, identity?.child);
+    return await run('aglit-server', args, identity?.child, runtimeEnvironment);
   } finally {
     await identity?.stop();
     fs.rmSync(temp, { recursive: true, force: true });

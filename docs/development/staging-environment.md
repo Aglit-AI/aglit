@@ -68,6 +68,150 @@ outside the active state directory before the first OpenOrange deployment.
 Deployment refuses to start if both storage engines are present in the active
 directory.
 
+### Multiple OpenOrange clients with one device-hosted store
+
+Security is mandatory, not a deployment option. Shared clients require
+authenticated HTTPS with certificate verification. The CLI rejects an inherited
+`NODE_TLS_REJECT_UNAUTHORIZED=0`; gateway health probes, HTTP forwarding and
+WebSocket connections explicitly verify their upstream certificates. Do not add
+an insecure transport or certificate-bypass setting.
+
+The private engine configuration below is an interim operator provisioning
+interface. The intended CLI setup must generate, protect and provision engine
+credentials through an authenticated device-joining flow; users should configure
+topology without choosing security controls or handling tokens. That managed
+credential lifecycle is not implemented yet. Transport encryption and protected
+secret files do not establish whole-database end-to-end encryption; verify and
+document which data is encrypted before reaching storage and which metadata the
+API must read before claiming the security acceptance complete.
+
+The Public API Staging recipe uses `--shared-open-orange`. The engine runs on one
+original storage device; each API device runs `orange serve` against that same
+engine over private HTTPS. No cloud service or shared filesystem is required.
+The engine's persistent disk and backups remain on its original device. Losing
+that device interrupts all clients; this is shared storage, not storage failover.
+Provision the Rivet Engine and its private HTTPS route before enabling this
+recipe. An `orange dev` engine is not a provisioned multi-device deployment.
+
+Each original API device needs owner-only `~/.aglit-ai/staging/open-orange.json`:
+
+```json
+{"version":1,"endpoint":"https://<verified-storage-device>.tailnet.ts.net","namespace":"aglit-staging","tokenFile":"<absolute-original-private-token-file>"}
+```
+
+An optional `pool` selects the existing engine pool. The token file must be a
+regular, owner-only file containing the existing engine token. The supervisor
+passes only these explicit engine settings to the installed server; credentials
+stay outside source, artifacts, command arguments and deployment receipts.
+The receipt binds the public engine configuration, so changing the selected
+engine requires a new source-bound installation rather than an unnoticed restart.
+Keep the shared installation identity and provider settings preprovisioned on
+all API devices. The deployment verifies identical engine and installation-key
+fingerprints; it never creates or transfers keys, credentials or account state.
+An existing Miniflare or local OpenOrange store must complete its offline migration
+first. Legacy path-dependent OpenOrange Worker identities are rejected; deployment
+never deletes or rewrites them to select a new store silently.
+
+The runner's existing `target.json` still selects the primary API device. Add a
+`clients` array of further, already authorized target descriptors using the same
+`version`, `mode`, `deviceId`/`sshTarget` and `nodeBinary` fields as the primary.
+At most eight clients are admitted. Every client must be an existing macOS
+Staging host with its own original hardware receipt, private configuration,
+TLS ingress and prepared installation identity. Eglit can own source work, but
+its Windows runtime is not admitted by this macOS installer.
+
+Before building or activating any client, deployment preflights the entire list
+and requires one shared engine and installation identity. It builds one
+candidate and installs those exact bytes on each device serially through its
+existing custody and rollback path. A later client failure preserves completed
+clients and the failing client's original evidence; the rollout is not atomic.
+Existing DNS/ingress must route the canonical Staging origin to the admitted API
+clients. Deployment does not create routes, alter authentication or enable a
+Production gate. Verify authenticated reads and writes through two actual API
+clients before claiming multi-device acceptance.
+
+Before building or deploying, run `node scripts/staging/deploy.cjs --check --shared-open-orange`
+on the original runner. This is a read-only provisioning preflight; it does not start
+a build or install. A passing preflight does not replace authenticated cross-client
+reads/writes, authorization checks or storage-host recovery validation.
+
+#### Routing around an API client restart
+
+Shared storage alone does not route around an unavailable API client. The packaged
+Staging ingress supports an optional absolute `upstreamsFile` in its existing
+version-4 private gateway configuration. This owner-only file contains two to
+eight explicitly provisioned clients:
+
+```json
+{"version":1,"clients":[{"id":"primary","origin":"http://127.0.0.1:58987","enabled":true},{"id":"secondary","origin":"https://<verified-device>.<tailnet>.ts.net:8443","enabled":true}]}
+```
+
+Remote origins require verified Tailscale HTTPS; HTTP is restricted to explicit
+loopback ports. Keep this configuration outside source and replace it atomically.
+The ingress refreshes it and probes each client's health and Staging revision
+every two seconds. Only healthy OpenOrange clients receive traffic. A missing,
+invalid or unavailable pool fails closed; it never falls back to a separate local
+database. The existing single-client configuration is preserved when this field
+is absent.
+
+For rolling deployment, give each target a unique `upstreamId` matching this
+pool. The primary target also needs `gateway: {"cli":"<absolute-retained-server-cli>",
+"configFile":"<absolute-private-gateway-config>"}`. Keep that gateway package in a
+separate retained installation outside the API's `server-install-a/b` slots.
+
+The runner requests `ingress --config <file> --drain-client <id>` on the original
+gateway device before restarting each API client. A different healthy OpenOrange
+client must be available. The running gateway stops admission to the selected
+client, waits for its finite requests to finish, closes its SSE/WebSocket streams
+for reconnect, and writes an owner-bound private acknowledgment. Only then does
+the runner install with `--api-only`, preserving the shared gateway process. After
+local candidate readiness and custody completion, the runner invokes
+`--resume-client <id> --drain-token <acknowledgment>`. A timeout or failed install
+retains the drain for inspection; do not restart or automatically replay it.
+The same owner-bound resume command can release an inspected interrupted drain.
+
+Interrupted mutations are never replayed. Do not claim uninterrupted streams,
+storage failover or zero failed requests after an unexpected process crash. This
+rolling path updates an already provisioned fleet; it does not bootstrap a shared
+engine or import a live legacy store. Do not enable this pool on live Staging until
+both clients use the verified final shared dataset and the same installation
+identity. Source and compilation checks alone are not fleet acceptance.
+
+### Shared-engine migration acceptance
+
+Treat an existing Miniflare installation as a data migration, not a fresh engine
+configuration. Deployment never runs a Miniflare importer implicitly. The
+original-owner rehearsal tools in `scripts/staging/` explicitly archive KV,
+R2 and Durable Objects into private migration outputs, then qualify their restore
+against an isolated OpenOrange engine. These are bounded migration qualification
+tools, not a live cutover command. A missing `open-orange.json` must not be worked around by
+moving the legacy directories out of the way and starting an empty engine.
+
+Before scheduling activation, qualify an offline migration against a consistent
+copy on the original storage owner. Keep credentials and installation identity
+on that owner; do not copy production accounts or private keys to another device.
+The migration needs an explicit inventory and mapping for KV keys and expiry,
+R2 object bytes and metadata, and Durable Object identities and persistent state.
+Record unsupported records as blockers rather than silently dropping them. A
+file copy between these engine directories is not an import.
+
+Qualification must demonstrate equivalent logical records and object hashes,
+preserved installation identity and encrypted envelope bytes, and compatible
+Durable Object behavior. Verify that two separately running API clients observe
+the same authenticated writes, reject unauthorized access, and reconnect after a
+storage-service restart. Keep the engine token out of command output and process
+arguments. Include the notification Worker and its actor identities in these
+checks; an API health response alone does not establish consistency.
+
+Keep the original store and its matching release recoverable until acceptance.
+For cutover, define the write-freeze window, final consistent import, acceptance
+checks and original-owner rollback procedure before stopping the live service.
+After writes begin on the shared engine, rolling back just the application slot
+can lose or diverge data; rollback must account for those writes. Do not activate
+the shared-required recipe until this migration and the engine's private HTTPS
+configuration are ready. Provisioning, stopping the live service and cutover
+remain separate operator actions; these source changes do not perform them.
+
 ### Reinstall on the original host
 
 Keep an owner-only recovery directory at `~/Library/Application Support/Aglit Staging Host Recovery` on the original host, outside the Desktop installation and the live staging tree. Its `snapshot/` holds a consistent stopped-service copy of staging, including the private host and provider configuration, server state, selected artifact slot, and corresponding installed server and receipt. Omit the `current` symlink from the snapshot. Store an owner-only `recovery.json` alongside it with `version: 1`, the original `hardwareUuid`, the selected `slot` (`a` or `b`), and `artifactSha256` (the selected manifest's SHA-256). Protect this copy like the live credentials and state.

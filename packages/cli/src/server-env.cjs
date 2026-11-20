@@ -60,6 +60,9 @@ function readProfile(file) {
     throw Error('Standalone Cloudflare Worker promotion has been retired. Choose a server target or deploy your Worker separately.');
   }
   if (env.AGLIT_TARGET && !targets.includes(env.AGLIT_TARGET) && env.AGLIT_TARGET !== 'cloudflare') throw Error('Unsupported AGLIT_TARGET. Choose local or open-orange for self-hosting.');
+  if (env.AGLIT_OPEN_ORANGE_CONFIG_FILE !== undefined &&
+      (env.AGLIT_TARGET !== 'open-orange' || !path.isAbsolute(env.AGLIT_OPEN_ORANGE_CONFIG_FILE)))
+    throw Error('AGLIT_OPEN_ORANGE_CONFIG_FILE requires an absolute private file path and the open-orange target.');
   if (env.AGLIT_MANAGED_TSIDP !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(env.AGLIT_MANAGED_TSIDP)) throw Error('AGLIT_MANAGED_TSIDP must name the managed OIDC provider.');
   if (env.AGLIT_MANAGED_TSIDP && env.AGLIT_TARGET !== 'local') throw Error('Managed tsidp runs only with the local server target.');
   if (env.AGLIT_INGRESS && !ingressModes.includes(env.AGLIT_INGRESS)) throw Error('Unknown AGLIT_INGRESS.');
@@ -99,7 +102,7 @@ function readProfile(file) {
     ...options, publicOrigin: env.AGLIT_APP_ORIGIN, port: Number(env.AGLIT_PORT || '59090'),
     allowedLoginDomains: json(env.AGLIT_ALLOWED_LOGIN_DOMAINS, 'AGLIT_ALLOWED_LOGIN_DOMAINS', []),
     allowLoopbackHttp: env.AGLIT_INGRESS === 'loopback', authProviders,
-    runtimeVersion: env.AGLIT_SERVER_VERSION, ...(env.AGLIT_MANAGED_TSIDP ? { managedTsidp: env.AGLIT_MANAGED_TSIDP } : {}), deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
+    runtimeVersion: env.AGLIT_SERVER_VERSION, openOrangeConfigFile: env.AGLIT_OPEN_ORANGE_CONFIG_FILE, ...(env.AGLIT_MANAGED_TSIDP ? { managedTsidp: env.AGLIT_MANAGED_TSIDP } : {}), deployment: { ...deployment, provider: env.AGLIT_TARGET || 'local' },
   };
   if (config.deployment.provider !== 'managed-release' && env.AGLIT_MANAGED_RELEASE !== 'public-api') {
     if (!config.publicOrigin) missing.push('public origin');
@@ -136,6 +139,16 @@ async function initialize(file) {
       target = await question('Run server (local, open-orange)', target === 'open-orange' ? target : 'local');
       if (!['local', 'open-orange'].includes(target)) throw Error('Choose local or open-orange.');
       if (target !== 'local') delete env.AGLIT_MANAGED_TSIDP;
+      if (target === 'open-orange') {
+        const storage = await question('Storage (local, shared)', env.AGLIT_OPEN_ORANGE_CONFIG_FILE ? 'shared' : 'local');
+        if (!['local', 'shared'].includes(storage)) throw Error('Choose local or shared storage.');
+        if (storage === 'shared') {
+          const engineFile = await question('Private shared-engine configuration file', env.AGLIT_OPEN_ORANGE_CONFIG_FILE || '');
+          if (!path.isAbsolute(engineFile)) throw Error('Use an absolute private shared-engine configuration path.');
+          env.AGLIT_OPEN_ORANGE_CONFIG_FILE = engineFile;
+          process.stdout.write('Provision the HTTPS Rivet Engine and common installation identity before starting clients. Setup does not create an engine or copy keys.\n');
+        } else delete env.AGLIT_OPEN_ORANGE_CONFIG_FILE;
+      } else delete env.AGLIT_OPEN_ORANGE_CONFIG_FILE;
       const detectedOrigin = tailscaleOrigin();
       const keepIngress = env.AGLIT_INGRESS && target === previousTarget;
       const choices = ['tailscale', 'existing-https', 'loopback'];
@@ -147,7 +160,30 @@ async function initialize(file) {
         : ingress === 'tailscale' ? detectedOrigin : ingress === 'loopback' ? 'http://127.0.0.1:59090' : '';
       origin = await question('Origin users open', origin);
       if (ingress === 'tailscale') process.stdout.write('Tailscale ingress does not configure login. Configure Serve to forward this HTTPS origin to 127.0.0.1:59090; existing Serve routes are not changed.\n');
-      if (target !== 'managed-release' && !env.AGLIT_SERVER_OPTIONS) {
+      if (target === 'open-orange') {
+        const options = json(env.AGLIT_SERVER_OPTIONS, 'AGLIT_SERVER_OPTIONS', {});
+        if (!options || typeof options !== 'object' || Array.isArray(options)) throw Error('AGLIT_SERVER_OPTIONS must be a JSON object.');
+        const routing = await question('Device routing (tailscale, public)', options.deviceTransport === 'public' ? 'public' : 'tailscale');
+        if (!['tailscale', 'public'].includes(routing)) throw Error('Choose tailscale or public device routing.');
+        options.deviceTransport = routing;
+        if (routing === 'tailscale') {
+          const domain = await question('Device tailnet DNS domain', options.tailscaleDomain || '');
+          if (!/^[a-z0-9-]+[.]ts[.]net$/.test(domain)) throw Error('Use the registered device tailnet DNS domain.');
+          options.tailscaleDomain = domain;
+          delete options.deviceApiOrigin;
+        } else {
+          const template = await question('Device HTTPS origin template (include {deviceId})', options.deviceApiOrigin || '');
+          let endpoint;
+          try { endpoint = new URL(template.replaceAll('{deviceId}', 'device')); } catch { throw Error('Use an HTTPS device origin template.'); }
+          if (!template.includes('{deviceId}') || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/')
+            throw Error('Use an HTTPS device origin template without credentials, query or path.');
+          options.deviceApiOrigin = template;
+          delete options.tailscaleDomain;
+          delete options.tailscaleOrigins;
+        }
+        env.AGLIT_SERVER_OPTIONS = JSON.stringify(options);
+      }
+      if (target !== 'managed-release' && !json(env.AGLIT_SERVER_OPTIONS, 'AGLIT_SERVER_OPTIONS', {}).builtinAuth) {
         process.stdout.write('Set up one OIDC provider now; existing additional providers are preserved.\n');
         const id = await question('OIDC provider ID', providers[0]?.id || 'work');
         if (!/^[a-z][a-z0-9-]{0,47}$/.test(id)) throw Error('Use lowercase OIDC provider IDs.');

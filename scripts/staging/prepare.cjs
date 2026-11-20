@@ -79,6 +79,7 @@ async function prepare({reuseOnly=false}={}){
   verifyWebsiteEnvironment(fs.readFileSync(path.join(artifact,'website/web-environment.js'),'utf8'),ORIGIN);
   fs.copyFileSync(path.join(server,'src/http-front.cjs'),path.join(artifact,'http-front.cjs'));
   for(const name of ['runtime.cjs','install.cjs','transfer-custody.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(artifact,name));
+  fs.copyFileSync(path.join(root,'packages/cli/src/server-open-orange.cjs'),path.join(artifact,'open-orange.cjs'));
   const files={};
   function inventory(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){
    const f=path.join(dir,e.name);if(e.isSymbolicLink())throw Error('Staging artifacts cannot contain links');

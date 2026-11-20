@@ -1,0 +1,22 @@
+'use strict';
+// Task-owned, loopback-only rehearsal processes. No live installation changes.
+const fs=require('node:fs'),path=require('node:path'),net=require('node:net');
+const {spawn}=require('node:child_process'),{createRequire}=require('node:module'),{setTimeout:delay}=require('node:timers/promises');
+async function freePort(){const s=net.createServer();await new Promise((r,j)=>s.once('error',j).listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p;}
+async function stop(child){if(!child||child.exitCode!==null||child.signalCode)return;child.kill('SIGTERM');await Promise.race([new Promise(r=>child.once('close',r)),delay(15000)]);if(child.exitCode===null&&!child.signalCode){child.kill('SIGKILL');await new Promise(r=>child.once('close',r));}}
+async function runtime(tools,out,token,{dataDirectory=out}={}){
+ const load=createRequire(path.join(tools,'package.json')),rivet=createRequire(load.resolve('rivetkit')),children=[],launches=new Map();
+ const env={HOME:out,PATH:path.dirname(process.execPath)+':/usr/bin:/bin',DO_NOT_TRACK:'1',WRANGLER_SEND_METRICS:'false'};
+ function launch(command,args,extra,label){const log=fs.openSync(path.join(out,label+'.log'),'wx',0o600);const child=spawn(command,args,{cwd:out,env:{...env,...extra},stdio:['ignore',log,log]});fs.closeSync(log);child.on('error',()=>{});children.push(child);launches.set(child,{command,args,extra,label});return child;}
+ async function ready(url,child){const deadline=Date.now()+90000;while(Date.now()<deadline){if(child.exitCode!==null||child.signalCode)throw Error('runtime_exited');try{const r=await fetch(url,{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(1000)});await r.arrayBuffer();if(r.ok)return;}catch{}await delay(200);}throw Error('runtime_timeout');}
+ let port;for(let n=0;n<20;n++){const p=require('node:crypto').randomInt(20000,40000),held=[];try{for(const candidate of [p,p+1,p+10]){const s=net.createServer();held.push(s);await new Promise((r,j)=>s.once('error',j).listen(candidate,'127.0.0.1',r));}port=p;break;}catch{}finally{await Promise.all(held.filter(s=>s.listening).map(s=>new Promise(r=>s.close(r))));}}
+ if(!port)throw Error('ports_unavailable');const endpoint='http://127.0.0.1:'+port;
+ for(const name of ['depot/log','depot/objects'])fs.mkdirSync(path.join(dataDirectory,name),{recursive:true,mode:0o700});
+ const config=path.join(out,'engine.json');fs.writeFileSync(config,JSON.stringify({topology:{datacenter_label:1,datacenters:{default:{datacenter_label:1,is_leader:true,peer_url:'http://127.0.0.1:'+(port+1),public_url:endpoint}}}}),{flag:'wx',mode:0o600});
+ try{
+ let engine=launch(rivet('@rivetkit/engine-cli').getEnginePath(),['--config',config],{RIVET__AUTH__ADMIN_TOKEN:token,RIVET__GUARD__HOST:'127.0.0.1',RIVET__GUARD__PORT:String(port),RIVET__API_PEER__HOST:'127.0.0.1',RIVET__API_PEER__PORT:String(port+1),RIVET__METRICS__HOST:'127.0.0.1',RIVET__METRICS__PORT:String(port+10),RIVET__STORAGE__LOG_DIRECTORY:path.join(dataDirectory,'depot/log'),RIVET__OBJECT_STORAGE__PRIMARY__FILE_SYSTEM__PATH:path.join(dataDirectory,'depot/objects'),RIVET__STORAGE__LOG_SHARD__MAX_DISK_BYTES:String(2*1024**3),RIVET__STORAGE__AUTO_PROVISION_PARTITIONS:'1',RIVET__STORAGE__BALANCING__ENABLED:'false',RIVET__STORAGE__COLD_STORE__DISK_CACHE_BYTES:'0',RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS:'5000',RIVET__STORAGE__STOP_TIMEOUT_MS:'6000',RIVET__STORAGE__STOP_TEARDOWN_MS:'2000',RIVET__RUNTIME__WORKER_SHUTDOWN_DURATION:'1',RIVET__RUNTIME__GUARD_SHUTDOWN_DURATION:'1',RIVET__RUNTIME__FORCE_SHUTDOWN_DURATION:'10'},'engine');
+ await ready(endpoint+'/actors/names?namespace=default',engine);
+ return {load,endpoint,async restartEngine(){const previous=launches.get(engine);await stop(engine);engine=launch(previous.command,previous.args,previous.extra,previous.label+'-restart');await ready(endpoint+'/actors/names?namespace=default',engine);},async worker(config,bin,label,extra={}){const port=await freePort(),url='http://127.0.0.1:'+port;const child=launch(process.execPath,[bin,'serve','-c',config,'--ip','127.0.0.1','--port',String(port)],{RIVET_ENDPOINT:endpoint,RIVET_TOKEN:token,RIVET_NAMESPACE:'default',RIVET_POOL:'default',...extra},label);await ready(url+'/health',child);return {url,child};},async close(){for(const child of children.reverse())await stop(child);}};
+ }catch(error){for(const child of children.reverse())await stop(child);throw error;}
+}
+module.exports={runtime,stop};
