@@ -13,6 +13,7 @@ function projectFolderName(value) {
   if(name.startsWith('.') || name.toLowerCase()==='folder-sync' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
   return name.slice(0,100).replace(/[. ]+$/,'');
 }
+const collisionFolderName=(name,owner,group)=>projectFolderName(name).slice(0,80)+' ('+hash(owner+'\0'+group).slice(0,12)+')';
 async function stat(file) { try { return await fs.lstat(file); } catch(e) { if(e.code==='ENOENT')return null; throw e; } }
 async function directory(file) {
   await fs.mkdir(file,{recursive:true,mode:0o700});
@@ -241,6 +242,13 @@ class AglitProjectDrive {
     }
     return null;
   }
+  async discoveredName(owner,group,entry) {
+    if(!group)return entry.name;
+    const saved=await read(this.groupFile(owner,group));
+    // Disambiguating a local folder must not rename the shared project.
+    return saved?.owner===owner&&saved.group===group&&saved.projectName&&saved.source===entry.path&&
+      path.basename(saved.visible)===entry.name?saved.projectName:entry.name;
+  }
   async releaseVisibleCompatibility(record,previous,source,visible,aliases,inode) {
     const owner=record.scope.ownerId,group=record.folder.account_group_id;
     const samePath=(a,b)=>process.platform==='win32'?path.toNamespacedPath(path.resolve(a)).toLowerCase()===path.toNamespacedPath(path.resolve(b)).toLowerCase():path.resolve(a)===path.resolve(b);
@@ -344,7 +352,9 @@ class AglitProjectDrive {
     const bindings=await this.ownershipBindings();
     if((await this.sourceOwnership(owner,target,bindings)).foreign||bindings.some(b=>b.owner===owner&&b.group!==group&&(nested(b.source,target)||nested(target,b.source))))throw Error('Target belongs to another registered project');
     const visible=before.visible;
-    if(visible!==path.join(this.root,projectFolderName(record.folder.name))||await fs.realpath(visible)!==before.source)throw Error('Original visible project changed');
+    const originalVisible=path.join(this.root,projectFolderName(record.folder.name));
+    const collisionVisible=path.join(this.root,collisionFolderName(record.folder.name,owner,group));
+    if((visible!==originalVisible&&!(before.projectName===record.folder.name&&visible===collisionVisible))||await fs.realpath(visible)!==before.source)throw Error('Original visible project changed');
     const journal=path.join(locations.state,'local-source-rebind.json');
     if(await stat(journal))throw Error('A previous source adoption needs recovery; preserve both directories');
     const visibleInfo=await fs.lstat(visible,{bigint:true});
@@ -399,7 +409,8 @@ class AglitProjectDrive {
     if(previous?.source)await this.claimSource(record.scope.ownerId,previous.source);
     if(!folder.enabled&&!previous)return retainedSource||folder.path||locations.source;
     if(busy&&previous&&await stat(previous.source))return previous.source;
-    const name=projectFolderName(folder.name),visible=path.join(this.root,name),aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
+    let name=projectFolderName(folder.name),visible=path.join(this.root,name);
+    const aliases=[...(previous?.aliases||[])],sourceAliases=[...(previous?.sourceAliases||[])];
     within(this.root,visible);
     if(previous?.inode&&aliases.length) {
       const original=await fs.stat(previous.source,{bigint:true}).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
@@ -418,7 +429,20 @@ class AglitProjectDrive {
       if(saved?.owner!==claim.owner||saved.group!==group) {
         const selected=folder.path&&await fs.realpath(folder.path);
         const existing=await fs.realpath(visible).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-        if(!selected||selected!==existing)throw new AglitDriveReplicaSourceConflict('Another project already uses the drive folder '+name);
+        if(!selected||selected!==existing) {
+          if(folder.role!=='follow')throw new AglitDriveReplicaSourceConflict('Another project already uses the drive folder '+name);
+          // Preserve the other profile/account's source and give this incoming
+          // replica a stable local path without changing its shared name.
+          name=collisionFolderName(folder.name,record.scope.ownerId,group);visible=path.join(this.root,name);
+          const alternate=path.join(this.privateRoot,'names',hash(name.toLowerCase())+'.json');
+          try {await fs.writeFile(alternate,JSON.stringify(claim),{flag:'wx',mode:0o600});}
+          catch(error) {
+            if(error.code!=='EEXIST')throw error;
+            const reserved=await read(alternate);
+            if(reserved?.owner!==claim.owner||reserved.group!==group)throw new AglitDriveReplicaSourceConflict('Another project already uses the drive folder '+name);
+          }
+          if(await stat(visible)&&previous?.visible!==visible)throw new AglitDriveReplicaSourceConflict('A different folder already uses the drive folder '+name);
+        }
       }
     }
 
@@ -470,7 +494,7 @@ class AglitProjectDrive {
     await this.claimSource(record.scope.ownerId,source);
     const s=await fs.stat(source,{bigint:true});
     const inode=String(s.dev)+':'+String(s.ino);
-    await write(file,{...claim,name,visible,source,sourceAliases,aliases:[],inode});
+    await write(file,{...claim,name,projectName:folder.name,visible,source,sourceAliases,aliases:[],inode});
     await this.releaseVisibleCompatibility(record,previous,source,visible,retiredAliases,inode);
     this.resolved.set(cacheKey,{signature,source});return source;
   }

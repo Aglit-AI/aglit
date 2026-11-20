@@ -75,6 +75,9 @@ paths move, and no driver, service, mount or additional transport is installed.
 2. Other compatible signed-in runtimes on the account discover the group and
    create their managed writable folder automatically. No per-device opt-in or
    copied connection JSON is needed. Offline devices join when they return.
+   If another project or account reserves the same local name, an incoming
+   replica uses a stable ID suffix. Its shared name stays unchanged and the
+   existing folder remains untouched.
 3. Native filesystem events wake synchronization after a short debounce; a
    periodic 30–35 second pass covers missed events. Sync now requests a pass.
 4. Pause or resume the team’s project from its project chip → Sync dialog.
