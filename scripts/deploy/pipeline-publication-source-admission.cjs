@@ -14,7 +14,8 @@ const need=value=>{if(!value)throw Error('NPM_RUNTIME_PIPELINE_SOURCE_ADMISSION_
 const stages=new Set(['deploy:canary','deploy','deploy:verify-canary','deploy:verify-production']);
 const stagingStages=new Set(['deploy:staging','deploy:staging-check','deploy:staging-verify']);
 const pipelineMarkers=['AGLIT_PIPELINE_RUN_ID','AGLIT_PIPELINE_SOURCE_COMMIT','AGLIT_PIPELINE_CONFIG_REVISION','AGLIT_PIPELINE_RELEASE_AUTHORIZATION'];
-const nativePublicationReadTimeoutMs=30_000;
+// Allow both bounded 75-second control reads, their retry delay and child startup.
+const nativePublicationReadTimeoutMs=160_000;
 const nativePublicationReadRetryDelayMs=250;
 const nativePublicationReadFailures=new Set(['transport-unavailable','control-rejected','invalid-projection']);
 function hasPipelineContext(){return pipelineMarkers.some(key=>process.env[key]!==undefined);}
