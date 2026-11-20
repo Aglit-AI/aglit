@@ -331,7 +331,6 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   if (registration && registration.userId !== owner.ownerId) throw Error('Original Computer Use owner required');
   await prepareComputerUseGrokConnections(storage, owner);
   const imported = await readImportedCodexAccounts(storage, owner.ownerId);
-  for (const account of await readKnownCodexAccounts()) if (!imported.some(value => value.id === account.id || value.home === account.home)) imported.push(account);
   const antigravityCommand = process.platform === 'win32'
     ? path.join(os.homedir(), '.local', 'bin', 'agy.exe')
     : path.join(os.homedir(), '.local', 'bin', 'agy');
@@ -366,29 +365,6 @@ export async function prepareComputerUseModelConnections(storage: FileStorageMan
   current={ownerId:owner.ownerId,sessionId:owner.sessionId,signature,lifetime};
 }
 
-/** Bounded known locations only, using the same original-owner custody check.
- * Never enumerate arbitrary home directories or persist/copy discovered tokens. */
-async function readKnownCodexAccounts(): Promise<ImportedCodexAccount[]> {
-  if ((process as NodeJS.Process & { mas?: boolean }).mas) return [];
-  const known = [...new Set([process.env.CODEX_HOME, path.join(os.homedir(), '.codex')].filter((value): value is string => Boolean(value)))];
-  const result: ImportedCodexAccount[] = [];
-  const managed = PathManager.getProviderHomes().codex.configDir;
-  for (const home of known) {
-    if (!path.isAbsolute(home) || home === managed) continue;
-    let bytes: Buffer | undefined;
-    try {
-      bytes = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(home);
-      const auth = JSON.parse(bytes!.toString('utf8')), accountId = auth?.tokens?.account_id;
-      if (auth.OPENAI_API_KEY || typeof accountId !== 'string' || !accountId || accountId.length > 256 ||
-          typeof auth.tokens?.access_token !== 'string' || !auth.tokens.access_token) continue;
-      result.push({ home, accountId, id: 'local:codex:' + createHash('sha256').update(accountId).digest('hex').slice(0,24),
-        name: modelCredentialEmail(auth) ?? 'Local Codex account' });
-    } catch { /* Absent, non-private or replaced credentials are not admitted. */ }
-    finally { bytes?.fill(0); }
-  }
-  return result;
-}
-
 async function readImportedCodexAccounts(storage: FileStorageManager, ownerId: string): Promise<ImportedCodexAccount[]> {
   const value=await storage.get<ImportedCodexAccount[]>('native-model-accounts','codex:'+ownerId);
   if(value===undefined||value===null)return [];
@@ -410,12 +386,15 @@ export async function importComputerUseCodexAccount(storage: FileStorageManager,
   const assertOwner=async()=>{const latest=await currentModelOwner(storage);const registration=await storage.get<{userId:string}>('computer-use','registration-owner');
     if(latest.ownerId!==owner.ownerId||latest.sessionId!==owner.sessionId||registration&&registration.userId!==owner.ownerId)throw Error('Model account owner changed');};
   await assertOwner();
-  const connection=await localCodexModelConnection(owner.ownerId,assertOwner,{home:canonical,id:'local:codex:import-check',name});
-  if(!connection?.available||!connection.models.length)throw Error('Reconnect this Codex account before importing it');
-  const credential=await connection.readCredential!(connection.models[0].id);
-  const accountId=credential.upstreamAccountId;
-  const email = connection.credentialInfo?.email?.toLowerCase();
-  if(!accountId||!email)throw Error('Codex account identity unavailable');
+  const bytes: Buffer = await require('./computer-use-account-file.cjs').readComputerUseAccountCredential(canonical);
+  let accountId: string;
+  let email: string | null;
+  try {
+    const tokens = parseCustomerCodexSessionCredential(bytes);
+    accountId = tokens.account_id;
+    email = codexSessionEmail(tokens);
+    if (!email) throw Error('Codex account identity unavailable');
+  } finally { bytes.fill(0); }
   const id='local:codex:'+createHash('sha256').update(accountId).digest('hex').slice(0,24);
   const accounts=await readImportedCodexAccounts(storage,owner.ownerId);
   const next=[...accounts.filter(row=>row.id!==id),{id,home:canonical,name:name.trim(),accountId,email}];

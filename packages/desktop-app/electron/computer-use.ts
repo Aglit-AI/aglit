@@ -520,6 +520,11 @@ export async function initializeComputerUse(setup: NativeSetup, interruptedChats
           return { model: input.model_id, connection_id: input.connection_id || null, provider_status: result.response.status, reply_verified: true, completed };
         } finally { await result.release(); }
       }
+      case 'models-grant':
+      case 'models-revoke': {
+        const {changeProviderGrant} = await import('../api/src/services/provider/provider-account-grants');
+        return changeProviderGrant(storage, await modelService(), input.connection_id, input.device_id, input.identity_fingerprint, input.action === 'models-revoke');
+      }
       case 'models-register': {
         const service = await modelService(), view = await service.snapshot();
         const request = { device_id: input.device_id, name: input.name, identity_fingerprint: input.identity_fingerprint, ...(input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : {}), expected_revision: view.revision };

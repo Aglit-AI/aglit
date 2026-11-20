@@ -12,3 +12,6 @@ export class AglitProjectDrive {
  entries(owner:string):Promise<Array<{name:string;path:string}>>;
  prepare(record:FolderSyncRecord,location:{base:string;source:string;state:string;recovery:string},busy:boolean,ignored:(path:string,excludes:string[])=>boolean):Promise<string>;
 }
+
+export function readPrivateDriveRecord(file:string):Promise<unknown>;
+export function writePrivateDriveRecord(file:string,value:unknown):Promise<void>;

@@ -55,9 +55,9 @@ Model Account Pool membership uses the team access store and its current revisio
 Neither store contains credentials.
 
 The consolidated Remote Access middleware authenticates and decrypts remote
-model requests. Team calls to `/models/catalog` and `/models/responses` verify the
+model requests. Team manifest sync and calls to `/models/responses` verify the
 destination enrollment, current member access and selected pool references.
-The credential-transfer endpoint remains restricted to the original owner.
+The account-folder sync endpoint returns signed credential snapshots sealed to the enrolled recipient. The model picker and credential reader use the recipient’s native projection.
 Handlers use the existing encrypted JSON/SSE writer. The
 remote model client reuses device identity proofs, signed requests, AES-GCM,
 response framing and the existing decoder. A relay never receives plaintext

@@ -20,23 +20,9 @@ The persisted `useModelProxy` boolean is independent of `chatProvider` and
 
 With **Use model proxy** enabled, dispatch uses the configured connection or
 account pool. The account host owns login, refresh, account selection, expiry,
-and pool membership. An authorized requesting device fetches the current
-access credential over the existing authenticated, signed, E2E-encrypted Remote
-Access channel. The device runs Codex → LiteLLM → the selected provider. Prompts,
-tool definitions, tool results and inference streams do not pass through the
-account host for this path. Refresh tokens stay at the account host; access
-credentials stay in native process memory, outside renderer state, settings,
-tool results, logs and chat history.
+and pool membership. Each enrolled recipient reads its local catalog and device-bound credential projection. The account host periodically supplies an encrypted snapshot over the private device channel. The original owner explicitly grants each account to a recipient key. Codex refresh stays on the account host.
 
-`POST /models/credentials` accepts an exact published model and an optional
-request ID for account affinity. Its backend verifies the current owner and
-publication before and after reading credentials. The request ID is routing
-metadata, never authorization. Unknown inputs are rejected before account reads.
-A pool retains the selected account throughout one request, skips unavailable
-or expired accounts, and must never substitute another model or another owner's
-account. A remote provider credential is acquired once per inference request and held
-in native memory through the response. Local owner and expiry checks still run
-during streaming. A new request asks the account host for authorization again.
+The native receiver verifies the owner device signature, the enrollment key, a fresh request nonce and the increasing revision before recording the snapshot in its private profile. Inference opens the selected credential locally. Each grant expires after ten minutes or at the earlier provider expiry. A connected receiver processes removal on its next successful sync. An offline receiver stops using the credential at expiry. Rotating an API key requires a new explicit grant for that key.
 
 The Desktop team pool reuses recently confirmed membership for up to five
 seconds. A transient control-plane failure can reuse membership for up to one

@@ -36,4 +36,11 @@ function ignored(value, excludes) {
   return matcher.ignores(value);
 }
 
-module.exports = { projectSyncExcludes, ignored };
+// Project discovery, explicit shares and source rebinding use the same custody boundary.
+function isPrivateHomePath(path, home, source) {
+  const relative = path.relative(home, source);
+  const [first, second] = relative.toLowerCase().split(path.sep);
+  return ['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.grok','.gemini','.copilot','.config','library','appdata'].includes(first) ||
+    first === 'aglit-ai' && second === 'provider accounts';
+}
+module.exports = { projectSyncExcludes, ignored, isPrivateHomePath };

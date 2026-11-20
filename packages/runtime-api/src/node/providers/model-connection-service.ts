@@ -1,5 +1,5 @@
 import type { VoiceUpstream, VoiceUpstreamHandlers } from './voice-bridge/providers/types';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { LiteLLMAccountBinding } from './litellm-account-transport';
 import type { RuntimeApi } from '@aglit-ai/types';
 type ModelConnection = RuntimeApi.ModelConnection;
@@ -43,11 +43,50 @@ export type ModelConnectionDependencies = {
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
   local(connectionIds?: readonly string[], codexModel?: string): Promise<LocalModelConnection[]>;
   dispatchCredential?(body: ModelResponseRequest, signal: AbortSignal, readBinding: () => Promise<ModelAccessCredential>): Promise<ModelDispatch>;
+  catalogFolder: {
+    peers(): Promise<RegisteredModelEndpoint[]>;
+    writePeers(peers: RegisteredModelEndpoint[]): Promise<void>;
+    read(endpoint: RegisteredModelEndpoint): Promise<ModelEndpointCatalog | undefined>;
+    write(endpoint: RegisteredModelEndpoint, catalog: ModelEndpointCatalog): Promise<void>;
+  };
+  syncTeamCatalogs?(): Promise<void>;
+  syncGrants(endpoint: RegisteredModelEndpoint): Promise<ModelEndpointCatalog | undefined>;
+  grantModels(endpoint: RegisteredModelEndpoint): Promise<Map<string,string[]>>;
+  readGrant(endpoint: RegisteredModelEndpoint, account: string, model: string): Promise<ModelAccessCredential>;
   endpoints?(): Promise<RegisteredModelEndpoint[]>;
   teamPool?(connectionId?: string): Promise<LocalModelConnection | undefined>;
-  remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
+  remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
+export async function readModelCatalog(response: Response): Promise<ModelEndpointCatalog> {
+    const reader = response.body?.getReader(); if (!reader) throw unavailable();
+    const chunks: Uint8Array[] = []; let size = 0;
+    try { for (;;) { const next = await reader.read(); if (next.done) break;
+      size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
+      return projectCatalog(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  }
+export function projectCatalog(data: ModelEndpointCatalog): ModelEndpointCatalog {
+      if (data.object !== 'list' || data.name !== undefined && (typeof data.name !== 'string' || data.name.length > 400) || !Array.isArray(data.data) ||
+          data.data.some(value => !value || typeof value.id !== 'string' || !value.id || value.id.length > 256 ||
+            typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200 ||
+            !['provider-credential','private-endpoint'].includes(value.transport ?? '')) ||
+          new Set(data.data.map(value => value.id)).size !== data.data.length) throw unavailable();
+      if(data.accounts!==undefined){
+        if(!Array.isArray(data.accounts)||data.accounts.length>128||new Set(data.accounts.map(value=>value.id)).size!==data.accounts.length)throw unavailable();
+        for(const account of data.accounts)if(!account||typeof account.id!=='string'||!/^local:[A-Za-z0-9._:-]{1,180}$/.test(account.id)||
+          account.kind!=='local'||typeof account.name!=='string'||account.name.length>400||typeof account.available!=='boolean'||
+          account.account_key!==undefined&&!/^[a-f0-9]{64}$/.test(account.account_key)||
+          !Array.isArray(account.models)||account.models.length>512||new Set(account.models.map(value=>value.id)).size!==account.models.length||
+          account.models.some(model=>!model||!data.data.some(value=>value.id===model.id&&value.provider===model.provider)))throw unavailable();
+      }
+      // Only allowlisted model metadata can leave the verified private catalog.
+      return {object:'list',...(data.name?{name:data.name}:{}),data:data.data.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:model.transport})),
+        ...(data.accounts?{accounts:data.accounts.map(account=>({id:account.id,name:account.name,kind:'local' as const,available:account.available,
+          ...(account.account_key?{account_key:account.account_key}:{}),
+          models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!}))}))}:{})};
+  }
+
 export class ModelConnectionService {
   constructor(private readonly deps: ModelConnectionDependencies) {
     if (!deps.ownerId || !deps.scopeId) throw unavailable();
@@ -177,9 +216,9 @@ export class ModelConnectionService {
         values.some(value => value.kind !== 'local' || !value.id.startsWith('local:'))) throw unavailable();
     return values;
   }
-  private async endpoints(state: ModelConnectionState) {
+  private async endpoints(state: ModelConnectionState, fromFolder = false) {
     await this.deps.assertOwner();
-    const enrolled = await this.deps.endpoints?.() ?? [];
+    const enrolled = fromFolder ? await this.deps.catalogFolder.peers() : await this.deps.endpoints?.() ?? [];
     await this.deps.assertOwner();
     // A saved identity pin is never silently replaced by inventory changes.
     return [...new Map([...enrolled,...state.endpoints].map(value => [value.id,value])).values()];
@@ -214,23 +253,27 @@ export class ModelConnectionService {
     const localOnly = routing && (chosen ? chosen.startsWith('local:') || localAccount : localViews.some(connection =>
       connection.available && connection.models.some(entry =>
         (!model || entry.id === model) && (!routing.provider || entry.provider === routing.provider))));
-    const endpoints = options?.localOnly || localOnly ? [] : (await this.endpoints(state)).filter(endpoint =>
+    const endpoints = options?.localOnly || localOnly ? [] : (await this.endpoints(state, true)).filter(endpoint =>
       !requestedRemote || requestedRemote === endpoint.id || requestedRemote.startsWith(endpoint.id + ':'),
     );
     const remote = await Promise.all(endpoints.map(async endpoint => {
       let models: ModelEndpointCatalog['data'] = [];let name=endpoint.name;let accounts: ModelConnection[]|undefined;
       try {
-        const response = await this.deps.remote(endpoint, 'catalog', {}, AbortSignal.timeout(10000));
-        if (!response.ok) throw unavailable();
-        const data = await this.readCatalog(response); models = data.data;name=data.name??name;accounts=data.accounts;
+        const data = await this.deps.catalogFolder.read(endpoint);
+        if (data) { models = data.data; name = data.name ?? name; accounts = data.accounts; }
       } catch { /* Offline, revoked and failed identity checks remain unavailable. */ }
-      const host={ ...endpoint, name, kind: 'remote' as const, available: models.length > 0, models };
-      if (!accounts?.length) return [host];
-      const views=accounts.map(account=>({...endpoint,
-        id:endpoint.id+':'+createHash('sha256').update(account.id).digest('hex').slice(0,16),
-        name:account.name,kind:'remote' as const,available:account.available,models:account.models,
-        source_connection_id:account.id,...(account.account_key?{account_key:account.account_key}:{}),
-        ...(account.native_voice!==undefined?{native_voice:false}:{} )}));
+      const grants = accounts?.length ? await this.deps.grantModels(endpoint).catch(()=>new Map<string,string[]>()) : new Map<string,string[]>();
+      const views = (accounts ?? []).map(account => {
+        const usable = account.models.filter(model => model.transport === 'private-endpoint' || grants.get(account.id)?.includes(model.id));
+        return {...endpoint, id:endpoint.id+':'+createHash('sha256').update(account.id).digest('hex').slice(0,16),
+          name:account.name,kind:'remote' as const,available:account.available && usable.length>0,models:usable,
+          source_connection_id:account.id,...(account.account_key?{account_key:account.account_key}:{}),
+          ...(account.native_voice!==undefined?{native_voice:false}:{} )};
+      });
+      const hostModels = models.filter(model=>model.transport==='private-endpoint' ||
+        views.filter(account=>account.available && account.models.some(entry=>entry.id===model.id)).length===1);
+      const host={ ...endpoint, name, kind: 'remote' as const, available: hostModels.length>0, models:hostModels };
+      if (!views.length) return [host];
       // A prior host-default preference remains valid; new selectors show each account.
       return state.preferred_connection_id===host.id || requestedRemote===host.id ? [host,...views] : views;
     }));
@@ -259,31 +302,23 @@ export class ModelConnectionService {
       email: value.credentialInfo?.email ?? null, location: value.credentialInfo?.location ?? null,kind:value.credentialInfo?.kind??'oauth',
     }));
   }
-  private async readCatalog(response: Response): Promise<ModelEndpointCatalog> {
-    const reader = response.body?.getReader(); if (!reader) throw unavailable();
-    const chunks: Uint8Array[] = []; let size = 0;
-    try { for (;;) { const next = await reader.read(); if (next.done) break;
-      size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
-      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelEndpointCatalog;
-      if (data.object !== 'list' || data.name !== undefined && (typeof data.name !== 'string' || data.name.length > 400) || !Array.isArray(data.data) ||
-          data.data.some(value => !value || typeof value.id !== 'string' || !value.id || value.id.length > 256 ||
-            typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200 ||
-            !['provider-credential','private-endpoint'].includes(value.transport ?? '')) ||
-          new Set(data.data.map(value => value.id)).size !== data.data.length) throw unavailable();
-      if(data.accounts!==undefined){
-        if(!Array.isArray(data.accounts)||data.accounts.length>128||new Set(data.accounts.map(value=>value.id)).size!==data.accounts.length)throw unavailable();
-        for(const account of data.accounts)if(!account||typeof account.id!=='string'||!/^local:[A-Za-z0-9._:-]{1,180}$/.test(account.id)||
-          account.kind!=='local'||typeof account.name!=='string'||account.name.length>400||typeof account.available!=='boolean'||
-          account.account_key!==undefined&&!/^[a-f0-9]{64}$/.test(account.account_key)||
-          !Array.isArray(account.models)||account.models.length>512||new Set(account.models.map(value=>value.id)).size!==account.models.length||
-          account.models.some(model=>!model||!data.data.some(value=>value.id===model.id&&value.provider===model.provider)))throw unavailable();
-      }
-      // Only allowlisted model metadata can leave the verified private catalog.
-      return {object:'list',...(data.name?{name:data.name}:{}),data:data.data.map(model=>({id:model.id,name:model.name,provider:model.provider,transport:model.transport})),
-        ...(data.accounts?{accounts:data.accounts.map(account=>({id:account.id,name:account.name,kind:'local' as const,available:account.available,
-          ...(account.account_key?{account_key:account.account_key}:{}),
-          models:account.models.map(model=>({...data.data.find(value=>value.id===model.id&&value.provider===model.provider)!}))}))}:{})};
-    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  async syncPeerCatalogs() {
+    await Promise.all([this.syncOwnerCatalogs(), this.deps.syncTeamCatalogs?.()]);
+  }
+  private async syncOwnerCatalogs() {
+    const state = await this.state();
+    const enrolled = await this.deps.endpoints?.() ?? [];
+    await this.deps.assertOwner();
+    await this.deps.catalogFolder.writePeers(enrolled);
+    const endpoints = [...new Map([...enrolled, ...state.endpoints].map(endpoint => [endpoint.id, endpoint])).values()];
+    // Bound background traffic. One offline peer must not prevent the next peer from syncing.
+    for (const endpoint of endpoints) {
+      try {
+        const catalog = await this.deps.syncGrants(endpoint);
+        await this.deps.assertOwner();
+        if (catalog) await this.deps.catalogFolder.write(endpoint,catalog);
+      } catch { await this.deps.assertOwner(); }
+    }
   }
   async register(input: { device_id: string; name: string; identity_fingerprint: string; expected_revision: number; challenge_id?: string; code?: string }) {
     await this.deps.assertOwner();
@@ -291,9 +326,11 @@ export class ModelConnectionService {
     // Prove the pinned encrypted owner channel and live catalog before persisting.
     const response = await this.deps.remote(endpoint, 'catalog', {}, undefined, { challenge_id: input.challenge_id, code: input.code });
     if (!response.ok) throw unavailable();
-    if (!(await this.readCatalog(response)).data.length) throw unavailable();
+    const catalog = await readModelCatalog(response);
+    if (!catalog.data.length) throw unavailable();
     await this.deps.assertOwner();
     await this.deps.state('register', { ownerId: this.deps.ownerId, endpoint, expected_revision: input.expected_revision });
+    await this.deps.catalogFolder.write(endpoint, catalog);
     return this.snapshot();
   }
   async setProxying(enabled: boolean, expected_revision: number) {
@@ -333,8 +370,9 @@ export class ModelConnectionService {
   async detectedAccounts(connectionIds?: readonly string[]): Promise<LocalModelConnection[]> {
     return this.readLocalAccounts(connectionIds);
   }
-  async catalog(): Promise<ModelEndpointCatalog> {
-    const local = await this.readLocalAccounts();
+  async catalog(accounts?: LocalModelConnection[]): Promise<ModelEndpointCatalog> {
+    const local = accounts ?? await this.readLocalAccounts();
+    await this.deps.assertOwner();
     const serving = local.filter(connection => connection.available && connection.models.length &&
       (connection.expiresAt ?? Infinity) > Date.now());
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
@@ -356,7 +394,6 @@ export class ModelConnectionService {
     if (chosen?.startsWith('account:')) return this.dispatch({...body,connection_id:chosen},signal,serving);
     const local = serving ? await this.readLocalAccounts(chosen ? [chosen] : undefined)
       : chosen?.startsWith('remote:') ? [] : await this.local(chosen?.startsWith('local:') ? chosen : undefined);
-    if (serving && body.connection_id) await this.assertPublished(body.model, body.connection_id);
     const localCandidates = local.filter(value => (value.expiresAt ?? Infinity) > Date.now());
     const localSelection = selectModelConnection(localCandidates, chosen, body.model);
     const candidates = serving || chosen?.startsWith('local:') || localSelection.status === 'selected'
@@ -374,21 +411,21 @@ export class ModelConnectionService {
     }
     const selectedConnection=candidates.find(value=>value.id===selection.connection_id);
     if (!selectedConnection?.device_id) throw unavailable();
-    const endpoint = (await this.endpoints(state)).find(value => value.device_id === selectedConnection?.device_id && value.identity_fingerprint===selectedConnection.identity_fingerprint); if (!endpoint) throw unavailable();
+    const endpoint = (await this.endpoints(state,true)).find(value => value.device_id === selectedConnection?.device_id && value.identity_fingerprint===selectedConnection.identity_fingerprint); if (!endpoint) throw unavailable();
+    if (selectedConnection.models.some(model => model.id === request.model && model.transport === 'private-endpoint')) {
+      const response = await this.deps.remote(endpoint, 'responses', {...request, connection_id:selectedConnection.source_connection_id},signal);
+      return {response,release:async()=>{await response.body?.cancel().catch(()=>undefined);}};
+    }
     if (!this.deps.dispatchCredential) throw unavailable();
     const matchesEndpoint = (value: RegisteredModelEndpoint) => value.id === endpoint.id &&
       value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint;
     const savedEndpoint = state.endpoints.some(matchesEndpoint);
-    // The original device authorizes the credential handoff. Keep that access
-    // token in native memory for this response and check local authorization
-    // during streaming without repeatedly calling the original device.
-    const credential = await this.readRemoteCredential(request.model, selectedConnection, endpoint, randomUUID());
+    const account = selectedConnection.source_connection_id ?? await this.grantedDefault(endpoint,request.model);
     return this.deps.dispatchCredential(request as ModelResponseRequest, signal, async () => {
       const current = await this.state();
-      if (signal.aborted || (credential.expiresAt ?? Infinity) <= Date.now() ||
-          savedEndpoint && !current.endpoints.some(matchesEndpoint) ||
+      if (signal.aborted || savedEndpoint && !current.endpoints.some(matchesEndpoint) ||
           !body.connection_id && current.preferred_connection_id !== preferred) throw unavailable();
-      return credential;
+      return this.deps.readGrant(endpoint, account, request.model);
     });
   }
 
@@ -409,54 +446,24 @@ export class ModelConnectionService {
     const selected = snapshot.connections.find(value => (value.id === connectionId || value.connection_ids?.includes(connectionId)) && value.available &&
       value.models.some(value => value.id === model));
     const state = await this.state();
-    const endpoint = (await this.endpoints(state)).find(value => value.device_id === selected?.device_id &&
+    const endpoint = (await this.endpoints(state,true)).find(value => value.device_id === selected?.device_id &&
       value.identity_fingerprint === selected?.identity_fingerprint);
     if (!endpoint || !selected) throw unavailable();
-    return this.readRemoteCredential(model, selected, endpoint, requestId);
+    return this.deps.readGrant(endpoint, selected.source_connection_id ?? await this.grantedDefault(endpoint,model), model);
   }
 
-  private async readRemoteCredential(model: string, selected: ModelConnection, endpoint: RegisteredModelEndpoint,
-    requestId: string): Promise<ModelAccessCredential> {
-    // Task chats have composite IDs. Preserve their request identity within the
-    // credential endpoint's UUID-shaped transport contract without changing chat identity.
-    let credentialRequestId = requestId;
-    if (!/^[a-f0-9-]{36}$/.test(credentialRequestId)) {
-      const bytes = createHash('sha256').update('aglit-model-credential-affinity\0').update(requestId).digest().subarray(0, 16);
-      bytes[6] = (bytes[6] & 0x0f) | 0x80;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
-      credentialRequestId = bytes.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-    }
-    const response = await this.deps.remote(endpoint, 'credentials', { model, request_id: credentialRequestId,
-      ...(selected?.source_connection_id ? { connection_id: selected.source_connection_id } : {}) }, AbortSignal.timeout(15000));
-    const reader = response.body?.getReader();
-    if (!response.ok || !reader) { await response.body?.cancel(); throw unavailable(); }
-    const chunks: Uint8Array[] = []; let size = 0;
-    try {
-      for (;;) { const next = await reader.read(); if (next.done) break;
-        size += next.value.length; if (size > 131072) { next.value.fill(0); throw unavailable(); } chunks.push(next.value); }
-      const bytes = Buffer.concat(chunks);
-      let credential: ModelAccessCredential;
-      try { credential = JSON.parse(bytes.toString('utf8')); } finally { bytes.fill(0); }
-      await this.deps.assertOwner();
-      if (!(await this.endpoints(await this.state())).some(value => value.id === endpoint.id &&
-          value.device_id === endpoint.device_id && value.identity_fingerprint === endpoint.identity_fingerprint) ||
-          !credential || credential.ownerId !== this.deps.ownerId || typeof credential.accountId !== 'string' || !credential.accountId ||
-          credential.expiresAt !== undefined && (!Number.isFinite(credential.expiresAt) || credential.expiresAt <= Date.now())) throw unavailable();
-      return credential;
-    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); for (const bytes of chunks) bytes.fill(0); }
+  private async grantedDefault(endpoint: RegisteredModelEndpoint, model: string) {
+    const matches = [...await this.deps.grantModels(endpoint)].filter(([,models])=>models.includes(model));
+    if (matches.length !== 1) throw unavailable();
+    return matches[0][0];
   }
-
-  async credential(model: string, requestId?: string, connectionId?: string): Promise<ModelAccessCredential> {
-    return this.readLocalCredential(model, requestId, connectionId, false);
-  }
-
   private async readLocalCredential(model: string, requestId: string | undefined, connectionId: string | undefined, configuredLocalCodex: boolean) {
     // Only local native execution can use an exact-model read. Remote credential
     // requests still pass through the original device's publication checks.
-    const state = await this.state();
+    const preferred = connectionId ?? (await this.state()).preferred_connection_id;
     const local = await this.local(connectionId, configuredLocalCodex ? model : undefined);
     const selection = selectModelConnection(local.filter(value => (value.expiresAt ?? Infinity) > Date.now()),
-      connectionId ?? (state.preferred_connection_id?.startsWith('local:') ? state.preferred_connection_id : null), model);
+      connectionId ?? (preferred?.startsWith('local:') ? preferred : null), model);
     if (selection.status !== 'selected') throw unavailable();
     const connection = local.find(value => value.id === selection.connection_id);
     if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();
