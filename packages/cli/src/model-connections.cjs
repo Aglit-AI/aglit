@@ -12,18 +12,10 @@ async function listModelConnections(control, localOnly = false) {
   }
 }
 async function chooseModelConnection(control, { provider, question, selectChoice, allowDeferred = false } = {}) {
-  let complete;
-  const discovery = listModelConnections(control).then(snapshot => { complete = snapshot; return snapshot; });
-  const local = selectChoice ? listModelConnections(control, true).then(snapshot => {
-    const eligible = snapshot.connections.filter(account => account.available && account.models.some(model =>
-      !provider || ['auto', 'aglit'].includes(provider) || provider === model.provider));
-    const preferred = snapshot.preferred_connection_id;
-    return eligible.length && (!preferred || eligible.some(account =>
-      account.id === preferred || account.connection_ids?.includes(preferred))) ? snapshot : discovery;
-  }) : discovery;
-  let view = await Promise.race([discovery, local]);
+  let localOnly = Boolean(selectChoice);
+  let view = await listModelConnections(control, localOnly);
   const deferred = () => ({ view, connectionId: null, unavailable: true });
-  if (view.selection.status === 'discovery-unavailable') return deferred();
+  if (!localOnly && view.selection.status === 'discovery-unavailable') return deferred();
   if (selectChoice) {
     const getChoices = snapshot => {
       const choices = snapshot.connections.filter(value => value.models.length && value.available &&
@@ -33,9 +25,16 @@ async function chooseModelConnection(control, { provider, question, selectChoice
         !choices.some(other => other.device_id === value.device_id && other.source_connection_id));
     };
     let choices = getChoices(view);
-    let choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred, view !== complete);
+    if (!choices.length || view.preferred_connection_id && !choices.some(account =>
+      account.id === view.preferred_connection_id || account.connection_ids?.includes(view.preferred_connection_id))) {
+      view = await listModelConnections(control);
+      if (view.selection.status === 'discovery-unavailable') return deferred();
+      localOnly = false;
+      choices = getChoices(view);
+    }
+    let choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred, localOnly);
     if (choice?.showAll) {
-      const full = await discovery;
+      const full = await listModelConnections(control);
       if (full.selection.status !== 'discovery-unavailable') view = full;
       choices = getChoices(view);
       choice = await selectChoice(choices, view.preferred_connection_id, allowDeferred);
