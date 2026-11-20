@@ -4,12 +4,12 @@ pipelines:
     name: Mobile (iOS)
     stages:
       - id: build
-        name: Build
+        name: Build Staging (iOS)
         command: pnpm run build:staging:ios
         retry: automatic
         employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       - id: staging
-        name: Staging
+        name: Staging (iOS)
         command: pnpm run deploy:staging:testflight
         metadata:
           - label: Staging TestFlight
@@ -28,12 +28,12 @@ pipelines:
                 # Separately ask the same on-device agent to assign a small browser task to the authorized desktop employee. Verify the target task ID and run result in its original chat and retain the mobile screenshot. Report missing build, provider, paired target or evidence as blocked. Complete the workflow task only when all cases pass. Do not change device grants or release gates.
         employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       - id: build-production
-        name: Production build
+        name: Build Production (iOS)
         command: pnpm run build:release:ios
         retry: automatic
         employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       - id: testflight
-        name: TestFlight
+        name: Production TestFlight
         command: pnpm run deploy:testflight
         metadata:
           - label: TestFlight
@@ -326,10 +326,9 @@ pipelines:
                 # reasoningEffort: low
         employeeId: 39469cef-b153-4de8-8975-ef881ec5c4ee
       - id: production
-        manualApproval: false
-        name: App Store
+        manualApproval: true
+        name: Production (iOS)
         command: pnpm run deploy:ios:review
-        enabledByDefault: true
         metadata:
           - label: App Store
             url: https://apps.apple.com/app/id6754395814
@@ -340,24 +339,24 @@ pipelines:
     name: Mobile (Android)
     stages:
       - id: build
-        name: Build
+        name: Build Staging (Android)
         command: pnpm run build:staging:android
         retry: automatic
         employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       - id: staging
-        name: Staging
+        name: Staging (Android)
         command: pnpm run deploy:staging:android
         metadata:
           - label: Distribution
             text: Signed APK for authorized Staging QA devices
         employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       - id: build-production
-        name: Production build
+        name: Build Production (Android)
         command: pnpm run build:release:android
         retry: automatic
         employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       - id: internal
-        name: Internal testing
+        name: Production Internal Testing
         command: pnpm run deploy:internal
         metadata:
           - label: Play Console
@@ -632,10 +631,9 @@ pipelines:
                 # reasoningEffort: low
         employeeId: 904b8eea-ec3b-4dc8-aa45-73bbb6be4610
       - id: production
-        manualApproval: false
-        name: Google Play
+        manualApproval: true
+        name: Production (Android)
         command: pnpm run deploy:android:review
-        enabledByDefault: true
         metadata:
           - label: Google Play
             url: https://play.google.com/store/apps/details?id=ai.aglit.mobile

@@ -54,6 +54,7 @@ function ensureSwiftBinary() {
   if (!fs.existsSync(binaryPath)) {
     throw new Error(`Camera capture helper binary not found after build: ${binaryPath}`);
   }
+  require('./swift-build-cache').removeBuildHostRpaths(binaryPath);
 
   return true;
 }

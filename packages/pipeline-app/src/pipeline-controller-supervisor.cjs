@@ -51,6 +51,14 @@ function absent(file){files.canonical(file);try{fs.lstatSync(file);need(false);}
  return {candidate:relocated,selectionBytes:selection.bytes,assertCurrent,record(next,actual){assertCurrent();need(same(actual,binding)&&next.verified.root===relocated.root&&next.verified.manifestSha256===binding.manifestSha256);}};
 }
 
+// The worker's stderr goes to a device-local log beside its state; the
+// previous log is kept once so a restart never erases the last failure.
+const WORKER_LOG_ROTATE_BYTES=16*1024*1024;
+function workerLog(stateRoot){
+ const file=path.join(stateRoot,'controller-worker.log');
+ try{if(fs.statSync(file).size>WORKER_LOG_ROTATE_BYTES)fs.renameSync(file,file+'.1');}catch(error){if(error.code!=='ENOENT')throw error;}
+ return fs.openSync(file,'a',0o600);
+}
 function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,nativeMetadata,onError=()=>{}}){
  if(!path.isAbsolute(workerExecPath)||process.versions.electron&&workerExecPath===process.execPath)throw Error('Packaged pipeline controller requires its bundled Node executable');
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
@@ -72,8 +80,10 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   // Electron app roots belong to the generation watchdog. Run this verified
   // service child with the native parent's admitted Node runtime instead.
   const workerEnv={...process.env,AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel};delete workerEnv.ELECTRON_RUN_AS_NODE;
-  try{child=fork(verified.entry,[],{execPath:workerExecPath,execArgv:[],env:workerEnv,stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
-  catch(cause){await custody?.close();if(!handoff){await retention.close();retainedOwners=false;}throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
+  let log;
+  try{log=workerLog(stateRoot);child=fork(verified.entry,[],{execPath:workerExecPath,execArgv:[],env:workerEnv,stdio:['ignore','ignore',log,'ipc'],serialization:'json',cwd:verified.root});}
+  catch(cause){if(log!==undefined)fs.closeSync(log);await custody?.close();if(!handoff){await retention.close();retainedOwners=false;}throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
+  fs.closeSync(log); // The child holds its own copy of the descriptor.
   let exited=false;const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited=true;resolve({code,signal});}));
   resident={child,exit,hasExited:()=>exited};
   const peer=createControllerPeer({endpoint:child,channel,dispatch:async()=>{throw Error('Unissued controller callback refused');}});

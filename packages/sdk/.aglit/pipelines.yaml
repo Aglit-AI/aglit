@@ -6,7 +6,7 @@ stages:
     command: pnpm run build
     employeeId: f5037c27-bc17-4c64-b612-d233c8a3f372
   - id: default
-    manualApproval: false
+    manualApproval: true
     name: Publish npm
     command: pnpm run deploy
     metadata:

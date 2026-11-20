@@ -55,6 +55,7 @@ function ensureSwiftBinary() {
   if (!fs.existsSync(binaryPath)) {
     throw new Error(`sdk-xpc-client binary not found after build: ${binaryPath}`);
   }
+  require('./swift-build-cache').removeBuildHostRpaths(binaryPath);
 
   return true;
 }
