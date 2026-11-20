@@ -9,6 +9,9 @@ export function browserAccountServerSelection():AccountServerSelection{
  const state=JSON.parse(raw);if(!state||typeof state.revision!=='string'||state.origin!==null&&accountServerOrigin(state.origin,import.meta.env.DEV||isStandaloneServer())!==state.origin)throw Error('Invalid saved account server.');return state;
 }
 export function browserAccountServerOrigin(){if(typeof window==='undefined'||(window as any).electronAPI?.invoke||(window as any).__AGLIT_BROWSER_NATIVE_SCOPE__||(window as any).__AGLIT_MOBILE_CLIENT__)return null;return browserAccountServerSelection().origin;}
+/** Selected installations authenticate with their own session header and CSRF token.
+ * Ambient hosted-service cookies must not select a different account session. */
+export function browserAccountServerRequestCredentials():RequestCredentials{return browserAccountServerOrigin()?'omit':'include';}
 function session(origin:string):NativeAccountSession|null{
  const raw=sessionStorage.getItem(SESSION);if(!raw)return null;
  const value=JSON.parse(raw);if(value.origin!==origin||Date.parse(value.session.expiresAt)<=Date.now())return null;return value.session;
