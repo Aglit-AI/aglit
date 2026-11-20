@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { projectSyncExcludes, ignored } = require('./folder-sync-policy.cjs');
 const {folderSyncRoot}=require('./folder-sync-storage.cjs');
-const {AglitDriveReplicaSourceConflict}=require('./aglit-project-drive.cjs');
+const {AglitDriveReplicaSourceConflict,isPrivateHomePath}=require('./aglit-project-drive.cjs');
 const BLOCK = 64 * 1024;
 const MAX_RECEIVER_SESSIONS = 4;
 const MAX_OUTBOUND_SESSIONS = 4;
@@ -235,10 +235,7 @@ class FolderSyncCore {
         if(folder.role==='share') {
           if(typeof folder.path!=='string'||!path.isAbsolute(folder.path)||path.resolve(folder.path)===path.parse(folder.path).root || await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory()) throw Error('Choose an existing canonical source directory');
           if(path.resolve(folder.path)===os.homedir() || this.layout && path.resolve(folder.path)===this.layout.root || path.resolve(folder.path).startsWith(this.root+path.sep)) throw Error('Choose a project folder outside the sync data directory');
-          for(const privateName of ['.aglit-ai','.ssh','.gnupg','.aws','.azure','.kube','.codex','.claude','.config','Library','AppData']) {
-            const privateRoot=path.join(os.homedir(),privateName);
-            if(path.resolve(folder.path)===privateRoot||path.resolve(folder.path).startsWith(privateRoot+path.sep))throw Error('Private application and credential directories cannot be shared');
-          }
+          if(isPrivateHomePath(os.homedir(),folder.path))throw Error('Private application and credential directories cannot be shared');
         } else if(folder.path!==undefined && (typeof folder.path!=='string' || !path.isAbsolute(folder.path) ||
           await fs.realpath(folder.path)!==path.resolve(folder.path) || !(await fs.lstat(folder.path)).isDirectory() ||
           !(this.layout && (this.layout.isReplicaPath(folder.path,scope.employeeId,folder.id) || await this.layout.groupAt(scope.ownerId,folder.path)===folder.account_group_id || this.layout.isProjectPath(folder.path,folder.name))) &&
