@@ -1330,3 +1330,11 @@ export { MusicJobState } from './music-job-state';
 export { MobileSubscriptionExpiryState } from './mobile-subscription-expiry-state';
 
 export { PasskeyState } from './passkey-state';
+
+// The removed hosted relay's Durable Object class still exists on the live worker.
+// Keep the export so script uploads are not rejected with code 10064.
+export class HostedRelayState {
+  fetch(): Response {
+    return new Response(null, { status: 410 });
+  }
+}
