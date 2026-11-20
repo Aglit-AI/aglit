@@ -20,6 +20,13 @@ export function browserAccountServerHeaders(origin:string):Record<string,string>
  if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');const value=session(origin);return value?{'x-aglit-public-chat-session':value.sessionId,'X-AGLIT-CSRF':value.csrfToken}:{};
 }
 export function clearBrowserAccountServerSession(){sessionStorage.removeItem(SESSION);}
+/** Adopt only the selected installation's verified account response. */
+export function saveBrowserAccountServerSession(origin:string,value:NativeAccountSession){
+ if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');
+ if(!value || typeof value.sessionId!=='string' || !value.sessionId || typeof value.csrfToken!=='string' || !value.csrfToken ||
+    !value.user || typeof value.user.email!=='string' || !value.user.email || typeof value.expiresAt!=='string' || !Number.isFinite(Date.parse(value.expiresAt)) || Date.parse(value.expiresAt)<=Date.now())throw Error('Invalid account session.');
+ sessionStorage.setItem(SESSION,JSON.stringify({origin,session:value}));dispatchEvent(new Event('aglit-account-server-authenticated'));
+}
 export function browserAccountServerController(isAuthenticated?:()=>boolean){
  if(isAuthenticated)hasAccount=isAuthenticated;
  if(!controller)controller=createAccountServerController({
@@ -28,7 +35,7 @@ export function browserAccountServerController(isAuthenticated?:()=>boolean){
   hasAccount:async()=>hasAccount(),hasAccountSession:async()=>{const origin=browserAccountServerOrigin();return Boolean(origin&&session(origin));},user:async()=>{const origin=browserAccountServerOrigin();const value=origin?session(origin):null;return value?{email:String(value.user.email)}:null;},
   random:()=>{const bytes=crypto.getRandomValues(new Uint8Array(32));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
   challenge:async verifier=>{const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');},
-  saveSession:async(origin,value)=>{if(browserAccountServerOrigin()!==origin)throw Error('Account server changed.');sessionStorage.setItem(SESSION,JSON.stringify({origin,session:value}));dispatchEvent(new Event('aglit-account-server-authenticated'));},
+  saveSession:async(origin,value)=>saveBrowserAccountServerSession(origin,value),
  });return controller;
 }
 
