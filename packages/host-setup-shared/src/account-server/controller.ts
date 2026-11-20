@@ -13,13 +13,14 @@ async function withAccountRequestTimeout<T>(request:(signal:AbortSignal)=>Promis
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
  try{return await request(controller.signal);}finally{clearTimeout(timer);}
 }
-const clientFor=(origin:string)=>createPublicApiClient({baseUrl:origin,credentials:'omit',fetch:(input,init)=>fetch(input,{...init,credentials:'omit',redirect:'error'})});
+const clientFor = (origin: string, credentials: RequestCredentials) =>
+ createPublicApiClient({baseUrl:origin,credentials,fetch:(input,init)=>fetch(input,{...init,credentials,redirect:'error'})});
 export function createAccountServerController(adapter:{
  openAuthorization?(url:string):Promise<void>;
  read():Promise<AccountServerSelection>;save(value:AccountServerSelection):Promise<void>;hasAccount():Promise<boolean>;
  hasAccountSession?():Promise<boolean>;
  user():Promise<{email:string}|null>;saveSession(origin:string,session:NativeAccountSession):Promise<void>;
- random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;persistentNativeSession?:boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
+ random():string;challenge(verifier:string):Promise<string>;defaultOrigin:string;persistentNativeSession?:boolean;allowBrowserSession?(origin:string):boolean;allowLoopback?:boolean;restartRequired?:boolean|(()=>boolean);
 }){
  let pending=false,error:string|null=null,active=0;const billing=new Map<string,boolean>();
  async function discover(value:string){
@@ -34,7 +35,7 @@ export function createAccountServerController(adapter:{
   if(!providers.length||new Set(providers.map(p=>p.id)).size!==providers.length)throw Error('The server has no supported company sign-in provider.');
   const workerIdentityPublicKey=data.workerIdentityPublicKey;
   if(typeof workerIdentityPublicKey!=='string'||workerIdentityPublicKey.length<256||workerIdentityPublicKey.length>8192||!/^[A-Za-z0-9+/]+={0,2}$/.test(workerIdentityPublicKey))throw Error('This server does not advertise a valid request-signing key. Update the server.');
-  billing.set(origin,data.billing?.enabled===true);return {origin,providers,billingEnabled:data.billing?.enabled===true,workerIdentityPublicKey};
+  billing.set(origin,data.billing?.enabled===true);return {origin,providers,billingEnabled:data.billing?.enabled===true,workerIdentityPublicKey,browserAccountSession:data.capabilities?.browserAccountSession===true};
  }
  async function run(args:AccountServerAction,options:{openBrowser?:boolean}={}){
   if(!args||Object.keys(args).some(k=>!['action','server_url','provider_id'].includes(k)))throw Error('Invalid account server action.');
@@ -61,8 +62,9 @@ export function createAccountServerController(adapter:{
   if(await (adapter.hasAccountSession?.()??adapter.hasAccount()))throw Error('Already signed in.');
   const discovery=await discover(selected.origin);if(discovery.workerIdentityPublicKey!==selected.workerIdentityPublicKey)throw Error('Server signing key changed. Sign out and select the server again.');if(!discovery.providers.some(p=>p.id===providerId))throw Error('The sign-in provider is no longer available.');
   const verifier=adapter.random(),challenge=await adapter.challenge(verifier);
-  const client=clientFor(selected.origin);
-  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge},{
+  const browserSession = discovery.browserAccountSession && adapter.allowBrowserSession?.(selected.origin) === true;
+  const client = clientFor(selected.origin, browserSession ? 'include' : 'omit');
+  const started=await withAccountRequestTimeout(signal=>client.invoke('/auth/native/start',{providerId,codeChallenge:challenge,...(browserSession?{browserSession:true}:{})},{
    signal,...(adapter.persistentNativeSession?{headers:{'X-Aglit-Native-Session':'persistent-v1'}}:{})
   }));
   const destination=new URL(started.authorizationUrl);if(typeof started.requestId!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(started.requestId)||!Number.isFinite(Date.parse(started.expiresAt))||Date.parse(started.expiresAt)<=Date.now()||Date.parse(started.expiresAt)>Date.now()+360000||destination.origin!==selected.origin||destination.pathname!=='/auth/providers/'+providerId+'/start'||destination.searchParams.get('native_request')!==started.requestId)throw Error('Invalid sign-in destination.');
