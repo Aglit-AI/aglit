@@ -128,7 +128,7 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             if (browserEmail) await browserAccountServerController().run({action:'set_account_server',server_url:origin});
             setEmailOpen(true);
           })}
-            className="w-full rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-semibold">
+            className="w-full rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-50">
             Email
           </button>
         ) : null}
