@@ -269,7 +269,10 @@ export function createLiteLLMAccountTransport(deps: {
         const assertCurrent = async () => {
           await live();
           const latest = connection(await deps.readBinding(), deps);
-          if (latest.url !== admitted.url || latest.apiKey !== admitted.apiKey || latest.upstreamAccountId !== admitted.upstreamAccountId ||
+          // The upstream already admitted this request. A normal OAuth rotation
+          // supplies the next request's bearer while the current response drains.
+          if (latest.url !== admitted.url || latest.credentialKind !== admitted.credentialKind ||
+              latest.upstreamAccountId !== admitted.upstreamAccountId ||
               latest.models.get(payload.model as string) !== model || controller.signal.aborted) throw denied();
           verifiedAt = Date.now();
         };

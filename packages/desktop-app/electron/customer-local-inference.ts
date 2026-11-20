@@ -38,7 +38,7 @@ export async function createCustomerLocalInference(deps: {
   if(!fs.existsSync(root))fs.mkdirSync(root,{mode:0o700});
   const directory=fs.lstatSync(root);
   if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid?.()||(directory.mode&0o077)||fs.realpathSync(root)!==root)throw unavailable();
-  let library:Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'persistRefresh'|'readInferenceCredential'|'close'>|undefined;
+  let library:Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'persistRefresh'|'readInferenceCredential'|'refreshCredential'|'close'>|undefined;
   let codexSession=deps.codexSession,ownsCodexSession=false;
   const ownerSessions=new Set<string>(),active=new Set<AbortController>();
   let sdk:ReturnType<typeof createLiteLLMAccountTransport>|undefined;
@@ -60,14 +60,43 @@ export async function createCustomerLocalInference(deps: {
         binding:JSON.stringify([deps.ownerId,deps.accountId]),assertOwner:live,credential:deps.credential,rotateCredential:deps.rotateCredential});ownsCodexSession=true;
     }
     let admittedModels:{id:string;name:string}[]=[];
-    const credentialBytes=async()=>{await live();return library?library.readInferenceCredential():codexSession?codexSession.credential():deps.credential()};
+    const credentialBytes = async (): Promise<Buffer> => {
+      await live();
+      if (!library) return codexSession ? codexSession.credential() : deps.credential();
+      const bytes = await library.readInferenceCredential();
+      try {
+        const { expiresAt } = nativeInferenceBinding(deps, bytes, []);
+        if ((expiresAt ?? Infinity) > Date.now() + 60_000) return bytes;
+      } catch (error) {
+        bytes.fill(0);
+        throw error;
+      }
+      bytes.fill(0);
+      await library.refreshCredential();
+      await live();
+      const renewed = await library.readInferenceCredential();
+      try {
+        if ((nativeInferenceBinding(deps, renewed, []).expiresAt ?? Infinity) <= Date.now() + 60_000)
+          throw unavailable();
+        return renewed;
+      } catch (error) {
+        renewed.fill(0);
+        throw error;
+      }
+    };
     const binding=async(models=admittedModels)=>{const cached=await credentials.read('account',async()=>{const bytes=await credentialBytes();try{const value=nativeInferenceBinding(deps,bytes,admittedModels);
       // Opaque keys get a bounded lease longer than the cache's renewal skew.
       return {value,expiresAt:value.expiresAt??Date.now()+120000}}finally{bytes.fill(0)}});
       return {...cached,models:models.map(model=>({id:model.id,gatewayModel:model.id}))};};
     const catalog=async():Promise<{models:{id:string;name:string}[];defaultModel:string|null}>=>{
       await live();
-      if(library){const view=await library.models();await live();return view.status==='connected'?{models:view.models,defaultModel:view.defaultModel??accountModelDefault(deps.provider,view.models)}:{models:[],defaultModel:null}}
+      if(library){
+        const credential = await credentialBytes();
+        credential.fill(0);
+        const view=await library.models();
+        await live();
+        return view.status==='connected'?{models:view.models,defaultModel:view.defaultModel??accountModelDefault(deps.provider,view.models)}:{models:[],defaultModel:null};
+      }
       if(deps.provider!=='codex')return {models:[{id:deps.model,name:deps.model}],defaultModel:deps.model};
       for(let attempt=0;;attempt++){
         const bytes=await credentialBytes();try{const view=await readCodexAccountModels(bytes,lifetime.signal,live);await live();return view}
@@ -99,8 +128,16 @@ export async function createCustomerLocalInference(deps: {
           const customNames=responses?collectCodexCustomToolNames(body):undefined,sanitized=responses?sanitizeCodexResponsesBody(body).body:body;
           await authorize();result=await sdk!.dispatch(sanitized,request.signal,protocol);
           if(result.response.status===401||result.response.status===403)credentials.clear();
-          if(result.response.status===401&&codexSession&&await codexSession.refresh()){
-            await result.release();await authorize();result=await sdk!.dispatch(sanitized,request.signal,protocol);
+          if (result.response.status === 401 && (codexSession || library)) {
+            await authorize();
+            const refreshed = library
+              ? await library.refreshCredential().then(() => true, () => false)
+              : await codexSession!.refresh();
+            if (refreshed) {
+              await result.release();
+              await authorize();
+              result = await sdk!.dispatch(sanitized, request.signal, protocol);
+            }
           }
           await authorize();return {response:responses?wrapUpstreamResponseForCodexMcp(result.response,customNames):result.response,release};
         }catch(error){await release().catch(()=>undefined);throw error}

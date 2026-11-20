@@ -53,6 +53,15 @@ provider email before storing rotated credentials. Newly imported accounts
 save that email binding with their account record. Provider quota remains a
 separate admission check.
 
+The native OAuth helper for protected accounts refreshes near-expiry credentials
+and can retry one provider 401 before returning a response. Grok's separately
+connected CLI account uses the original CLI credential and preserves its
+provider identity on rotation. Copilot renews its short-lived inference token
+from the original GitHub account and reports the token expiry to shared clients.
+Gemini through Antigravity delegates renewal to the original signed-in CLI.
+API keys and custom endpoints use their configured authentication. An admitted
+response may finish while the same OAuth account rotates its credential.
+
 ## Custom endpoints
 
 Custom endpoints retain private inference proxying. The original host owns the
