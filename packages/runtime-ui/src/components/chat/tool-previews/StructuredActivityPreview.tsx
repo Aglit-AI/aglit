@@ -51,20 +51,14 @@ export function GoalPreview({ args, result, response }: { args: Data; result: un
   const objective = text(response ? goal?.objective : args.objective);
   const tokens = number(goal?.tokensUsed);
   const budget = number(response ? goal?.tokenBudget : args.token_budget);
-  const seconds = number(goal?.timeUsedSeconds);
-  const status = label(response ? goal?.status : args.status);
+  const status = label(args.status);
   const remaining = number(record(data?.remainingTokens)?.remaining) ?? number(data?.remainingTokens);
   return <Body title="Goal">
-    <div className="flex flex-wrap items-center gap-2">
-      {!response ? <span className="text-[11px] font-semibold">{objective ? 'Create goal' : status ? 'Update goal' : 'Read goal'}</span> : null}
-      {status ? <Badge>{status}</Badge> : null}
-    </div>
+    {!response ? <p className="text-[11px] font-semibold">{objective ? 'Create goal' : status ? 'Update goal' : 'Read goal'}</p> : null}
     {objective ? <p className="text-[11px] leading-4">{objective}</p>
-      : <p className="text-muted-foreground">{response ? goal ? 'Objective unavailable.' : data?.goal === null ? 'No active goal.' : 'Goal details unavailable.' : status ? 'Set the goal status to ' + status + '.' : 'Read the current objective, status and recorded usage.'}</p>}
-    {(tokens !== null || budget !== null || seconds !== null) ? <dl className="grid grid-cols-3 gap-2 border-t border-border/60 pt-2">
-      {tokens !== null ? <Metric name="Tokens used" value={tokens.toLocaleString()} /> : null}
-      {budget !== null ? <Metric name="Token budget" value={budget.toLocaleString()} /> : null}
-      {seconds !== null ? <Metric name="Elapsed" value={seconds < 60 ? Math.round(seconds) + ' sec' : Math.round(seconds / 60) + ' min'} /> : null}
+      : <p className="text-muted-foreground">{response ? goal ? 'Objective unavailable.' : data?.goal === null ? 'No active goal.' : 'Goal details unavailable.' : status ? 'Set the goal status to ' + status + '.' : 'Read the current objective.'}</p>}
+    {budget !== null ? <dl className="border-t border-border/60 pt-2">
+      <Metric name="Token budget" value={budget.toLocaleString()} />
     </dl> : null}
     {tokens !== null && budget !== null && budget > 0 ? <div>
       <div role="progressbar" aria-label="Token budget used" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={Math.min(tokens, budget)} className="h-1.5 overflow-hidden rounded bg-neutral-200">
