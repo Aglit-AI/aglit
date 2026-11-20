@@ -109,6 +109,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
+      fullScreen={!audit}
       headerExtra={!isFileActivity && !isEndedNativeStream && stream.windowId ? (
         <button
           type="button"

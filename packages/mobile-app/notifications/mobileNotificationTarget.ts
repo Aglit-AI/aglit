@@ -225,16 +225,18 @@ export function prepareMobileNotificationChatRequest(
   );
 }
 
-/** The OS foregrounds the app for both actions. Open before starting network I/O. */
+/** Inline replies send without replacing the user's current chat or viewport. */
 export async function dispatchMobileNotificationChatAction(
   action: OpenChatAction | ReplyChatAction,
   open: (target: NotificationChatTarget, followUp: string | null) => void,
   send: (reply: ReplyChatAction) => Promise<void>
 ): Promise<boolean> {
-  const followUp = action.kind === 'open' ? action.followUp : null;
-  open(action.target, followUp);
-  if (action.kind === 'reply') await send(action);
-  return Boolean(followUp);
+  if (action.kind === 'reply') {
+    await send(action);
+    return false;
+  }
+  open(action.target, action.followUp);
+  return Boolean(action.followUp);
 }
 
 export function buildMobileNotificationSessionSnapshot(

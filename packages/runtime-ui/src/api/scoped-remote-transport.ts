@@ -1,3 +1,4 @@
+import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { getApiUrl } from '../config/api';
 import type { SessionConversation } from '@aglit-ai/types';
 import { getRemoteSessionClientId } from '../config/api-auth-storage';
@@ -230,7 +231,7 @@ async function authenticate(
     const requestNonce = body ? createRemoteBootstrapNonce() : null;
     const response = await fetch(endpoint, {
       method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
-      credentials: 'include', signal: AbortSignal.timeout(30_000),
+      credentials: browserAccountServerRequestCredentials(), signal: AbortSignal.timeout(30_000),
       headers: { ...publicHeaders(), 'Content-Type': 'application/json',
         'X-Aglit-Client-Instance': clientInstanceId,
         ...(requestNonce ? { 'X-Aglit-Bootstrap-Version': '2', 'X-Aglit-Bootstrap-Nonce': requestNonce } : {}),
@@ -418,7 +419,7 @@ async function requestScopedRemote<T>(
     method,
     ...remoteRequestPriority(path),
     headers,
-    credentials: 'include',
+    credentials: browserAccountServerRequestCredentials(),
     signal: options?.signal,
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),

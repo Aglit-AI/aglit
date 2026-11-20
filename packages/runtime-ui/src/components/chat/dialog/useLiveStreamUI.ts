@@ -201,6 +201,10 @@ export function useLiveStreamUI({
           typeof snapshot.desktopPlatform === 'string' ? snapshot.desktopPlatform : undefined,
         appId,
         appName,
+        displayId:
+          typeof snapshot.displayId === 'number' && Number.isFinite(snapshot.displayId)
+            ? snapshot.displayId
+            : undefined,
         appIcon: typeof snapshot.appIcon === 'string' ? snapshot.appIcon : null,
         windowId:
           typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0
@@ -229,6 +233,10 @@ export function useLiveStreamUI({
             ? snapshot.updatedAt
             : timestamp,
         status: normalizedStatus,
+        targetAvailability:
+          snapshot.targetAvailability === 'available' || snapshot.targetAvailability === 'unavailable'
+            ? snapshot.targetAvailability
+            : undefined,
         frames: Array.isArray(snapshot.frames) ? (snapshot.frames as LiveStream['frames']) : [],
         annotations: Array.isArray(snapshot.annotations)
           ? (snapshot.annotations as LiveStream['annotations'])

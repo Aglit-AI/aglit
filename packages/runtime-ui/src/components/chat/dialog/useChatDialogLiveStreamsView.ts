@@ -78,7 +78,7 @@ export const mergeLiveStreamsWithRetainedVisuals = (
   retainedVisualStreams.forEach(retainedStream => {
     const identity = `${retainedStream.sessionId ?? 'unknown-session'}:${retainedStream.streamId}`;
     const currentStream = mergedByIdentity.get(identity);
-    if (!currentStream || (!isStreamRunning(currentStream) && isStreamRunning(retainedStream))) {
+    if (!currentStream || (currentStream.targetAvailability !== 'unavailable' && !isStreamRunning(currentStream) && isStreamRunning(retainedStream))) {
       mergedByIdentity.set(identity, retainedStream);
     }
   });

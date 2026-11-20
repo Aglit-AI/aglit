@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { readStreamTargetAvailability } from '../services/live-stream/stream-target-availability';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -618,6 +619,14 @@ const mergeSnapshotsAcrossAgents = async (
       candidateEmployeeId,
       sessionId
     );
+    await Promise.all(Object.entries(snapshots).map(async ([streamId, snapshotValue]) => {
+      const snapshot = snapshotValue as LiveStream;
+      const targetAvailability = await readStreamTargetAvailability(snapshot);
+      if (targetAvailability && targetAvailability !== snapshot.targetAvailability) {
+        snapshots[streamId] = { ...snapshot, targetAvailability };
+        liveStreamStateService.persistLiveStreamSnapshot(candidateEmployeeId, sessionId, streamId, snapshots[streamId]);
+      }
+    }));
     for (const [streamId, snapshotValue] of Object.entries(snapshots)) {
       const incoming = snapshotValue as LiveStream;
       const mergeKey = snapshotMergeKey(incoming, streamId);

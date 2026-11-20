@@ -1,6 +1,6 @@
 import type { executeTool } from '../../hooks/useToolsAPI';
 import type { requestScopedRemoteRaw } from '../../api/scoped-remote-request';
-import { compilePipelineConfig } from '../../../dist/management/pipeline-config.js';
+import { compilePipelineConfig, pipelineStages } from '../../../dist/management/pipeline-config.js';
 import { proofImageReference, readPipelineProof } from './proof';
 import type { PipelineRunnerActivityView } from './contracts';
 import { parseSessionAssetReference, buildEmployeeChatPath } from '@aglit-ai/types';
@@ -285,7 +285,7 @@ async function aggregate(options?: RefreshOptions) {
             const latest = pipeline.currentRun;
             const projected = project(device, pipeline, latest, aggregateEpoch);
             views.set(key, { definition: { id: key, name: pipeline.name, description: pipelineDescription(device, pipeline),
-              packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : (latest?.config || pipeline.config).stages,
+              packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: projected.configurationError ? [] : pipelineStages(latest?.config || pipeline.config),
               targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
               reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable || projected.configurationError ? 'unknown' : projected.run?.status || 'queued',
               ...((pipeline.configurationError || projected.configurationError) ? {configurationError:String(pipeline.configurationError || projected.configurationError).slice(0,2000)} : {}),

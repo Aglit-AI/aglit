@@ -23,6 +23,8 @@ interface SharedKeychainModuleInterface {
   clearNotificationTrust(): Promise<boolean>;
   activateNotificationAccount?(userEmail: string): Promise<boolean>;
   setNotificationKeyFingerprint(publicKeyBase64: string): Promise<boolean>;
+  verifyNotificationPayload?(encryptedPayload: string): Promise<string | null>;
+  pendingNotificationActions?(): Promise<NotificationResponse[]>;
   pendingNotificationApprovals?(): Promise<NotificationResponse[]>;
   notificationApprovalDeadline?(key: string): Promise<number | null>;
   finishNotificationApproval?(key: string): Promise<void>;

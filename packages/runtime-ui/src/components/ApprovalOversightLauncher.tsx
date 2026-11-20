@@ -42,7 +42,7 @@ export function ApprovalOversightLauncher({
         }}
       >
         <Bell size={16} aria-hidden="true" />
-        <CountBadge count={actionCount ?? 0} className="absolute -right-1 -top-1" />
+        <CountBadge count={actionCount ?? 0} className="aglit-notification-count-badge absolute -right-1 -top-1" />
       </button>
       {open && <ApprovalOversightDialog
         key={scope}

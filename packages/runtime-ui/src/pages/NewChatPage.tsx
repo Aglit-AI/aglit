@@ -9,6 +9,7 @@ import { reportDevVoice } from '../utils/devVoiceDiagnostics';
 import { getMobileVoiceLaunchScope, rememberMobileVoiceLaunch } from '../utils/mobileVoiceLaunch';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { ActivityStreamDialog } from '@/components/chat/dialog/ActivityStreamDialog';
+import { desktopStreamForTarget } from '../components/chat/live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '@/components/chat/multi-chat/streamAuditNavigation';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
@@ -2523,22 +2524,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
             deviceId: selectedLiveStreamDeviceId,
             onFocused: () => {
               if (streamTileOpenRequest.current !== request) return;
+              const desktop = desktopStreamForTarget(selectedStream, desktopLiveStream);
+              if (openNativeMobileDesktop(desktop)) return;
               setDesktopOverlay({
-                stream: selectedStream,
+                stream: desktop,
                 sessionId: targetSessionId,
                 employeeId: selectedStream.employeeId || stableSessionLaunchEmployeeId,
                 deviceId: selectedLiveStreamDeviceId,
               });
             },
             onOpenAudit: openAudit,
+            onFocusError: showError,
           });
           return;
         }
         if (isDesktopLiveStream(selectedStream)) {
+          if (selectedStream.targetAvailability === 'unavailable') { openAudit(); return; }
           if (openNativeMobileDesktop(selectedStream)) return;
-          if (selectedStream.status !== 'running') openAudit();
-          else setDesktopOverlay({
-            stream: selectedStream,
+          setDesktopOverlay({
+            stream: desktopStreamForTarget(selectedStream, selectedStream),
             sessionId: targetSessionId,
             employeeId: selectedStream.employeeId || stableSessionLaunchEmployeeId,
             deviceId: selectedLiveStreamDeviceId,
@@ -2553,6 +2557,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       handleFocusLiveStream,
       liveStreams,
       selectedLiveStreamDeviceId,
+      showError,
       stableSessionLaunchEmployeeId,
       streamSessionId,
     ]
@@ -4520,6 +4525,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const eventName = `aglit-session-event-${activeChatSessionId}`;
     const revealLinkedDesktop = (event: Event) => {
       const { type, streamId } = (event as CustomEvent<{ type?: string; streamId?: string }>).detail ?? {};
+      if (event.defaultPrevented) return;
+      if (type === 'live_stream_thumbnail_open' && streamId) {
+        event.preventDefault();
+        handleSelectLiveStreamTile(streamId, activeChatSessionId);
+        return;
+      }
       if (type !== 'live_stream_expand' && type !== 'live_stream_focus') return;
       const terminal = Object.values(allLiveStreamMaps[activeChatSessionId] ?? {}).find(stream =>
         stream.streamId === streamId && isTerminalLikeLiveStream(stream) &&
@@ -4549,6 +4560,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeChatEmployeeId,
     allLiveStreamMaps,
     runtimeDeviceId,
+    handleSelectLiveStreamTile,
   ]);
   const participantDesktopOpen =
     participantDesktopOpenScope === participantDesktopScope && Boolean(compactDesktopStream);

@@ -10,6 +10,21 @@ class SharedKeychainModule(private val reactContext: ReactApplicationContext) :
 
   override fun getName(): String = "SharedKeychainModule"
 
+  // Background Reply may only consume an envelope accepted by the same native
+  // account/trust boundary that controls notification presentation.
+  @ReactMethod
+  fun verifyNotificationPayload(encryptedPayload: String, promise: Promise) {
+    if (encryptedPayload.length > 16384) { promise.resolve(null); return }
+    try {
+      val envelope = org.json.JSONObject(encryptedPayload)
+      val payload = AglitNotificationCrypto.verifyAndDecrypt(reactContext, envelope)
+      if (payload != null) {
+        payload.put("deviceId", envelope.getJSONObject("authentication").getString("sourceDeviceId"))
+      }
+      promise.resolve(payload?.toString())
+    } catch (_: Exception) { promise.resolve(null) }
+  }
+
   @ReactMethod
   fun setNotificationKeyFingerprint(publicKeyBase64: String, promise: Promise) {
     if (EncryptionKeyStore.storeNotificationKeyFingerprint(reactContext, publicKeyBase64)) promise.resolve(true)

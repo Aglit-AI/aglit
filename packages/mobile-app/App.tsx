@@ -2526,7 +2526,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           const awaitingReply = await dispatchMobileNotificationChatAction(action, openNotificationChat, async reply => {
             const request = prepareMobileNotificationChatRequest(remoteRuntimeClient, reply);
             const result = await postActionRequest(reply.target, request);
-            if (result.error || result.success === false || (result.sessionId && result.sessionId !== reply.target.sessionId)) {
+            if (result.error || result.success !== true || result.sessionId !== reply.target.sessionId) {
               throw new Error('The runtime did not accept the notification reply for this chat');
             }
             console.log('[Notifications] Sent native reply', { sessionId: reply.target.sessionId });
@@ -2575,17 +2575,33 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
       // The native computer registry accepts local receipts through its own listener.
       if (isNativeTaskNotification(response.notification.request.content.data)) return;
+      // Use the same durable claim/send ledger for Expo's foreground listener,
+      // cached response and the headless task; none of them navigate the UI.
+      if (Platform.OS === 'android' && response.actionIdentifier === 'reply' &&
+          SharedKeychainModule?.verifyNotificationPayload) {
+        try {
+          const { handleAndroidNotificationReply } = require('./notifications/androidNotificationReplyRuntime') as
+            typeof import('./notifications/androidNotificationReplyRuntime');
+          await handleAndroidNotificationReply(response);
+        } catch {
+          console.warn('[Notifications] Android background Reply failed');
+        } finally {
+          await Notifications.clearLastNotificationResponseAsync();
+        }
+        return;
+      }
       const responseKey = buildMobileNotificationResponseKey(response);
       const inFlightKey = responseKey ?? response.notification.request.identifier;
       if (notificationResponsesInFlightRef.current.has(inFlightKey)) return;
       notificationResponsesInFlightRef.current.add(inFlightKey);
-      const isNativeApproval = Platform.OS === 'ios' && responseKey &&
-        (response.actionIdentifier === 'approve' || response.actionIdentifier === 'reject') &&
+      const isNativeBackgroundAction = Platform.OS === 'ios' && responseKey &&
+        (response.actionIdentifier === 'approve' || response.actionIdentifier === 'reject' ||
+          (response.actionIdentifier === 'reply' && SharedKeychainModule?.pendingNotificationActions)) &&
         SharedKeychainModule?.notificationApprovalDeadline && SharedKeychainModule.finishNotificationApproval;
       let waitingForScope = false;
       try {
         let approvalDeadline: number | undefined;
-        if (isNativeApproval) {
+        if (isNativeBackgroundAction) {
           const deadline = await SharedKeychainModule?.notificationApprovalDeadline?.(responseKey);
           if (!deadline || deadline <= Date.now()) {
             await Notifications.clearLastNotificationResponseAsync();
@@ -2617,7 +2633,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             waitingForScope = true;
             // A background launch has no foreground roster refresh. Fetch
             // the authenticated inventory once after session restoration.
-            if (isNativeApproval && account && remoteAuthBootstrapReady && !isRestoringSession &&
+            if (isNativeBackgroundAction && account && remoteAuthBootstrapReady && !isRestoringSession &&
                 !isPublicLoginRequired && notificationCatalogRef.current.accountId !== account && !pending.requestedInventory) {
               pending.requestedInventory = true;
               void loadRemoteDevices();
@@ -2653,7 +2669,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         notificationResponsesInFlightRef.current.delete(inFlightKey);
         if (!waitingForScope) {
           pendingNotificationResponsesRef.current.delete(inFlightKey);
-          if (isNativeApproval && responseKey) {
+          if (isNativeBackgroundAction && responseKey) {
             await SharedKeychainModule?.finishNotificationApproval?.(responseKey).catch(() => {});
           }
         }
@@ -2676,7 +2692,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       if (response) void handleResponseOnce(response);
     });
     // Expo's foreground listener can miss a response on a cold iOS launch.
-    void SharedKeychainModule?.pendingNotificationApprovals?.().then(responses => {
+    const pendingNativeActions = SharedKeychainModule?.pendingNotificationActions ??
+      SharedKeychainModule?.pendingNotificationApprovals;
+    void pendingNativeActions?.().then(responses => {
       for (const response of responses) void handleResponseOnce(response);
     }).catch(() => {});
 

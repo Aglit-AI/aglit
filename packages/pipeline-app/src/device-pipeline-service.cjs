@@ -13,7 +13,7 @@ const {promisify} = require('node:util');
 const {StringDecoder} = require('node:string_decoder');
 const execFileAsync=promisify(execFile);
 const exec=(command,args,options={})=>execFileAsync(command,args,{env:sessionCommandEnvironment({environment:process.env}),...options});
-const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const {compilePipelineFile} = require('./pipeline-config.cjs');
 const {admitAgentAcceptance,candidateForWorkflow}=require('./pipeline-agent-acceptance.cjs');
 const {stepRepair,isRepairActive}=require('./pipeline-automatic-repair.cjs');
 const resourceRepair=require('./device-pipeline-resource-repair.cjs');
@@ -233,10 +233,13 @@ function createDevicePipelineService(options = {}) {
     if (configs.length > 64) throw Error('Repository exceeds pipeline limit');
     const errors=[], found=[];
     for (const configPath of configs) {
-      const id = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
+      const fileId = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
+      let id = fileId;
       try {
         const raw = await source(record,configPath,commit);
-        const plan = compilePipelineConfig(yaml(raw));
+        // A listed pipeline's identity includes its list id; a single-pipeline file keeps its original identity.
+        for (const plan of compilePipelineFile(yaml(raw))) {
+        id = plan.id === null ? fileId : 'pipeline-' + digest(record.id + '\0' + configPath + '\0' + plan.id).slice(0,32);
         const packagePath = path.posix.dirname(path.posix.dirname(configPath));
         const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
         const manifest = files.includes(manifestFile) ? JSON.parse(await source(record,manifestFile,commit)) : {};
@@ -252,9 +255,10 @@ function createDevicePipelineService(options = {}) {
           if (node.command && !node.shellCommand && typeof commandManifest.scripts?.[node.command] !== 'string')
             throw Error('Missing package script: ' + scriptKey(node));
         }
-        found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
+        found.push({id,repositoryId:record.id,name:plan.name,packageName:manifest.name || plan.name,
           packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
           sourcePaths:['.'],status:'idle',updatedAt:now()});
+        }
       } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (!preview && state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
     }
     // Only absence from a complete immutable tree retires a definition. A
@@ -262,7 +266,8 @@ function createDevicePipelineService(options = {}) {
     for (const old of (preview?[]:Object.values(state.pipelines)).filter(value=>value.repositoryId===record.id)) {
       if (!found.some(value=>value.id===old.id)) {
         old.status='configuration-error'; delete old.pendingSourceCommit;
-        if (!configs.includes(old.configPath)) {
+        // A valid file that no longer lists this pipeline removed it, as does a deleted file.
+        if (!configs.includes(old.configPath) || !errors.some(error=>error.configPath===old.configPath)) {
           old.removedSourceCommit=commit;
           old.configurationError='Pipeline configuration removed from repository';
         } else {

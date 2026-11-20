@@ -185,7 +185,7 @@ export class CodexNativeControlService {
   async endRegistryStream(context: NativeControlContext, streamId: string): Promise<void> {
     const state = this.state(context);
     const target = [...state.targets.values()].find(target => target.streamId === streamId);
-    if (target) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
+    if (target) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true, false));
   }
 
   /** A confirmed native close retires focus while retaining the stream's last frame. */
@@ -312,6 +312,7 @@ export class CodexNativeControlService {
         throw error;
       }
     } else throw new Error('Native stream has no exact supported focus target.');
+    await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now()));
     return { success: true, streamId, appId: target.appId, windowId: target.windowId,
       appIcon: target.appIcon ?? nativeControlPresentationIcon(target.streamType === 'browser'), focusSupported:true,
       ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
@@ -356,7 +357,7 @@ export class CodexNativeControlService {
   }
 
   private snapshot(context: NativeControlContext, target: CodexNativeTarget,
-    timestamp: number, proof?: string, ended = false): LiveStream {
+    timestamp: number, proof?: string, ended = false, targetUnavailable = ended): LiveStream {
     return {
       employeeId: context.employeeId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
@@ -366,6 +367,7 @@ export class CodexNativeControlService {
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
       url: target.url, tabUrl: target.url, timestamp, updatedAt: timestamp,
       status: ended ? 'ended' : 'running',
+      targetAvailability: targetUnavailable ? 'unavailable' : 'available',
       ...(proof ? { frames: [{ type: 'visual', path: proof, timestamp }] } : {}),
     };
   }

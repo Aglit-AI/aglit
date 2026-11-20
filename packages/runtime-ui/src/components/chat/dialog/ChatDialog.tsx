@@ -114,6 +114,7 @@ import {
 } from '../live-stream/persistentLiveStreamSelection';
 import { useAssignedStreamDevices } from '../live-stream/useAssignedStreamDevices';
 import { desktopStreamTransitionName } from '../multi-chat/chatPresentationTransition';
+import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
@@ -6962,7 +6963,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (thumbnailOpenRequest.current === request) setActivityDialogStream(stream);
       };
       if (!streamOwner && effectiveRemoteDeviceId) {
-        openAudit();
+        if (stream.targetAvailability === 'unavailable') openAudit();
+        else showInfo('The live target device is unavailable. Reconnect it and try again.');
         return;
       }
       const openDesktop = (target: LiveStream) => {
@@ -6972,21 +6974,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // the overlay. Selecting the outer stage can navigate away from this chat.
         setLiveDialogStream({ ...target, sessionId: target.sessionId || targetSessionId });
       };
-      const reconnectDesktop = () => {
-        if (openNativeMobileDesktop(stream)) return;
-        setActivityDialogStream(null);
-        setHasExplicitPublicStreamExpansion(true);
-        onRequestStreamSelect?.();
-        if (isDesktopSplitLayout) setIsSplitStreamPaneCollapsed(false);
-        void handleOpenComputer({
-          targetSessionId,
-          ensureOpen: true,
-          onUnavailable: openAudit,
-        }).catch(openAudit);
-      };
       if (clickAction === 'open-desktop-fullscreen') {
-        if (isStreamRunning(stream)) openDesktop(stream);
-        else reconnectDesktop();
+        if (stream.targetAvailability === 'unavailable') openAudit();
+        else openDesktop(desktopStreamForTarget(stream, stream));
         return;
       }
       if (clickAction === 'focus-target') {
@@ -7002,9 +6992,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onFocused: () => {
             if (thumbnailOpenRequest.current !== request) return;
             setActivityDialogStream(null);
-            setLiveDialogStream({ ...stream, sessionId: targetSessionId });
+            openDesktop(desktopStreamForTarget({ ...stream, sessionId: targetSessionId }, desktopStream));
           },
           onOpenAudit: openAudit,
+          onFocusError: showInfo,
         });
       }
     },
@@ -7018,8 +7009,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onRequestStreamSelect,
       openLiveStreamWithTracking,
       sharedParticipants,
+      showInfo,
     ]
   );
+
+  useEffect(() => {
+    const openThumbnail = (event: Event) => {
+      const detail = (event as CustomEvent<{ type?: string; streamId?: string }>).detail;
+      if (event.defaultPrevented || detail?.type !== 'live_stream_thumbnail_open') return;
+      const stream = orderedStreams.find(value => value.streamId === detail.streamId);
+      if (!stream) return;
+      event.preventDefault();
+      handleCollapsedPreviewExpand(stream.sessionId || sessionId || '', stream);
+    };
+    const sessions = new Set([sessionId, ...orderedStreams.map(stream => stream.sessionId)].filter((id): id is string => Boolean(id)));
+    for (const id of sessions) window.addEventListener(`aglit-session-event-${id}`, openThumbnail);
+    return () => { for (const id of sessions) window.removeEventListener(`aglit-session-event-${id}`, openThumbnail); };
+  }, [sessionId, orderedStreams, handleCollapsedPreviewExpand]);
 
   const terminalStreamsForChat = useMemo(
     () =>

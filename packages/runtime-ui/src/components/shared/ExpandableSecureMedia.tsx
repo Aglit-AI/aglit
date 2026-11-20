@@ -161,6 +161,8 @@ export interface ExpandableSecureImageProps extends SecureImageProps {
   containerClassName?: string;
   /** Terminal output remains readable; its bounded thumbnail clips excess rows. */
   thumbnailMode?: 'contain' | 'terminal';
+  /** Return true when a live target owner handled the thumbnail click. */
+  onOpen?: () => boolean;
   /** Optional focus action in the enlarged preview dialog. */
   onActivate?: () => void | Promise<void>;
 }
@@ -172,6 +174,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   className,
   containerClassName,
   thumbnailMode = 'contain',
+  onOpen,
   onActivate,
   loading = 'lazy',
   fallback = <span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />,
@@ -206,7 +209,7 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       onClick={event => {
         event.preventDefault();
         event.stopPropagation();
-        openExpandableMediaDialog({ src, kind: 'image', title, onFocus: onActivate });
+        if (!onOpen?.()) openExpandableMediaDialog({ src, kind: 'image', title, onFocus: onActivate });
       }}
       aria-label={`Expand preview: ${title}`}
     >

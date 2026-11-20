@@ -28,7 +28,7 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-management-types-
       packages: 'external', platform: 'neutral', format: 'esm', target: 'es2022',
     });
     await esbuild.build({
-      stdin: { contents: `export { compilePipelineConfig, parsePipelineConfig } from ${JSON.stringify(path.join(root, '../pipeline-app/src/pipeline-config.cjs'))};`, resolveDir: root },
+      stdin: { contents: `export { compilePipelineConfig, parsePipelineConfig, pipelineStages } from ${JSON.stringify(path.join(root, '../pipeline-app/src/pipeline-config.cjs'))};`, resolveDir: root },
       outfile: path.join(output, 'pipeline-config.js'), bundle: true,
       platform: 'browser', format: 'esm', target: 'es2022',
     });

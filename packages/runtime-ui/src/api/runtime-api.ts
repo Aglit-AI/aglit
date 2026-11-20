@@ -312,13 +312,14 @@ import {
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../utils/symmetricCrypto';
 
+import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 type EncryptedPayloadEnvelope = publicApiClient.EncryptedPayloadEnvelope;
 export type RuntimeEncryptedPayloadEnvelope = EncryptedPayloadEnvelope;
 
 const runtimePublicApiClient = publicApiClient.createPublicApiClient({
   baseUrl:
     getPublicAppOrigin(),
-  credentials: 'include',
+  fetch: (input, init) => fetch(input, { ...init, credentials: browserAccountServerRequestCredentials() }),
   security: {
     verifyDeviceIdentity: verifyRemoteBootstrapIdentity,
     onAuthenticatedBootstrapCommitted: (bootstrap, clientEncryptionPublicKey) =>
@@ -646,7 +647,7 @@ const repairPublicCsrfCookie = (): Promise<boolean> => {
   if (!publicCsrfRepairInflight) {
     publicCsrfRepairInflight = fetch(new URL('/api/users/me', getPublicAppOrigin()), {
       method: 'GET',
-      credentials: 'include',
+      credentials: browserAccountServerRequestCredentials(),
       cache: 'no-store',
       headers: { Accept: 'application/json', ...getRemotePublicApiAuthHeaders() },
     })
@@ -1705,7 +1706,7 @@ const repairRemoteSessionAuth = async (
       request: async (authBody, { requestNonce }) => {
         const response = await fetch(buildUrlForContext(context, authPath), {
           method: 'POST',
-          credentials: 'include',
+          credentials: browserAccountServerRequestCredentials(),
           // Repair is shared across callers, but its network read must not outlive
           // the bounded outer auth check or hold the cross-tab repair lock forever.
           signal: AbortSignal.timeout(15_000),
@@ -2397,7 +2398,7 @@ const makeRequest = async <T>(
       ...remoteRequestPriority(path),
       headers,
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
-      credentials: 'include',
+      credentials: browserAccountServerRequestCredentials(),
       ...(options?.cache ? { cache: options.cache } : {}),
       ...(options?.signal ? { signal: options.signal } : {}),
     });
@@ -3099,7 +3100,7 @@ const makeRawRequest = async (
     ...remoteRequestPriority(path),
     headers,
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
-    credentials: 'include',
+    credentials: browserAccountServerRequestCredentials(),
     ...(options?.cache ? { cache: options.cache } : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
   });

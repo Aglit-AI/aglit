@@ -4,7 +4,7 @@
   "private": true,
   "main": "./index.js",
   "expo": {
-    "autolinking": { "exclude": ["expo-iap"] }
+    "autolinking": { "exclude": ["expo-iap"], "ios": { "exclude": ["expo-iap", "expo-task-manager"] } }
   },
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
   "scripts": {
@@ -98,6 +98,7 @@
     "expo-notifications": "~0.32.13",
     "expo-secure-store": "~15.0.0",
     "expo-status-bar": "~3.0.8",
+    "expo-task-manager": "~14.0.9",
     "expo-updates-interface": "~2.0.0",
     "expo-web-browser": "~15.0.0",
     "i18next": "^24.2.3",

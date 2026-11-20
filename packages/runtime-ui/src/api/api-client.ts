@@ -1,3 +1,4 @@
+import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { resolvePublicAccountOrigin } from '../config/publicAccountOrigin';
 import { isPrivateNativeRuntimeView } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
@@ -75,7 +76,7 @@ class ApiClient {
   private static readonly REMOTE_SESSION_HEADER = 'x-aglit-public-chat-session';
   private publicApiClient = createPublicApiClient({
     baseUrl: resolvePublicApiBaseUrl(),
-    credentials: 'include',
+    fetch: (input, init) => fetch(input, { ...init, credentials: browserAccountServerRequestCredentials() }),
     resolveHeaders: () => getRemotePublicApiAuthHeaders(),
   });
 
@@ -147,7 +148,7 @@ class ApiClient {
       const response = await fetch(this.getApiUrl(authPath), {
         method: 'GET',
         headers,
-        credentials: 'include',
+        credentials: browserAccountServerRequestCredentials(),
       });
       if (!response.ok) {
         return false;

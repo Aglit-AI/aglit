@@ -1836,6 +1836,7 @@ export class StreamStateRepository {
       const existingMetadata = existing as LiveStream & { displayName?: unknown; alias?: unknown };
       const next: LiveStream = {
         streamId: normalizedStreamId,
+        targetAvailability: update.targetAvailability ?? existing.targetAvailability,
         ...(update.captureTransport === 'native-screenshot-frames' ||
             existing.captureTransport === 'native-screenshot-frames'
           ? { captureTransport: 'native-screenshot-frames' as const } : {}),

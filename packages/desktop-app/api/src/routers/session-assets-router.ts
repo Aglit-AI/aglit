@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { parseSessionAssetReference } from '@aglit-ai/types';
+import { parseSessionAssetReference, type LiveStream } from '@aglit-ai/types';
+import { readStreamTargetAvailability } from '../services/live-stream/stream-target-availability';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
@@ -1040,6 +1041,17 @@ const loadMergedLiveStreamState = async (
   if (!foundAny) {
     return null;
   }
+
+  await Promise.all(Array.from(merged.entries()).map(async ([mergeKey, snapshot]) => {
+    const targetAvailability = await readStreamTargetAvailability(snapshot as LiveStream);
+    if (targetAvailability && targetAvailability !== snapshot.targetAvailability) {
+      const updated = { ...snapshot, targetAvailability };
+      merged.set(mergeKey, updated);
+      if (typeof snapshot.streamId === 'string') {
+        liveStreamStateService?.persistLiveStreamSnapshot(requestedEmployeeId, sessionId, snapshot.streamId, updated as LiveStream);
+      }
+    }
+  }));
 
   const normalized = Array.from(merged.entries()).flatMap(([mergeKey, snapshot]) => {
     const normalizedSnapshot = normalizeSnapshotForRequest(

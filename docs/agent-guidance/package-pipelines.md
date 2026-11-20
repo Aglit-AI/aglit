@@ -254,32 +254,43 @@ Record the actual Pipeline run, canary build and evidence after activation.
 
 ## Pipeline definition
 
-Stages run in order. A `parallel` entry runs its named branches independently.
-The next stage waits for all branches. Use stable IDs within each branch.
+A `pipelines.yaml` defines one pipeline (`name` + `stages`) or a list of them
+(`pipelines:`). Each pipeline is a straight sequence: stages run in order, and a
+stage's workflows run after it and before the next stage. Independent targets,
+such as iOS and Android, are separate pipelines in the same file, so one
+platform's failure never blocks the other. A listed pipeline's `id` prefixes its
+step keys (`ios/build`), which name its work folders and native inputs.
 
 ```yaml
 version: 1
-name: Mobile
-stages:
-  - parallel:
-      ios:
-        - id: build
-          command: pnpm run build:ios
-          employeeId: 00000000-0000-4000-8000-000000000001
-        - id: testflight
-          command: pnpm run deploy:testflight
-          workflows:
-            - id: acceptance
-              task:
-                employeeId: 00000000-0000-4000-8000-000000000002
-                message: Open the deployed app and verify sign-in.
-      android:
-        - id: build
-          command: pnpm run build:android
-          employeeId: 00000000-0000-4000-8000-000000000003
-        - id: internal
-          command: pnpm run deploy:internal
+pipelines:
+  - id: ios
+    name: Mobile (iOS)
+    stages:
+      - id: build
+        command: pnpm run build:ios
+        employeeId: 00000000-0000-4000-8000-000000000001
+      - id: testflight
+        command: pnpm run deploy:testflight
+        workflows:
+          - id: acceptance
+            task:
+              employeeId: 00000000-0000-4000-8000-000000000002
+              message: Open the deployed app and verify sign-in.
+  - id: android
+    name: Mobile (Android)
+    stages:
+      - id: build
+        command: pnpm run build:android
+        employeeId: 00000000-0000-4000-8000-000000000003
+      - id: internal
+        command: pnpm run deploy:internal
 ```
+
+`parallel` is being retired: listed pipelines reject it, and existing
+single-pipeline files keep it only until the controllers that parse them (the
+Staging app on the repository's controller device) run a release that reads
+`pipelines:`. Then the files move to lists and `parallel` is removed.
 
 Each stage or attached workflow has one literal `command` or `task`. A command
 can inherit its employee from the preceding stage in the branch, or from its

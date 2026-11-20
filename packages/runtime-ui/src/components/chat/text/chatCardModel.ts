@@ -34,6 +34,34 @@ export function getChatCardKind(message: Message): ChatCardKind {
 export const isAgentOutputCard = (kind: ChatCardKind): boolean =>
   kind === 'reply' || kind === 'speech' || kind === 'clarification';
 
+export const isStandaloneActivityCard = (item: TextChatTimelineItem): boolean =>
+  item.type === 'agent-hint' ||
+  (item.type === 'message' && getChatCardKind(item.data) === 'todo-completion');
+
+export function keepAgentActivityTogether(items: TextChatTimelineItem[]): TextChatTimelineItem[] {
+  const ordered: TextChatTimelineItem[] = [];
+  let notices: TextChatTimelineItem[] = [];
+  let inAgentActivity = false;
+  for (const item of items) {
+    if (isStandaloneActivityCard(item)) {
+      (inAgentActivity ? notices : ordered).push(item);
+      continue;
+    }
+    const kind = item.type === 'message' ? getChatCardKind(item.data) : null;
+    const continuesAgentActivity =
+      kind === 'progress' || kind === 'thought' ||
+      (kind === 'reply' && Boolean(item.data.tools?.length));
+    if (!continuesAgentActivity && notices.length) {
+      ordered.push(...notices);
+      notices = [];
+    }
+    ordered.push(item);
+    inAgentActivity = continuesAgentActivity || kind === 'reply';
+  }
+  ordered.push(...notices);
+  return ordered;
+}
+
 /** Spoken/output messages are causal boundaries: later thoughts stay below them. */
 export function groupChatCards(
   items: TextChatTimelineItem[],
@@ -106,8 +134,8 @@ export function groupChatCards(
     );
     segment = [];
   };
-  for (const item of items) {
-    if (item.type !== 'message' || item.data.role !== 'assistant') {
+  for (const item of keepAgentActivityTogether(items)) {
+    if (item.type !== 'message' || item.data.role !== 'assistant' || isStandaloneActivityCard(item)) {
       flush();
       result.push(item);
       continue;

@@ -22,6 +22,7 @@ type ChatSurfaceDialogProps = {
   headerExtra?: ReactNode;
   children: ReactNode;
   fitContent?: boolean;
+  fullScreen?: boolean;
 };
 
 export const ChatSurfaceDialog = memo(function ChatSurfaceDialog({
@@ -31,6 +32,7 @@ export const ChatSurfaceDialog = memo(function ChatSurfaceDialog({
   headerExtra,
   children,
   fitContent = false,
+  fullScreen = false,
 }: ChatSurfaceDialogProps) {
   return (
     <Dialog
@@ -39,6 +41,7 @@ export const ChatSurfaceDialog = memo(function ChatSurfaceDialog({
       title={title}
       showHeaderIcon={false}
       maxWidth="5xl"
+      fullScreen={fullScreen}
       fullScreenOnCompact
       contentScrollable={false}
       contentClassName="flex min-h-0 flex-1 flex-col p-0"
