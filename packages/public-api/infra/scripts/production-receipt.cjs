@@ -64,7 +64,8 @@ function inactiveOutput(held,args,interruptedAfter){
   // active Worker identities to remain unchanged in reconciliation.
   const assetSessionFailure=rows[1].code===10013&&rows[1].message==='A request to the Cloudflare API (/accounts/'+proof.accountId+'/workers/scripts/'+proof.bindings[0].name+'/assets-upload-session) failed.';
   const sourceCheckFailure=rows[1].code===undefined&&rows[1].message==='Running custom build `node ../../scripts/deploy/verify-public-api-release-source.cjs` failed. There are likely more logs from your build command above.';
-  const outcome=rows[1].code===10021?'rejected':assetSessionFailure||sourceCheckFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
+  // 10021: Worker validation rejected; 10055: account plan limit (e.g. variables); 10136: account cannot bind a configured resource (e.g. R2 disabled).
+  const outcome=[10021,10055,10136].includes(rows[1].code)?'rejected':assetSessionFailure||sourceCheckFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
   if(outcome===null)return null;
   proof.closed(rows[0],['type','version','wrangler_version','command_line_args','log_file_path','timestamp']);
   proof.closed(rows[1],outcome==='rejected'||assetSessionFailure?['type','version','code','message','timestamp']:['type','version','message','timestamp']);

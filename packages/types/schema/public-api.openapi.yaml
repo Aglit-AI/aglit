@@ -75,6 +75,7 @@ paths:
               properties:
                 providerId: {type: string}
                 codeChallenge: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                browserSession: {type: boolean}
       responses:
         '200':
           description: Open authorizationUrl in the system browser; poll exchange privately
@@ -87,6 +88,26 @@ paths:
                   requestId: {type: string}
                   authorizationUrl: {type: string}
                   expiresAt: {type: string}
+  /auth/native/browser-session:
+    post:
+      operationId: restoreBrowserAccountSession
+      summary: Restore a request session from the selected installation's browser cookie
+      security: []
+      responses:
+        '200':
+          description: A bounded request session for the account admitted by the browser cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessionId, csrfToken, user, expiresAt]
+                properties:
+                  sessionId: {type: string}
+                  csrfToken: {type: string}
+                  user: {$ref: '#/components/schemas/GenericObject'}
+                  expiresAt: {type: string}
+        '401':
+          description: The browser session is missing, expired, or revoked
   /auth/native/exchange:
     post:
       operationId: exchangeNativeAccountLogin
@@ -165,6 +186,7 @@ paths:
                     additionalProperties: false
                     required: [email]
                     properties:
+                      browserAccountSession: {type: boolean}
                       email:
                         type: object
                         additionalProperties: false

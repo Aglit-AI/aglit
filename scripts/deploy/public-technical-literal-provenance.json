@@ -624,6 +624,18 @@
       "matchOffset": 64,
       "matchBytes": 14,
       "matchSha256": "576350bbf710ae231252665444bb6b4b401d5a3693b5cb08160241edc5ce9abc"
+    },
+    {
+      "role": "npm-runtime-diagnostic-controller-barrier",
+      "category": "access-token",
+      "sourcePath": "packages/pipeline-app/src/device-pipeline-controls.cjs",
+      "sourceSnippet": "    ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failures[0].reason);",
+      "sourceSnippetSha256": "708ba611dcdfae1f1f881a3ca36c3cd0dadf88c433faa368fd2646b1b41074c6",
+      "context": "[\"NPM_RUNTIME_CHANNEL_UNAVAILABLE\",\"NPM_RUNTIME_QUALIFICATION_UNAVAILABLE\"].includes(",
+      "contextSha256": "d5aa3f310a5a310a8f9abd304dc88a4b072b8b255da2ef528a052106e293ca22",
+      "matchOffset": 36,
+      "matchBytes": 37,
+      "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
     }
   ]
 }

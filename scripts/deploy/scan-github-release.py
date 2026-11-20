@@ -137,6 +137,7 @@ OWNED_SOURCE_PATHS = (
     'scripts/deploy/npm-runtime-readiness.cjs',
     'scripts/deploy/npm-runtime-contract.cjs',
     'packages/types/schema/runtime-api.openapi.yaml',
+    'packages/pipeline-app/src/device-pipeline-controls.cjs',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 ICON_SOURCE_PATH = 'assets/icons/icon.icns'

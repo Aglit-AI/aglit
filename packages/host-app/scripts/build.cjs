@@ -7,19 +7,37 @@ const { spawnSync } = require('node:child_process');
 
 const repo = path.resolve(__dirname, '../../..');
 function inheritsPipelineBuild() {
+  // Report why a pipeline build did not inherit its leases; the fallback proof is far stricter.
+  const not = reason => { if (process.env.AGLIT_PIPELINE_SOURCE !== undefined) console.error('[host-build] pipeline build lease not inherited: ' + reason); return false; };
   const lane = process.env.AGLIT_PIPELINE_BUILD_LANE || '.';
   const sourceMatches = path.resolve(lane, 'reusable-v1/source') === repo ||
     process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24' && path.basename(lane) === 'h' && path.resolve(lane, 's') === repo;
-  if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT !== '1' ||
-      process.env.AGLIT_PIPELINE_SOURCE !== repo ||
-      !sourceMatches) return false;
+  if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT !== '1') return not('concurrent build admission absent');
+  if (process.env.AGLIT_PIPELINE_SOURCE !== repo) return not('pipeline source differs from this checkout');
+  if (!sourceMatches) return not('build lane differs from this checkout');
+  const root = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
+  const pid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+  if (!root || !Number.isInteger(pid) || pid < 1) return not('heavy build lease owner absent');
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(root, 'build.lease/owner.json'), 'utf8'));
+    // The pipeline's own host lease, or the native package builder's lease it takes for this build.
+    if (owner.pid !== pid || owner.family !== 'build' ||
+        !/^(?:pipeline-host-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|github-package-build)$/.test(owner.label)) return not('build lease owner differs');
+    process.kill(pid, 0);
+    return true;
+  } catch { return not('build lease owner unavailable'); }
+}
+// The native package builder (build-github-package.cjs) compiles Host under its own
+// github-package-build lease and release markers; on Windows that job does not
+// carry the pipeline variables above. Its live lease owner is the admitted owner.
+function inheritsPackageBuild() {
+  if (process.env.AGLIT_GITHUB_RELEASE !== '1' || process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'host-app') return false;
   const root = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
   const pid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
   if (!root || !Number.isInteger(pid) || pid < 1) return false;
   try {
     const owner = JSON.parse(fs.readFileSync(path.join(root, 'build.lease/owner.json'), 'utf8'));
-    if (owner.pid !== pid || owner.family !== 'build' ||
-        !/^pipeline-host-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(owner.label)) return false;
+    if (owner.pid !== pid || owner.family !== 'build' || owner.label !== 'github-package-build') return false;
     process.kill(pid, 0);
     return true;
   } catch { return false; }
@@ -37,7 +55,7 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
       (process.platform === 'darwin' && (directory.uid !== process.getuid() ||
         (directory.mode & 0o022)))) throw new Error('Owned canonical host build directory required');
   const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
-  const inheritedPipeline = inheritsPipelineBuild();
+  const inheritedPipeline = inheritsPipelineBuild() || inheritsPackageBuild();
   const inheritedWindowsQueues = process.platform === 'win32' && !inheritedPipeline &&
     (process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID !== undefined ||
       ['AGLIT_LOW_RESOURCE_LEASE_HELD', 'AGLIT_LOW_RESOURCE_ACTIVE'].some(name =>
