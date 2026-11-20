@@ -1,6 +1,8 @@
 p1_android:
   displayName: Android
-  description: Control an ADB-connected Android phone over USB or Wi-Fi debugging, not the Mac webcam. Use fill_verification_code for an already revealed original Aglit approval code and an observed focused numeric sign-in field; it transfers privately without code arguments, files, screenshots or form submission. Call action=status before asking the user to reconnect USB or grant Camera. Camera TCC and p1_camera are unrelated. Zero adb devices means USB debugging is disconnected or unauthorized, not a Camera prompt. Screenshot proof URIs are /session-assets/<employeeId>/<sessionId>/android/....
+  x_aglit_ai_retired: true
+  x_aglit_ai_replacement_tool: p1_browser_use
+  description: Retired phone tool retained only for historical audit records. Use the matching installed Aglit CLI Console sign-in flow, open Devices, select the registered Android phone, expand its viewer, and use p1_browser_use for supported controls. Native capture and input remain behind the authenticated registered viewer.
   x_aglit_ai_autoexecute:
     - status
     - list

@@ -4,6 +4,12 @@ description: Register and control phones, simulators and devices such as printer
 ---
 
 
+## Sign in and control an existing phone
+
+Use the matching installed CLI (`aglit-dev`, `aglit-staging`, or `aglit`) and inspect its `--help`. Run its documented `console` command to complete the normal account/device verification using the account signed into Computer Use. Follow the newly opened Console handoff tab with `p1_browser_use`; verify the authenticated account and original device. Do not invent an `aglit login` command or copy credentials between profiles.
+
+Open the Console Devices page, select the exact assigned physical phone, and expand its viewer before input. Use `p1_browser_use` for the visible viewer controls and supported device actions. Verify a live image and the selected identity before clicking or typing. Keep work scoped to the exact background tab. Neither legacy `p1_iphone` nor `p1_android`, including installed aliases, is an execution fallback. Native capture and input adapters remain behind the registered viewer.
+
 ## CLI device registration
 
 Run on the original computer hosting the phone, simulator/emulator or control app. Select the matching installed profile: `aglit-dev` for source Dev, `aglit-staging` for Staging, or `aglit` for production. Check `--help` first; both the CLI and its running Computer Use runtime must support these commands. An older runtime must be updated through its normal owner-controlled updater, not replaced with another identity.
@@ -37,7 +43,7 @@ Read the installed schema, then use `p1_employee` with `action: list_devices` to
 
 In the employee's Agent Settings → Equipment, use Phone or existing simulator for native devices, or expand Register another device to register a live control interface for another peripheral as described below. Both UI flows use the same p1_employee service on the original control host. Registration does not boot a simulator or reserve input. In a chat, use the Assigned device menu to switch the existing viewer between the computer and a registered device. Offline devices must be started on their original host before viewing. A screenshot-capable simulator can remain view-only until input is configured.
 
-Control phones and simulators through the authenticated Console browser viewer for the exact registered device. The standalone p1_iphone agent tool is retired. Use the installed Aglit CLI for its documented setup, status and Console launch commands; discover supported commands with --help. Do not invent phone CLI input commands or add desktop device-switching logic. Keep native phone capture and input behind the existing registered viewer transport. Devices declare supported desktop events: click, drag, scroll, type and key; toolbar buttons declare their label, icon and key event. The same UI dispatches those events to the existing backend. Unsupported inputs stay unavailable. Current viewer pinch zooms the image locally; it does not provide native multitouch.
+Control phones and simulators through the authenticated Console browser viewer for the exact registered device. The standalone p1_iphone and p1_android agent tools are retired. Use the installed Aglit CLI for its documented setup, status and Console launch commands; discover supported commands with --help. Do not invent phone CLI input commands or add desktop device-switching logic. Keep native phone capture and input behind the existing registered viewer transport. Devices declare supported desktop events: click, drag, scroll, type and key; toolbar buttons declare their label, icon and key event. The same UI dispatches those events to the existing backend. Unsupported inputs stay unavailable. Current viewer pinch zooms the image locally; it does not provide native multitouch.
 
 For simulator setup or creation:
 

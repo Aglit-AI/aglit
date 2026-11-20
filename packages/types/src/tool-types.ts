@@ -297,7 +297,6 @@ export const ALWAYS_ENABLED_TOOL_IDS = [
   'p1_livestream',
   // Presentation stays scoped to the admitted employee and current chat.
   'p1_avatar',
-  'p1_android',
   ...TODO_TOOL_IDS,
 ] as const;
 
