@@ -9,7 +9,7 @@ const extensionId = 'bbobmchijgohbkajmidhccpdgmdfinno';
 const email = 'allen@aglit.ai';
 const credentialFile = () => path.join(os.homedir(), '.aglit-ai/pipelines/chrome-extension/credentials/service-account.json');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-function readCredential() {
+function readRunnerFile() {
   const file = credentialFile(), directory = path.dirname(file);
   for (const [p, directoryExpected] of [[directory, true], [file, false]]) {
     const s = fs.lstatSync(p);
@@ -17,7 +17,17 @@ function readCredential() {
         (s.mode & 0o077) || (directoryExpected ? !s.isDirectory() : !s.isFile() || s.nlink !== 1 || s.size > 65536))
       throw Error('Private runner-owned Chrome credential required');
   }
-  const key = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+function readCredential() {
+  const {readSecretJson} = require('../dev/deployer-secrets.cjs');
+  let key;
+  try {
+    key = readSecretJson('aglit-chrome-webstore-service-account');
+  } catch (error) {
+    if (error.code !== 'DEPLOYER_SECRET_NOT_FOUND') throw error;
+    key = readRunnerFile();
+  }
   if (key.type !== 'service_account' || key.client_email !== email || key.token_uri !== 'https://oauth2.googleapis.com/token' ||
       crypto.createPrivateKey(key.private_key).asymmetricKeyType !== 'rsa') throw Error('Pinned Chrome release service account required');
   return key;

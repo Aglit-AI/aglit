@@ -43,11 +43,18 @@ function createAppleApiClient({issuerId,keyId,privateKey}){
   return json(url.href,token,{method:'GET',redirect:'error',cache:'no-store'});
  };
 }
-function createAppleReadClient(repo){
- const env=credentials(repo);
- if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814'||!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
+function appleCredential(repo,env){
+ if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814')throw Error('Unexpected App Store identity');
+ if(!env.ASC_ISSUER_ID&&!env.ASC_KEY_ID&&!env.ASC_KEY_PATH){
+  const stored=require('./app-store-connect-credential.cjs').storedAppStoreCredential('6754395814');
+  if(stored)return stored;
+ }
+ if(!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
  const privateKey=operatorBytes(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
- return require('./ios-release-window.cjs').createReadOnlyClient({appId:'6754395814',issuerId:env.ASC_ISSUER_ID,keyId:env.ASC_KEY_ID,privateKey});
+ return {issuerId:env.ASC_ISSUER_ID,keyId:env.ASC_KEY_ID,privateKey};
+}
+function createAppleReadClient(repo){
+ return require('./ios-release-window.cjs').createReadOnlyClient({appId:'6754395814',...appleCredential(repo,credentials(repo))});
 }
 async function json(url,token,options={}){
  const response=await fetch(url,{...options,headers:{...(token?{Authorization:'Bearer '+token}:{}),...options.headers},signal:AbortSignal.timeout(12000)});
@@ -66,10 +73,8 @@ async function json(url,token,options={}){
 }
 const empty=store=>({store,checkedAt:Date.now(),state:'unknown',version:null,build:null,rawState:null,reason:null,reasonSource:'unavailable',consoleUrl:urls[store]});
 async function apple(repo,env){
- if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814')throw Error('Unexpected App Store identity');
- if(!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
- const key=operatorBytes(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
- const now=Math.floor(Date.now()/1000),token=jwt({alg:'ES256',kid:env.ASC_KEY_ID,typ:'JWT'},{iss:env.ASC_ISSUER_ID,iat:now,exp:now+300,aud:'appstoreconnect-v1'},key,'sha256');
+ const {issuerId,keyId,privateKey}=appleCredential(repo,env);
+ const now=Math.floor(Date.now()/1000),token=jwt({alg:'ES256',kid:keyId,typ:'JWT'},{iss:issuerId,iat:now,exp:now+300,aud:'appstoreconnect-v1'},privateKey,'sha256');
  const base='https://api.appstoreconnect.apple.com/v1';
  const response=await json(base+'/apps/6754395814/appStoreVersions?filter[platform]=IOS&limit=20',token);
  if(!Array.isArray(response.data)||!response.data.length||response.data.length>20)throw Error('Missing App Store version');

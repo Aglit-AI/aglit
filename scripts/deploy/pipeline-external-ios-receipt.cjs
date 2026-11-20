@@ -43,10 +43,17 @@ async function inspect(config,job,version,build){
  for(const name of ['.env.shared','.env.production','.env.local','packages/mobile-app/.env.local']){const file=path.join(config.operatorConfigRoot,name);if(fs.existsSync(file))Object.assign(env,parseEnv(fs.readFileSync(file,'utf8')));}
  const keyPath=env.APP_STORE_CONNECT_KEY_PATH||env.APP_STORE_CONNECT_PRIVATE_KEY_PATH||env.ASC_KEY_PATH;
  const inline=env.APP_STORE_CONNECT_PRIVATE_KEY||env.ASC_PRIVATE_KEY;
- const key=inline?inline.replace(/\\n/g,'\n'):fs.readFileSync(path.isAbsolute(keyPath)?keyPath:path.resolve(config.operatorConfigRoot,'packages/mobile-app',keyPath),'utf8');
- const now=Math.floor(Date.now()/1000),head=Buffer.from(JSON.stringify({alg:'ES256',kid:env.APP_STORE_CONNECT_KEY_ID||env.ASC_KEY_ID,typ:'JWT'})).toString('base64url'),body=Buffer.from(JSON.stringify({iss:env.APP_STORE_CONNECT_ISSUER_ID||env.ASC_ISSUER_ID,aud:'appstoreconnect-v1',iat:now,exp:now+120})).toString('base64url');
- const unsigned=head+'.'+body,token=unsigned+'.'+crypto.sign('sha256',Buffer.from(unsigned),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
- const get=async p=>{const r=await fetch('https://api.appstoreconnect.apple.com/v1'+p,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Apple observation unavailable');return r.json();};
+ const keyId=env.APP_STORE_CONNECT_KEY_ID||env.ASC_KEY_ID,issuerId=env.APP_STORE_CONNECT_ISSUER_ID||env.ASC_ISSUER_ID;
+ let account;
+ if(!keyId&&!issuerId&&!inline&&!keyPath){
+  account=require('./app-store-connect-credential.cjs').storedAppStoreCredential('6754395814');
+ }else if(keyId&&issuerId&&(inline||keyPath)){
+  const privateKey=inline?inline.replace(/\\n/g,'\n'):fs.readFileSync(path.resolve(config.operatorConfigRoot,'packages/mobile-app',keyPath),'utf8');
+  account={keyId,issuerId,privateKey};
+ }
+ if(!account)throw Error('Apple observation credential unavailable');
+ const request=require('./pipeline-mobile-stores.cjs').createAppleApiClient(account);
+ const get=p=>request('/v1'+p);
  const builds=await get('/builds?filter[app]=6754395814&filter[preReleaseVersion.platform]=IOS&filter[version]='+build+'&limit=2');
  if(builds.links?.next||builds.data?.length!==1||builds.meta?.paging?.total!==1)throw Error('Ambiguous Apple build');
  const b=builds.data[0];if(!uuid.test(b.id)||b.attributes.version!==build||b.attributes.processingState!=='VALID'||b.attributes.expired!==false)throw Error('Apple native build unavailable');
