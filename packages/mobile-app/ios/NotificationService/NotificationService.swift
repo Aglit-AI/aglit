@@ -153,7 +153,8 @@ class NotificationService: UNNotificationServiceExtension {
         if nonEmptyString(decryptedData["employeeId"]) != nil {
             switch decryptedData["type"] as? String {
             case "tool_approval_required" where nonEmptyString(decryptedData["id"]) != nil:
-                bestAttemptContent.categoryIdentifier = "tool_approval"
+                bestAttemptContent.categoryIdentifier = decryptedData["hasApprovalResource"] as? Bool == true
+                    && nonEmptyString(decryptedData["sessionId"]) != nil ? "tool_approval_resource" : "tool_approval"
             case "task_created", "task_updated", "task_clarification_required",
                  "session_completed", "session_error", "agent_message":
                 if nonEmptyString(decryptedData["sessionId"]) != nil {

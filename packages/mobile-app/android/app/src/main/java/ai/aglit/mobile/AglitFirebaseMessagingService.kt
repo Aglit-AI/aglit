@@ -92,7 +92,11 @@ private object AglitNotificationDecryptor {
     updated.remove("categoryId")
     fun has(key: String) = decrypted.optString(key).isNotBlank()
     val category = if (!has("employeeId")) null else when (decrypted.optString("type")) {
-      "tool_approval_required" -> if (has("id")) "tool_approval" else null
+      "tool_approval_required" -> when {
+        !has("id") -> null
+        has("sessionId") && decrypted.optBoolean("hasApprovalResource") -> "tool_approval_resource"
+        else -> "tool_approval"
+      }
       "task_created", "task_updated", "task_clarification_required",
       "session_completed", "session_error", "agent_message" ->
         if (has("sessionId")) "task_actions" else null

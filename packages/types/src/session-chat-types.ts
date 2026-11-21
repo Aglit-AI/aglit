@@ -244,6 +244,7 @@ export interface SessionPausedAction extends AttachmentIdentity {
   riskScore?: number; // LLM-generated risk score used by Intelligent Approval (0-100)
   /** Optional session-scoped image chosen by the caller to explain an opaque approval action. */
   approvalImage?: string;
+  approvalResource?: import('./approval-resource').ApprovalResource;
 }
 
 /**

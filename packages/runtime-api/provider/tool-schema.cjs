@@ -249,6 +249,18 @@ function addFrameworkParamsToSchema(schema, options = {}) {
             };
         }
     }
+    if (includeApprovalRequest) {
+        normalizedSchema.properties.x_aglit_ai_approval_resource = {
+            type: 'object',
+            description: 'Optional review action. Use a tool-returned session resource or asset URI. Opening it does not approve the tool.',
+            properties: {
+                uri: { type: 'string', maxLength: 1024 },
+                label: { type: 'string', maxLength: 64, description: 'Short action label, such as Focus Login Screen.' },
+            },
+            required: ['uri'],
+            additionalProperties: false,
+        };
+    }
     const allowedRequiredParamNames = new Set(params.map(param => param.name));
     const requiredParamNames = options.requireAll
         ? params.map(param => param.name)

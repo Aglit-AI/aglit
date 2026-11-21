@@ -1784,6 +1784,7 @@ export class PushNotificationService {
       taskTicketId?: string;
       taskName?: string;
       approvalImage?: string;
+      hasApprovalResource?: boolean;
       toolArgs?: string;
       deviceId?: string;
       isStillPending?: () => boolean;
@@ -1853,6 +1854,7 @@ export class PushNotificationService {
       ...(options?.taskTicketId ? { taskTicketId: options.taskTicketId } : {}),
       ...(options?.taskName ? { taskName: options.taskName } : {}),
       ...(options?.approvalImage ? { approvalImage: options.approvalImage } : {}),
+      ...(options?.hasApprovalResource ? { hasApprovalResource: true } : {}),
       ...(options?.toolArgs ? { toolArgs: options.toolArgs } : {}),
       ...notificationProofImagePayload(options?.approvalImage),
       deepLink,

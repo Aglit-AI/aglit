@@ -1,4 +1,4 @@
-import { type ReactNode, Suspense, lazy, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 
 import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
 
@@ -6,6 +6,7 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import {
   isDesktopStream,
+  isFileStream,
   isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
@@ -20,6 +21,10 @@ const TerminalMirroringDialog = lazy(() =>
   }))
 );
 
+const FilePreviewDialog = lazy(() =>
+  import('../dialog/FilePreviewDialog').then(module => ({ default: module.FilePreviewDialog }))
+);
+
 export interface SessionResourceScope {
   employeeId: string;
   sessionId: string;
@@ -30,17 +35,31 @@ export function SessionResourceLink({
   href,
   scope,
   children,
+  className,
+  openOnMount,
+  onLiveOpened,
 }: {
   href: string;
   scope?: SessionResourceScope;
   children?: ReactNode;
+  className?: string;
+  openOnMount?: boolean;
+  onLiveOpened?: () => void;
 }) {
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (!openOnMount || autoOpened.current || !linkRef.current) return;
+    autoOpened.current = true;
+    linkRef.current.click();
+  }, [openOnMount]);
   const busy = useRef(false);
   const [status, setStatus] = useState('');
   const [terminalTarget, setTerminalTarget] = useState<{
     scope: SessionResourceScope;
     stream: LiveStream;
   } | null>(null);
+  const [fileTarget, setFileTarget] = useState<{ scope: SessionResourceScope; stream: LiveStream } | null>(null);
   const activate = async () => {
     if (busy.current) return;
     const reference = parseSessionResourceUri(href);
@@ -142,6 +161,12 @@ export function SessionResourceLink({
       );
       return;
     }
+    if (isFileStream(stream)) {
+      setFileTarget({ scope: targetScope, stream });
+      setStatus('');
+      busy.current = false;
+      return;
+    }
     if (isTerminalStream(stream)) {
       // Open the existing PTY in the shared dialog. Changing the outer employee
       // stage can unmount the chat before its stream expansion event is handled.
@@ -168,6 +193,7 @@ export function SessionResourceLink({
         registeredDeviceId: stream.registeredDeviceId || targetScope.deviceId,
       }, targetScope.employeeId)) throw new Error('The owning device is unavailable.');
       setStatus('');
+      onLiveOpened?.();
     } catch {
       setStatus('Could not focus this saved target. It may have closed or disconnected.');
     } finally {
@@ -177,8 +203,9 @@ export function SessionResourceLink({
   return (
     <span data-prevent-assistant-dialog>
       <a
+        ref={linkRef}
         href={href}
-        className="text-sky-600 underline underline-offset-2 rounded-sm focus-visible:ring-2 focus-visible:ring-sky-500"
+        className={className ?? 'text-sky-600 underline underline-offset-2 rounded-sm focus-visible:ring-2 focus-visible:ring-sky-500'}
         onClick={event => {
           event.preventDefault();
           event.stopPropagation();
@@ -212,6 +239,17 @@ export function SessionResourceLink({
             availableTerminalStreams={[terminalTarget.stream]}
             onClose={() => setTerminalTarget(null)}
             useUniversalWindowedSizing
+          />
+        </Suspense>
+      ) : null}
+      {fileTarget ? (
+        <Suspense fallback={<span role="status">Opening file…</span>}>
+          <FilePreviewDialog
+            isOpen
+            stream={fileTarget.stream}
+            sessionId={fileTarget.scope.sessionId}
+            deviceId={fileTarget.scope.deviceId}
+            onClose={() => setFileTarget(null)}
           />
         </Suspense>
       ) : null}

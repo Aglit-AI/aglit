@@ -381,6 +381,7 @@ export * from './subscription-types';
 
 // Security types
 export * from './security-types';
+export * from './approval-resource';
 export * from './security/cors';
 
 // Storage types

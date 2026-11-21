@@ -11,8 +11,9 @@ import {
   SessionPausedAction,
   ToolExecutionRecord,
   isNativeApprovalPausedAction,
+  readApprovalResource,
 } from '@aglit-ai/types';
-import { Code2 } from 'lucide-react';
+import { Code2, ScrollText } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import {
@@ -23,8 +24,9 @@ import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
 import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { OverlayLayerContext } from '../overlayLayer';
-import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import { primaryApprovalActionClass, secondaryApprovalActionClass } from '../approvalActionStyles';
+import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
+import { ApprovalResourceAction, approvalContextActionClass } from './ApprovalResourceAction';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -224,10 +226,7 @@ function ToolDetailDialogComponent({
     typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
       ? approvalRequest.trim()
       : null;
-  const proposalReason = useMemo(() => {
-    if (explicitApprovalRequest) return explicitApprovalRequest;
-    return rootPresentation.approvalRequest;
-  }, [explicitApprovalRequest, rootPresentation.approvalRequest]);
+  const approvalQuestion = rootPresentation.approvalRequest ?? explicitApprovalRequest;
   const fallbackToolReason = rootPresentation.reason;
   const nativeActionHistory = useRef<{ id: string | undefined; actions: ToolExecutionRecord[] }>({
     id: undefined, actions: [],
@@ -512,6 +511,7 @@ function ToolDetailDialogComponent({
     showStructuredRequestFallback ||
     showApprovalRequestFallback ||
     (developerModeEnabled && detailHasArguments));
+  const approvalResource = isApprovalMode ? readApprovalResource(pendingApproval?.approvalResource) : undefined;
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
@@ -703,15 +703,6 @@ function ToolDetailDialogComponent({
       </div>
       {/* View mode icons and close button */}
       <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          onClick={() => setAuditOpen(true)}
-          disabled={!auditStream}
-          title={auditStream ? 'View saved evidence for this tool' : 'No saved audit evidence for this tool'}
-          className="rounded-md bg-neutral-100 px-2.5 py-1 text-[10px] font-medium text-neutral-600 transition hover:bg-neutral-200 disabled:cursor-default disabled:opacity-40"
-        >
-          Audit
-        </button>
         {developerModeEnabled && !isNativeComputerApproval && (
           <button
             type="button"
@@ -729,11 +720,34 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   );
+  const resourceAction = approvalResource && employeeId && derivedSessionId ? (
+    <ApprovalResourceAction
+      key={approvalResource.uri}
+      resource={approvalResource}
+      scope={{ employeeId, sessionId: derivedSessionId, deviceId: deviceId ?? undefined }}
+    />
+  ) : null;
+  const headerActions = resourceAction || auditStream ? (
+    <span className="ml-auto inline-flex min-w-0 max-w-[60%] shrink-0 items-center justify-end gap-x-1 whitespace-normal">
+      {resourceAction}
+      {auditStream ? (
+        <button
+          type="button"
+          onClick={() => setAuditOpen(true)}
+          title="View saved evidence for this tool"
+          className={approvalContextActionClass}
+        >
+          <ScrollText size={14} aria-hidden="true" className="shrink-0" />
+          Audit
+        </button>
+      ) : null}
+    </span>
+  ) : null;
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
   const headerTitle = (
-    <span className="inline-flex max-w-full min-w-0 flex-col items-start gap-1.5 whitespace-normal">
+    <span className={`inline-flex max-w-full min-w-0 flex-col gap-1.5 whitespace-normal ${headerActions ? 'w-full items-stretch' : 'items-start'}`}>
       {approvalContext && <span className="break-words text-sm font-semibold text-neutral-950">{approvalContext}</span>}
-      <span className="inline-flex items-center gap-2 min-w-0">
+      <span className="inline-flex min-w-0 items-center gap-2">
         {headerToolExecution ? (
           <ToolPillDisplay
             tool={headerToolExecution}
@@ -742,6 +756,7 @@ function ToolDetailDialogComponent({
             maxLabelLength={96}
           />
         ) : null}
+        {headerActions}
       </span>
     </span>
   );
@@ -842,6 +857,12 @@ function ToolDetailDialogComponent({
     ) : null;
   const body = (
     <div ref={auditPreviewRef} className={`flex min-h-0 flex-col ${useApprovalDialog || inlineApproval ? '' : 'h-full'}`}>
+      {isApprovalMode && approvalQuestion ? (
+        <p className="shrink-0 whitespace-pre-wrap text-sm font-medium leading-5 text-neutral-950 [overflow-wrap:anywhere]">
+          {approvalQuestion}
+        </p>
+      ) : null}
+      {isApprovalMode ? batchHeaderTabs : null}
       {isApprovalMode && approvalImageSrc ? (
         <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
           <ExpandableSecureImage
@@ -888,7 +909,8 @@ function ToolDetailDialogComponent({
                 ) : showApprovalRequestFallback || showStructuredRequestFallback ? (
                   <ApprovalRequestFallback
                     args={detailToolArguments}
-                    reason={proposalReason ?? fallbackToolReason}
+                    reason={fallbackToolReason}
+                    showApprovalQuestion={!isApprovalMode || !approvalQuestion}
                     nativeComputer={isNativeComputerApproval} actionLabel={detailPresentation.operationLabel}
                   />
                 ) : detailHasRenderableRequestContent && detailExecution ? (
@@ -947,7 +969,6 @@ function ToolDetailDialogComponent({
       <ToolPreviewBodyProvider value={true}>
         <div className="min-w-0 space-y-3">
           <div className="font-semibold">{headerTitle}</div>
-          {batchHeaderTabs}
           {body}
           {footer}
         </div>
@@ -964,7 +985,6 @@ function ToolDetailDialogComponent({
           <OverlayLayerContext.Provider value={overlayZIndex}>
             {approvalNavigation}
             {approvalNavigation ? <div className="mt-3 font-semibold">{headerTitle}</div> : null}
-            {batchHeaderTabs}
             {body}
           </OverlayLayerContext.Provider>
         </Dialog>
@@ -1001,7 +1021,7 @@ function ToolDetailDialogComponent({
             onClose={onClose}
             title={headerTitle}
             description={isApprovalMode ? undefined : headerDescription}
-            headerExtra={batchHeaderTabs}
+            headerExtra={isApprovalMode ? undefined : batchHeaderTabs}
             widthClassName={isApprovalMode ? 'w-[min(92vw,40rem)]' : 'w-[min(92vw,56rem)]'}
             className="flex max-h-[82vh] select-text flex-col bg-white text-neutral-950"
             bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"

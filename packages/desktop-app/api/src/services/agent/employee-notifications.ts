@@ -787,6 +787,7 @@ export class EmployeeNotifications {
           appIcon,
           toolArgs,
           approvalImage,
+          hasApprovalResource: Boolean(this.ports.toolApprovalService.getPendingApproval(toolExecutionId)?.approvalResource),
           ...taskContext,
           ...this.resolveNotificationSessionScope(employeeId, sessionId),
           isStillPending,

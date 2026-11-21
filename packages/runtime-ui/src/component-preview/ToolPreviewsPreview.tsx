@@ -15,6 +15,13 @@ const exampleCapacity = {
     load_status: 'pressured', resource_pressure: { pressured: true } },
 };
 const cases = [
+  { label: 'Send a chat message', tool: 'p1_chat', action: 'send_message', name: 'Chat',
+    reason: 'Send a project update.', args: {
+      session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', employee_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      client_message_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      message: 'Reply only with the words Mike received the synced project.',
+      model_connection_source: 'device', provider: 'codex', chat_model: 'gpt-6.2-sol', completion_mode: 'queued', focus: false,
+    }, result: { success: true, queued: true } },
   { label: 'Goal progress', tool: 'get_goal', action: '', name: 'Goal',
     reason: 'Check the current goal.', args: {},
     result: { goal: { objective: 'Make tool results readable on phones.', status: 'active',

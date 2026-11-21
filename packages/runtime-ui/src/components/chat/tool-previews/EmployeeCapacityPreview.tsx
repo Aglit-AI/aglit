@@ -6,8 +6,8 @@ const record = (value: unknown): Data | null =>
 const number = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const percent = (value: unknown): string => {
-  const n = number(value);
-  return n !== null && n <= 100 ? `${Math.round(n)}%` : 'Unknown';
+  const measurement = number(value);
+  return measurement !== null && measurement <= 100 ? `${Number(measurement.toFixed(1))}%` : 'Unknown';
 };
 const count = (value: unknown): string => {
   const n = number(value);
@@ -32,7 +32,7 @@ export function EmployeeCapacityPreview({ capacity: value }: { capacity: unknown
     return () => clearTimeout(timer);
   }, [timestamp]);
   if (!capacity || capacity.status !== 'available') {
-    return <p className="text-[10px] leading-[14px] text-muted-foreground">Resource snapshot unavailable.</p>;
+    return <p className="text-[10px] leading-[14px] text-neutral-600">Resource snapshot unavailable.</p>;
   }
   const pressured = pressure?.pressured === true || device?.load_status === 'pressured';
   const bytes = number(device?.disk_free_bytes);
@@ -46,29 +46,33 @@ export function EmployeeCapacityPreview({ capacity: value }: { capacity: unknown
     { label: 'Free disk', value: bytes === null ? 'Unknown' : `${(bytes / 1e9).toFixed(bytes < 10e9 ? 1 : 0)} GB` },
   ];
   return (
-    <div className="min-w-0 space-y-2 text-[10px] leading-[14px]" data-employee-capacity>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className={pressured ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}>
+    <div className="min-w-0 space-y-0.5 text-[10px] leading-[14px]" data-employee-capacity>
+      <dl className="flex flex-wrap gap-x-3 gap-y-0.5">
+        {metrics.map(metric => (
+          <div key={metric.label} className="flex items-baseline gap-1 whitespace-nowrap">
+            <dt className="text-neutral-600">{metric.label}</dt>
+            <dd className="text-[11px] font-semibold tabular-nums">{metric.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className={pressured ? 'font-medium text-amber-700' : 'text-neutral-600'}>
           {pressured ? 'High resource use' : device?.load_status === 'nominal' ? 'Normal resource use' : 'Resource status unknown'}
         </span>
-        <span className="text-muted-foreground">{fresh ? 'Just captured' : 'Saved snapshot'}</span>
+        <span className="text-neutral-600">
+          {fresh ? 'Just captured' : 'Saved snapshot'}
+          {observed && Number.isFinite(Date.parse(observed))
+            ? ` · ${new Date(observed).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+            : ''}
+        </span>
       </div>
-      <dl className="grid grid-cols-3 gap-2">
-        {metrics.map(metric => <div key={metric.label} className="min-w-0 rounded bg-muted/50 px-2 py-1.5">
-          <dt className="text-muted-foreground">{metric.label}</dt>
-          <dd className="mt-0.5 break-words text-[11px] font-semibold tabular-nums text-foreground">{metric.value}</dd>
-        </div>)}
-      </dl>
-      <p className="break-words text-muted-foreground">
+      <p className="break-words text-neutral-600">
         {tasksKnown ? `${count(capacity.active_count)} running · ${count(capacity.queued_count)} queued` : 'Task counts incomplete'}
         {providers !== 'Unknown' ? ` · ${providers} active providers` : ''}
       </p>
-      {ceiling !== null || slots !== null ? <p className="text-muted-foreground">
+      {ceiling !== null || slots !== null ? <p className="text-neutral-600">
         {slots !== null ? `${slots} provider slots available` : 'Available provider slots unknown'}
         {ceiling !== null ? ` · limit ${ceiling}` : ''}
-      </p> : null}
-      {observed && Number.isFinite(Date.parse(observed)) ? <p className="text-muted-foreground">
-        Captured {new Date(observed).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
       </p> : null}
     </div>
   );

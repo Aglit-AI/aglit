@@ -101,6 +101,13 @@ p1_computer_use:
             type: string
             minLength: 1
             maxLength: 32000
+            description: >-
+              For a macOS tray icon, first bind the running app by exact bundle ID with
+              cua.getApp(bundleId, {initialState:false}). In a later call, read
+              app.getAXState({includeScreenshot:false}) and look under “Status bar items (macOS tray)”.
+              Use app.click(index, {clickMethod:"accessibility"}) on the fresh index, then read
+              the app state again before selecting a menu item. If the item is absent or the
+              accessibility click fails, report that result; do not focus the app or click screen coordinates.
           app_id:
             type: string
             minLength: 1

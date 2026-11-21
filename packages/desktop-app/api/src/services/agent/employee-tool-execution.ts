@@ -14,6 +14,7 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { container } from 'tsyringe';
 import type { AglitToolRequestMeta, ToolId, ToolExecutionRecord } from '@aglit-ai/types';
+import { isApprovalAssetInScope, readApprovalResource } from '@aglit-ai/types';
 import { AgentConfig, AgentToolContext, CallToolResult, getToolSchema, isRetiredCustomTool, JSONRPCResponse, createToolPresentation } from '@aglit-ai/types';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
@@ -455,6 +456,8 @@ export class EmployeeToolExecution {
 
       const rawToolName = params?.name;
       args = params?.arguments ?? {};
+      const requestedApprovalResource = readApprovalResource(args.x_aglit_ai_approval_resource);
+      delete args.x_aglit_ai_approval_resource;
       // Retired tools never resolve providers, initialize sessions or emit execution events.
       const retiredToolName = typeof rawToolName === 'string' &&
         (isRetiredCustomTool(rawToolName) || getToolSchema(rawToolName)?.isRetired)
@@ -1423,6 +1426,10 @@ export class EmployeeToolExecution {
           previewPayload: pendingToolPreviewPayload,
         });
         const isSensitiveApproval = args.sensitive_text === true;
+        const approvalResource = !isSensitiveApproval && requestSessionId && requestedApprovalResource &&
+          (!requestedApprovalResource.uri.startsWith('/session-assets/') ||
+            isApprovalAssetInScope(requestedApprovalResource.uri, employeeId, requestSessionId))
+          ? requestedApprovalResource : undefined;
         const pendingEntry: PendingApprovalEntry = {
           // Persist ownership with the initial pending record, before notification can expose it.
           executionOwnerPid: process.pid,
@@ -1444,6 +1451,7 @@ export class EmployeeToolExecution {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest,
+          ...(approvalResource ? { approvalResource } : {}),
           ...(!isSensitiveApproval && normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
             ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
             : {}),
@@ -2076,7 +2084,8 @@ export class EmployeeToolExecution {
               ? (req as any).userEmail.trim()
               : '';
         const executionContext = {
-          [manualTodoActor]: toolName === 'p1_todo' && args.__userInitiated === true &&
+          [manualTodoActor]: toolName === 'p1_todo' && args.action === 'mark_done' &&
+            args.manualCompletion === true && args.__userInitiated === true &&
             _meta.source === 'user' && !isAuthenticatedLocalSdkRequest(req) &&
             (getAuthenticatedRemoteChannel(req)?.kind === 'viewer' || Boolean(customerGuestConsoleReceipt(req))) &&
             /^[^\s@]+@[^\s@]+$/u.test(authenticatedSenderEmail) && authenticatedSenderEmail.length <= 254 &&

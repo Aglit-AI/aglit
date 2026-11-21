@@ -70,7 +70,7 @@ export function configureMobileNotificationSetup(refresh = false): void {
   const approvalOpensApp = Platform.OS !== 'ios' ||
     !SharedKeychainModule?.pendingNotificationApprovals ||
     !SharedKeychainModule.notificationApprovalDeadline || !SharedKeychainModule.finishNotificationApproval;
-  void setMobileNotificationCategoryAsync('tool_approval', [
+  const approvalActions: Parameters<typeof setMobileNotificationCategoryAsync>[1] = [
     {
       identifier: 'approve',
       buttonTitle: 'Approve',
@@ -92,6 +92,11 @@ export function configureMobileNotificationSetup(refresh = false): void {
         placeholder: 'Type a rejection reason…',
       },
     },
+  ];
+  void setMobileNotificationCategoryAsync('tool_approval', approvalActions);
+  void setMobileNotificationCategoryAsync('tool_approval_resource', [
+    { identifier: 'open_approval_resource', buttonTitle: 'Open resource', options: { opensAppToForeground: true, isAuthenticationRequired: true } },
+    ...approvalActions,
   ]);
 
   // Old native shells must keep their foreground fallback until rebuilt with

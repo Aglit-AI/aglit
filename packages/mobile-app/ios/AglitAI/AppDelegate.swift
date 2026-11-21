@@ -213,7 +213,7 @@ private final class AglitForegroundNotificationDelegate: NSObject, UNUserNotific
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
     let request = response.notification.request
-    let isApproval = request.content.categoryIdentifier == "tool_approval" &&
+    let isApproval = ["tool_approval", "tool_approval_resource"].contains(request.content.categoryIdentifier) &&
       (response.actionIdentifier == "approve" || response.actionIdentifier == "reject")
     let isReply = ["session_reply", "task_actions", "todo_actions"].contains(request.content.categoryIdentifier) &&
       response.actionIdentifier == "reply" &&
