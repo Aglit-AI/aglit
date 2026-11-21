@@ -9,7 +9,12 @@ import type { PendingUserMessageService } from './pending-user-message-service';
 import type { FollowUpDispatcher } from './follow-up-dispatcher';
 
 export const PENDING_TODO_FOLLOW_UP =
-  'Hint: Finish your todos. Do the next actionable step and verify the result before marking it done. Cancel todos that were abandoned or are impossible. Use Require user input when you need a specific answer or action from the user. Leave temporarily blocked todos open and explain what is blocking them.';
+  'Hint: You must resolve your open todos before ending the turn. ' +
+  'Do all actionable work and verify results before marking todos done. Cancel only todos that were abandoned or are truly impossible. ' +
+  'If a blocker remains, exhaust the available authorized recovery options. If only the user can unblock you, ' +
+  'you must call Require user input with the exact answer or action needed and keep the blocked todos open. ' +
+  'Do not end with only a description of the blocker. If the blocker can clear without the user, ' +
+  'use the supported wait or recovery path instead of asking for input.';
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 const MAX_REMINDERS_PER_INPUT = 3;
 const CONTINUATION_FILE = 'pending-todo-continuation.json';
