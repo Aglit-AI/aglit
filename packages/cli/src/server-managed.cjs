@@ -14,7 +14,7 @@ const releaseRecipes = {
     setting: 'connectionFile',
     privateFile: ['.aglit-ai', 'staging', 'target.json'],
     command: 'deploy:staging:artifact',
-    script: 'node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared --shared-open-orange',
+    script: 'node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- node ../../scripts/staging/deploy.cjs --prepared',
   },
   production: {
     provider: 'cloudflare',
