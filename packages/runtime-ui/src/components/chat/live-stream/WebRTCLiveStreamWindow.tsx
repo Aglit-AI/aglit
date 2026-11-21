@@ -754,6 +754,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     (!registeredDeviceId || assignedDevices.selected?.capabilities.some(capability =>
       ['pointer_input', 'text_input', 'hardware_buttons'].includes(capability)) === true) &&
     canDispatchDesktopInput;
+  const canProxyPointerInput = isRtcInteractive && pointerInputSupported && !appControlPickerOpen && !collaboration.drawing;
   useEffect(() => {
     recordNativeInputStage('surface', {
       interactive: isRtcInteractive, control: canDispatchDesktopInput,
@@ -1592,28 +1593,24 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
         keyboardCaptureInputRef={keyboardCaptureInputRef}
-        onClick={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleClick : undefined}
-        onMouseDown={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleMouseDown : undefined}
-        onMouseMove={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleMouseMove : undefined}
-        onMouseUp={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleMouseUp : undefined}
-        onPointerDown={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerDown : undefined}
-        onPointerEnter={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerEnter : undefined}
-        onPointerLeave={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerLeave : undefined}
-        onPointerMove={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerMove : undefined}
-        onPointerUp={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerUp : undefined}
-        onPointerCancel={
-          isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handlePointerCancel : undefined
-        }
-        onLostPointerCapture={
-          isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleLostPointerCapture : undefined
-        }
-        onDoubleClick={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleDoubleClick : undefined}
-        onContextMenu={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleContextMenu : undefined}
-        onWheel={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleWheel : undefined}
-        onTouchStart={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchStart : undefined}
-        onTouchMove={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchMove : undefined}
-        onTouchEnd={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchEnd : undefined}
-        onTouchCancel={isRtcInteractive && pointerInputSupported && !appControlPickerOpen ? handleTouchCancel : undefined}
+        onClick={canProxyPointerInput ? handleClick : undefined}
+        onMouseDown={canProxyPointerInput ? handleMouseDown : undefined}
+        onMouseMove={canProxyPointerInput ? handleMouseMove : undefined}
+        onMouseUp={canProxyPointerInput ? handleMouseUp : undefined}
+        onPointerDown={canProxyPointerInput ? handlePointerDown : undefined}
+        onPointerEnter={canProxyPointerInput ? handlePointerEnter : undefined}
+        onPointerLeave={canProxyPointerInput ? handlePointerLeave : undefined}
+        onPointerMove={canProxyPointerInput ? handlePointerMove : undefined}
+        onPointerUp={canProxyPointerInput ? handlePointerUp : undefined}
+        onPointerCancel={canProxyPointerInput ? handlePointerCancel : undefined}
+        onLostPointerCapture={canProxyPointerInput ? handleLostPointerCapture : undefined}
+        onDoubleClick={canProxyPointerInput ? handleDoubleClick : undefined}
+        onContextMenu={canProxyPointerInput ? handleContextMenu : undefined}
+        onWheel={canProxyPointerInput ? handleWheel : undefined}
+        onTouchStart={canProxyPointerInput ? handleTouchStart : undefined}
+        onTouchMove={canProxyPointerInput ? handleTouchMove : undefined}
+        onTouchEnd={canProxyPointerInput ? handleTouchEnd : undefined}
+        onTouchCancel={canProxyPointerInput ? handleTouchCancel : undefined}
         onKeyDown={isRtcInteractive && textInputSupported && !appControlPickerOpen ? handleKeyDown : undefined}
         onKeyboardCaptureText={
           isRtcInteractive && textInputSupported && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
