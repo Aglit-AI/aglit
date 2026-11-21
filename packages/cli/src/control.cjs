@@ -21,6 +21,42 @@ function control(configPath, action, fields = {}, sdkRequest, modelDiscoveryTime
     const socket = fs.lstatSync(config.endpoint);
     if (!socket.isSocket() || socket.uid !== process.getuid()) throw Error('Native socket owner differs');
   }
+  // The HTTP SDK route binds the authenticated native operator to the installed
+  // employee. Generic socket tool dispatch has no operator receipt.
+  if (action === 'sdk-request' && sdkRequest?.path.endsWith('/tools/execute') &&
+      sdkRequest.body?.params?.arguments?.__userInitiated === true) {
+    const endpoint = new URL(config.httpBaseUrl);
+    if (!['http:', 'https:'].includes(endpoint.protocol) ||
+        !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname) ||
+        endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash)
+      throw Error('The selected Desktop profile must publish a loopback SDK endpoint.');
+    const transport = endpoint.protocol === 'https:' ? require('node:https') : require('node:http');
+    return new Promise((resolve, reject) => {
+      const req = transport.request(new URL(sdkRequest.path, endpoint), {
+        method: 'POST',
+        headers: {'content-type': 'application/json', 'x-aglit-sdk-authorization': config.token},
+      }, res => {
+        const chunks = [];
+        let size = 0;
+        res.on('error', reject);
+        res.on('data', chunk => {
+          size += chunk.length;
+          if (size > 2 * 1024 * 1024) req.destroy(Error('Native response too large'));
+          else chunks.push(chunk);
+        });
+        res.on('end', () => {
+          try {
+            const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (res.statusCode < 200 || res.statusCode >= 300)
+              throw Error(result?.error?.message || result?.message || 'Native operator request rejected (HTTP '+res.statusCode+').');
+            resolve(result);
+          } catch (error) { reject(error); }
+        });
+      });
+      req.on('error', reject);
+      req.end(JSON.stringify(sdkRequest.body));
+    });
+  }
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
     const socket = net.createConnection(config.endpoint);
