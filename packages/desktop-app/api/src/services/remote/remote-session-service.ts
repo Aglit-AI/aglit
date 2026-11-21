@@ -1258,7 +1258,7 @@ export class RemoteSessionService {
     const account = this.normalizeEmail(context.userEmail);
     const session = [...this.sessions.values()].find(candidate => {
       const createdAt = Date.parse(candidate.createdAt);
-      return candidate.status === 'active' && Date.parse(candidate.expiresAt) > Date.now() &&
+      return candidate.status === 'active' && (candidate.expiresAt === null || Date.parse(candidate.expiresAt) > Date.now()) &&
         createdAt > revokedAt && enrollmentIssuedAt >= createdAt &&
         candidate.userEmail === account && candidate.deviceFingerprint === context.deviceFingerprint &&
         candidate.signingPublicKey === context.signingPublicKey &&
