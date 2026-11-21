@@ -50,10 +50,14 @@ export async function requireApplicationAuthorization(storage: FileStorageManage
 }
 
 export async function localDevEmailSignIn(storage: FileStorageManager, input: unknown) {
- const source = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
- const origin = new URL(getPublicApiBaseUrl()).origin;
+ const development = require('../../../../shared/computer-use-development.cjs');
+ const source = development.readComputerUseDevelopment();
+ const url = new URL(getPublicApiBaseUrl());
+ const origin = url.origin;
+ const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
+   source && development.resolveComputerUseDevelopmentPublicOrigin() === origin;
  if (source?.profile !== storage.userDataPath || readAccountServerSelection().origin ||
-     !['https://console.aglit.app', 'https://dev.aglit.ai'].includes(origin)) {
+     (!loopback && !['https://console.aglit.app', 'https://dev.aglit.ai'].includes(origin))) {
   return { available: false, ok: false };
  }
  if (input === null) return { available: true, ok: true };
