@@ -11,7 +11,7 @@ async function verifySetup(control, {name, connectionId, anywhereAccess = false,
   if (permissions?.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
     throw Error('Screen Recording or Accessibility permission is missing. Grant it in System Settings and rerun aglit init.');
   if (anywhereAccess && (!state.email || state.enabled !== true || state.connected !== true || !state.deviceId))
-    throw Error('Anywhere Access is not connected. Complete sign-in and local OS approval, then rerun aglit init.');
+    throw Error('Anywhere Access is not connected. Complete sign-in and approve Anywhere Access in desktop settings, then rerun aglit init.');
   const selection = deferModelCheck ? null : (await listModelConnections(control)).selection;
   const modelDeferred = !selection || allowUnavailableDiscovery && selection.status === 'discovery-unavailable';
   if (!modelDeferred && (selection.status !== 'selected' || !selection.connection_id ||
@@ -29,7 +29,7 @@ async function completeAnywhereAccess(control, ui, state, {interactive, delay = 
     const window = await control('window', {mode: 'headed'});
     const pending = {...state, ...window, requiresLocalApproval: true,
       setup: {complete: false, scope: 'anywhere-access', nextAction: 'approve-anywhere-access-in-local-settings'}};
-    ui.info('Open user settings > Anywhere Access in the desktop app and approve with this computer\'s OS authentication. Setup will verify the saved result.');
+    ui.info('Open Settings > Anywhere Access in the desktop app, turn it on, and review the approval request. Setup will verify the connection.');
     if (!interactive) return pending;
   }
   return ui.step('Verify Anywhere Access connection', async () => {
