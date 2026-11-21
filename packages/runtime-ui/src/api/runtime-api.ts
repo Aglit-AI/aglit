@@ -5146,8 +5146,8 @@ export const runtimeAPI = {
 
   // Convenience methods that delegate to the singleton
 
-  getActiveSessionsStreamUrl(employeeId?: string | null): string {
-    return getRuntimeAPI().getActiveSessionsStreamUrl(employeeId ?? null);
+  getActiveSessionsStreamUrl(employeeId?: string | null, scope?: { deviceId: string }): string {
+    return getRuntimeAPI().getActiveSessionsStreamUrl(employeeId ?? null, scope);
   },
 
   getTaskChangesStreamUrl(scope?: { deviceId: string }): string {

@@ -228,7 +228,9 @@ export function EmployeePageHeader({
               <ListTodo className="h-4 w-4" />
             </a>
           ) : null}
-          <ApprovalOversightLauncher deviceId={recentChatDeviceId} />
+          <ApprovalOversightLauncher devices={previewDevices.length
+            ? previewDevices
+            : recentChatDeviceId ? [{ deviceId: recentChatDeviceId }] : []} />
           <button
             type="button"
             onClick={() => {
