@@ -385,12 +385,14 @@ export function createSystemRouter(
         await remoteAccessService.getAppPublicKey();
       await readRemoteDeviceIdentity(identityStorage.userDataPath);
     }
+    const previouslyRequired = requireTwoFactor === true && await systemSettingsService.isAnywhereAccessTwoFactorRequired();
     await systemSettingsService.updateSettings({
       enableAnywhereAccess,
       ...(requireTwoFactor === undefined ? {} : { requireAnywhereAccessTwoFactor: requireTwoFactor }),
     });
 
-    if (!enableAnywhereAccess || requireTwoFactor === true) {
+    const requireTwoFactorNow = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+    if (!enableAnywhereAccess || (requireTwoFactor === true && !previouslyRequired && requireTwoFactorNow)) {
       const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
       const { sshTunnels } = await import('../services/remote/ssh-tunnel-service');
       try { await sshTunnels(storage).stop(); }
@@ -416,7 +418,7 @@ export function createSystemRouter(
         typeof updateResult.publicUrl === 'string' && updateResult.publicUrl.length > 0
           ? updateResult.publicUrl
           : undefined,
-      requireTwoFactor: await systemSettingsService.isAnywhereAccessTwoFactorRequired(),
+      requireTwoFactor: requireTwoFactorNow,
     };
   };
 
