@@ -42,6 +42,7 @@ MEMBER_COHORTS += (MEMBER_COHORTS[-1] | _SERVER,)
 _SETUP_REPAIR = {'package/src/setup-repair.cjs'}
 MEMBER_COHORTS += (MEMBER_COHORTS[-2] | _SETUP_REPAIR, MEMBER_COHORTS[-1] | _SETUP_REPAIR)
 MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/server-open-orange.cjs'},)
+MEMBER_COHORTS += (MEMBER_COHORTS[-1] | {'package/src/server-topology.cjs'},)
 MEMBER_COHORTS += tuple(members | _INSTALLERS for members in MEMBER_COHORTS)
 MEMBER_COHORTS += tuple(members | {'package/LICENSE'} for members in MEMBER_COHORTS)
 
