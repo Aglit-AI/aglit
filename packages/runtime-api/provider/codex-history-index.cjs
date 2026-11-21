@@ -3,16 +3,48 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
-function createCodexHistoryIndexReader(signal) {
-  let worker, nextId = 0, closed = false;
+// One long-lived worker serves every reader. Starting a worker boots a whole
+// V8 isolate, so a worker per request cost far more than the SQLite read and
+// kept the Computer Use main process busy when chats were refreshed often.
+let shared;
+function sharedIndexWorker() {
+  if (shared) return shared;
+  const compiled = path.join(__dirname, 'codex-history-index-worker.js');
+  const worker = new Worker(fs.existsSync(compiled) ? compiled : path.join(__dirname, 'codex-history-index-worker.cjs'));
+  worker.unref();
   const pending = new Map();
+  let nextId = 0;
+  const fail = error => {
+    if (shared?.worker === worker) shared = undefined;
+    for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(error); }
+    pending.clear();
+  };
+  worker.on('message', ({ id, result, error }) => {
+    const entry = pending.get(id); if (!entry) return;
+    pending.delete(id); clearTimeout(entry.timer);
+    if (error) entry.reject(Error(error)); else entry.resolve(result);
+  });
+  worker.on('error', error => { fail(error instanceof Error ? error : Error(String(error))); void worker.terminate(); });
+  worker.on('exit', () => fail(Error('Native index reader closed')));
+  // A request that outlives its bound may still hold SQLite; replace the worker.
+  const replace = () => { fail(Error('Native index reader closed')); void worker.terminate(); };
+  shared = { worker, pending, nextId: () => ++nextId, replace };
+  return shared;
+}
+
+function createCodexHistoryIndexReader(signal) {
+  let closed = false;
+  const own = new Set();
   const close = async () => {
     closed = true;
     signal?.removeEventListener('abort', abort);
-    for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(Error('Native index reader closed')); }
-    pending.clear();
-    const owned = worker; worker = undefined;
-    if (owned) await owned.terminate();
+    for (const request of own) {
+      const entry = request.state.pending.get(request.id);
+      if (!entry) continue;
+      request.state.pending.delete(request.id); clearTimeout(entry.timer);
+      entry.reject(Error('Native index reader closed'));
+    }
+    own.clear();
   };
   const abort = () => { void close(); };
   signal?.addEventListener('abort', abort, { once: true });
@@ -20,23 +52,14 @@ function createCodexHistoryIndexReader(signal) {
     request(home, method, input, rolloutRoots) {
       signal?.throwIfAborted();
       if (closed) return Promise.reject(Error('Native index reader closed'));
-      if (!worker) {
-        const compiled = path.join(__dirname, 'codex-history-index-worker.js');
-        worker = new Worker(fs.existsSync(compiled) ? compiled : path.join(__dirname, 'codex-history-index-worker.cjs'));
-        worker.unref();
-        worker.on('message', ({ id, result, error }) => {
-          const entry = pending.get(id); if (!entry) return;
-          pending.delete(id); clearTimeout(entry.timer);
-          if (error) entry.reject(Error(error)); else entry.resolve(result);
-        });
-        worker.on('error', () => { void close(); });
-        worker.on('exit', () => { if (!closed) void close(); });
-      }
+      const state = sharedIndexWorker();
       return new Promise((resolve, reject) => {
-        const id = ++nextId;
-        const timer = setTimeout(() => { void close(); }, 10000); timer.unref();
-        pending.set(id, { resolve, reject, timer });
-        worker.postMessage({ id, home, method, input, rolloutRoots });
+        const id = state.nextId(), request = { state, id };
+        const settle = action => value => { own.delete(request); action(value); };
+        const timer = setTimeout(() => state.replace(), 10000); timer.unref();
+        state.pending.set(id, { resolve: settle(resolve), reject: settle(reject), timer });
+        own.add(request);
+        state.worker.postMessage({ id, home, method, input, rolloutRoots });
       });
     }, close,
   };
