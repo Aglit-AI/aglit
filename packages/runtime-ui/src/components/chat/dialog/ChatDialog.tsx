@@ -118,7 +118,7 @@ import { desktopStreamForTarget } from '../live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '../multi-chat/streamAuditNavigation';
 import { openRegisteredDeviceStream } from '../live-stream/registeredDeviceStreamNavigation';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { ChatModelPicker, saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -134,6 +134,7 @@ import { ChatReasoningDialogs } from './ChatReasoningDialogs';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
+import { MobileApprovalResourceIntent } from './MobileApprovalResourceIntent';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { FilePreviewDialog } from './FilePreviewDialog';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
@@ -3575,6 +3576,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
     },
   });
+  const approvalResourceFromSnapshot = effectivePendingApproval && !effectivePendingApproval.approvalResource
+    ? [conversationFromStore, currentSession, initialSession]
+        .filter(snapshot => snapshot && snapshot.id === effectivePendingApproval.sessionId)
+        .flatMap(snapshot => snapshot?.pendingApprovals ?? [])
+        .find(approval => approval.id === effectivePendingApproval.id && approval.status === 'pending' && approval.approvalResource)
+        ?.approvalResource
+    : undefined;
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
 
   const { requestToolRejection, rejectReasonDialog } = useRejectReasonDialog({
@@ -6401,7 +6409,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const deviceId = resolveSessionActionDeviceId(sessionForTimeline, null, effectiveRemoteDeviceId);
     if ((runtimeAPI.hasScopedRemoteContext() || runtimeAPI.isSharedRemoteContext()) && !deviceId) return;
     setDisplayedSuggestions({ sessionId: suggestionSessionId, revision: suggestionRevision, phrases: storedSuggestions });
-    void runtimeAPI.acknowledgeFollowUpSuggestions(suggestionSessionId, employeeId, suggestionRevision, deviceId)
+    void runtimeAPI.instance.acknowledgeFollowUpSuggestions(suggestionSessionId, employeeId, suggestionRevision, deviceId)
       .catch(error => console.warn('[ChatSuggestions] Acknowledgement unavailable', error));
   }, [canShowStoredSuggestions, suggestionRevision, storedSuggestions, employeeId, displayedSuggestions,
     suggestionSessionId, sessionForTimeline, effectiveRemoteDeviceId]);
@@ -6908,12 +6916,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleAudioOutputDeviceSelect,
   });
 
+  const [suggestionContainer, setSuggestionContainer] = useState<HTMLDivElement | null>(null);
   const timelinePane = (
     <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full flex-col overflow-hidden">
       <TextChatTimeline
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
+        followUpSuggestionsRef={canShowStoredSuggestions ? setSuggestionContainer : undefined}
         taskTriggerBanner={
           linkedTaskId ? (
             <TaskTriggerSettingsCard
@@ -7323,6 +7333,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showUnsafeWarning={false}
           followUpMessage={message}
           awaitingSuggestedReply={canReplyToNativeInput}
+          suggestedFollowUpsContainer={canReplyToNativeInput ? undefined : suggestionContainer}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
             ? nativeReplyQuestion?.options?.map(option => option.label)
             : canShowStoredSuggestions
@@ -7354,7 +7365,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             stopAvailable
           }
           quotaNotice={providerQuotaNotice ?? undefined}
-          modelPicker={!isVoiceMode && chatModelPicker ? <ChatModelPicker key={settingsSessionId} {...chatModelPicker} /> : undefined}
           todo={{
             onEnqueueClick: canReplyToNativeInput ? handleSend : handleQueue,
             onQueuePendingMessage: canReplyToNativeInput ? handleSend : handleQueuePendingMessage,
@@ -8031,17 +8041,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {isPublicLayout || windowed ? settingsDialogPortal : null}
         {renameDialog}
         {deleteDialog}
+        {isOpen && employeeId && deviceId && sessionIdForStreams ? (
+          <MobileApprovalResourceIntent
+            key={`${employeeId}:${deviceId}:${sessionIdForStreams}`}
+            employeeId={employeeId}
+            deviceId={deviceId}
+            sessionId={sessionIdForStreams}
+          />
+        ) : null}
         {(
           <ChatToolApprovalDialog
             taskId={linkedTaskId}
             ticketId={persistedTaskMetadata?.ticketLabel || embeddedTaskMetadata.ticketLabel}
-            taskTitle={persistedTaskTitle || embeddedTaskMetadata.title || (linkedTaskId ? baseSessionTitle : undefined)}
-            pendingApproval={effectivePendingApproval}
+            taskTitle={persistedTaskTitle || embeddedTaskMetadata.title || sessionTitle}
+            pendingApproval={effectivePendingApproval && approvalResourceFromSnapshot
+              ? { ...effectivePendingApproval, approvalResource: approvalResourceFromSnapshot }
+              : effectivePendingApproval}
             shouldShow={isOpen && shouldShowApprovalDialog}
             approvalExecution={approvalMockExecution}
             approvalRequestText={approvalRequestText}
             approvalPreview={approvalPreview}
             sessionId={sessionIdForStreams}
+            employeeId={employeeId}
+            deviceId={deviceId}
             isApproving={approvalLoadingState.isApproving}
             isRejecting={approvalLoadingState.isRejecting}
             trackChatInteraction={trackChatInteraction}

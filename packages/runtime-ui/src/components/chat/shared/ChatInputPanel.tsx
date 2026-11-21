@@ -13,7 +13,7 @@ import {
   lazy,
   Suspense,
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Check, ListChecks } from 'lucide-react';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
@@ -84,6 +84,7 @@ export interface ChatInputPanelProps {
   showUnsafeWarning: boolean;
   followUpMessage: string;
   suggestedFollowUps?: readonly string[];
+  suggestedFollowUpsContainer?: HTMLDivElement | null;
   onSuggestedFollowUpsDisplayed?: () => void;
   awaitingSuggestedReply?: boolean;
   placeholder?: string;
@@ -109,7 +110,6 @@ export interface ChatInputPanelProps {
   todo?: TodoProps;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
-  modelPicker?: React.ReactNode;
 }
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
@@ -117,6 +117,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   showUnsafeWarning,
   followUpMessage,
   suggestedFollowUps,
+  suggestedFollowUpsContainer,
   onSuggestedFollowUpsDisplayed,
   awaitingSuggestedReply = false,
   placeholder,
@@ -139,7 +140,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   todo,
   quotaNotice,
   provider,
-  modelPicker,
 }: ChatInputPanelProps) {
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
   const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
@@ -370,12 +370,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
   const showSuggestedFollowUps = (!isSending || awaitingSuggestedReply) && (!activeSessionHasRun || awaitingSuggestedReply) &&
-    !hasAttachment && Boolean(suggestedFollowUps?.length);
+    !hasAttachment && suggestedFollowUpsContainer !== null && Boolean(suggestedFollowUps?.length);
   useEffect(() => {
     if (showSuggestedFollowUps && suggestionsRef.current?.getClientRects().length) {
       onSuggestedFollowUpsDisplayed?.();
     }
-  }, [showSuggestedFollowUps, onSuggestedFollowUpsDisplayed]);
+  }, [showSuggestedFollowUps, suggestedFollowUpsContainer, onSuggestedFollowUpsDisplayed]);
   useEffect(() => {
     const row = suggestionsRef.current;
     if (!row) return;
@@ -390,7 +390,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     };
     row.addEventListener('wheel', onWheel, { passive: false });
     return () => row.removeEventListener('wheel', onWheel);
-  }, [showSuggestedFollowUps]);
+  }, [showSuggestedFollowUps, suggestedFollowUpsContainer]);
   const composerRunActive = Boolean(onAbort) || activeSessionHasRun || isStreaming;
   const shouldShowSpeakAction = !composerRunActive && shouldShowComposerVoiceAction({ voiceAvailable, hasTextDraft: hasContent, hasPendingAttachments: hasAttachment });
   // An existing call must stay cancellable even if the account catalog refreshes,
@@ -404,9 +404,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
-  const checklistTodos = (todo?.queuedMessages ?? []).filter(item => item.status !== 'cancelled');
-  const completedTodos = checklistTodos.filter(item => item.status === 'completed').length;
-  const todoProgress = checklistTodos.length ? completedTodos / checklistTodos.length : 0;
+  const checklistTodos = todo?.queuedMessages ?? [];
+  const resolvedTodos = checklistTodos.filter(
+    item => item.status === 'completed' || item.status === 'cancelled',
+  ).length;
+  const todoProgress = checklistTodos.length ? resolvedTodos / checklistTodos.length : 0;
   const checklistComplete = todoProgress === 1;
   const completionSplashRef = useRef<SVGSVGElement>(null);
   const previousChecklistRef = useRef<{ sessionId: string; incomplete: boolean } | null>(null);
@@ -616,6 +618,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     : 'Start voice session'
               }
             />);
+  const suggestionsRow = showSuggestedFollowUps ? (
+    <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
+      <div className="flex w-max flex-nowrap items-center gap-2 px-1">
+        {suggestedFollowUps?.map(suggestion => (
+          <button
+            key={suggestion}
+            type="button"
+            className="chat-follow-up-suggestion-chip shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+            onClick={() => onSendClick(suggestion)}
+          >
+            {suggestion}
+          </button>
+        ))}
+      </div>
+    </div>
+  ) : null;
   return (
     <div
       className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}
@@ -639,22 +657,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         />
       )}
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
-        {showSuggestedFollowUps && (
-          <div ref={suggestionsRef} className="-mx-1 overflow-x-auto overscroll-x-contain pb-1" aria-label="Suggested follow-ups" role="region" tabIndex={0}>
-            <div className="flex w-max flex-nowrap items-center gap-2 px-1">
-              {suggestedFollowUps!.map(suggestion => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  className="chat-follow-up-suggestion-chip shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
-                  onClick={() => onSendClick(suggestion)}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {suggestionsRow && (suggestedFollowUpsContainer
+          ? createPortal(suggestionsRow, suggestedFollowUpsContainer)
+          : suggestionsRow)}
         {quotaNotice && (
           <button
             type="button"
@@ -858,7 +863,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             )}
           </div>
         </div>
-        {modelPicker ? <div className="mt-1 flex items-center justify-start">{modelPicker}</div> : null}
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
       {/* Todo List Dialog */}
