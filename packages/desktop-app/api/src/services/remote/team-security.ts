@@ -134,7 +134,9 @@ export function receiveTeamSecurity(storage: FileStorageManager, deviceId: strin
     const cert = read.certificate;
     const current = await stateFor(storage, cert.teamId, cert.computers);
     if (!current || !same(current.certificate, cert)) return { accepted: false };
-    if (!current.certificate.computers.some(peer => peer.deviceId === sourceDeviceId)) throw Error('Unknown recovery peer');
+    const team = await currentEnrollmentTeam(storage, deviceId, 'required');
+    if (!team || team.teamId !== cert.teamId || roster(team.computers) !== roster(cert.computers) ||
+        !team.computers.some(peer => peer.deviceId === sourceDeviceId)) throw Error('Unknown recovery peer');
     return { accepted: true, acknowledgements: current.acknowledgements };
   })();
   if(read?.type==='team_security'&&read.phase==='status')return (async()=>{
