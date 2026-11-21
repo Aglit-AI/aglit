@@ -631,6 +631,11 @@ function createDevicePipelineService(options = {}) {
         // Do not consume the initial recovery observation when this runtime
         // cannot look up the missing reference. A later capable runtime must
         // still be allowed its first read without replaying the admission.
+        // An ambiguous command submission can straddle a runner update. The destination
+        // can fence this exact attempt before preparation, or return its original work.
+        const recoverCurrentCommand = timeoutNode?.command && !timeoutNode.agent &&
+          !command.cancelRequestedAt && !run.cancelRequestedAt && !attempt.timeoutRequestedAt &&
+          !run.imported && !run.historicalOnly && pipeline(run.pipelineId).activeRunId === run.id;
         let sendCancellation = false;
         if (options.executionAdapter && (attempt.execution || options.executionAdapter.recoverAdmission)) {
           const observedAt = Date.now();
@@ -671,7 +676,8 @@ function createDevicePipelineService(options = {}) {
             runId:run.id,commandId:command.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
             node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[scriptKey(node)]):undefined,
             instructionSha256:node.agent?digest(node.agent):undefined,
-            receiptReadyId:attempt.remoteReceiptReady, cancelBeforeStart:sendCancellation})||undefined;
+            receiptReadyId:attempt.remoteReceiptReady, cancelBeforeStart:sendCancellation ||
+              Boolean(recoverCurrentCommand && attempt.status === 'interrupted' && !attempt.remoteReceiptReady)})||undefined;
           if(attempt.execution)saveRun(run);
         }catch(error){attempt.observationError=String(error.message||error).slice(0,1000);}
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt??=now();attempt.error??='Remote admission outcome is uncertain; no command was replayed';continue;}
@@ -694,6 +700,11 @@ function createDevicePipelineService(options = {}) {
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
+          if (recoverCurrentCommand && receipt?.unstartedAdmissionFenced === true &&
+              receipt.status === 'failed' && receipt.closureConfirmed === true) {
+            // Keep the closed attempt. Normal admission rechecks the current gate and prerequisites.
+            command.status='pending';
+          }
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);

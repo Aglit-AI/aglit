@@ -312,6 +312,8 @@ export function createNativePipelineExecutionAdapter(options: {
       return { status, closureConfirmed: closed,
         ...((terminal || waiting || receipt.status === 'interrupted') && closed && receipt.result ? {result:receipt.result} : {}),
         ...(waiting ? { executionStarted: true } : {}),
+        ...(closed && unstartedFailure && receipt.kind === 'command' &&
+          receipt.reason === 'Source attempt cancelled before native preparation' ? {unstartedAdmissionFenced: true} : {}),
         ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),
