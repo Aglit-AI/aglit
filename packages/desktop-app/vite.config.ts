@@ -805,12 +805,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     },
     optimizeDeps: {
       include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/runtime-api/provider/codex-voice', '@aglit-ai/runtime-api/provider/conversation-history', '@aglit-ai/runtime-api/provider/employee-profiles', '@aglit-ai/runtime-api/provider/teams', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
-      // Exclude workspace packages from pre-bundling to enable HMR. Types are
-      // plain ESM source: serving them through the alias lets a contract edit
-      // hot-update its importers instead of re-optimizing and restarting Vite.
+      // The optimized CommonJS prompt imports JSON from @aglit-ai/types.
       exclude: [
         'electron',
-        '@aglit-ai/types',
         '@aglit-ai/shared-ui',
         '@aglit-ai/crypto',
         '@aglit-ai/public-api-client',
