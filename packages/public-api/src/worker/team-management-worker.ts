@@ -1,3 +1,4 @@
+import { isAccountBrowserOrigin } from '../auth/deployment';
 import { noApprovalDevicesMessage } from '@aglit-ai/runtime-api/provider/teams';
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -14,6 +15,12 @@ import { setupAccountTeam } from './account-team-setup';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { enrolledComputerIdentity } from './computer-identity';
 import { createPublicKey } from 'node:crypto';
+
+function trustedTeamOrigin(request: Request): boolean {
+  const target = new URL(request.url).origin;
+  const caller = request.headers.get('Origin');
+  return caller === target || isAccountBrowserOrigin(target, caller ?? undefined);
+}
 
 type AccessTeam = components['schemas']['TeamManagementTeam'];
 async function inspect(env: TeamAccessEnv & GmailSendEnv, team: TeamDefinition, email: string, userId: string): Promise<AccessTeam> {
@@ -49,7 +56,7 @@ teamManagementApp.onError((error, c) => c.json({ error: error instanceof TeamPol
   error instanceof TeamPolicyError ? error.status : 503));
 teamManagementApp.post('/api/team/setup', async c => {
   const auth = (c as import('hono').Context).get('authContext') as { source?: string } | undefined;
-  if (auth?.source === 'session' && c.req.header('Origin') !== new URL(c.req.url).origin)
+  if (auth?.source === 'session' && !trustedTeamOrigin(c.req.raw))
     return c.json({ error: 'Same-origin team setup required' }, 403);
   const text = await c.req.text();
   if (text.length > 16384) return c.json({ error: 'Team setup too large' }, 400);
@@ -109,7 +116,7 @@ teamManagementApp.get('/api/team/account-pool', async c => {
 teamManagementApp.post('/api/team/account-pool', async c => {
   const origin = c.req.header('Origin');
   const auth = (c as import('hono').Context).get('authContext') as { source?: string } | undefined;
-  if ((origin || auth?.source === 'session') && origin !== new URL(c.req.url).origin)
+  if ((origin || auth?.source === 'session') && !trustedTeamOrigin(c.req.raw))
     return c.json({ error: 'Same-origin team account pool update required' }, 403);
   const text = await c.req.text();
   if (text.length > 49152) return c.json({ error: 'Team account pool update too large' }, 400);
@@ -151,7 +158,7 @@ teamManagementApp.post('/api/team/account-pool', async c => {
 });
 
 teamManagementApp.post('/api/team/enrollment', async c => {
-  if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin enrollment required' }, 403);
+  if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin enrollment required' }, 403);
   const text = await c.req.text();
   if (text.length > 512) return c.json({ error: 'Invalid enrollment selector' }, 400);
   const body = JSON.parse(text) as { teamId?: unknown };
@@ -188,7 +195,7 @@ teamManagementApp.get('/api/team/retirement', async c => {
   return c.json({ deviceId, teamId });
 });
 teamManagementApp.post('/api/team/retire', async c => {
-  if (c.req.header('Origin') !== new URL(c.req.url).origin)
+  if (!trustedTeamOrigin(c.req.raw))
     return c.json({ error: 'Same-origin team deletion required' }, 403);
   const text = await c.req.text();
   if (text.length > 512) return c.json({ error: 'Invalid team deletion' }, 400);
@@ -208,7 +215,7 @@ teamManagementApp.post('/api/team/retire', async c => {
 teamManagementApp.post('/api/team/membership', async c => {
   const origin = c.req.header('Origin');
   const auth = (c as import('hono').Context).get('authContext') as { source?: string };
-  if ((origin || auth.source === 'session') && origin !== new URL(c.req.url).origin)
+  if ((origin || auth.source === 'session') && !trustedTeamOrigin(c.req.raw))
     return c.json({ error: 'Same-origin membership change required' }, 403);
   const text = await c.req.text();
   if (text.length > 1024) return c.json({ error: 'Invalid membership change' }, 400);
@@ -228,7 +235,7 @@ teamManagementApp.post('/api/team/membership', async c => {
   return c.json({ teamId: team.teamId, status: 'revoked' });
 });
 teamManagementApp.post('/api/team/access', async c => {
-  if (c.req.header('Origin') !== new URL(c.req.url).origin) return c.json({ error: 'Same-origin access update required' }, 403);
+  if (!trustedTeamOrigin(c.req.raw)) return c.json({ error: 'Same-origin access update required' }, 403);
   const text = await c.req.text();
   if (text.length > 4096) return c.json({ error: 'Access update too large' }, 400);
   let body: Record<string, unknown>;
