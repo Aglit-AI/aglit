@@ -194,17 +194,22 @@ function remotePublication(input,assertSource,production=false){
  const heldConfig=files.read(config);need(heldConfig);
  let original,heldLaunch,launchPath;
  const read=()=>{
-  assertSource();files.unchanged(config,heldConfig);
   let value;
-  try{
-   value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:nativePublicationReadTimeoutMs,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','pipe']}));
-  }catch(error){
-   const reported=error.stderr?.split(/\r?\n/).find(line=>nativePublicationReadFailures.has(line.trim()))?.trim();
-   const reason=error.code==='ETIMEDOUT'?'read-timeout':
-     nativePublicationReadFailures.has(reported)?reported:'read-failed';
-   const detail=error.stderr?.split(/\r?\n/).find(line=>line.startsWith('detail: '))?.slice(8);
-   console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason,...(detail?{detail}:{})}));
-   need(false);
+  // Keep the supervised command and its upload receipts while the owner reconnects.
+  for (;;) {
+   assertSource();files.unchanged(config,heldConfig);
+   try{
+    value=JSON.parse(execFileSync(process.execPath,[__filename,'--read-native-publication'],{input:JSON.stringify({configPath:config,runId:process.env.AGLIT_PIPELINE_RUN_ID,source:input.source}),encoding:'utf8',timeout:nativePublicationReadTimeoutMs,maxBuffer:65536,windowsHide:true,stdio:['pipe','pipe','pipe']}));
+    break;
+   }catch(error){
+    const reported=error.stderr?.split(/\r?\n/).find(line=>nativePublicationReadFailures.has(line.trim()))?.trim();
+    const reason=error.code==='ETIMEDOUT'?'read-timeout':
+      nativePublicationReadFailures.has(reported)?reported:'read-failed';
+    const detail=error.stderr?.split(/\r?\n/).find(line=>line.startsWith('detail: '))?.slice(8);
+    console.warn(JSON.stringify({phase:'npm-runtime-origin-publication-read',reason,...(detail?{detail}:{})}));
+    // Only an explicitly classified transport outage can start another read.
+    if(reason!=='transport-unavailable')need(false);
+   }
   }
   need(value&&Object.keys(value).sort().join(',')==='launchPath,projection,sourceRoot'&&value.sourceRoot===input.root&&typeof value.launchPath==='string');
   const held=files.read(value.launchPath);need(held);const plan=JSON.parse(held.bytes),projection=value.projection;
