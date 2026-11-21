@@ -6,9 +6,26 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import type { managementComponents } from '../../../../shared-ui/src/management/index';
 
 type TeamMount = (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal) => void;
+type Team = components['schemas']['TeamManagementTeam'];
+export type TeamPasswordCount = { count: number; incomplete: boolean };
+type TeamNavigation = {
+  selected: string | null;
+  select: (id: string | null) => void;
+  connect?: (id: string, teamName: string) => void;
+  connectionWarning?: (deviceId: string) => string | undefined;
+  mountAccountPool?: TeamMount;
+  mountCustomModels?: TeamMount;
+  mountFolders?: TeamMount;
+  loadFolderCount?: (team: Team, signal: AbortSignal) => number | Promise<number>;
+  loadPasswordCount?: (team: Team, signal: AbortSignal) => TeamPasswordCount | Promise<TeamPasswordCount>;
+  mountPasswords?: (host: HTMLElement, team: Team, signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void };
+  securityStatus?: (team: Team) => Promise<TeamSecuritySnapshot>;
+  changeSecurity?: (snapshot: TeamSecuritySnapshot, required: boolean, teamName: string) => Promise<TeamSecuritySnapshot>;
+  saveTaskPrefix?: (team: Team, prefix: string) => Promise<void>;
+  createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string>;
+};
 
-export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: { selected: string | null; select: (id: string | null) => void; connect?: (id: string, teamName: string) => void; connectionWarning?: (deviceId: string) => string | undefined; mountAccountPool?: TeamMount; mountCustomModels?: TeamMount; mountFolders?: TeamMount; mountPasswords?: (host: HTMLElement, team: components['schemas']['TeamManagementTeam'], signal: AbortSignal, onCount: (count: number | null, incomplete: boolean) => void) => { clear: () => void }; securityStatus?: (team: components['schemas']['TeamManagementTeam']) => Promise<TeamSecuritySnapshot>; changeSecurity?: (snapshot:TeamSecuritySnapshot,required:boolean,teamName:string)=>Promise<TeamSecuritySnapshot>; saveTaskPrefix?: (team: components['schemas']['TeamManagementTeam'], prefix: string) => Promise<void>; createTeam?: (input: { name: string; requestId: string; deviceId: string }) => Promise<string> }, createAccessClient?: typeof createTeamAccessClient, fetchTeam: typeof fetch = fetch) {
-  type Team = components['schemas']['TeamManagementTeam'];
+export async function teamManagementBrowser(management: typeof managementComponents, scope: Document | ShadowRoot = document, authHeaders: () => Record<string, string> = () => ({}), accessRoute?: string, isCurrent: () => boolean = () => true, signal?: AbortSignal, navigation?: TeamNavigation, createAccessClient?: typeof createTeamAccessClient, fetchTeam: typeof fetch = fetch) {
   const root = scope.querySelector('#teams')!, message = scope.querySelector('#message')!;
   const current = () => isCurrent() && (scope instanceof Document || scope.host.isConnected);
   const { element: el, append, actionButton, confirmDialog: confirm, statusBadge, dialogFrame, dialogActions } = management();
@@ -228,9 +245,40 @@ export async function teamManagementBrowser(management: typeof managementCompone
     return navigation.mountPasswords(host, team, renderSignal, (count, incomplete) => {
       if (!current() || renderSignal.aborted || !countLabel?.isConnected) return;
       const label = count === null || incomplete && count === 0 ? 'Shared passwords unavailable' :
-        count + ' shared password' + (count === 1 ? '' : 's') + (incomplete ? ' available' : '');
+        sharedCount(count, 'password');
       countLabel.textContent = counts(team) + ' · ' + label;
+      countLabel.title = incomplete ? 'Some team computers could not be reached.' : '';
     });
+  };
+  const sharedCount = (count: number, item: 'password' | 'folder') => `${count} shared ${item}${count === 1 ? '' : 's'}`;
+  const loadSharedCounts = (team: Team, label: HTMLElement, renderSignal: AbortSignal) => {
+    let passwords = navigation?.loadPasswordCount ? 'Loading shared passwords…' : '';
+    let folders = navigation?.loadFolderCount && team.canManageDevices ? 'Loading shared folders…' : '';
+    const update = () => {
+      label.textContent = [counts(team), passwords, folders].filter(Boolean).join(' · ');
+    };
+    const showPasswords = ({ count, incomplete }: TeamPasswordCount) => {
+      if (renderSignal.aborted || !current()) return;
+      passwords = incomplete && !count ? 'Shared passwords unavailable' : sharedCount(count, 'password');
+      label.title = incomplete ? 'Some team computers could not be reached.' : '';
+      update();
+    };
+    const showFolders = (count: number | null) => {
+      if (renderSignal.aborted || !current()) return;
+      folders = count === null ? 'Shared folders unavailable' : sharedCount(count, 'folder');
+      update();
+    };
+    if (navigation?.loadPasswordCount) {
+      const result = navigation.loadPasswordCount(team, renderSignal);
+      if (result instanceof Promise) void result.then(showPasswords, () => showPasswords({ count: 0, incomplete: true }));
+      else showPasswords(result);
+    }
+    if (navigation?.loadFolderCount && team.canManageDevices) {
+      const result = navigation.loadFolderCount(team, renderSignal);
+      if (result instanceof Promise) void result.then(showFolders, () => showFolders(null));
+      else showFolders(result);
+    }
+    update();
   };
   async function load() {
     const snapshot = await access.list() as components['schemas']['TeamManagementSnapshot'];
@@ -368,7 +416,11 @@ export async function teamManagementBrowser(management: typeof managementCompone
           roster('Human Team', team.members.filter(member => member.status === 'accepted').map(member => member.email), 'No human members yet.'));
         const security = deviceSecurityControl(team);
         append(content, security.field);
-        const passwords = mountPasswords(team, content, countLabel);
+        const passwords = navigation?.loadPasswordCount ? undefined : mountPasswords(team, content, countLabel);
+        if (navigation?.loadPasswordCount || navigation?.loadFolderCount) {
+          const renderSignal = signal ? AbortSignal.any([signal, detailRender.signal]) : detailRender.signal;
+          loadSharedCounts(team, countLabel, renderSignal);
+        }
         details.ontoggle = () => {
           if (details.open) { personalOpen.add(team.teamId); void security.load(); }
           else { personalOpen.delete(team.teamId); passwords?.clear(); }
@@ -509,7 +561,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(securityPanel, el('h3', 'Device two-factor authentication'),
         el('p', 'We recommend keeping 2FA on to protect access to your team’s computers. After accepting an invitation, a new member needs a one-time code shown on an enrolled team computer before their first connection.'),
         security.field);
-      const passwords = passwordsPanel ? mountPasswords(team, passwordsPanel) : undefined;
+      let passwords = passwordsPanel && !navigation?.loadPasswordCount ? mountPasswords(team, passwordsPanel) : undefined;
+      if (passwordsPanel && navigation?.loadPasswordCount) lazyTabs.set('passwords', () => { passwords = mountPasswords(team, passwordsPanel); });
       const people = el('section', undefined, 'team-roster team-humans');
       const peopleHeader = el('div', undefined, 'team-human-header');
       const peopleTools = el('div', undefined, 'team-human-tools');
