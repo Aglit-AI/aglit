@@ -311,6 +311,9 @@ async function authenticate(
   };
 }
 
+const TRANSIENT_READ_STATUSES = new Set([502, 503, 504]);
+const TRANSIENT_READ_RETRY_DELAYS_MS = [400, 1_200];
+
 async function requestScopedRemote<T>(
   scope: Scope,
   path: string,
@@ -326,7 +329,8 @@ async function requestScopedRemote<T>(
     enrollmentOnly?: boolean;
     protectedChatRead?: { sessionId: string; employeeId: string | null };
   },
-  authRecoveryAttempted = false
+  authRecoveryAttempted = false,
+  transientRetry = 0
 ): Promise<T> {
   // One budget includes cached credentials, shared handshake, GET and auth recovery.
   options = {
@@ -425,6 +429,17 @@ async function requestScopedRemote<T>(
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
   assertAccount();
+  // A relay or tunnel blip on a read is retried with a freshly signed request
+  // (new nonce and timestamp) before it becomes an error or trips the read backoff.
+  if ((method === 'GET' || method === 'HEAD') && TRANSIENT_READ_STATUSES.has(response.status) &&
+      transientRetry < TRANSIENT_READ_RETRY_DELAYS_MS.length) {
+    await response.body?.cancel().catch(() => undefined);
+    await waitForScopedRequest(
+      new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY_DELAYS_MS[transientRetry])),
+      options?.signal
+    );
+    return requestScopedRemote<T>(scope, path, method, body, options, authRecoveryAttempted, transientRetry + 1);
+  }
   if (response.ok && response.status !== 204 && !response.headers.get('content-type')?.includes('json') && !response.headers.get('content-type')?.includes('text/event-stream')) {
     throw new Error('Unencrypted remote response refused');
   }
@@ -444,7 +459,7 @@ async function requestScopedRemote<T>(
       await response.body?.cancel().catch(() => undefined);
       // A rejected credential means this request was not accepted. Repair it and retry
       // the same body once, preserving the caller's durable message/idempotency ID.
-      return requestScopedRemote<T>(scope, path, method, body, options, true);
+      return requestScopedRemote<T>(scope, path, method, body, options, true, transientRetry);
     }
   }
   if (response.status === 403 && diskId) {
@@ -471,7 +486,7 @@ async function requestScopedRemote<T>(
     }
     // Skip the failed cached generation; authenticate and verify this same
     // account/device again. The failed response never reaches application state.
-    return requestScopedRemote<T>(scope, path, method, body, options, true);
+    return requestScopedRemote<T>(scope, path, method, body, options, true, transientRetry);
   }
   assertAccount();
   if (options?.rawResponse) return decoded as T;

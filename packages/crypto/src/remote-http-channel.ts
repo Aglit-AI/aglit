@@ -49,8 +49,23 @@ const refused = (): never => {
 // Wire headers are relay-controlled. Reconstruct representation metadata from the
 // authenticated payload; never forward filename, redirect, cache or origin hints.
 const cleanHeaders = (): Headers => new Headers({ 'Cache-Control': 'no-store' });
+// A failed plaintext response is relay-controlled, so its text never reaches the
+// UI. Only the status picks one of these fixed, locally written explanations.
+const REJECTION_BY_STATUS: Array<[(status: number) => boolean, string, string]> = [
+  [s => s === 401 || s === 403, 'not_authorized', 'This device connection needs to be verified again.'],
+  [s => s === 404, 'not_found', 'This item is not available on the device.'],
+  [s => s === 408 || s === 429, 'busy', 'The device is busy. Retry shortly.'],
+  [s => s === 503, 'temporarily_unavailable', 'The device connection is temporarily unavailable. Retry shortly.'],
+  [s => s === 502 || s === 504 || (s >= 520 && s <= 530), 'device_unreachable',
+    'The device is not reachable right now. Check that Aglit is running on it, then retry.'],
+];
+export function remoteChannelRejection(status: number): { error: string; code: string; message: string } {
+  const [, code, message] = REJECTION_BY_STATUS.find(([matches]) => matches(status)) ??
+    [null, 'rejected', 'The device connection rejected this request.'];
+  return { error: 'Remote channel request rejected', code, message };
+}
 const rejected = (status: number): Response =>
-  new Response(JSON.stringify({ error: 'Remote channel request rejected' }), {
+  new Response(JSON.stringify(remoteChannelRejection(status)), {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });

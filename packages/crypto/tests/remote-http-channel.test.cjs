@@ -14,7 +14,7 @@ test('HTTP adapter refuses downgrade, reflected requests, request replay and sta
  }
  const result=await decodeRemoteHttpResponse(json(encrypt(bindRemoteResponse({safe:true},nonce))),config);
  assert.deepEqual(await result.json(),{safe:true});assert.equal(result.headers.has('x-aglit-encrypted'),false);
- const error=await decodeRemoteHttpResponse(json({reason:'invalid_session',message:'relay content'},401),config);assert.equal(error.status,401);assert.deepEqual(await error.json(),{error:'Remote channel request rejected'});
+ const error=await decodeRemoteHttpResponse(json({reason:'invalid_session',message:'relay content'},401),config);assert.equal(error.status,401);assert.deepEqual(await error.json(),{error:'Remote channel request rejected',code:'not_authorized',message:'This device connection needs to be verified again.'});
 });
 test('binary body is available only after authenticated binding',async()=>{
  const original=json(encrypt(bindRemoteResponse({_binary:true,encoding:'base64',data:btoa('synthetic-file'),contentType:'text/plain',filename:'trusted.txt'},nonce))); original.headers.set('content-disposition','attachment; filename=relay.html');original.headers.set('location','https://relay.invalid');original.headers.set('cache-control','public,max-age=31536000');original.headers.set('x-aglit-proxied-origin','https://relay.invalid');

@@ -313,6 +313,12 @@ const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly 
 // retry once through freshly resolved device registration before reporting the
 // device unreachable. A single stale edge/origin response must not mark a
 // healthy managed device offline.
+/** Route shape for logs: identifier-like path segments become `:id`; query is dropped. */
+const remoteRouteTemplate = (path: string): string =>
+  (path.split('?')[0] ?? '').split('/').map(segment =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(segment) || /\d/.test(segment) && segment.length >= 12 ||
+      segment.length >= 24 ? ':id' : segment
+  ).join('/').slice(0, 160);
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 // Establishing a signed desktop stream includes remote-session validation before the route can
 // flush its first SSE comment. Keep this below the general proxy timeout, but leave enough room
@@ -1287,7 +1293,12 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       }
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
       return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible, allowedDeviceIds: visible.map(device => device.deviceId) };
-    } catch {
+    } catch (error) {
+      console.warn('[RemoteAccess] Device authorization unavailable', {
+        method: c.req.method,
+        route: remoteRouteTemplate(new URL(c.req.url).pathname),
+        error: error instanceof Error ? error.name : typeof error,
+      });
       return c.json({ error: 'authorization_unavailable' }, 503);
     }
   },
@@ -3430,8 +3441,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (!encryptedHeader || !contentType.includes('application/json') &&
             !(contentType.includes('text/event-stream') && !isEncryptedNotificationAsset) ||
             [204, 205, 304].includes(response.status)) {
-          if (localDevRemoteProxyBaseUrl) console.warn('[RemoteChatProxy] Local upstream channel rejected', {
-            method, forwardedPath: forwardedPath.split('?')[0],
+          // Metadata only: method, route template, status and representation flags.
+          // No identifiers, query, headers or body leave this hop.
+          console.warn('[RemoteChatProxy] Upstream channel rejected', {
+            method, route: remoteRouteTemplate(forwardedPath),
             status: response.status, encrypted: encryptedHeader,
             contentType: contentType.includes('text/event-stream') ? 'text/event-stream'
               : contentType.includes('application/json') ? 'application/json' : 'other',
