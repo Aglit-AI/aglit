@@ -22,8 +22,10 @@ function createPrivateDevApiHealthPolicy({
       if (stopped) return {state: 'stopped', restart: false};
       if (healthy) {
         const recovered = failures > 0;
+        const failedProbeCount = failures;
+        const failureWindowMs = failedAt === undefined ? 0 : Math.round(time - failedAt);
         ready = true; failures = 0; failedAt = undefined;
-        return {state: 'ready', recovered, restart: false};
+        return {state: 'ready', recovered, failedProbeCount, failureWindowMs, restart: false};
       }
       failures++;
       failedAt ??= time;

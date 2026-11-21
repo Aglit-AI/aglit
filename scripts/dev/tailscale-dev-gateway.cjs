@@ -212,6 +212,7 @@ function start(filename) {
   let diagnosticRemaining = 100;
   let moduleErrorRemaining = 30;
   let pendingRemaining = 20;
+  const lastDevApiIssueByRoute = new Map();
   const requestBudget = {phone: 500, metro: 100, other: 150};
   const renewDiagnostics = () => {
     diagnosticUntil = Date.now() + 10 * 60_000;
@@ -272,6 +273,7 @@ function start(filename) {
     const metroManifest = metro && metroPath === '/' && request.headers['expo-platform'] === 'ios';
     const started = performance.now();
     let upstreamMs = null, sentBytes = 0, logged = false;
+    let socketMs = null, connectedMs = null, reusedSocket = false, upstreamError;
     const phone = /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '');
     const client = phone ? 'phone' : metroBundle || metroManifest ? 'metro' : 'other';
     // Only retain the numeric native build, never the full User-Agent or headers.
@@ -299,6 +301,18 @@ function start(filename) {
       if (logged) return;
       logged = true;
       const ms = Math.round(performance.now() - started);
+      if (!stagingRequest && destination.port === config.apiPort && !events &&
+          !String(response.getHeader('content-type') || '').includes('event-stream') &&
+          (upstreamError || response.statusCode >= 500 || ms >= 1000)) {
+        const route = health ? 'health' : requestPath.startsWith('/remote-access/') ? 'remote_access' : 'other';
+        const now = performance.now();
+        if (now - (lastDevApiIssueByRoute.get(route) ?? -Infinity) >= 10_000) {
+          lastDevApiIssueByRoute.set(route, now);
+          console.warn(JSON.stringify({event: 'private-dev-api-proxy-issue', at: new Date().toISOString(),
+            gatewayPid: process.pid, route, client, complete, ms, socketMs, connectedMs, reusedSocket, upstreamMs,
+            upstreamError, status: response.headersSent ? response.statusCode : null, sentBytes}));
+        }
+      }
       const moduleFailure = /^\/remote-access\/(?:@|src\/|node_modules\/)/.test(request.url.split('?')[0]) &&
         (response.statusCode >= 400 || !complete || String(response.getHeader('content-type') || '').includes('text/html'));
       if (Date.now() < diagnosticUntil && moduleFailure && moduleErrorRemaining-- > 0) {
@@ -334,8 +348,10 @@ function start(filename) {
     const browserHandoff = ['/api/users/me/web-handoff', '/auth/web-handoff/redeem',
       '/auth/session/sync', '/api/users/me/session-transfer', '/remote-access/api/auth',
       '/remote-access/api/auth/session'].includes(requestPath);
+    const providerDiscovery = destination.port === config.apiPort && request.method === 'GET' &&
+      (requestPath === '/auth/providers' || requestPath === '/auth/providers/');
     const forward = (retry = false) => {
-    const current = http.request({...destination, agent: stagingRequest || retry || browserHandoff ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
+    const current = http.request({...destination, agent: stagingRequest || retry || browserHandoff || providerDiscovery ? false : undefined, method: request.method, path: browserRoute?.upstreamPath || destination.path || request.url,
       headers: {...forwardedHeaders, host: upstreamHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': upstreamHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
@@ -439,6 +455,12 @@ function start(filename) {
       if (responseBody !== result) responseBody.on('error', () => response.destroy());
     });
     upstream = current;
+    if (!stagingRequest && destination.port === config.apiPort) current.once('socket', socket => {
+      socketMs = Math.round(performance.now() - started);
+      reusedSocket = current.reusedSocket === true;
+      if (socket.connecting) socket.once('connect', () => {connectedMs = Math.round(performance.now() - started);});
+      else connectedMs = socketMs;
+    });
     if (release) current.once('close', release);
     current.on('error', error => {
       if (request.aborted || response.destroyed) return;
@@ -450,6 +472,7 @@ function start(filename) {
         forward(true);
         return;
       }
+      upstreamError = error.code || error.name;
       if (Date.now() < diagnosticUntil && moduleErrorRemaining-- > 0) {
         console.error(JSON.stringify({event: 'private-dev-upstream-error', at: new Date().toISOString(),
           host: forwardedHost, path: request.url.split('?')[0], method: request.method,
