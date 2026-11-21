@@ -270,7 +270,8 @@ export class RemoteSessionService {
   }
 
   private async mintSession(
-    context: SilentSessionCreationContext
+    context: SilentSessionCreationContext,
+    locallyReapproved = false
   ): Promise<RemoteChallengeVerificationResult> {
     const normalizedEmail = this.normalizeEmail(context.userEmail);
     const encryptionKeyAlgorithm: EncryptionKeyAlgorithm =
@@ -327,7 +328,11 @@ export class RemoteSessionService {
       if (!sameDeviceFingerprint && !sameSigningIdentity) {
         continue;
       }
-      if (sameDeviceFingerprint && sameSigningIdentity && sameEncryptionIdentity) {
+      // An earlier session may still be marked active after another process revoked it.
+      // Fresh code approval needs a new session in that case. The old grant stays revoked.
+      const staleApproval = locallyReapproved && (await this.isKeyRevoked(session) ||
+        isRemoteClientLeaseRevoked(this.storageManager.userDataPath, session.sessionId));
+      if (!staleApproval && sameDeviceFingerprint && sameSigningIdentity && sameEncryptionIdentity) {
         if (!session.encryptionServerPublicKey || !session.encryptionServerPrivateKey) {
           // corrupt case - still allow fresh mint below by continuing (will hit new-session path or we force here)
           console.warn(
@@ -1104,7 +1109,7 @@ export class RemoteSessionService {
     if (await challengePredatesRevocation()) {
       throw new Error('Device was revoked; request a new local pairing code');
     }
-    const result = await this.mintSession(context);
+    const result = await this.mintSession(context, true);
     if (await challengePredatesRevocation()) {
       if (result.session) await this.revokeMintedSession(result.session.sessionId);
       throw new Error('Device was revoked; request a new local pairing code');
