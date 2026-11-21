@@ -118,7 +118,10 @@ function admitPipelinePublication(input){
   need((typeof process.getuid!=='function'||process.getuid()!==0)&&uuid(process.env.AGLIT_PIPELINE_RUN_ID)&&process.env.AGLIT_PIPELINE_SOURCE_COMMIT===input.source&&/^[a-f0-9]{64}$/.test(process.env.AGLIT_PIPELINE_CONFIG_REVISION||''));
   const configured=local.readLocalPipelineExecution({repositoryUrl:'https://github.com/Aglit-AI/monorepo.git',packagePath:'packages/'+input.packageName,branch:'',sourceCommit:input.source});
   if(!configured)return undefined;
-  const registered=supervisedStaging?local.resolvePipelineRunState({commandContext:configured.commandContext,runId:process.env.AGLIT_PIPELINE_RUN_ID,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION}):null;
+  const resolveRunState=()=>local.resolvePipelineRunState({commandContext:configured.commandContext,runId:process.env.AGLIT_PIPELINE_RUN_ID,configRevision:process.env.AGLIT_PIPELINE_CONFIG_REVISION});
+  // A Staging-profile runner keeps run state in its state directory; only the legacy
+  // production layout nests it under device/. Production publication reads the same run.
+  const registered=supervisedStaging?resolveRunState():(()=>{try{return resolveRunState();}catch{return null;}})();
   if(supervisedStaging&&!registered)return undefined;
   const binding={...input,supervisedStaging,registeredContext:configured.commandContext,registeredPipelineId:registered?.pipelineId,configuredStateDirectory:configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,runId:process.env.AGLIT_PIPELINE_RUN_ID,revision:process.env.AGLIT_PIPELINE_CONFIG_REVISION,
     configurationSha256:configured.commandContext.reference.sha256,stateRoot:registered?.stateRoot??path.join(configured.nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'device')};
