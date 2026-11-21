@@ -375,6 +375,15 @@ class FolderSyncCore {
     if(this.timer){await this.refreshWatches(await this.records());this.wake();}
     return result;
   }
+  async appliedProjectPath(record) {
+    const current=await this.shared(record.scope,record.folder.id);
+    if(JSON.stringify(current.folder)!==JSON.stringify(record.folder))return null;
+    const location=this.locations(record.employeeId,record.folder.id);
+    const receipt=await json(location.receipt,{});
+    if(receipt.initializing||!receipt.revision||!receipt.last_synced_at||receipt.conflict_paths?.length||
+       receipt.configuration_hash!==hash(JSON.stringify(record.folder)))return null;
+    return record.folder.path||location.source;
+  }
   async shared(scope,folderId) {
     await this.authorize(scope);
     const record=(await this.records()).find(r=>r.employeeId===scope.employeeId&&r.scope.employeeId===scope.employeeId&&r.scope.ownerId===scope.ownerId&&r.folder.id===folderId&&r.folder.enabled);
