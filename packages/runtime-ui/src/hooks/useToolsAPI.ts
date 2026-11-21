@@ -137,6 +137,7 @@ export interface ExecuteToolOptions<
   x_aglit_ai_tool_reason: string;
   /** Risk score for Intelligent Approval and audited tool execution */
   x_aglit_ai_risk_score?: number;
+  x_aglit_ai_approval_request?: string;
 }
 
 /**
@@ -231,6 +232,7 @@ export async function executeTool<
     persistExecution = true,
     profiles,
     x_aglit_ai_risk_score = 20,
+    x_aglit_ai_approval_request,
   } = options;
   const normalizedRiskScore = Math.max(0, Math.min(100, Math.round(x_aglit_ai_risk_score)));
 
@@ -298,6 +300,7 @@ export async function executeTool<
         ...((args as Record<string, unknown>) || {}),
         x_aglit_ai_tool_reason,
         x_aglit_ai_risk_score: normalizedRiskScore,
+        ...(x_aglit_ai_approval_request ? { x_aglit_ai_approval_request } : {}),
         __userInitiated: userInitiated,
       } as unknown as TypedToolExecutionArguments<TToolId, TArgs>,
     },

@@ -45,6 +45,9 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
         args: { action: enabled ? 'disable_anywhere_access' : 'enable_anywhere_access' },
         x_aglit_ai_tool_reason: 'Change Anywhere Access',
         x_aglit_ai_risk_score: 85,
+        x_aglit_ai_approval_request: enabled
+          ? 'Disable Anywhere Access on this computer?'
+          : 'Enable Anywhere Access on this computer?',
       });
       const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean } | undefined;
       if (!execution.success || !result?.success || typeof result.enabled !== 'boolean')
