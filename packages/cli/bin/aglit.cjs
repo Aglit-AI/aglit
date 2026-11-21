@@ -311,7 +311,9 @@ async function main() {
     codes = fs.readFileSync(file, 'utf8');
     }
     const result = await control('enroll-team', { teamId: values.team, codes });
-    ui.result(result); ui.finish(result.complete ? 'Team computers connected' : 'Approve sign-in on the selected computer and enter its code.'); return;
+    ui.result(result);
+    ui.finish(result.complete ? 'This client is enrolled in the team.' : 'Approve sign-in on a notified computer, then provide its device ID and code with --codes-file.');
+    return;
   }
   if (command === 'team') {
     if (!values.name) throw Error('Provide --name for the team');
