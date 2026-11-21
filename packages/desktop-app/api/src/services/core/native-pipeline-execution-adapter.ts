@@ -322,6 +322,9 @@ export function createNativePipelineExecutionAdapter(options: {
         ...(waiting ? { executionStarted: true } : {}),
         ...(closed && unstartedFailure && receipt.kind === 'command' &&
           receipt.reason === 'Source attempt cancelled before native preparation' ? {unstartedAdmissionFenced: true} : {}),
+        ...(closed && unstartedFailure && receipt.kind === 'command' && receipt.exitCode === undefined &&
+          !receipt.task && !receipt.result && receipt.reason === 'Waiting for the enrolled Pipeline owner inventory'
+          ? { inventoryUnavailableBeforeExecution: true } : {}),
         ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),
