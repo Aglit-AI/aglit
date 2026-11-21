@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isHostedEnvironmentAppHostname } from '@aglit-ai/types';
+import { buildRemoteBrowserRoutePath, isChatRoutePath, isHostedEnvironmentAppHostname, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 type Handoff = { version: 1; origin: string; expiresAt: number; deviceId: string; account: string;
   clientInstanceId: string; challengeId: string; code: string; identityFingerprint: string;
   sessionId?: string; csrfToken?: string; destination?: string };
@@ -25,7 +25,9 @@ export function DesktopWebPage() {
     void (async () => {
       const fragment = new URLSearchParams(location.hash.slice(1));
       const ticket = fragment.get('ticket'), wrappingKey = fragment.get('key');
-      history.replaceState(history.state, '', location.pathname + '?desktopWeb=1');
+      const handoffUrl = new URL(location.href);
+      handoffUrl.hash = '';
+      history.replaceState(history.state, '', handoffUrl);
       if (!ticket || !wrappingKey || !/^[A-Za-z0-9_-]{43}$/.test(ticket) ||
           !/^[A-Za-z0-9_-]{43}$/.test(wrappingKey)) throw Error('Invalid browser authorization.');
       step = 'redeem the desktop sign-in';
@@ -64,10 +66,12 @@ export function DesktopWebPage() {
           typeof handoff.sessionId !== 'string' || !handoff.sessionId || handoff.sessionId.length > 16384 ||
           typeof handoff.csrfToken !== 'string' || !handoff.csrfToken || handoff.csrfToken.length > 8192)
         throw Error('Browser authorization does not match this environment.');
-      const localDevicePath = '/devices/' + encodeURIComponent(handoff.deviceId);
+      const localDevicePath = buildRemoteBrowserRoutePath('deviceHome', { deviceId: handoff.deviceId });
       const destination = new URL(handoff.destination ?? localDevicePath, location.origin);
-      if (destination.origin !== location.origin || destination.username || destination.password ||
-          !/^\/(?:devices\/[^/]+|employees\/[^/]+\/chats)\/?$/.test(destination.pathname))
+      const allowedPath = isChatRoutePath(destination.pathname) ||
+        destination.pathname === REMOTE_ROUTE_PATTERNS.deviceHome ||
+        destination.pathname === `${REMOTE_ROUTE_PATTERNS.deviceHome}/`;
+      if (destination.origin !== location.origin || destination.username || destination.password || !allowedPath)
         throw Error('Invalid Console destination.');
       step = 'restore the account session';
       // This endpoint sets cookies for the same session on each call. Retry a
@@ -83,7 +87,9 @@ export function DesktopWebPage() {
       delete handoff.sessionId; delete handoff.csrfToken;
       // Set the device route for the runtime client without reloading the app
       // while the short-lived browser approval is still being redeemed.
-      history.replaceState(history.state, '', localDevicePath + '?desktopWeb=1');
+      const localDeviceUrl = new URL(localDevicePath, location.origin);
+      localDeviceUrl.searchParams.set('desktopWeb', '1');
+      history.replaceState(history.state, '', localDeviceUrl);
       const [{ runtimeAPI }, auth, { authenticateRemoteSurface }, identity] = await Promise.all([
         import('../api/runtime-api'), import('../config/api-auth-storage'),
         import('../utils/remoteSurfaceAuthApi'), import('@aglit-ai/public-api-client/browser-device-identity'),

@@ -7,6 +7,7 @@ import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+import { matchRemoteBrowserRoute, REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
@@ -101,8 +102,7 @@ const resolveRemoteDocumentRedirectUrl = (to: string): string => {
     return nextUrl.toString();
   }
   if (
-    nextUrl.pathname.startsWith('/devices/') ||
-    nextUrl.pathname.startsWith('/employees/') ||
+    matchRemoteBrowserRoute(nextUrl.pathname) ||
     nextUrl.pathname.startsWith('/remote-access/') ||
     nextUrl.pathname.startsWith('/agents/')
   ) {
@@ -482,7 +482,7 @@ function App() {
   const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
     new URLSearchParams(window.location.search).get('login')!=='1'&&
-    !window.location.pathname.startsWith('/devices/')&&!window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/');
+    !matchRemoteBrowserRoute(window.location.pathname)&&!window.location.pathname.startsWith('/remote-access/');
   if(nativeHost&&window.location.pathname!=='/setup/local-employee')return <HardDocumentRedirect to="/setup/local-employee"/>;
   if(typeof window!=='undefined'&&window.location.pathname==='/setup/local-employee')return <Suspense fallback={APP_ROUTE_FALLBACK}><CustomerHostConsolePage/></Suspense>;
   return (
@@ -511,18 +511,11 @@ function App() {
                 <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }
             />
-            <Route
-              path="/employees/*"
-              element={
+            {Object.values(REMOTE_ROUTE_PATTERNS).map(path => (
+              <Route key={path} path={path} element={
                 <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
-              }
-            />
-            <Route
-              path="/devices/*"
-              element={
-                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
-              }
-            />
+              } />
+            ))}
             <Route
               path="/agents/*"
               element={

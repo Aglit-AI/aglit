@@ -1,4 +1,4 @@
-import { buildEmployeeChatPath } from './employee-chat-path';
+import { buildEmployeeChatPath } from './chat-routes';
 import type { Task } from './task-types';
 
 /** Use the backend's original chat binding; never infer an employee or device from a ticket. */

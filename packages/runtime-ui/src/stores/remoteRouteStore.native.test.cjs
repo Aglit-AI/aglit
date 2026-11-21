@@ -7,7 +7,7 @@ const { transformSync } = require('esbuild');
 
 function fixture(nativeId, native = true) {
   const window = new EventTarget();
-  window.location = new URL('https://console.aglit.ai/employees/owner/chats/current-chat');
+  window.location = new URL('https://console.aglit.ai/chats?employeeId=owner&sessionId=current-chat');
   window.__AGLIT_REMOTE_DEVICE_ID__ = nativeId;
   const values = new Map();
   window.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
@@ -15,17 +15,18 @@ function fixture(nativeId, native = true) {
     pushState(state, _, url) { this.replaceState(state, _, url); } };
   window.setTimeout = () => 0;
   const eventName = 'aglit:remote-route-change';
-  const employeePath = id => '/employees/' + id + '/chats';
   const imports = {
     '@aglit-ai/types': { REMOTE_ROUTE_CHANGED_EVENT: eventName,
-      buildEmployeeChatPath: (id, input) => employeePath(id) + (input.sessionId ? '/' + input.sessionId : '') },
+      buildEmployeeChatPath: (id, input) => '/chats?employeeId=' + id + (input.sessionId ? '&sessionId=' + input.sessionId : '') },
     '@aglit-ai/public-api-client/browser-native-bootstrap': { getNativeRemoteDeviceId: () => native ? window.__AGLIT_REMOTE_DEVICE_ID__ : null },
     '../api/private-native-runtime': { mobileNativeRuntimeBridge: () => null },
     '../config/api': {
       buildCanonicalRemoteDeviceViewPath: (id, view) => '/devices/' + id + '/' + view },
-    '../config/remote-route-paths': { matchRemoteRoute: pathname => {
-      const match = /^\/employees\/([^/]+)\/chats(?:\/([^/]+))?$/.exec(pathname);
-      return { matched: Boolean(match), employeeId: match?.[1] ?? null, deviceId: null, sessionId: match?.[2] ?? null, page: match?.[2] ? 'chat' : 'new-chat' };
+    '../config/remote-route-paths': { matchRemoteRoute: (pathname, search) => {
+      const matched = pathname === '/chats';
+      const params = new URLSearchParams(matched ? search : '');
+      const sessionId = params.get('sessionId');
+      return { matched, routeId: matched ? 'employeeChat' : null, employeeId: params.get('employeeId'), deviceId: null, sessionId, page: sessionId ? 'chat' : 'new-chat' };
     } },
     '../utils/mobileEmbed': { detectMobileEmbed: () => native },
     './remoteDeviceInventory': { peekRemoteDeviceInventory: () => ({ devices: [{ deviceId: 'current-device', employeeId: 'owner' }] }) },
@@ -78,11 +79,12 @@ test('matching, absent and non-native bindings do not replay an unchanged route'
 
 test('normalization preserves a fullscreen target during owner resolution and clears it on a confirmed owner change', () => {
   const f = fixture('current-device');
-  f.window.location = new URL('https://console.aglit.ai/employees/owner/chats?deviceId=phone&desktopFullscreen=1');
+  f.window.location = new URL('https://console.aglit.ai/chats?employeeId=owner&deviceId=phone&desktopFullscreen=1');
   f.window.history.state.aglitRemoteRouteScope.sessionId = null;
   f.store.getState().hydrateFromLocation();
   f.store.getState().replaceRoute({ employeeId: null });
-  assert.equal(f.window.location.pathname, '/employees/owner/chats');
+  assert.equal(f.window.location.pathname, '/chats');
+  assert.equal(f.window.location.searchParams.get('employeeId'), 'owner');
   assert.equal(f.window.location.searchParams.get('deviceId'), 'phone');
   assert.equal(f.window.location.searchParams.get('desktopFullscreen'), '1');
   f.store.getState().replaceRoute({ employeeId: 'other-owner' });

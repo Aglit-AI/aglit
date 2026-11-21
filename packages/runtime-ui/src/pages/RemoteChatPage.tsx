@@ -1374,7 +1374,7 @@ function ResolvedRemoteChatPage({
     }
 
     const path = window.location?.pathname ?? '';
-    if (path.startsWith('/devices/')) {
+    if (remoteRouteDeviceId) {
       return 'user';
     }
 
@@ -2518,11 +2518,13 @@ function ResolvedRemoteChatPage({
       return;
     }
     const url = new URL(window.location.href);
+    const chatRoute = matchRemoteRoute(url.pathname, url.search).routeId === 'employeeChat';
     let mutated = false;
     for (const key of [
       'sessionId', 'session', 'sessionOwnerToken', 'remoteSession',
       'accessToken', 'apiKey', 'api_key', 'email',
     ]) {
+      if (key === 'sessionId' && chatRoute) continue;
       if (url.searchParams.has(key)) {
         url.searchParams.delete(key);
         mutated = true;

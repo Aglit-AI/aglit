@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const { matchRemoteBrowserRoute } = require('@aglit-ai/types/generated/runtime-api-types');
 
 /**
  * Local development script that runs all Cloudflare workers locally.
@@ -797,9 +798,7 @@ function isRemoteSurfaceReferrer(referrer) {
     const url = new URL(referrer);
     const pathname = normalizeProxyPathname(url.pathname);
     return (
-      pathname === '/chats' ||
-      pathname.startsWith('/chats/') ||
-      pathname.startsWith('/devices/') ||
+      matchRemoteBrowserRoute(pathname) ||
       pathname.startsWith('/remote-access/') ||
       isKnownLocalDesktopViteImporter(url.href)
     );
@@ -818,8 +817,7 @@ function isRemoteSurfaceLoginHandoff(rawUrl) {
       new URL(redirectTo, 'https://console.aglit.app').pathname
     );
     return (
-      targetPath === '/devices' ||
-      targetPath.startsWith('/devices/') ||
+      matchRemoteBrowserRoute(targetPath) ||
       targetPath === '/remote-access' ||
       targetPath.startsWith('/remote-access/')
     );

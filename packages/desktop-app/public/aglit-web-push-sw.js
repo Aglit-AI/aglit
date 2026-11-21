@@ -11,8 +11,9 @@ const buildNotificationUrl = data => {
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   const deviceId = typeof data.deviceId === 'string' ? data.deviceId.trim() : '';
   if (!employeeId || !sessionId) return '/';
-  const path = `/employees/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}`;
-  return deviceId ? `${path}?${new URLSearchParams({ deviceId })}` : path;
+  const params = new URLSearchParams({ employeeId, sessionId });
+  if (deviceId) params.set('deviceId', deviceId);
+  return `/chats?${params}`;
 };
 
 const fetchLatestNotification = async () => {

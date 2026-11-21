@@ -1,4 +1,5 @@
 'use strict';
+const { REMOTE_ROUTE_PATTERNS } = require('./console-routes.generated.cjs');
 /** UI-free selection policy lives in runtime-api; the CLI prompts only on its
  * explicit choice-required result, then persists the choice through native control. */
 async function listModelConnections(control, localOnly = false) {
@@ -137,7 +138,8 @@ async function modelCommand(control, command, id, values, question, selectChoice
     if (typeof result.console_url === 'string') {
       try { const url = new URL(result.console_url);
         if ((url.protocol === 'https:' || process.env.NODE_ENV === 'development' && url.protocol === 'http:' && url.hostname === '127.0.0.1') &&
-            !url.username && !url.password && !url.search && !url.hash && url.pathname === '/devices/' + encodeURIComponent(values.device)) consoleUrl = url.href;
+            !url.username && !url.password && !url.hash && url.pathname === REMOTE_ROUTE_PATTERNS.deviceHome &&
+            url.searchParams.size === 1 && url.searchParams.get('deviceId') === values.device) consoleUrl = url.href;
       } catch { /* Never present an unvalidated authentication destination. */ }
     }
     const instructions = `A security-code dialog appears on ${fields.name}. Check that device.` +

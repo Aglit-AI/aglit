@@ -1,4 +1,4 @@
-import { matchRemoteBrowserRoute } from '@aglit-ai/types';
+import { parseChatRoute } from '@aglit-ai/types';
 import type { MobileDesktopSnapshot } from './mobileCapture';
 import { buildMobileSessionMaterialScript } from '../utils/mobileSessionMaterialScript';
 import schema from '@aglit-ai/types/schema/mobile-browser-account-bridge.schema.json';
@@ -96,8 +96,9 @@ const BROWSER_ACCOUNT_BOOTSTRAP_SOURCE = String.raw`function(config) {
   };
   function hello() {
     post({ type: 'browserAccountHello' });
-    const target = /^\/devices\/([A-Za-z0-9._:-]+)(?:\/|$)/.exec(location.pathname);
-    const deviceId = w.__AGLIT_REMOTE_DEVICE_ID__ || (target && target[1]);
+    const onDevicePage = /^\/(?:desktop|tasks|files)\/?$/.test(location.pathname);
+    const target = onDevicePage && new URLSearchParams(location.search).get('deviceId');
+    const deviceId = w.__AGLIT_REMOTE_DEVICE_ID__ || target;
     if (deviceId) post({ type: 'requestRemoteSessionMaterial', deviceId });
   }
   w.__AGLIT_BROWSER_NATIVE_REHELLO__ = hello;
@@ -111,6 +112,7 @@ const CAPTURE_CONSOLE_VIDEO_SOURCE = String.raw`function(id, expected) {
   function capture() {
     const url = new URL(location.href);
     if (url.origin !== expected.origin || url.pathname !== expected.path ||
+        url.searchParams.get('employeeId') !== expected.employee || url.searchParams.get('sessionId') ||
         url.searchParams.get('deviceId') !== expected.device ||
         (window.__AGLIT_REMOTE_DEVICE_ID__ || window.__AGLIT_REMOTE_SESSION_DEVICE_ID__) !== expected.target ||
         url.searchParams.get('desktopFullscreen') !== '1') return;
@@ -202,12 +204,12 @@ export function createBrowserNativeSessionBridge(options: Options) {
       captureVideo(url: string, inject: (scope: string, view: string, generation: number, document: string, script: string) => Promise<void>) {
         const context = active();
         const page = new URL(url);
-        const route = matchRemoteBrowserRoute(page.pathname);
+        const route = parseChatRoute(page.pathname, page.searchParams);
         const device = page.searchParams.get('deviceId');
         if (preview || !documentId || !target || !context.deviceIds.includes(target) ||
-            page.origin !== options.origin || route?.routeId !== 'employeeChat' ||
+            page.origin !== options.origin || !route?.employeeId || route.sessionId ||
             page.searchParams.get('desktopFullscreen') !== '1') return;
-        const expected = { origin: page.origin, path: page.pathname, target, device };
+        const expected = { origin: page.origin, path: page.pathname, target, device, employee: route.employeeId };
         const id = Crypto.randomUUID();
         const document = documentId;
         return new Promise<MobileDesktopSnapshot | undefined>(resolve => {

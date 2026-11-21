@@ -77,7 +77,7 @@ export const buildMobileRemoteSurfaceUrl = (options: {
       url.searchParams.set('sessionId', sessionId);
     }
     const employeeId = trimNonEmpty(options.employeeId);
-    if (employeeId && !url.pathname.startsWith('/employees/')) {
+    if (employeeId && !url.searchParams.has('employeeId')) {
       url.searchParams.set('employeeId', parseCompositeEmployeeId(employeeId).employeeId);
     }
     const cacheBust = trimNonEmpty(String(options.cacheBust ?? ''));
@@ -94,7 +94,7 @@ export const buildMobileRemoteSurfaceUrl = (options: {
     url.searchParams.set('sessionId', sessionId);
   }
   const employeeId = trimNonEmpty(options.employeeId);
-  if (employeeId && !url.pathname.startsWith('/employees/')) {
+  if (employeeId && !url.searchParams.has('employeeId')) {
     url.searchParams.set('employeeId', parseCompositeEmployeeId(employeeId).employeeId);
   }
   const cacheBust = trimNonEmpty(String(options.cacheBust ?? ''));
@@ -164,9 +164,13 @@ export const buildMobileRemoteChatPath = (
   const normalizedEmployeeId = trimNonEmpty(parsedAgent.employeeId);
   const deviceId = trimNonEmpty(options.deviceId);
   const sessionId = trimNonEmpty(options.sessionId);
-  const params = new URLSearchParams();
+  const path = normalizedEmployeeId
+    ? buildEmployeeChatPath(normalizedEmployeeId, { sessionId, deviceId })
+    : deviceId ? buildCanonicalRemoteDeviceViewPath(deviceId) : '/remote-access';
+  const url = new URL(path, getRemoteSurfaceHostUrl());
+  const params = url.searchParams;
 
-  if (deviceId && normalizedEmployeeId) params.set('deviceId', deviceId);
+  if (!normalizedEmployeeId && sessionId) params.set('sessionId', sessionId);
   appendChatContextParams(params, options);
   if (options.pipeline) {
     params.set('settings', 'pipelines');
@@ -187,16 +191,7 @@ export const buildMobileRemoteChatPath = (
   }
   params.set('client', 'mobile');
 
-  let path: string;
-  if (normalizedEmployeeId) {
-    path = buildEmployeeChatPath(normalizedEmployeeId, { sessionId });
-  } else {
-    path = deviceId ? buildCanonicalRemoteDeviceViewPath(deviceId) : '/remote-access';
-    if (sessionId) params.set('sessionId', sessionId);
-  }
-
-  const query = params.toString();
-  return query ? `${path}?${query}` : path;
+  return `${url.pathname}${url.search}`;
 };
 
 export const buildMobileRemoteChatUrl = (

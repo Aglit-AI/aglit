@@ -108,11 +108,6 @@ export const appendScopedEmployeeIdToPath = (path: string, scopedEmployeeId: str
     return path;
   }
 
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (!pathname.startsWith('/devices/')) {
-    return path;
-  }
-
   try {
     const url = new URL(path, 'http://localhost');
     if (!url.searchParams.has('employeeId')) {

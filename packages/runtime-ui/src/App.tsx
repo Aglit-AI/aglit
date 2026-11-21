@@ -17,6 +17,7 @@ import {
   type RemoteRouteChangedEventDetail,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
+  REMOTE_ROUTE_PATTERNS,
   type TranslationKey,
   isBrowserHostedAppHostname,
   isHostedEnvironmentAppHostname,
@@ -184,7 +185,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
     return false;
   }
   const pathname = window.location.pathname || '';
-  return !isLocalDesktopRoute(pathname) && (pathname.startsWith('/devices/') || matchRemoteRoute(pathname).matched);
+  return !isLocalDesktopRoute(pathname) && matchRemoteRoute(pathname).matched;
 };
 
 export default function App(props: AppProps = {}) {
@@ -450,7 +451,7 @@ function AppShell({
     }
     switch (view) {
       case 'tasks':
-        return '/tasks';
+        return REMOTE_ROUTE_PATTERNS.tasks;
       case 'apps':
         return '/apps';
       case 'browser':

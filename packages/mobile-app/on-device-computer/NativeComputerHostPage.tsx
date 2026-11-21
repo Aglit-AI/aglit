@@ -1,4 +1,5 @@
 import { buildMobileRemoteChatPath } from '../lib/mobileRemoteRoutes';
+import { REMOTE_ROUTE_PATTERNS } from '@aglit-ai/types';
 import { MobileSshConsole } from './MobileSshConsole';
 import type { MobileBrowserLinkRequest } from './browserLinks';
 import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
@@ -87,7 +88,7 @@ function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, author
   useEffect(() => {
     setTaskRoute(null);
     if (!computerRef) return;
-    const open = () => { const target = consumeNativeTaskNotificationTarget(computerRef); if (target) { const url = new URL(sourceUrl); url.pathname = '/tasks'; url.searchParams.set('taskId', target.taskId); setTaskRoute(url.toString()); } };
+    const open = () => { const target = consumeNativeTaskNotificationTarget(computerRef); if (target) { const url = new URL(sourceUrl); url.pathname = REMOTE_ROUTE_PATTERNS.tasks; url.searchParams.set('taskId', target.taskId); setTaskRoute(url.toString()); } };
     open(); return subscribeNativeTaskNotificationTarget(open);
   }, [computerRef, sourceUrl]);
   const [host, setHost] = useState<Host | null>(null);

@@ -51,7 +51,7 @@ const isRemoteRuntimeSurfaceRoute = (): boolean => {
     isRemoteBrowserRoutePath(pathname) ||
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
-    pathname.startsWith('/devices/')
+    isRemoteDeviceRoutePath(pathname)
   ) {
     return true;
   }
@@ -258,7 +258,7 @@ export const buildCanonicalRemoteDeviceViewPath = (
     });
   }
   if (page === 'tasks') {
-    return buildRemoteBrowserRoutePath('deviceTasks', {
+    return buildRemoteBrowserRoutePath('tasks', {
       deviceId: normalizedDeviceId,
     });
   }
@@ -342,7 +342,7 @@ export const buildRemoteAccessViewPath = (
     return buildRemoteChatPath(normalizedDeviceId);
   }
   if (options?.page === 'tasks') {
-    return buildRemoteBrowserRoutePath('deviceTasks', {
+    return buildRemoteBrowserRoutePath('tasks', {
       deviceId: normalizedDeviceId,
     });
   }

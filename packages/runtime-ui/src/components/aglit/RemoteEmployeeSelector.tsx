@@ -9,6 +9,7 @@ import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-prof
 import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
 import { mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
 import { buildRemoteAccessViewPath } from '@/config/api';
+import { matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useNativeWorkspaceEmployees } from '../../hooks/useNativeWorkspaceEmployees';
 import { normalizeDesktopPlatform } from '../chat/shared/DesktopPlatformIcon';
@@ -98,7 +99,7 @@ const getEmployeeOptionHref = (device: RemoteHeaderDeviceOption): string => {
       : '';
   return buildRemoteAccessViewPath(device.deviceId, {
     employeeId: device.employeeId,
-    page: currentPath.includes('/tasks') ? 'tasks' : 'new-chat',
+    page: matchRemoteBrowserRoute(currentPath)?.routeId === 'tasks' ? 'tasks' : 'new-chat',
   });
 };
 

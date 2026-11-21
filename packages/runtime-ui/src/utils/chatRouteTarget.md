@@ -1,7 +1,7 @@
 # Task links to original chats
 
 The shared web/mobile chat route accepts a session ID, canonical task UUID, or full
-workspace ticket label in the existing `employeeChatSession` route. Generate its path
+workspace ticket label in the `employeeChat` route. Generate its path
 with `buildRemoteBrowserRoutePath`, not a handbuilt API or employee route.
 
 `buildTaskChatRouteLink(task)` returns a scoped task UUID link using the authenticated
@@ -32,7 +32,7 @@ the chat. Reloading the canonical session route preserves original history.
 
 This change does not add an unscoped `/chats/:id` route to the generated browser
 contract: the supported public convention is the existing scoped route
-`/employees/:employeeId/chats/:identifier?deviceId=:deviceId`.
+`/chats?employeeId=:employeeId&sessionId=:identifier&deviceId=:deviceId`.
 
 Markdown primary clicks resolve task UUIDs and complete ticket IDs before opening
 the existing web/mobile chat dock. A `taskId` query is also accepted when its bound

@@ -2,6 +2,7 @@ import { mobileFolderSyncPlugin } from '../../scripts/mobile/folder-sync-vite-pl
 import productCopy from '../types/src/product-copy.json';
 import productIntro from '../host-setup-shared/src/ui/product-intro-copy.json';
 import react from '@vitejs/plugin-react-swc';
+import { matchRemoteBrowserRoute, REMOTE_ROUTE_PATTERNS } from '../types/src/generated/runtime-api-types';
 import { publicWebEnvironmentPlugin } from './scripts/public-web-environment-plugin';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
@@ -121,7 +122,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/api') ||
           url.startsWith('/__aglit-prod') ||
           url.startsWith('/auth') ||
-          url.startsWith('/employees') ||
+          matchRemoteBrowserRoute(url.split('?')[0]) ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
           url.startsWith('/remote-access/api') ||
@@ -170,8 +171,9 @@ function appHtmlPlugin(): Plugin {
             include: ['/*'],
             exclude: [
               '/agents/*',
-              '/employees/*',
-              '/devices/*',
+              ...Object.values(REMOTE_ROUTE_PATTERNS).flatMap(path => [path, `${path}/`]),
+              '/devices/assets/*',
+              '/devices/icons/*',
               '/remote-access',
               '/remote-access/*',
               '/health',
@@ -290,11 +292,13 @@ export default defineConfig(({ mode, command }) => {
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      '/employees': withDevRemoteHtmlProxyFix({
+      [`^(?:${Object.values(REMOTE_ROUTE_PATTERNS).join('|')})/?(?:\\?|$)`]: withDevRemoteHtmlProxyFix({
         target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
-        ws: true,
+        bypass: req => ['GET', 'HEAD'].includes(req.method || '') &&
+          (req.headers['sec-fetch-dest'] === 'document' || req.headers.accept?.includes('text/html'))
+          ? undefined : req.url,
         cookieDomainRewrite: { '*': '' },
       }),
       '/devices': withDevRemoteHtmlProxyFix({

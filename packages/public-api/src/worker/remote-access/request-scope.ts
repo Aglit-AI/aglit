@@ -3,6 +3,7 @@ import { extractBearerCredential } from "../bearer-credential";
 import {
   isBrowserHostedAppHostname,
   matchRemoteBrowserRoute,
+  parseChatRoute,
 } from "@aglit-ai/types";
 import {
   canonicalizeRemoteAccessPath,
@@ -99,7 +100,8 @@ export const isRemoteRequest = (request: Request): boolean => {
   return url.pathname === REMOTE_PIPELINE_DEVICE_CATALOG_PATH ||
     url.pathname === '/auth/session/sync' ||
     url.pathname === "/" ||
-    /^\/(?:remote-access|devices|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
+    /^\/(?:remote-access|devices|chats|workspaces)(?:\/|$)/.test(url.pathname) ||
+    (safe && Boolean(matchRemoteBrowserRoute(url.pathname))) ||
     (safe && [
       "/api/workspace-branding/logo",
       "/workspace-branding/logo",
@@ -137,16 +139,12 @@ export const resolveRemoteRouteInputs = (
       throw new InvalidRemoteRequestScope();
   }
   const realtime = matchManagedDeviceRealtimeAuthRoute(method, pathname);
-  const match = matchRemoteBrowserRoute(pathname);
-  const params = match?.params as
-    | { deviceId?: string; employeeId?: string; workspaceId?: string; sessionId?: string }
-    | undefined;
+  const match = matchRemoteBrowserRoute(pathname, url.search);
+  const chat = parseChatRoute(pathname, url.searchParams);
   const safe = method === "GET" || method === "HEAD";
   const isPage =
     safe &&
-    (pathname === "/remote-access" ||
-      pathname === "/devices" ||
-      Boolean(match));
+    (pathname === "/remote-access" || Boolean(match));
   const isExplicitLogin = isRoot && url.searchParams.get("login") === "1";
   const cookies = parseRemoteCookies(request.headers.get("cookie"));
   const devices = new Set<string>(),
@@ -161,7 +159,7 @@ export const resolveRemoteRouteInputs = (
       }
     return first;
   };
-  const employeePage = safe && Boolean(params?.employeeId);
+  const employeePage = safe && Boolean(chat?.employeeId);
   // The optional device on an employee page is a viewer selection. Resolve
   // the actual runtime from the authenticated employee directory in the app.
   const queryDevice = employeePage ? null : query(["deviceId", "device_id"], devices);
@@ -193,7 +191,7 @@ export const resolveRemoteRouteInputs = (
     if (segments[index] === "agents") pathAgent ??= value;
   }
   const agents = [
-    ...url.searchParams.getAll("employeeId"),
+    ...(employeePage ? [] : url.searchParams.getAll("employeeId")),
     ...url.searchParams.getAll("agent"),
     ...(pathAgent ? [pathAgent] : []),
   ];
@@ -262,7 +260,7 @@ export const resolveRemoteRouteInputs = (
   const publicLogin =
     isPage &&
     (employeePage || isExplicitLogin ||
-      ((rawPathname === "/" || rawPathname === "/remote-access") &&
+      ((rawPathname === "/" || rawPathname === "/remote-access" || chat !== null) &&
         !devices.size &&
         !workspaces.size));
   const isRemote = isRemoteRequest(request);
@@ -289,14 +287,13 @@ export const resolveRemoteRouteInputs = (
     target: Object.freeze({
       deviceId: explicitDevice || cookieDevice,
       workspaceId:
-        params?.workspaceId ||
         pathWorkspace ||
         headerWorkspace?.trim() ||
         null,
-      employeeId: params?.employeeId || realtime?.employeeId || agents[0]?.trim() || null,
+      employeeId: chat?.employeeId || realtime?.employeeId || agents[0]?.trim() || null,
       sessionId:
         realtime?.sessionId ||
-        params?.sessionId ||
+        chat?.sessionId ||
         url.searchParams.get("sessionId")?.trim() ||
         null,
       deviceSource:

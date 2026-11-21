@@ -2,7 +2,7 @@ import {app,type BrowserWindow} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {buildEmployeeChatPath} from '../../types/src/employee-chat-path';
+import {buildEmployeeChatPath} from '../../types/src/chat-routes';
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 

@@ -1,5 +1,5 @@
 import { createCipheriv, randomBytes, randomUUID, sign } from 'node:crypto';
-import { buildEmployeeChatPath } from '@aglit-ai/types';
+import { buildEmployeeChatPath, buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 
@@ -82,10 +82,11 @@ export async function openComputerUseWeb(
   const pending = (await deps.sessions.getPendingChallengesForUser(account.email, true))
     .find(value => value.challengeId === challenge.challengeId);
   if (!pending?.code) throw Error('Local browser approval unavailable');
-  const localDeviceUrl = new URL('/devices/' + encodeURIComponent(device.deviceId), origin);
+  const deviceUrl = (deviceId: string) => new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId }), origin);
+  const localDeviceUrl = deviceUrl(device.deviceId);
   const destination = target.employeeId
     ? new URL(buildEmployeeChatPath(target.employeeId, { deviceId: target.deviceId }), origin)
-    : target.deviceId ? new URL('/devices/' + encodeURIComponent(target.deviceId), origin) : localDeviceUrl;
+    : target.deviceId ? deviceUrl(target.deviceId) : localDeviceUrl;
   // A fullscreen stream opened on its own capture display creates a feedback loop.
   if (target.employeeId && target.deviceId !== device.deviceId) {
     destination.searchParams.set('desktopFullscreen', '1');

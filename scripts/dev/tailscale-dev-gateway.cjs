@@ -37,8 +37,8 @@ function pipeStagingResponse(body, response, cancel) {
   body.pipe(response);
 }
 
-const deviceConsolePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*)?\/?$/i;
-const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\x5c]+)*\/?$/i;
+const { matchRemoteBrowserRoute } = require('../../packages/server/src/console-routes.generated.cjs');
+const accountConsolePage = /^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^/.\x5c]+)*\/?$/i;
 
 function browserConsoleRoute(request, host) {
   if (!/^(?:console\.)?(?:dev|staging)\.aglit\.ai$/.test(host)) return null;
@@ -63,7 +63,7 @@ function browserConsoleRoute(request, host) {
 
   const path = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
   if (['/remote-access', '/remote-access/', '/login'].includes(pathname) ||
-      deviceConsolePage.test(path) || accountConsolePage.test(path)) {
+      matchRemoteBrowserRoute(path) || accountConsolePage.test(path)) {
     url.hostname = 'console.' + hostname;
     return {redirect: url.href};
   }

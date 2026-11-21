@@ -81,6 +81,7 @@ import {
   DEFAULT_AGENT_EXAMPLE_PHRASES,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
+  REMOTE_ROUTE_PATTERNS,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import { AlertTriangle, Loader2, Mail, RefreshCw, X } from 'lucide-react';
@@ -2764,10 +2765,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (nativeAgent) {
       url.pathname = '/';
     } else if (deviceId) {
-      url.pathname = buildRemoteAccessViewPath(deviceId, {
+      const destination = new URL(buildRemoteAccessViewPath(deviceId, {
         page: 'new-chat',
         sessionId: null,
-      });
+      }), url.origin);
+      url.pathname = destination.pathname;
+      url.searchParams.delete('deviceId');
+      url.searchParams.delete('employeeId');
+      destination.searchParams.forEach((value, key) => url.searchParams.set(key, value));
     }
     for (const key of [
       'sessionId',
@@ -2801,38 +2806,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     employeeId: normalizeSessionEmployeeId(activeConversationEmployeeId) ?? routeRequestedChatEmployeeId,
     sessionId: activeRouteSessionId,
   });
-  const tasksHref = React.useMemo(() => {
-    if (typeof window === 'undefined') {
-      return '#';
-    }
-    const url = new URL(window.location.href);
-    const deviceId = nativeAgent ? '' : taskReturnScope?.deviceId || effectiveRemoteDeviceId || '';
-    if (deviceId) {
-      url.pathname = buildRemoteAccessViewPath(deviceId, {
-        page: 'tasks',
-        sessionId: null,
-      });
-    } else {
-      url.pathname = '/tasks';
-    }
-    for (const key of [
-      'sessionId',
-      'session',
-      'sessionOwnerToken',
-      'auditToken',
-      'scenarioId',
-      'scenario',
-      'sceenario',
-      'examplePhraseFilter',
-      'cacheBust',
-      'remoteLaunched',
-      'mode',
-      'view',
-    ]) {
-      url.searchParams.delete(key);
-    }
-    return `${url.pathname}${url.search}${url.hash}`;
-  }, [nativeAgent, effectiveRemoteDeviceId, taskReturnScope]);
+  const tasksHref = taskReturnScope && !nativeAgent
+    ? buildRemoteAccessViewPath(taskReturnScope.deviceId, { page: 'tasks' })
+    : REMOTE_ROUTE_PATTERNS.tasks;
   const openChatViewForSession = React.useCallback(
     (
       sessionId?: string,

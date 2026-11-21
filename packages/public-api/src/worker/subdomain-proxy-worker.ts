@@ -22,7 +22,7 @@ import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { usesPrivateDeviceTransport } from './remote-access/private-device-transport';
 import { enrolledComputerIdentity } from './computer-identity';
-import { deviceHostedSiteHost } from '@aglit-ai/types';
+import { deviceHostedSiteHost, matchRemoteBrowserRoute } from '@aglit-ai/types';
 import { configuredPrivateSites } from './sites-catalog';
 
 // Import Cloudflare Workers types
@@ -388,7 +388,6 @@ const isLocalPublicApiPath = (pathname: string): boolean => {
     pathname.startsWith('/remote-access') ||
     pathname === '/devices' ||
     pathname.startsWith('/devices/') ||
-    pathname.startsWith('/employees/') ||
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
     pathname === '/auth' ||
@@ -455,13 +454,13 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env, isChatPageNavigation = fal
     url.pathname.startsWith('/remote-access/') ||
     url.pathname === '/devices' ||
     url.pathname.startsWith('/devices/') ||
-    url.pathname.startsWith('/employees/') ||
     isLocalViteAssetPath(url.pathname);
   const defaultViteOrigin =
     isLocalAppRequest && !isRemoteSurfacePageRequest
       ? getLocalAppViteOrigin(LOCAL_WORKER_LOOPBACK_HOST)
       : getLocalDesktopViteOrigin(LOCAL_WORKER_LOOPBACK_HOST);
-  const proxyOrigin = isLocalPublicApiPath(url.pathname)
+  const proxyOrigin = isLocalPublicApiPath(url.pathname) ||
+    isChatPageNavigation
     ? getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)
     : isLocalDesktopApiPath(url.pathname) && !isChatPageNavigation
       ? getLocalDesktopRuntimeOrigin(LOCAL_WORKER_LOOPBACK_HOST)
@@ -915,7 +914,11 @@ app.all('*', async c => {
       isLocalPublicApiPath(url.pathname) ||
       isLocalDesktopApiPath(url.pathname))
   ) {
-    const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
+    const isFlatChatDocument =
+      (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      Boolean(matchRemoteBrowserRoute(url.pathname)) &&
+      (c.req.header('sec-fetch-dest') === 'document' || (c.req.header('accept') ?? '').includes('text/html'));
+    const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env, isFlatChatDocument);
     logEvent(c, 'DEV_PROXY', {
       hostname,
       subdomainHash,

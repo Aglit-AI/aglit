@@ -9,7 +9,7 @@ import { customerHostConfiguredEmployeeId } from '../api/customer-host-transport
 import React from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { buildRemoteBrowserRoutePath, parseTaskCompletionArtifacts, type TaskCompletionArtifact } from '@aglit-ai/types';
+import { parseTaskCompletionArtifacts, type TaskCompletionArtifact } from '@aglit-ai/types';
 import { TaskResults, TaskResultsEditor, readTaskResults } from '../components/tasks/TaskResults';
 import {
   CalendarClock,
@@ -2177,14 +2177,13 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const scopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const context = useRemoteScopeStore(state => state.activeContext);
-  const isRemoteScopedPage = !isPrivateNativeRuntimeView() && Boolean(routeDeviceId || scopeDeviceId);
+  const isRemoteScopedPage = !isPrivateNativeRuntimeView() && Boolean(scopeDeviceId);
   const installed = useInstalledRuntimeEmployee(!isRemoteScopedPage);
   const hostEmployeeId = customerHostConfiguredEmployeeId();
   const routeTaskDeviceId = isRemoteScopedPage
-    ? routeDeviceId || scopeDeviceId
+    ? scopeDeviceId
     : mobileNativeRuntimeDeviceId() || (hostEmployeeId ? `agent:${hostEmployeeId}` : null);
   const routeContext = context?.deviceId === routeTaskDeviceId ? context : null;
   const routeTaskEmployeeId = isRemoteScopedPage
@@ -2244,7 +2243,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
     employee => employee.employeeId === selectedEmployeeId
   );
   const selectTaskEmployeeDevice = (deviceId: string): boolean => {
-    if (isRemoteScopedPage && !employeeDirectory.ready) return true;
     if (!employeeDirectory.owner) return false;
     const employee = employeeDirectory.employees.find(candidate => candidate.deviceId === deviceId);
     if (employee) {
@@ -3211,21 +3209,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
       taskEmployeeId,
     ]
   );
-  const tasksBoardHref = React.useMemo(() => {
-    const deviceId = taskDeviceId?.trim();
-    if (deviceId) {
-      return buildRemoteAccessViewPath(deviceId, {
-        page: 'tasks',
-        sessionId: null,
-      });
-    }
-    if (deviceId) {
-      return buildRemoteBrowserRoutePath('deviceTasks', {
-        deviceId: deviceId,
-      });
-    }
-    return '/tasks';
-  }, [employeeScopeId, taskDeviceId]);
   const availableCycleStartDates = React.useMemo(
     () =>
       [
@@ -3400,7 +3383,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
           chatMode="new"
           onToggleChats={() => setChatsOpen(open => !open)}
           onToggleTasks={() => undefined}
-          tasksHref={tasksBoardHref}
+          tasksHref="/tasks"
           brandHref={newChatHref}
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
@@ -3412,7 +3395,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               role="status"
               className="absolute inset-0 z-10 flex items-center justify-center bg-white/85 text-sm text-neutral-700"
             >
-              Loading employee chat…
+              Loading the task directory…
             </div>
           ) : null}
           {employeeChatLoadStatus === 'timeout' && !selectedComputerUnavailable ? (
@@ -3420,7 +3403,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true }: { acti
               role="status"
               className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-white/85 text-sm text-amber-800"
             >
-              <span>Couldn't load this employee chat</span>
+              <span>Couldn't reach the task directory</span>
               <button type="button" className="underline" onClick={retryEmployeeChatLoad}>
                 Retry
               </button>

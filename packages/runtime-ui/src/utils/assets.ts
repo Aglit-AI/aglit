@@ -1,10 +1,11 @@
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { isRemoteBrowserRoutePath } from '../config/remote-route-paths';
 
 function isRemoteAssetSurface(): boolean {
   if (typeof window === 'undefined') return false;
 
   const pathname = window.location?.pathname || '';
-  return getRemoteRuntime().enabled || pathname.startsWith('/devices/');
+  return getRemoteRuntime().enabled || isRemoteBrowserRoutePath(pathname);
 }
 
 export function getAssetPath(fileName: string): string {

@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('node:http');
+const {matchRemoteBrowserRoute} = require('./console-routes.generated.cjs');
 const https = require('node:https');
 const http2 = require('node:http2');
 const fs = require('node:fs');
@@ -16,8 +17,7 @@ const {loadPool, createPool, controlDrain} = require('./staging-upstreams.cjs');
 const stagingHost = 'staging.aglit.ai';
 const consoleHost = 'console.staging.aglit.ai';
 const stagingAuthority = /^(?:[a-z0-9-]+\.)?staging\.aglit\.ai(?::443)?$/;
-const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\\]+)*\/?$/i;
-const devicePage = /^\/devices\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\/(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^/.\\]+)*)?\/?$/i;
+const accountPage = /^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^/.\\]+)*\/?$/i;
 const immutableAsset = /^\/remote-access\/assets\/[A-Za-z0-9_-]{8}\.(?:js|css|woff2)$/;
 const limits = {finite: 48, assets: 16, events: 128, health: 4, upgrades: 16};
 const eventsPerSession = 32;
@@ -80,7 +80,7 @@ function browserRoute(request, hostname, url) {
   }
   if (hostname !== stagingHost) return null;
   const route = pathname.startsWith('/remote-access/') ? pathname.slice('/remote-access'.length) : pathname;
-  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) || accountPage.test(route) || devicePage.test(route)) {
+  if (['/remote-access', '/remote-access/', '/login'].includes(pathname) || matchRemoteBrowserRoute(route) || accountPage.test(route)) {
     url.hostname = consoleHost;
     return {redirect: url.href};
   }

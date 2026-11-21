@@ -9,7 +9,7 @@ const { outputFiles: [compiled] } = buildSync({
   format: 'esm',
   write: false,
   alias: {
-    '@aglit-ai/types': fileURLToPath(new URL('../../../../../types/src/employee-chat-path.ts', import.meta.url)),
+    '@aglit-ai/types': fileURLToPath(new URL('../../../../../types/src/chat-routes.ts', import.meta.url)),
   },
 });
 const { preparePrivatePushPayload } = await import(
@@ -46,7 +46,7 @@ test('push relay receives only generic presentation and routing', () => {
   assert.equal(outer.actionable, false);
   assert.equal(outer.imageUrl, undefined);
   assert.equal(outer.category, undefined);
-  assert.equal(outer.data.deepLink, 'aglit-ai://employees/root-agent/chats/session-1?deviceId=device-1');
+  assert.equal(outer.data.deepLink, 'aglit-ai://chats?employeeId=root-agent&sessionId=session-1&deviceId=device-1');
   assert.deepEqual(outer.data.allowedNotificationRecipientEmails, ['recipient@example.invalid']);
   assert.equal(sensitive.title, secret);
   assert.equal(sensitive.toolArgs, secret);

@@ -30,7 +30,7 @@ test('verified creator retains employee name, ticket and original navigation', a
   const origin = { employeeId: 'agent', sessionId: 'parent-chat', deviceId: 'device', ticketId: 'AGLE-42' };
   const overrides = {
     './message-origin-runtime': { resolveMessageOrigin: async () => origin },
-    '@aglit-ai/types': { buildEmployeeChatPath: (employeeId, p) => '/employees/' + employeeId + '/chats/' + p.sessionId + '?deviceId=' + p.deviceId },
+    '@aglit-ai/types': { buildEmployeeChatPath: (employeeId, target) => '/chats?' + new URLSearchParams({employeeId, sessionId: target.sessionId, deviceId: target.deviceId}) },
     '@aglit-ai/runtime-api/node/conversations/session-timeline-log': {},
   };
   const cache = new Map();

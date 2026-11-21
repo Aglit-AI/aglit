@@ -86,7 +86,7 @@ This installs a pinned official scrcpy server with a verified size and SHA-256 u
 Use the configured Console origin and the authenticated route for the employee. Build the URL with URL-encoded identifiers.
 
 ```text
-/employees/<employeeId>/chats?deviceId=<deviceId>&desktopFullscreen=1
+/chats?employeeId=<employeeId>&deviceId=<deviceId>&desktopFullscreen=1
 ```
 
 Use the employee row’s `employee_id` in the path and the exact assigned device ID from `p1_employee list_devices` in the query. Omit `deviceId` to open the employee's default computer. `desktopFullscreen=1` expands the selected viewer. The link uses the current account’s normal sign-in, workspace access, tunnel, and device trust.

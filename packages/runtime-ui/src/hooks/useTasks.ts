@@ -454,9 +454,13 @@ export function useTasks(options?: {
   const readFilterSupport = async (scope: TaskEmployeeScope) => {
     if (!cycleStartDates && !category && (!projectId || projectId === 'unassigned')) return undefined;
     const key = ['task-list-filters', identity.key, scope.deviceId, scope.employeeId];
+    const lastAttempt = queryClient.getQueryState(key);
+    if (lastAttempt?.error instanceof Error && /\bagent unavailable\b/i.test(lastAttempt.error.message) &&
+        Date.now() - lastAttempt.errorUpdatedAt < 30_000) throw lastAttempt.error;
     return queryClient.getQueryData<TaskListFilterSupport>(key) ??
       queryClient.fetchQuery({
         queryKey: key,
+        retry: false,
         queryFn: async () => {
           const schema = await executeTool({
             toolName: 'p1_system',

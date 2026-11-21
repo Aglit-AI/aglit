@@ -14,8 +14,7 @@ import {
 } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { useQuery } from '@tanstack/react-query';
-import { p1_systemTools } from '../../../generated/tool-client';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -254,31 +253,18 @@ const MiniChat = memo(function MiniChat({
     if (!isRuntimeInRange || minimized) setRuntimeOpenedInViewport(false);
     else if (isDocumentVisible && !isDockScrolling) setRuntimeOpenedInViewport(true);
   }, [isRuntimeInRange, isDocumentVisible, isDockScrolling, minimized]);
-  const employeeMetadata = useQuery({
-    queryKey: ['dock-employee-name', accountScopeKey, authEpoch, chat.deviceId, chat.employeeId],
-    enabled: Boolean(accountScopeKey && chat.deviceId && isDocumentVisible && isViewportRuntimeActive),
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async () => {
-      const result = await p1_systemTools.system({ action: 'get_device_metadata' },
-        'Read chat employee name', { deviceId: chat.deviceId!, persistExecution: false });
-      const identity = result.data as {deviceId?: unknown; employeeId?: unknown; deviceName?: unknown} | undefined;
-      if (!result.success || result.isError || !identity || identity.deviceId !== chat.deviceId ||
-          identity.employeeId !== chat.employeeId || typeof identity.deviceName !== 'string') {
-        throw new Error('Chat employee identity unavailable');
-      }
-      return identity.deviceName.trim() || null;
-    },
-  });
+  const rosterEmployeeName = useRemoteBootstrapStore(state => state.remoteHeaderDevices.find(device =>
+    device.deviceId === chat.deviceId && device.employeeId === chat.employeeId
+  )?.deviceName?.trim() || null);
   useEffect(() => {
-    const name = employeeMetadata.data;
+    const name = rosterEmployeeName;
     if (!name || useWebChatDockStore.getState().accountScopeKey !== accountScopeKey) return;
     const participant = chat.participants.find(item => item.id === chat.employeeId);
     if (participant?.name === name) return;
     updateChat(chat, { participants: participantsFromSession({
       employeeId: chat.employeeId, agentName: name, existing: chat.participants,
     }) });
-  }, [accountScopeKey, chat, employeeMetadata.data, updateChat]);
+  }, [accountScopeKey, chat, rosterEmployeeName, updateChat]);
   const conversation = useSessionConversationStore(state =>
     selectScopedConversation(state.conversations, chat.sessionId, chat)
   );
@@ -637,8 +623,8 @@ const MiniChat = memo(function MiniChat({
       chat.participants.find(participant => participant.id === resolvedEmployeeId)?.name?.trim() || '';
     const resolvedAgentName = resolveMiniChatAgentName({
       conversationAgentName: conversation.agentName,
-      storedAgentName: employeeMetadata.data || storedAgentName,
-      existingAgentName: employeeMetadata.data || existingAgentName,
+      storedAgentName: rosterEmployeeName || storedAgentName,
+      existingAgentName: rosterEmployeeName || existingAgentName,
     });
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
@@ -671,7 +657,7 @@ const MiniChat = memo(function MiniChat({
     linkedTaskId,
     persistedTaskTitle,
     storedAgentName,
-    employeeMetadata.data,
+    rosterEmployeeName,
     updateChat,
   ]);
 

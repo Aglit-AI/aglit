@@ -24,7 +24,7 @@ test("labels the verified sending agent and public ticket while preserving its s
   };
   assert.deepEqual(getMessageOriginLink({ metadata: { author } }), {
     label: "Sent by Agle (AGLE-2737)",
-    href: "/employees/agle/chats/source-chat?deviceId=source-device",
+    href: "/chats?employeeId=agle&sessionId=source-chat&deviceId=source-device",
   });
   assert.equal(
     getMessageOriginLink({

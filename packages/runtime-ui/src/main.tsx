@@ -79,13 +79,12 @@ const isRemotePageMode =
   isLegacyLocalRemoteDesktopHostPath ||
   isRemoteRuntimeScoped() ||
   (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) ||
-  startupPathname.startsWith('/devices/') ||
   (isRemoteAccessPath && !isLocalDesktopRoute(startupPathname)) ||
   isRemoteBrowserRoutePath(startupPathname);
 const isNativeSetupMode = startupPathname === '/setup/local-employee' ||
   (Boolean(mobileNativeRuntimeBridge() || privateNativeRuntimeBridge()) &&
     !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
-    !startupPathname.startsWith('/remote-access/') && !startupPathname.startsWith('/employees/'));
+    !startupPathname.startsWith('/remote-access/') && !isRemoteBrowserRoutePath(startupPathname));
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
 
 if (

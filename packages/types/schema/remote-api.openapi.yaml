@@ -63,21 +63,19 @@ x-aglit-browser-routes:
   tasks:
     path: /tasks
     page: tasks
+    queryParams: [deviceId]
   deviceHome:
-    path: /devices/{deviceId}
+    path: /desktop
     page: new-chat
+    queryParams: [deviceId]
   deviceFileEditor:
-    path: /devices/{deviceId}/files
+    path: /files
     page: file-editor
-  deviceTasks:
-    path: /devices/{deviceId}/tasks
-    page: tasks
+    queryParams: [deviceId]
   employeeChat:
-    path: /employees/{employeeId}/chats
+    path: /chats
     page: new-chat
-  employeeChatSession:
-    path: /employees/{employeeId}/chats/{sessionId}
-    page: chat
+    queryParams: [employeeId, sessionId, deviceId]
 components:
   securitySchemes:
     invitationWorkerSignature:
