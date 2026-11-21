@@ -6,9 +6,9 @@ const os = require('node:os');
 const {createHash} = require('node:crypto');
 const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 
-// Prebundle static workspace contracts without taking React source off Fast Refresh.
+// Prebundle only the linked CommonJS contracts that need ESM interop. Everything
+// else, including @aglit-ai/types, is served from source so edits hot-update.
 function desktopContractPrebundle(root, reload) {
-  const source = path.join(root, 'packages/types/src');
   const optimizedWorkspaceSources = {
     '@aglit-ai/runtime-api/provider/codex-voice': ['runtime-api/provider/codex-voice.cjs', 'runtime-api/provider/prompt.cjs'],
     '@aglit-ai/runtime-api/provider/conversation-history': ['runtime-api/provider/conversation-history.cjs'],
@@ -21,7 +21,7 @@ function desktopContractPrebundle(root, reload) {
     ],
   };
   const linkedFiles = new Set([
-    'types/package.json', 'runtime-api/package.json', 'host-setup-shared/package.json',
+    'runtime-api/package.json', 'host-setup-shared/package.json',
     ...Object.values(optimizedWorkspaceSources).flat(),
   ].map(file => path.join(root, 'packages', file)));
   const linkedFingerprint = () => {
@@ -35,53 +35,31 @@ function desktopContractPrebundle(root, reload) {
     name: 'private-desktop-contract-prebundle',
     config(config) {
       const deps = config.optimizeDeps ||= {};
-      deps.exclude = (deps.exclude || []).filter(name => name !== '@aglit-ai/types');
-      deps.include = [...new Set([...(deps.include || []), '@aglit-ai/types'])];
-      // The desktop config keys its Types tree separately. Include linked
-      // CommonJS, their relative imports and package exports in Vite's cache key.
+      // Key Vite's dependency cache on the linked CommonJS inputs.
       const transform = (deps.rolldownOptions ||= {}).transform ||= {};
       (transform.define ||= {}).__AGLIT_PRIVATE_LINKED_DEPS_SHA256__ = JSON.stringify(linkedFingerprint());
-      if (deps.include.some(name => name.startsWith('@aglit-ai/') && name !== '@aglit-ai/types' &&
+      if ((deps.include || []).some(name => name.startsWith('@aglit-ai/') &&
           !Object.hasOwn(optimizedWorkspaceSources, name))) deps.force = true;
     },
     configureServer(server) {
-      const {build} = require('esbuild');
-      // Compare executable contracts and linked dependency inputs before reloading.
-      const fingerprint = async () => {
-        const result = await build({
-          entryPoints: [path.join(source, 'index.ts')], bundle: true, write: false,
-          platform: 'browser', format: 'esm', packages: 'external', logLevel: 'silent',
-        });
-        return createHash('sha256').update(result.outputFiles[0].contents).update(linkedFingerprint()).digest('hex');
-      };
-      let currentFingerprint = fingerprint();
-      currentFingerprint.catch(error => server.config.logger.error(error.message));
+      // Prebundled files are outside Vite's HMR graph, so a change to one of these
+      // few linked files still needs a new graph. Nothing else triggers one.
+      let current = linkedFingerprint();
       let timer;
-      let closed = false;
-      let pending = Promise.resolve();
       const changed = (event, file) => {
-        if (!['add', 'change', 'unlink'].includes(event) ||
-            (!file.startsWith(source + path.sep) && !linkedFiles.has(file))) return;
+        if (!['add', 'change', 'unlink'].includes(event) || !linkedFiles.has(path.resolve(file))) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
-          pending = pending.catch(() => {}).then(async () => {
-            const previous = await currentFingerprint.catch(() => null);
-            const next = await fingerprint();
-            if (closed) return;
-            if (next === previous) return;
-            // These servers use configFile:false. Vite.restart() cannot rebuild
-            // their inline plugin/config closure and can strand HTML proxy/HMR
-            // requests. Replace only this graph behind its stable listener.
-            if (typeof reload !== 'function') throw Error('Original desktop listener reload required');
-            await reload();
-            currentFingerprint = Promise.resolve(next);
-          }).catch(error => server.config.logger.error(error.message));
-        }, 500);
+          const next = linkedFingerprint();
+          if (next === current) return;
+          current = next;
+          console.info('Linked CommonJS contract changed; reloading desktop graph:', path.relative(root, file));
+          void Promise.resolve(reload()).catch(error => server.config.logger.error(error.message));
+        }, 300);
       };
-      server.watcher.add([source, ...linkedFiles]);
+      server.watcher.add([...linkedFiles]);
       server.watcher.on('all', changed);
       server.httpServer?.once('close', () => {
-        closed = true;
         clearTimeout(timer);
         server.watcher.off('all', changed);
       });
@@ -160,11 +138,6 @@ async function start() {
         }
         if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
         if (surface === 'desktop') {
-          // The standalone config also watches contracts and calls Vite.restart().
-          // With configFile:false that loses this inline graph and races our
-          // stable-listener replacement, stranding HTML and module requests.
-          loaded.config.plugins = loaded.config.plugins.filter(plugin =>
-            plugin?.name !== 'aglit-runtime-types-dependency-refresh');
           loaded.config.plugins.push(desktopContractPrebundle(root, () => listener.reload()));
         }
         for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
@@ -172,7 +145,13 @@ async function start() {
           if (target && !['127.0.0.1', 'localhost', origins.appHost].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
         }
         const packageRoot = path.dirname(path.join(root, 'packages/web-app', filename));
-        const configDependencies = new Set([path.resolve(packageRoot, filename), ...loaded.dependencies].map(file => path.resolve(file)));
+        // Reload the graph only for real configuration. App source that a config
+        // happens to import (SEO copy, generated routes, dev helpers) is still
+        // served through Vite's module graph and hot-updates there; the config's own
+        // copy refreshes on the next configuration reload or process start.
+        const appSource = /[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/;
+        const configDependencies = new Set([path.resolve(packageRoot, filename), ...loaded.dependencies]
+          .map(file => path.resolve(file)).filter(file => !appSource.test(file)));
         loaded.config.plugins.push({name: 'private-development-config-reload', configureServer(server) {
           let configReloadTimer;
           server.watcher.add([...configDependencies]);
@@ -180,7 +159,7 @@ async function start() {
             if (!['add', 'change', 'unlink'].includes(event) || !configDependencies.has(path.resolve(file))) return;
             clearTimeout(configReloadTimer);
             configReloadTimer = setTimeout(() => {
-              console.info('Reloading private development configuration:', surface);
+              console.info('Reloading private development configuration:', surface, path.relative(root, file));
               void listener.reload().catch(error => server.config.logger.error(error.message));
             }, 150);
           };
