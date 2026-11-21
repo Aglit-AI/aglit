@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { getRuntimeAPI } from '../../api/runtime-api';
 import { typedApi } from '../../api/desktop-api';
 import { useAuth } from '../../hooks/useAuth';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -40,7 +41,19 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
     try {
       if (!user) { await (onSignInRequired ?? signIn)(); return; }
       if (enabled === null) { setReload(value => value + 1); return; }
+      let review: { employeeId: string; sessionId: string } | undefined;
+      if (window.electronAPI?.invoke && !getRemoteRuntime().enabled) {
+        const api = getRuntimeAPI();
+        const metadata = await api.listAgents();
+        const employeeId = metadata.installedEmployeeId?.trim();
+        if (!metadata.success || !employeeId || !metadata.agents?.some(agent => agent.id === employeeId))
+          throw new Error('Installed employee unavailable');
+        const session = await api.initSession({ employeeId, userInitiated: true, autoApproveTools: false, focus: false });
+        if (!session.success || !session.sessionId) throw new Error('Unable to open approval chat');
+        review = { employeeId, sessionId: session.sessionId };
+      }
       const execution = await executeTool({
+        ...(review && { ...review, userHidden: false }),
         toolName: 'p1_system',
         args: { action: enabled ? 'disable_anywhere_access' : 'enable_anywhere_access' },
         x_aglit_ai_tool_reason: 'Change Anywhere Access',
@@ -49,7 +62,9 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
           ? 'Disable Anywhere Access on this computer?'
           : 'Enable Anywhere Access on this computer?',
       });
-      const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean } | undefined;
+      const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean;
+        approvalRejected?: boolean; x_aglit_user_msg?: string } | undefined;
+      if (result?.approvalRejected && result.x_aglit_user_msg === 'Cancelled in local settings.') return;
       if (!execution.success || !result?.success || typeof result.enabled !== 'boolean')
         throw new Error(execution.error || 'Unable to update Anywhere Access.');
       const readback = await typedApi.call<{ success: boolean; settings?: {
