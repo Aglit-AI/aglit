@@ -44,8 +44,9 @@ function existingAccountLogin(env: FederatedLoginEnv): string {
   const configured = deploymentPolicy(env).clientOrigins[0];
   const client = configured ?? (['aglit.ai','staging.aglit.ai','dev.aglit.ai','aglit.app'].includes(origin.hostname)
     ? builtinClientOrigins(origin)[0] : origin.origin);
-  const url = new URL('/',client);
+  const url = new URL('/',origin);
   url.searchParams.set('login','1');
+  if (new URL(client).origin !== origin.origin) url.searchParams.set('redirectTo',new URL('/',client).href);
   return url.href;
 }
 function signInFailurePage(loginUrl: string, taggedDevice = false) {
