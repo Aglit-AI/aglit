@@ -131,10 +131,8 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
     if (!scopeCurrent()) return [];
     // Several aliases can still resolve to one runtime. Never reset that issuer twice.
     const grouped = [...new Map(challenges.map(challenge => [challenge.challengeId, challenge])).values()];
-    if (!grouped.length) {
-      if (!inventory) throw Error('Could not load your Aglit devices. Try again.');
-      throw Error(noApprovalDevicesMessage);
-    }
+    const unavailable = inventory ? noApprovalDevicesMessage : 'Could not load your Aglit devices. Try again.';
+    if (!grouped.length) throw Error(unavailable);
     if (!reset) return grouped;
     const refreshed: DeviceApprovalChallenge[] = [];
     await eachBounded(grouped, async challenge => {
@@ -147,7 +145,7 @@ export async function requestAccountDeviceApprovals(account: string, currentDevi
       if (next && scopeCurrent()) refreshed.push(next);
     }, () => !scopeCurrent());
     if (!scopeCurrent()) return [];
-    if (!refreshed.length) throw Error('Unable to request a new approval. Keep an approving device online and try again.');
+    if (!refreshed.length) throw Error(unavailable);
     return [...new Map(refreshed.map(challenge => [challenge.challengeId, challenge])).values()];
   })().then(challenges => {
     const expiresAt = Math.min(...challenges.map(challenge => challenge.expiresAt ?? 0));
