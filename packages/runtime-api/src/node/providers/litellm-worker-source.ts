@@ -9,8 +9,6 @@
  *   {"id":n,"end":0|1}. The concatenated bodies equal the single-request stream.
  *   Credentials stay per request; only process-global SDK switches are refused
  *   here (the caller keeps those requests on a dedicated interpreter). */
-import { MODEL_WORKER_ENVELOPE_MAX_BYTES } from './model-request-limits';
-
 export const LITELLM_VERSION = '1.106.6';
 export const litellmWorkerSource = String.raw`
 import asyncio, contextlib, importlib.metadata, json, logging, os, sys
@@ -215,12 +213,12 @@ def fail(reply, error):
         reply.write(json.dumps({'error': details}))
         reply.flush()
 async def single():
-    envelope = json.loads(sys.stdin.buffer.read(${MODEL_WORKER_ENVELOPE_MAX_BYTES + 1}))
+    envelope = json.load(sys.stdin.buffer)
     await handle(envelope, single_reply)
 async def serve():
     load()
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=${MODEL_WORKER_ENVELOPE_MAX_BYTES + 65536})
+    reader = asyncio.StreamReader(limit=sys.maxsize)
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
     tasks = {}
     async def one(envelope, reply):

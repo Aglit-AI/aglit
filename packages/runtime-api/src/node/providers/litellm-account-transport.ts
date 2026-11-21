@@ -4,7 +4,6 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { litellmWorkerSource } from './litellm-worker-source';
 import { objectToolParameters } from '../../../provider/response-tools.cjs';
-import { MODEL_REQUEST_MAX_BYTES } from './model-request-limits';
 
 /** Native/backend composition supplies this binding after account authorization.
  * Renderer claims, environment variables and model prefixes are never admission.
@@ -223,7 +222,7 @@ export function createLiteLLMAccountTransport(deps: {
       let release: (() => Promise<void>) | undefined;
       let stage = 'request-validation';
       try {
-        if (!Buffer.isBuffer(body) || body.length === 0 || body.length > MODEL_REQUEST_MAX_BYTES) throw denied();
+        if (!Buffer.isBuffer(body) || !body.length) throw denied();
         // Snapshot before the first await: callers cannot change the admitted model.
         const payload = record(JSON.parse(body.toString('utf8')));
         if (!['responses','chat-completions'].includes(protocol)||!payload || !validId(payload.model) || Object.keys(payload).some(key => !(protocol==='responses'?responseFields:chatFields).has(key))) throw denied();
