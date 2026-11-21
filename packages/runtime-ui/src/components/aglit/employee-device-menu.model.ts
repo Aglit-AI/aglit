@@ -1,4 +1,4 @@
-import { buildEmployeeChatPath } from '@aglit-ai/types';
+import { CHAT_ROUTE_PATH } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
 /** Only the original host's exact employee inventory may populate this menu. */
@@ -27,8 +27,9 @@ export function employeeDeviceViewHref(
   registeredDeviceId: string
 ): string {
   const url = new URL(chatPath, 'https://device-view.invalid');
-  url.pathname = buildEmployeeChatPath(scope.employeeId);
-  url.searchParams.delete('employeeId');
+  url.pathname = CHAT_ROUTE_PATH;
+  url.searchParams.set('employeeId', scope.employeeId);
+  url.searchParams.delete('sessionId');
   if (registeredDeviceId !== scope.deviceId) url.searchParams.set('deviceId', registeredDeviceId);
   else url.searchParams.delete('deviceId');
   url.searchParams.delete('desktopFullscreen');

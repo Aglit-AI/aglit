@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const fs = require('node:fs');
+const { buildRemoteBrowserRoutePath } = require('../src/console-routes.generated.cjs');
 const path = require('node:path');
 const os = require('node:os');
 const { parseArgs } = require('node:util');
@@ -418,7 +419,7 @@ async function main() {
     if (state.setup.modelStatus === 'deferred')
       ui.info('Model setup deferred. Run aglit models setup when you are ready to choose a model.');
     state = { ...state, ...(ssh ? {ssh} : {}), ...(registrationTeam ? {registrationTeam} : {}), browser, ...(useAnywhereAccess ?
-      {employeeUrl: new URL(`/devices/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href} : {}) };
+      {employeeUrl: new URL(buildRemoteBrowserRoutePath('deviceHome', {deviceId: state.deviceId}), state.consoleUrl).href} : {}) };
     ui.result(state); ui.finish(useAnywhereAccess ? 'Anywhere Access enabled' : 'Ready for local use'); return;
   }
   if (command === 'invite') { const result = await control('invite', { teamId: values.team, email }); ui.result(result); ui.finish(result?.invitationWarning || 'Invitation sent'); return; }

@@ -1,6 +1,7 @@
 import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import {
   buildEmployeeChatPath,
+  REMOTE_ROUTE_PATTERNS,
   REMOTE_ROUTE_CHANGED_EVENT,
   type ChatUIMode,
   type RemoteRouteChangedEventDetail,
@@ -277,12 +278,14 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   }
 
   const url = new URL(window.location.href);
-  const routeState = matchRemoteRoute(url.pathname);
+  const routeState = matchRemoteRoute(url.pathname, url.search);
   const queryDeviceId = trimString(url.searchParams.get('deviceId'));
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
   const historyScope = window.history.state?.aglitRemoteRouteScope;
+  const defaultPageScope = (routeState.routeId === 'employeeChat' || routeState.routeId === 'tasks') && !routeState.employeeId &&
+    !routeState.sessionId && !queryDeviceId && historyScope?.sessionId === null ? historyScope : null;
   const employeeRouteDevice = routeState.employeeId &&
     historyScope?.employeeId === routeState.employeeId &&
     historyScope.sessionId === (routeState.sessionId ?? trimString(url.searchParams.get('sessionId')))
@@ -290,7 +293,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   // An employee route's query may select a peripheral, so it cannot bootstrap
   // the runtime. A new document resolves the employee through the account roster.
   const deviceId = routeState.employeeId ? employeeRouteDevice
-    : routeState.deviceId ?? queryDeviceId ?? getNativeRemoteDeviceId();
+    : routeState.deviceId ?? queryDeviceId ?? trimString(defaultPageScope?.deviceId) ?? getNativeRemoteDeviceId();
   // The private local chat keeps its selection in this exact history entry,
   // without putting native employee metadata in the public URL. Reloading the
   // document must not discard that presentation pointer. Native reads still
@@ -312,7 +315,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     employeeId: routeState.employeeId ??
-      trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent')),
+      trimString(url.searchParams.get('employeeId')) ?? trimString(url.searchParams.get('agent')) ??
+      trimString(defaultPageScope?.employeeId),
     sessionInitEmployeeId: trimString(url.searchParams.get('sessionInitEmployeeId')),
   });
   return restoreMobileRemoteRoute(parsed);
@@ -329,7 +333,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   const url = new URL(sourceUrl.origin);
   url.hash = sourceUrl.hash;
   const deviceId = nextState.deviceId;
-  const sourceRoute = matchRemoteRoute(sourceUrl.pathname);
+  const sourceRoute = matchRemoteRoute(sourceUrl.pathname, sourceUrl.search);
   const sourceScope = window.history.state?.aglitRemoteRouteScope;
   const roster = deviceId ? peekRemoteDeviceInventory()?.devices : undefined;
   const rosterEmployeeId = roster?.find(device => device.deviceId === deviceId)?.employeeId;
@@ -337,11 +341,27 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     (deviceId && sourceScope?.deviceId === deviceId ? sourceRoute.employeeId : null);
   const sameEmployee = Boolean(employeeId && employeeId === sourceRoute.employeeId &&
     (!sourceScope?.deviceId || sourceScope.deviceId === deviceId));
-  if (deviceId && nextState.view === 'tasks') {
-    url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, 'tasks');
+  if (deviceId && nextState.view === 'tasks' && sourceRoute.routeId === 'tasks' && sourceRoute.deviceId) {
+    const tasksUrl = new URL(buildCanonicalRemoteDeviceViewPath(deviceId, 'tasks'), sourceUrl.origin);
+    url.pathname = tasksUrl.pathname;
+    url.search = tasksUrl.search;
+  } else if (nextState.view === 'tasks') {
+    url.pathname = REMOTE_ROUTE_PATTERNS.tasks;
+  } else if (nextState.view === 'file-editor') {
+    url.pathname = REMOTE_ROUTE_PATTERNS.deviceFileEditor;
+    if (deviceId) url.searchParams.set('deviceId', deviceId);
+  } else if (replace && deviceId && sourceRoute.routeId === 'deviceHome' && nextState.view === 'new-chat') {
+    url.pathname = REMOTE_ROUTE_PATTERNS.deviceHome;
+    url.searchParams.set('deviceId', deviceId);
+    if (sourceUrl.searchParams.get('desktopFullscreen') === '1') url.searchParams.set('desktopFullscreen', '1');
+  } else if (replace && sourceRoute.routeId === 'employeeChat' && !sourceRoute.employeeId &&
+      !sourceRoute.sessionId && !sourceUrl.searchParams.has('deviceId') && nextState.view === 'new-chat') {
+    url.pathname = sourceUrl.pathname;
   } else if (employeeId && (deviceId || sourceRoute.employeeId === employeeId)) {
     const sessionId = nextState.view === 'chat' ? nextState.sessionId : null;
-    url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
+    const chatUrl = new URL(buildEmployeeChatPath(employeeId, { sessionId }), sourceUrl.origin);
+    url.pathname = chatUrl.pathname;
+    url.search = chatUrl.search;
     // The employee's transport can be unresolved during bootstrap. Its query
     // may select an attached phone, so retain that presentation target until
     // the owner resolves instead of silently replacing it with the desktop.
@@ -360,9 +380,9 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
       url.searchParams.set('desktopFullscreen', '1');
     }
   } else if (deviceId) {
-    url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId);
-  } else if (nextState.view === 'tasks') {
-    url.pathname = '/tasks';
+    const desktopUrl = new URL(buildCanonicalRemoteDeviceViewPath(deviceId), sourceUrl.origin);
+    url.pathname = desktopUrl.pathname;
+    url.search = desktopUrl.search;
   }
 
   const currentViewParam = sourceUrl.searchParams.get('view');
@@ -371,7 +391,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   }
 
   const sourceSessionId =
-    matchRemoteRoute(sourceUrl.pathname).sessionId ??
+    sourceRoute.sessionId ??
     trimString(sourceUrl.searchParams.get('sessionId'));
   const auditMode = sourceUrl.searchParams.get('audit')?.trim();
   if (
@@ -412,11 +432,12 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const destinationRoute = matchRemoteRoute(url.pathname, url.search);
   const currentHistoryState = {
     ...window.history.state,
     aglitRemoteRouteScope: {
       deviceId,
-      employeeId: matchRemoteRoute(url.pathname).employeeId,
+      employeeId: destinationRoute.employeeId ?? (destinationRoute.routeId === 'employeeChat' ? employeeId : null),
       sessionId: nextState.sessionId,
     },
   };

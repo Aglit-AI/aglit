@@ -1,6 +1,7 @@
-import { buildEmployeeChatPath, matchRemoteBrowserRoute } from '@aglit-ai/types';
+import { buildEmployeeChatPath, parseChatRoute } from '@aglit-ai/types';
 import { navigateWithinApp } from './appNavigation';
 import { closeTopDialog } from '../hooks/useEscapeToClose';
+import { extractRemoteDeviceRouteParams } from '../config/remote-route-paths';
 
 export const detectMobileEmbed = (): boolean => {
   if (typeof window === 'undefined') {
@@ -198,8 +199,7 @@ const getCurrentRemoteRouteDeviceId = (): string | null => {
   if (runtimeDeviceId) {
     return runtimeDeviceId;
   }
-  const match = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname || '');
-  return match ? normalizeExpectedRemoteDeviceId(decodeURIComponent(match[1])) : null;
+  return extractRemoteDeviceRouteParams(window.location.pathname)?.deviceId ?? null;
 };
 
 export const hasMobileRemoteAuthMaterial = (expectedDeviceId?: string | null): boolean => {
@@ -466,12 +466,9 @@ export const buildDefaultRemoteBackTarget = (): string => {
   if (typeof window === 'undefined') {
     return '/';
   }
-  const route = matchRemoteBrowserRoute(window.location.pathname.replace(/\/+$/, ''));
-  if (route && (route.routeId === 'employeeChat' || route.routeId === 'employeeChatSession') &&
-      'employeeId' in route.params && route.params.employeeId) {
-    return buildEmployeeChatPath(route.params.employeeId, {
-      deviceId: new URLSearchParams(window.location.search).get('deviceId'),
-    });
+  const route = parseChatRoute(window.location.pathname, new URLSearchParams(window.location.search));
+  if (route?.employeeId) {
+    return buildEmployeeChatPath(route.employeeId, { deviceId: route.deviceId });
   }
   return '/';
 };

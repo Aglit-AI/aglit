@@ -18,7 +18,7 @@ const load = (file, imports) => {
 const generatedTypes = require('@aglit-ai/types');
 const types = {
   ...generatedTypes,
-  ...load('../../types/src/employee-chat-path.ts', { './generated/runtime-api-types': generatedTypes }),
+  ...load('../../types/src/chat-routes.ts', { './generated/runtime-api-types': generatedTypes }),
 };
 const links = load('../links/mobileDeepLinks.ts', {
   '../config/mobileAppIdentity': { MOBILE_DEEP_LINK_SCHEME: 'aglit-ai-staging' },
@@ -69,7 +69,7 @@ test('opens the signed chat before sending, even with an old device link and a f
 test('embedded chat and device cannot override signed identity', () => {
   const action = readMobileNotificationAction({
     ...verifiedChat,
-    deepLink: 'aglit-ai://employees/old-owner/chats/old-chat?deviceId=old-device&followup=wrong',
+    deepLink: 'aglit-ai://chats?employeeId=old-owner&sessionId=old-chat&deviceId=old-device&followup=wrong',
   }, 'view_notification');
   assert.equal(action.kind, 'open');
   assert.equal(action.target.sessionId, 'chat');

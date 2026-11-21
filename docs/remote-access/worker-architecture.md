@@ -183,8 +183,8 @@ show a device-unavailable retry instead of remounting `needs_email`.
 
 ## Browser route canonicalization
 
-The browser uses `/employees/:employeeId/chats` for the employee's workspace and
-`/employees/:employeeId/chats/:sessionId` for a saved conversation. The signed-in
+The browser uses `/chats?employeeId=:employeeId` for the employee's workspace and
+`/chats?employeeId=:employeeId&sessionId=:sessionId` for a saved conversation. The signed-in
 account's device directory resolves the employee's default runtime. An optional
 `deviceId` selects a device from the employee's assigned inventory. A concrete
 chat link can also carry its original runtime when the chat belongs to a

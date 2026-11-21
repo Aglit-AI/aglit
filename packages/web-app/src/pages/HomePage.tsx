@@ -29,6 +29,7 @@ import {
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
   isLoopbackHostname,
+  isChatRoutePath,
 } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
@@ -165,12 +166,7 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
 const extractRemoteDeviceIdFromRedirect = (redirectTo: string): string | null => {
   try {
     const url = new URL(redirectTo);
-    const queryDeviceId = url.searchParams.get('deviceId')?.trim();
-    if (queryDeviceId) {
-      return queryDeviceId;
-    }
-    const match = /^\/devices\/([^/]+)/.exec(url.pathname);
-    return match?.[1] ? decodeURIComponent(match[1]) : null;
+    return url.searchParams.get('deviceId')?.trim() || null;
   } catch {
     return null;
   }
@@ -1472,7 +1468,7 @@ function MarketingHomePage() {
         deviceId: resolvedDeviceId,
       });
       const targetUrl = new URL(targetPath, targetBaseOrigin);
-      const isBareChatsRoute = /\/chats\/?$/.test(targetUrl.pathname);
+      const isBareChatsRoute = isChatRoutePath(targetUrl.pathname);
       if (targetPath !== '/' && !isBareChatsRoute) {
         targetUrl.searchParams.set(REMOTE_LAUNCHED_QUERY_PARAM, '1');
       }

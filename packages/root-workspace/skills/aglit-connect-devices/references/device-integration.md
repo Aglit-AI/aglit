@@ -120,7 +120,7 @@ Registration reuses the existing authenticated exact-window capture/input and pr
 Prefer the control link returned by the runtime. Where the installed UI supports this convention, append the following path to the Console base injected/configured for that deployment:
 
 ```text
-/employees/<employeeId>/chats?deviceId=<deviceId>&desktopFullscreen=1
+/chats?employeeId=<employeeId>&deviceId=<deviceId>&desktopFullscreen=1
 ```
 
 URL-encode IDs. The path identifies the employee from `employee_id`. Use the assigned device's ID in `deviceId`, or omit it to open the employee's default computer. Use the authenticated inventory or a backend-provided control link to identify the target.

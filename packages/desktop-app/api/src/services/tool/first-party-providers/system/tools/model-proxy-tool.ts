@@ -2,7 +2,7 @@ import { listConsumerVoiceProfiles, connectConsumerVoiceAccount, disconnectConsu
 import { readAgentModelCatalog, saveAgentModelSelection } from '../../../../provider/agent-model-settings';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
-import type { RegisteredEndpoint } from '@aglit-ai/types';
+import { buildRemoteBrowserRoutePath, type RegisteredEndpoint } from '@aglit-ai/types';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { currentModelOwner, userModelConnections } from '../../../../provider/user-model-connections';
@@ -134,7 +134,7 @@ async function performModelProxy(args: Record<string, any>, context?: Parameters
     return {action:'model_proxy',snapshot:await service.snapshot(),anywhere_access:{
       enabled:config.enableAnywhereAccess === true,connected:config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
       require_two_factor:await settings.isAnywhereAccessTwoFactorRequired(),
-      console_url:new URL('/devices/'+encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
+      console_url:new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId: config.remoteAccessDeviceId || undefined }),getAppBaseUrl()).href,
     }};
   }
   if (operation === 'configure') {

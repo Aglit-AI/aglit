@@ -6,7 +6,7 @@ export function nativeAppRouteLink(address: string): string | null {
   try {
     const source = new URL(address);
     if (!['http:', 'https:'].includes(source.protocol) || source.username || source.password) return null;
-    const route = matchRemoteRoute(source.pathname);
+    const route = matchRemoteRoute(source.pathname, source.search);
     const id = (value: string | null) => value && value.length <= 256 && !/[\/\\?#\s]/.test(value) ? value : null;
     const deviceId = id(route.deviceId);
     if (!route.matched || source.searchParams.get('desktopFullscreen') === '1') return null;

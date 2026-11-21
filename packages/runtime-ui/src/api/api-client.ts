@@ -9,6 +9,7 @@ import {
   getRemoteAuthSessionId,
   getRemoteOwnerSessionContext,
   getRemoteDeviceId,
+  isRemoteDevicePagePath,
   REMOTE_API_PREFIX,
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -451,7 +452,7 @@ class ApiClient {
       }
 
       const isWorkspaceRemotePath =
-        typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
+        typeof window !== 'undefined' && isRemoteDevicePagePath(window.location.pathname);
       const isRemoteSessionMode = Boolean(
         remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)
       );

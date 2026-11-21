@@ -205,7 +205,7 @@ sequenceDiagram
     Scheduler->>Chat: Dispatch first turn in the allocated session
 ```
 
-Browser notification taps translate `aglit-ai://employees/<employee>/chats/<session>?deviceId=<device>`
+Browser notification taps translate `aglit-ai://chats?employeeId=<employee>&sessionId=<session>&deviceId=<device>`
 links to the exact scoped web chat route, preserving the session ID and task query
 context. They must not substitute the caller's chat or a generic new-chat route.
 

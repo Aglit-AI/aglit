@@ -2,7 +2,7 @@ import { buildEmployeeChatPath } from '@aglit-ai/types';
 import { isLocalDesktopRoute, matchRemoteRoute } from '../config/remote-route-paths';
 
 export function buildAppChatUrl(employeeId: string, sessionId: string): string {
-  const route = matchRemoteRoute(window.location.pathname);
+  const route = matchRemoteRoute(window.location.pathname, window.location.search);
   const scope = window.history.state?.aglitRemoteRouteScope;
   const deviceId = route.deviceId ?? (scope?.employeeId === route.employeeId ? scope?.deviceId : null);
   // Source Desktop shares Vite's asset base, but nested paths below that base
@@ -29,7 +29,7 @@ export function navigateWithinApp(href: string): boolean {
   let target: URL;
   try { target = new URL(href, window.location.href); } catch { return false; }
   if (target.origin !== window.location.origin || target.username || target.password) return false;
-  const route = matchRemoteRoute(target.pathname);
+  const route = matchRemoteRoute(target.pathname, target.search);
   const primaryRoute = route.matched && ['home', 'new-chat', 'chat', 'tasks', 'computer', 'terminal'].includes(route.page);
   const localRoute = ['/', '/chat', '/tasks'].includes(target.pathname) ||
     (import.meta.env.DEV && target.pathname === import.meta.env.BASE_URL &&

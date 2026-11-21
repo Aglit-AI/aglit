@@ -532,6 +532,7 @@ const buildRemoteBrowserRoutes = remoteSpec => {
         openApiPath: path,
         expressPath,
         params: extractParams(path),
+        queryParams: Array.isArray(normalized.queryParams) ? normalized.queryParams : [],
       };
     })
     .filter(Boolean);
@@ -564,6 +565,7 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   lines.push('  openApiPath: string;');
   lines.push('  expressPath: string;');
   lines.push('  params: readonly string[];');
+  lines.push('  queryParams: readonly string[];');
   lines.push('}');
   lines.push('');
   lines.push(
@@ -577,18 +579,19 @@ const buildRemoteBrowserRoutes = remoteSpec => {
     lines.push(
       `    params: [${route.params.map(param => JSON.stringify(param)).join(', ')}] as const,`
     );
+    lines.push(`    queryParams: ${JSON.stringify(route.queryParams)} as const,`);
     lines.push('  },');
   }
   lines.push('};');
   lines.push('');
   lines.push('export interface RemoteBrowserRouteParamsMap {');
   for (const route of routeEntries) {
-    if (route.params.length === 0) {
+    if (route.params.length === 0 && route.queryParams.length === 0) {
       lines.push(`  ${route.routeId}: Record<string, never>;`);
       continue;
     }
     lines.push(
-      `  ${route.routeId}: { ${route.params.map(param => `${param}: string`).join('; ')} };`
+      `  ${route.routeId}: { ${[...route.params.map(param => `${param}: string`), ...route.queryParams.map(param => `${param}?: string`)].join('; ')} };`
     );
   }
   lines.push('}');
@@ -631,14 +634,19 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   lines.push('};');
   lines.push('');
   lines.push('export function matchRemoteBrowserRoute(');
-  lines.push('  pathname: string');
+  lines.push("  pathname: string, search: string | Pick<URLSearchParams, 'get'> = ''");
   lines.push('): MatchedRemoteBrowserRoute | null {');
-  lines.push("  const normalizedPath = pathname || '/';");
+  lines.push("  const normalizedPath = pathname.replace(/\\/+$/, '') || '/';");
+  lines.push("  const query = typeof search === 'string' ? new URLSearchParams(search) : search;");
   lines.push('  for (const [routeId, def] of Object.entries(REMOTE_BROWSER_ROUTE_DEFS) as Array<');
   lines.push('    [RemoteBrowserRouteId, RemoteBrowserRouteDefinition]');
   lines.push('  >) {');
   lines.push('    const params = matchExpressStylePath(def.expressPath, normalizedPath);');
   lines.push('    if (params) {');
+  lines.push('      for (const key of def.queryParams) {');
+  lines.push('        const value = query.get(key)?.trim();');
+  lines.push('        if (value) params[key] = value;');
+  lines.push('      }');
   lines.push('      return {');
   lines.push('        routeId,');
   lines.push('        page: def.page,');
@@ -664,7 +672,12 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   lines.push('    }');
   lines.push('    path = path.replace(`:${key}`, encodeURIComponent(String(value)));');
   lines.push('  }');
-  lines.push('  return path;');
+  lines.push('  const query = new URLSearchParams();');
+  lines.push('  for (const key of def.queryParams) {');
+  lines.push('    const value = (params as Record<string, string | undefined>)[key];');
+  lines.push('    if (value) query.set(key, value);');
+  lines.push('  }');
+  lines.push('  return query.size ? `${path}?${query}` : path;');
   lines.push('}');
 
   return lines.join('\n');
@@ -1292,7 +1305,15 @@ const main = () => {
   output.push(buildEndpointEnum(allOperations));
 
   // Generate browser route helpers from the remote schema family
-  output.push(buildRemoteBrowserRoutes(remoteSpec));
+  const browserRoutes = buildRemoteBrowserRoutes(remoteSpec);
+  output.push(browserRoutes);
+  const typescript = require('typescript');
+  const browserRoutesCommonJs = typescript.transpileModule(browserRoutes, {
+    compilerOptions: { module: typescript.ModuleKind.CommonJS, target: typescript.ScriptTarget.ES2022 },
+  }).outputText;
+  for (const packageName of ['cli', 'server']) {
+    writeFileIfChanged(path.resolve(__dirname, `../../packages/${packageName}/src/console-routes.generated.cjs`), browserRoutesCommonJs);
+  }
 
   // Generate context-specific route lists
   output.push('/** Canonical component schemas for private native request validation. */');

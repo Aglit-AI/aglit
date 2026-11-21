@@ -622,17 +622,13 @@ function buildAuditSessionUrl(baseUrl: string, employeeId: string, sessionId: st
   const url = new URL(baseUrl);
   const context = readUrlContext(url.toString());
 
+  const chatUrl = new URL(buildEmployeeChatPath(employeeId, { sessionId }), url.origin);
+  url.pathname = chatUrl.pathname;
+  for (const [key, value] of chatUrl.searchParams) url.searchParams.set(key, value);
   if (context.deviceId) {
-    url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
     url.searchParams.set('deviceId', context.deviceId);
-    url.searchParams.delete('employeeId');
     url.searchParams.delete('workspaceId');
-    url.searchParams.delete('sessionId');
-    return url;
   }
-
-  url.pathname = buildEmployeeChatPath(employeeId, { sessionId });
-  url.searchParams.delete('sessionId');
   return url;
 }
 

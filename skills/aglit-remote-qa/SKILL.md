@@ -65,7 +65,7 @@ Appium driver. A separate CLI/Python WDA session can invalidate the active Appiu
 
 ## Inputs
 
-- `QA_BASE_URL`: employee URL, for example `https://console.aglit.ai/devices/<employeeId>`.
+- `QA_BASE_URL`: employee URL, for example `https://console.aglit.ai/chats?employeeId=<employeeId>`.
 - `QA_EMAIL`: the explicitly assigned, configured account. Squad development uses `allen@aglit.ai`; preserve existing `allen@aglit.ai` sessions. Account assignment alone does not grant access to another task, device, workspace, or production surface.
 - `QA_CODE`: optional email verification code.
 - `QA_PROFILE`: deprecated. Do not create a separate browser profile for user-facing E2E.

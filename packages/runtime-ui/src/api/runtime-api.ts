@@ -11,7 +11,7 @@ import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
-import { isLocalDesktopRoute } from '../config/remote-route-paths';
+import { extractRemoteDeviceRouteParams, isLocalDesktopRoute } from '../config/remote-route-paths';
 import { commitNativeRemoteBootstrap, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { decodeVerifiedEstablishedBootstrapResponse } from '@aglit-ai/public-api-client/browser-remote-session-manager';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
@@ -195,12 +195,9 @@ function getCurrentRemoteDeviceId(): string | null {
     if (typeof runtimeDeviceId === 'string' && runtimeDeviceId.trim().length > 0) {
       return runtimeDeviceId.trim();
     }
-    const match = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname || '');
-    if (match?.[1]) {
-      return decodeURIComponent(match[1]);
-    }
   }
-  return useRemoteScopeStore.getState().deviceId?.trim() || null;
+  return useRemoteScopeStore.getState().deviceId?.trim() ||
+    (typeof window !== 'undefined' ? extractRemoteDeviceRouteParams(window.location.pathname)?.deviceId : null) || null;
 }
 
 function dispatchRemoteSessionAuthRequired(source: string, reason: string): void {
@@ -939,12 +936,12 @@ const detectContext = (locationOverride?: {
     (window as any).electronAPI &&
     typeof (window as any).electronAPI === 'object' &&
     !pathname.startsWith('/remote-access/') &&
-    !pathname.startsWith('/devices/')
+    !extractRemoteDeviceRouteParams(pathname)
   ) {
     return 'desktop';
   }
 
-  if (pathname.startsWith('/devices/')) {
+  if (extractRemoteDeviceRouteParams(pathname)) {
     return 'remote';
   }
   if (pathname === '/remote-access' || pathname.startsWith('/remote-access/')) {

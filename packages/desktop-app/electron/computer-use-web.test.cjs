@@ -26,8 +26,8 @@ test('native handoff uses original device signature and browser decrypts exact a
  };
  try{
   const result=await openComputerUseWeb(deps({open:async url=>{opened=new URL(url)}}));
-  assert.deepEqual(result,{opened:true,url:origin+'/devices/test-device'});
-  assert.equal(opened.origin,origin);assert.equal(opened.search,'?desktopWeb=1');
+  assert.deepEqual(result,{opened:true,url:origin+'/desktop?deviceId=test-device'});
+  assert.equal(opened.origin,origin);assert.equal(opened.search,'?deviceId=test-device&desktopWeb=1');
   assert.doesNotMatch(opened.href,/signed-cookie-fixture|csrf-fixture|123456|PRIVATE/);
   const key=Buffer.from(new URLSearchParams(opened.hash.slice(1)).get('key'),'base64url');
   const payload=Buffer.from(envelope.ciphertext,'base64url'),decipher=crypto.createDecipheriv('aes-256-gcm',key,Buffer.from(envelope.iv,'base64url'));
@@ -49,7 +49,8 @@ test('an explicit console target only opens fullscreen on a different computer',
   for (const deviceId of ['test-device', 'another-device']) {
    const result = await openComputerUseWeb(deps(), { employeeId: 'employee', deviceId });
    const destination = new URL(result.url);
-   assert.equal(destination.pathname, '/employees/employee/chats');
+   assert.equal(destination.pathname, '/chats');
+   assert.equal(destination.searchParams.get('employeeId'), 'employee');
    assert.equal(destination.searchParams.has('desktopFullscreen'), deviceId === 'another-device');
   }
  } finally {

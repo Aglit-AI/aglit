@@ -10,6 +10,7 @@ import { typedApi } from '../../../api/desktop-api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteDeviceId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
+import { isRemoteBrowserRoutePath } from '../../../config/remote-route-paths';
 
 import { Dialog } from '../../Dialog';
 
@@ -116,7 +117,7 @@ const shouldUseRemoteRuntimeForPicker = (): boolean => {
   return (
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/') ||
-    pathname.startsWith('/devices/')
+    isRemoteBrowserRoutePath(pathname)
   );
 };
 

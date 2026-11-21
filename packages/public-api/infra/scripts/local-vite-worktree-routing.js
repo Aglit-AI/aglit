@@ -1,4 +1,5 @@
 'use strict';
+const { matchRemoteBrowserRoute } = require('@aglit-ai/types/generated/runtime-api-types');
 
 function resolveViteCacheSurface(pathname) {
   const match = /^\/\.cache\/vite\/(desktop|app|web)\/deps\//.exec(pathname || '');
@@ -11,8 +12,8 @@ function resolveChatDocumentShellPath(rawUrl, headers = {}, method = 'GET') {
   if (!['GET', 'HEAD'].includes(String(method).toUpperCase())) return null;
   if (!String(headers.accept || '').toLowerCase().includes('text/html')) return null;
   const url = new URL(rawUrl || '/', 'http://localhost');
-  if (!/^\/chats(?:\/[^/]+)?\/?$/.test(url.pathname)) return null;
-  return `/remote-access${url.search}`;
+  if (!matchRemoteBrowserRoute(url.pathname)) return null;
+  return `${url.pathname}${url.search}`;
 }
 
 module.exports = { resolveViteCacheSurface, resolveChatDocumentShellPath };

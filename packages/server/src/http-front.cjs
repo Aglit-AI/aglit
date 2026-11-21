@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),http=require('node:http');
+const {matchRemoteBrowserRoute}=require('./console-routes.generated.cjs');
 function createAssetResponder(directory,artifact,mime){
  const zlib=require('node:zlib'),{promisify}=require('node:util'),gzip=promisify(zlib.gzip);
  const cached=new Map(),pending=new Map();let cacheBytes=0;
@@ -65,7 +66,7 @@ function resolveStaticFile(artifact,pathname,req,origin='http://localhost'){
  const websiteFile='website/'+pathname.slice(1);
  if(!pathname.startsWith('/remote-access/')&&artifact.files[websiteFile]&&websiteFile!=='website/index.html')return websiteFile;
  if(artifact.files[file]&&file!=='assets/index.html')return file;
- if(pathname==='/'||pathname==='/index.html'||pathname==='/oauth/callback'||pathname==='/login'||pathname==='/account/server'||/^\/devices\/[0-9a-f-]{36}\/?$/.test(pathname)||pathname==='/remote-access'||pathname==='/remote-access/'||/^\/(?:devices\/[0-9a-f-]{36}\/)?(?:chats|tasks|pipelines|settings|agents|employees|setup)(?:\/[^.]*)?\/?$/.test(pathname))return 'assets/index.html';
+ if(pathname==='/'||pathname==='/index.html'||pathname==='/oauth/callback'||pathname==='/login'||pathname==='/account/server'||pathname==='/remote-access'||pathname==='/remote-access/'||matchRemoteBrowserRoute(pathname)||/^\/(?:chats|tasks|pipelines|settings|agents|setup)(?:\/[^.]*)?\/?$/.test(pathname))return 'assets/index.html';
  return null;
 }
 

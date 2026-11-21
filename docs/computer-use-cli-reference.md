@@ -37,7 +37,7 @@ denied access, enable the application in the opened System Settings pane. An
 unapproved permission stops setup with remote access disabled; rerun `aglit init`
 to resume. macOS may require an application restart after a screen-capture grant.
 Setup with Anywhere Access enabled prints the direct employee link at
-`https://console.aglit.ai/devices/<device-id>` and includes it as `employeeUrl`
+`https://console.aglit.ai/desktop?deviceId=<device-id>` and includes it as `employeeUrl`
 in JSON output.
 
 ## Commands after setup

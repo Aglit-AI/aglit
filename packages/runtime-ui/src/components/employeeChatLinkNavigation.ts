@@ -180,7 +180,7 @@ export const navigateEmployeeChatLink = (
     return false;
   }
 
-  const route = url.origin === window.location.origin ? matchRemoteRoute(url.pathname) : null;
+  const route = url.origin === window.location.origin ? matchRemoteRoute(url.pathname, url.search) : null;
   if (
     route?.page !== 'chat' ||
     !route.employeeId ||

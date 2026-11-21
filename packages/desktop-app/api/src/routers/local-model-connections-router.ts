@@ -1,5 +1,5 @@
 import { prepareSelectedUserModelConnection } from '../services/provider/model-connection-broker';
-import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
+import { buildRemoteBrowserRoutePath, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import { container } from 'tsyringe';
 import { BaseRouter } from '../utils/base-router';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
@@ -34,7 +34,7 @@ export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
         enabled: config.enableAnywhereAccess === true,
         connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
         require_two_factor: await settings.isAnywhereAccessTwoFactorRequired(),
-        console_url: new URL('/devices/' + encodeURIComponent(config.remoteAccessDeviceId || ''),getAppBaseUrl()).href,
+        console_url: new URL(buildRemoteBrowserRoutePath('deviceHome', { deviceId: config.remoteAccessDeviceId || undefined }), getAppBaseUrl()).href,
       } });
     } catch { res.status(503).json({error:'Sign in on this computer to manage shared models.'}); }
   } });

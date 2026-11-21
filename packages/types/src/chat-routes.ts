@@ -1,14 +1,31 @@
-import { buildRemoteBrowserRoutePath, type RemoteBrowserRouteParamsMap } from './generated/runtime-api-types';
+import { buildRemoteBrowserRoutePath, matchRemoteBrowserRoute, REMOTE_ROUTE_PATTERNS, type RemoteBrowserRouteParamsMap } from './generated/runtime-api-types';
+
+export const CHAT_ROUTE_PATH = REMOTE_ROUTE_PATTERNS.employeeChat;
+
+export function isChatRoutePath(pathname: string): boolean {
+  return pathname === CHAT_ROUTE_PATH || pathname === `${CHAT_ROUTE_PATH}/`;
+}
+
+export function parseChatRoute(pathname: string, searchParams: Pick<URLSearchParams, 'get'>) {
+  if (!isChatRoutePath(pathname)) return null;
+  const params = matchRemoteBrowserRoute(pathname, searchParams)?.params as RemoteBrowserRouteParamsMap['employeeChat'] | undefined;
+  return {
+    employeeId: params?.employeeId ?? null,
+    sessionId: params?.sessionId ?? null,
+    deviceId: params?.deviceId ?? null,
+  };
+}
 
 /** The device is optional; the employee's enrolled computer is the default. */
 export function buildEmployeeChatPath(employeeId: string, options?: {
   sessionId?: string | null;
   deviceId?: string | null;
 }): string {
-  const path = options?.sessionId
-    ? buildRemoteBrowserRoutePath('employeeChatSession', { employeeId, sessionId: options.sessionId })
-    : buildRemoteBrowserRoutePath('employeeChat', { employeeId });
-  return options?.deviceId ? `${path}?${new URLSearchParams({ deviceId: options.deviceId })}` : path;
+  return buildRemoteBrowserRoutePath('employeeChat', {
+    employeeId,
+    sessionId: options?.sessionId ?? undefined,
+    deviceId: options?.deviceId ?? undefined,
+  });
 }
 
 export function buildNativeEmployeeChatLink(employeeId: string, options?: Parameters<typeof buildEmployeeChatPath>[1]): string {
@@ -16,7 +33,9 @@ export function buildNativeEmployeeChatLink(employeeId: string, options?: Parame
 }
 
 /** Routing identity for an existing chat on an explicitly selected device. */
-export type ChatSessionTarget = Readonly<RemoteBrowserRouteParamsMap['employeeChatSession'] & {
+export type ChatSessionTarget = Readonly<{
+  employeeId: string;
+  sessionId: string;
   deviceId: string;
 }>;
 

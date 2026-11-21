@@ -6,8 +6,11 @@ export type { RemoteClientEnrollment, RemoteClientEnrollmentRequest, TeamEnrollm
 export {
   buildEmployeeChatPath, buildNativeEmployeeChatLink,
   buildChatSessionPath, buildNativeChatSessionLink, readChatSessionTarget,
-} from './employee-chat-path';
-export type { ChatSessionTarget } from './employee-chat-path';
+  CHAT_ROUTE_PATH,
+  isChatRoutePath,
+  parseChatRoute,
+} from './chat-routes';
+export type { ChatSessionTarget } from './chat-routes';
 export { DEFAULT_AGENT_HINTS, LIVE_STREAM_THUMBNAIL_GUIDANCE, resolveAgentHints, validateAgentHints, matchesAgentHintCondition } from './agent-hints';
 export type { AgentHint, AgentHintTrigger, AgentHintCondition } from './agent-hints';
 export { buildTaskChatRouteLink } from './task-chat-route-link';

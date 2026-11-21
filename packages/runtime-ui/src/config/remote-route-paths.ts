@@ -3,6 +3,7 @@ import {
   isHostedEnvironmentAppHostname,
   isLocalDevHostname,
   matchRemoteBrowserRoute,
+  parseChatRoute,
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
 } from '@aglit-ai/types';
@@ -11,7 +12,10 @@ import { isElectronDesktopContext } from './electron-desktop-context';
 
 declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 
-export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
+export const REMOTE_DEVICE_PATH_PREFIX = GENERATED_REMOTE_ROUTE_PATTERNS.deviceHome;
+
+const currentSearchForPath = (pathname: string): string =>
+  typeof window !== 'undefined' && pathname === window.location.pathname ? window.location.search : '';
 
 const DEFAULT_REMOTE_DEV_PORT = '8788';
 
@@ -26,7 +30,7 @@ const isHostedLocalDevPort = (port: string): boolean =>
 
 const isLoopbackLikeHostname = (hostname: string): boolean => isLocalDevHostname(hostname);
 
-export type RemoteRoutePage = RemoteBrowserRoutePage;
+export type RemoteRoutePage = RemoteBrowserRoutePage | 'chat';
 export type RemoteRouteMatch = {
   matched: boolean;
   routeId: RemoteBrowserRouteId | null;
@@ -46,13 +50,21 @@ const decodeRouteParam = (value: string | undefined): string | null => {
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
 
+const remoteSurfacePrefixes = [
+  REMOTE_ROUTE_PATTERNS.deviceHome,
+  REMOTE_ROUTE_PATTERNS.deviceFileEditor,
+  REMOTE_ROUTE_PATTERNS.employeeChat,
+  '/remote-access',
+];
+
 export const extractRemoteDeviceRouteParams = (
-  pathname: string
+  pathname: string,
+  search = currentSearchForPath(pathname)
 ): {
   deviceId: string | null;
 } | null => {
-  const route = matchRemoteBrowserRoute(pathname.replace(/\/+$/, '') || '/');
-  const params = route ? (route.params as Record<string, string | undefined>) : null;
+  const route = matchRemoteBrowserRoute(pathname, search);
+  const params = route && route.routeId !== 'employeeChat' ? (route.params as Record<string, string | undefined>) : null;
   const deviceId = decodeRouteParam(params?.deviceId);
   if (!deviceId) {
     return null;
@@ -67,7 +79,8 @@ export const extractRemoteDeviceRouteParams = (
 // exact development entry is local; employee and nested remote routes stay remote.
 export const isLocalDesktopRoute = (pathname: string): boolean =>
   typeof window !== 'undefined' && typeof window.electronAPI?.invoke === 'function' &&
-  (!/^\/(?:devices|employees|remote-access)(?:\/|$)/.test(pathname) ||
+  ((!remoteSurfacePrefixes.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)) &&
+      !(pathname.replace(/\/+$/, '') === REMOTE_ROUTE_PATTERNS.tasks && extractRemoteDeviceRouteParams(pathname))) ||
     (import.meta.env.DEV && isElectronDesktopContext() &&
       pathname === '/remote-access/' && pathname === import.meta.env.BASE_URL));
 
@@ -100,22 +113,24 @@ export const isRemoteDevHostLocation = (
 };
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
-  const route = matchRemoteBrowserRoute(pathname);
-  return Boolean(route?.params && 'deviceId' in route.params && route.params.deviceId);
+  return Boolean(extractRemoteDeviceRouteParams(pathname));
 };
 
 export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return Boolean(route && route.page !== 'chat' && route.page !== 'new-chat');
+  return Boolean(route && route.page !== 'new-chat');
 };
 
 export const isRemoteChatRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return route?.page === 'new-chat' || route?.page === 'chat';
+  return route?.page === 'new-chat';
 };
 
-export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
-  const route = isLocalDesktopRoute(pathname) ? null : matchRemoteBrowserRoute(pathname);
+export const matchRemoteRoute = (
+  pathname: string,
+  search = currentSearchForPath(pathname)
+): RemoteRouteMatch => {
+  const route = isLocalDesktopRoute(pathname) ? null : matchRemoteBrowserRoute(pathname, search);
   if (!route) {
     return {
       matched: false,
@@ -128,13 +143,14 @@ export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
   }
 
   const params = route.params as Record<string, string | undefined>;
-  const deviceId = decodeRouteParam(params.deviceId);
+  const deviceId = route.routeId === 'employeeChat' ? null : decodeRouteParam(params.deviceId);
+  const chat = parseChatRoute(pathname, new URLSearchParams(search));
   return {
     matched: true,
     routeId: route.routeId,
-    page: route.page,
-    sessionId: decodeRouteParam(params.sessionId),
+    page: chat?.sessionId ? 'chat' : route.page,
+    sessionId: chat?.sessionId ?? null,
     deviceId,
-    employeeId: decodeRouteParam(params.employeeId),
+    employeeId: chat?.employeeId ?? null,
   };
 };

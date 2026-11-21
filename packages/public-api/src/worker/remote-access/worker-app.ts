@@ -38,6 +38,7 @@ import {
   REMOTE_BROWSER_ROUTE_DEFS,
   getLocalPublicApiOrigin,
   matchRemoteBrowserRoute,
+  parseChatRoute,
 } from '@aglit-ai/types';
 import { UserInformationService } from '../../core/services/user-information-service';
 import {
@@ -1274,7 +1275,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       }
       if (deviceId && !visible.some(device => remoteDeviceIdsMatch(device.deviceId, deviceId))) visible.unshift(devices.get(deviceId)!);
       visible = orderDevicesByHealthAndRecency(visible);
-      const employeePage = inputs.isPage && inputs.pathname.startsWith('/employees/');
+      const employeePage = inputs.isPage && Boolean(parseChatRoute(inputs.pathname, new URL(c.req.url).searchParams)?.employeeId);
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null
         : employeePage ? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
@@ -1890,7 +1891,7 @@ const createProxiedRequest = async (
       : safeCookies;
   if (
     originalUrl.pathname.startsWith('/devices/') ||
-    originalUrl.pathname.startsWith('/employees/') ||
+    matchRemoteBrowserRoute(originalUrl.pathname) ||
     isRemoteRuntimeApiPath(originalUrl.pathname)
   ) {
     forwardedCookies = removeCookiesByName(forwardedCookies, new Set([EMPLOYEE_ID_COOKIE]));

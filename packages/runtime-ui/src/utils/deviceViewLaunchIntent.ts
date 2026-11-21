@@ -11,7 +11,7 @@ export function readDeviceViewLaunchIntent(scope: {
   const empty = { registeredDeviceId: null, fullscreen: false };
   if (typeof window === 'undefined') return empty;
   const url = new URL(window.location.href);
-  const route = matchRemoteRoute(url.pathname);
+  const route = matchRemoteRoute(url.pathname, url.search);
   const resolved = window.history.state?.aglitRemoteRouteScope;
   if (!route.employeeId || route.employeeId !== scope.employeeId ||
       (resolved?.employeeId === route.employeeId && resolved.deviceId && resolved.deviceId !== scope.deviceId)) return empty;
@@ -29,10 +29,16 @@ export function updateDeviceViewSelection(deviceId: string, scope?: {
 }): void {
   if (typeof window === 'undefined' || !validDeviceId(deviceId) || !scope?.employeeId) return;
   const url = new URL(window.location.href);
-  if (matchRemoteRoute(url.pathname).employeeId !== scope.employeeId) return;
+  const route = matchRemoteRoute(url.pathname, url.search);
   const resolved = window.history.state?.aglitRemoteRouteScope;
+  const defaultChat = route.routeId === 'employeeChat' && !route.employeeId && !route.sessionId &&
+    scope.deviceId && resolved?.employeeId === scope.employeeId && resolved.deviceId === scope.deviceId;
+  if (!defaultChat && route.employeeId !== scope.employeeId) return;
   if (resolved?.employeeId === scope.employeeId && resolved.deviceId && resolved.deviceId !== scope.deviceId) return;
   if (deviceId === scope.deviceId) url.searchParams.delete('deviceId');
-  else url.searchParams.set('deviceId', deviceId);
+  else {
+    url.searchParams.set('employeeId', scope.employeeId);
+    url.searchParams.set('deviceId', deviceId);
+  }
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }

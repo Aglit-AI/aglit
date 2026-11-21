@@ -1,11 +1,12 @@
 // Platform-neutral receipts. Hosts supply only authenticated, persisted identities.
+const { buildRemoteBrowserRoutePath } = require('@aglit-ai/types/generated/runtime-api-types');
 const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const taskTicket = value => typeof value === 'string' && /^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(value);
 const text = value => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 function delegationMessage({senderName, recipientName, deviceId, employeeId, sessionId, taskId, ticketId, message}) {
   if (![senderName, recipientName, deviceId, employeeId, sessionId, taskId, message].every(text)) return {};
   return { taskMessage: {senderName, destinationLabel: `${recipientName}${taskTicket(ticketId) ? ` (${ticketId})` : ''}`, message},
-    navigation: {kind:'chat', path:`/employees/${encodeURIComponent(employeeId)}/chats/${encodeURIComponent(sessionId)}?${new URLSearchParams({deviceId})}`, deviceId, employeeId, sessionId} };
+    navigation: {kind:'chat', path:buildRemoteBrowserRoutePath('employeeChat', {employeeId, sessionId, deviceId}), deviceId, employeeId, sessionId} };
 }
 function delegationCompletion(binding, outcome) {
   const envelope = record(record(outcome).run);

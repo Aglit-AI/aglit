@@ -14,15 +14,15 @@
         var path = window.location.pathname || '';
         var search = window.location.search || '';
         var params = new URLSearchParams(search);
-        var isRemoteDevicePath = path.indexOf('/devices/') === 0;
+        var isRemoteWorkspacePath = /^\/(desktop|files)\/?$/.test(path);
         var isRemoteChat =
-          isRemoteDevicePath ||
+          isRemoteWorkspacePath || /^\/chats\/?$/.test(path) ||
           path.indexOf('/remote-access') !== -1 ||
           path.indexOf('/public-') !== -1 ||
           search.indexOf('employeeId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(path);
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = isRemoteDevicePath || workspaceSurface === 'home';
+        var isRemoteWorkspace = isRemoteWorkspacePath || workspaceSurface === 'home';
         var isMobileEmbedded =
           search.indexOf('client=mobile') !== -1 ||
           search.indexOf('client%3Dmobile') !== -1 ||
@@ -536,13 +536,14 @@
       (function() {
         var params = new URLSearchParams(window.location.search || '');
         var path = window.location.pathname || '';
-        var isRemoteChat = path.indexOf('/devices/') === 0 ||
+        var isRemoteWorkspacePath = /^\/(desktop|files)\/?$/.test(path);
+        var isRemoteChat = isRemoteWorkspacePath || /^\/chats\/?$/.test(path) ||
           path.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('employeeId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || workspaceSurface === 'home';
+        var isRemoteWorkspace = isRemoteWorkspacePath || workspaceSurface === 'home';
         var isMobileEmbedded =
           window.location.search.indexOf('client=mobile') !== -1 ||
           window.location.search.indexOf('client%3Dmobile') !== -1 ||

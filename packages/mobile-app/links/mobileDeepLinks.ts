@@ -1,5 +1,5 @@
 import {MOBILE_DEEP_LINK_SCHEME} from '../config/mobileAppIdentity';
-import { type ChatModeParam, isValidChatModeParam, matchRemoteBrowserRoute, parseTeamInvitationUrl } from '@aglit-ai/types';
+import { type ChatModeParam, isValidChatModeParam, parseChatRoute, parseTeamInvitationUrl } from '@aglit-ai/types';
 
 const PRIMARY_DEEP_LINK_SCHEME = MOBILE_DEEP_LINK_SCHEME;
 const AGLIT_DEEP_LINK_SCHEMES = new Set(['aglit-ai:', 'aglit-ai-dev:', 'aglit-ai-staging:', `${PRIMARY_DEEP_LINK_SCHEME}:`]);
@@ -146,18 +146,13 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       };
     }
 
-    if (host === 'employees') {
-      const route = matchRemoteBrowserRoute(('/' + host + pathname).replace(/\/+$/, ''));
-      const params = route?.params;
-      const employeeId = params && 'employeeId' in params ? params.employeeId.trim() : '';
-      if (employeeId && route?.routeId === 'employeeChatSession' && params && 'sessionId' in params) {
-        const sessionId = params.sessionId.trim();
-        if (!sessionId) return null;
-        return { type: 'session', employeeId, sessionId, mode, deviceId, audit, loginToken, followUp };
-      }
-      if (employeeId && route?.routeId === 'employeeChat') {
-        return { type: 'start', employeeId, deviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
-      }
+    const chat = parseChatRoute(`/${host}${pathname}`, new URL(url).searchParams);
+    if (chat) {
+      const { employeeId, sessionId, deviceId: chatDeviceId } = chat;
+      if (sessionId) return employeeId
+        ? { type: 'session', employeeId, sessionId, mode, deviceId: chatDeviceId, audit, loginToken, followUp }
+        : null;
+      return { type: 'start', employeeId, deviceId: chatDeviceId, mode: mode ?? DEFAULT_TEXT_CHAT_MODE };
     }
 
     if (host !== 'session' || pathParts.length < 2) {
