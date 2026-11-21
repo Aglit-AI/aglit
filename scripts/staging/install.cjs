@@ -8,6 +8,7 @@ const {manifestAt,privateJson,ORIGIN,digest,
 const {readSharedEngine}=require('./open-orange.cjs');
 const state=path.join(os.homedir(),'.aglit-ai/staging');
 const ingressLabel='ai.aglit.staging.tls-gateway';
+const ingressDrainFile=path.join(state,'ingress-maintenance');
 const xml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function run(args){return execFileSync('/bin/launchctl',args,{stdio:'pipe',timeout:15000});}
 
@@ -66,11 +67,12 @@ function ingressRelease({domain, cli, configFile, lock, install, environment}) {
  }
  const wasLoaded=agentIsLoaded(domain, ingressLabel);
  if (wasLoaded && !previous) throw Error('Loaded Staging ingress service has no original configuration');
- execFileSync(process.execPath, [cli,'ingress','--config',configFile,'--check'],
+ const ingressArgs=[cli,'ingress','--config',configFile,'--drain-file',ingressDrainFile];
+ execFileSync(process.execPath, [...ingressArgs,'--check'],
   {cwd:install, env:environment, stdio:'inherit', timeout:15000});
 
  if (previous) fs.writeFileSync(path.join(lock,'ingress.previous.plist'), previous, {mode:0o600, flag:'wx'});
- const programArgs=[process.execPath,cli,'ingress','--config',configFile]
+ const programArgs=[process.execPath,...ingressArgs]
   .map(value=>'<string>'+xml(value)+'</string>').join('');
  const contents=`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -154,6 +156,12 @@ async function install(){
  const host=privateJson(path.join(state,'host.json'));
  const uuid=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8'}).match(/"IOPlatformUUID" = "([A-F0-9-]+)"/)?.[1];
  if(host.hardwareUuid!==uuid)throw Error('Staging target original hardware identity differs');
+ // A future migration transaction owns this fence. A routine rollout must
+ // neither replace the gateway nor infer that the old writer may resume.
+ try {
+  fs.lstatSync(ingressDrainFile);
+  throw Error('Staging ingress maintenance is active; routine activation refused');
+ } catch(error) { if(error.code!=='ENOENT')throw error; }
  const sharedEngine=readSharedEngine(state);
  const serverRuntime=stagingServerRuntime(state);
  const useOpenOrange=serverRuntime==='open-orange';
