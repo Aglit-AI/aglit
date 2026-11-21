@@ -8,6 +8,7 @@ import type {
 } from '@aglit-ai/types';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { publishSessionTodoProgress } from '../../../stores/sessionTodoProgressStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { deriveQueuedTodoPendingCount, isTodoPendingLikeStatus } from './todoPendingCount';
 import type { SessionHistoryPaginationState } from './useSessionHistory';
@@ -219,6 +220,10 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
         let nextPendingCount: number | null = null;
         if (items) {
           setQueuedMessages(items);
+          const todoEmployeeId = currentSession?.id === trackedSessionId
+            ? currentSession.employeeId ?? employeeId
+            : employeeId;
+          if (todoEmployeeId) publishSessionTodoProgress(todoEmployeeId, trackedSessionId, items);
         }
         const summaryRaw = payload?.summary;
         const normalizedSummary =
