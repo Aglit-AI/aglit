@@ -22,6 +22,11 @@ export type ToolPreviewCaptureInput = {
   approvalRequest?: string;
   sourceImage?: string;
 };
+// Dev-only capture page: reload just this page on any update. Without a
+// boundary here, an edit anywhere below it makes Vite reload every open page.
+if (import.meta.hot) {
+  import.meta.hot.accept(() => window.location.reload());
+}
 const root = createRoot(document.getElementById('root')!);
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },

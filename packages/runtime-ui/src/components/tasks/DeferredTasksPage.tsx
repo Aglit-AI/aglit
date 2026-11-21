@@ -5,7 +5,7 @@ import { usePageStore } from '../../stores/pageStore';
 import { useRemoteRouteStore } from '../../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { StartupPhaseStatus } from '../StartupPhaseStatus';
-import { reportMobileWebViewRenderError } from '../StartupErrorBoundary';
+import { reportMobileWebViewRenderError } from '../../utils/mobileWebViewRenderError';
 
 const loadTasksPage = () => retryTransientModuleLoad(() =>
   import('../../pages/TasksPage').then(module => ({ default: module.TasksPage }))
