@@ -153,9 +153,13 @@ function restoreSnapshot(value: unknown, identity: SnapshotIdentity): SessionCon
   }
 }
 
-const projectSnapshot = (conversation: SessionConversation): SessionConversation => {
+// Paint enough recent context that a revalidating chat does not look empty.
+// Falls back to fewer messages when the tail exceeds the byte budget.
+const SNAPSHOT_MESSAGE_TAILS = [20, 5, 1];
+
+const projectSnapshot = (conversation: SessionConversation, tail = SNAPSHOT_MESSAGE_TAILS[0]): SessionConversation => {
   const { liveStreamSnapshots: _streams, pausedAction: _approval, ...rest } = conversation;
-  const messages = (conversation.messages ?? []).slice(-1);
+  const messages = (conversation.messages ?? []).slice(-tail);
   return {
     ...rest,
     pausedAction: null,
@@ -180,8 +184,11 @@ const projectSnapshot = (conversation: SessionConversation): SessionConversation
 };
 
 const boundedSnapshotBytes = (conversation: SessionConversation): Uint8Array | null => {
-  const bytes = new TextEncoder().encode(JSON.stringify(projectSnapshot(conversation)));
-  return bytes.byteLength <= MAX_BYTES ? bytes : null;
+  for (const tail of SNAPSHOT_MESSAGE_TAILS) {
+    const bytes = new TextEncoder().encode(JSON.stringify(projectSnapshot(conversation, tail)));
+    if (bytes.byteLength <= MAX_BYTES) return bytes;
+  }
+  return null;
 };
 
 let writeQueue: Promise<void> = Promise.resolve();
