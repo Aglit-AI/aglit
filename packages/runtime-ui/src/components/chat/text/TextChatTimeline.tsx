@@ -4303,13 +4303,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   let totalTodos = 0;
-  let completedTodos = 0;
+  let resolvedTodos = 0;
   for (const todo of todos ?? []) {
-    if (todo.status === 'cancelled') continue;
     totalTodos++;
-    if (todo.status === 'completed') completedTodos++;
+    if (todo.status === 'completed' || todo.status === 'cancelled') resolvedTodos++;
   }
-  const todoProgressLabel = `${completedTodos}/${totalTodos} todos`;
+  const todoProgressLabel = `${resolvedTodos}/${totalTodos} todos`;
   const todoProgress = todos ? (
     <div className="flex w-full shrink-0 items-center gap-1.5 px-5 sm:px-6">
       <button
@@ -4325,13 +4324,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         role="progressbar"
         aria-label="Todo progress"
         aria-valuemax={Math.max(totalTodos, 1)}
-        aria-valuenow={completedTodos}
+        aria-valuenow={resolvedTodos}
         aria-valuetext={todoProgressLabel}
         className="h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-slate-500/20"
       >
         <div
           className="h-full rounded-full bg-emerald-500 transition-[width] duration-300 ease-out motion-reduce:transition-none"
-          style={{ width: `${totalTodos ? (completedTodos / totalTodos) * 100 : 0}%` }}
+          style={{ width: `${totalTodos ? (resolvedTodos / totalTodos) * 100 : 0}%` }}
         />
       </div>
       <span className="shrink-0 whitespace-nowrap text-[11px] leading-none tabular-nums text-slate-600 dark:text-slate-300">
