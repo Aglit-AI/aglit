@@ -205,7 +205,7 @@ already been provisioned.
 
 | Surface | Assigned computer | Execution policy |
 | --- | --- | --- |
-| Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
+| Windows Desktop/CLI and Store Host | Joe | Isolated native Windows build profile; preserve the employee runtime |
 | Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
 | iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
 | Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
@@ -223,8 +223,7 @@ never share mutable compiler outputs between computers. Keep one pipeline/run
 view and one publication owner for each exact source, version and store target.
 A runner must finish with positive native closure before its work is reassigned.
 Mike needs disk headroom before admission. CLI installation on Miki must preserve
-its submitted TestFlight Host and original canary identity. Joe remains the
-reserved Windows installer canary; this assignment does not change it.
+its submitted TestFlight Host and original canary identity. Joe runs the Windows Demo Host and released-installer acceptance alongside its separate native Pipeline build profile.
 
 ## Installed-app regression gates
 
