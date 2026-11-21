@@ -99,11 +99,22 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
     if(mode==='distribution')require('../../scripts/deploy/mac-store-unlock-existing.cjs').unlockExisting(process.env.CSC_KEYCHAIN||options.keychain);
     const previousMask=process.umask(0o022);
     try{
-    await osxSign.signAsync({...options,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
+    const signApp=()=>osxSign.signAsync({...options,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
       optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
         hardenedRuntime:false,...(mode==='development'?{timestamp:'none'}:{}),
         ...(path.resolve(file)===path.join(root,'store-vm-engine')?{additionalArguments:['--identifier',bundle+'.vm-engine']}:
           path.resolve(file)===path.join(root,'cli-proxy-api/cli-proxy-api')?{additionalArguments:['--identifier',bundle+'.oauth-library']}:{})})});
+    try {
+      await signApp();
+    } catch (error) {
+      // A lost timestamp response can leave nested files signed. The pinned
+      // signer uses --force and the final package still requires verification.
+      if(mode!=='distribution'||!String(error.stderr||error.message).includes('A timestamp was expected but was not found.'))throw error;
+      assertInputs();
+      copied(root);
+      console.warn('Retrying Mac Store app signing after a missing Apple timestamp');
+      await signApp();
+    }
     }finally{process.umask(previousMask);}
     assertPublicPayload(options.app);
     copied(root);
