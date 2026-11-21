@@ -48,7 +48,10 @@ export async function prepareNativeAccessReview(contents: WebContents, ownsFrame
         defaultId: 0, cancelId: 0, message: verb + ' Anywhere Access on this computer?',
         detail: 'Signed in as ' + original.email + '. ' + (enable
           ? 'Approved devices will be able to connect remotely.' : 'Remote connections will be disabled.') });
-      if (result.response !== 1) throw Error('Cancelled in local settings.');
+      if (result.response !== 1) {
+        await employees.rejectPendingTool(employeeId, entry.id, 'Cancelled in local settings.');
+        return;
+      }
       await check();
       const biometric = await requireBiometricToolApproval({ cacheKey: entry.id, reason: verb + ' Anywhere Access',
         systemSettingsService: settings });

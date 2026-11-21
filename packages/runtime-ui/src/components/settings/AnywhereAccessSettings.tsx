@@ -62,7 +62,9 @@ export function AnywhereAccessSettings({ onChange, onSignInRequired, securityOnl
           ? 'Disable Anywhere Access on this computer?'
           : 'Enable Anywhere Access on this computer?',
       });
-      const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean } | undefined;
+      const result = execution.data as { success?: boolean; enabled?: boolean; requireTwoFactor?: boolean;
+        approvalRejected?: boolean; x_aglit_user_msg?: string } | undefined;
+      if (result?.approvalRejected && result.x_aglit_user_msg === 'Cancelled in local settings.') return;
       if (!execution.success || !result?.success || typeof result.enabled !== 'boolean')
         throw new Error(execution.error || 'Unable to update Anywhere Access.');
       const readback = await typedApi.call<{ success: boolean; settings?: {
