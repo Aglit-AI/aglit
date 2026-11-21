@@ -1,6 +1,7 @@
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { useRef, useState } from 'react';
 import { runtimeAPI } from '../api/runtime-api';
+import { primaryApprovalActionClass, secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OversightItem } from './approvalOversightModel';
 import { NativeUserInputCard } from './chat/NativeUserInputCard';
 import { clearAnsweredNativeInput, getChatReplyQuestion } from './chat/nativeUserInputReply';
@@ -71,16 +72,15 @@ export function OversightClarification({ row, action, onBusyChange, onAnswered, 
           placeholder="Write your answer…" />
       </label>
       <div className="flex items-center gap-2">
+        {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={secondaryApprovalActionClass}>Skip</button>}
         <button type="submit" disabled={busy || !answer.trim()}
-          className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-40">
+          className={`flex-1 ${primaryApprovalActionClass}`}>
           {busy ? 'Sending…' : 'Send clarification'}
         </button>
-        {onSkip && <button type="button" disabled={busy} onClick={onSkip}
-          className="min-h-10 rounded-lg px-3 text-sm font-medium text-neutral-600 hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400">Skip</button>}
       </div>
     </form> : action?.userInputRequest ?
       <div><NativeUserInputCard request={action.userInputRequest} onAnswer={submit} answerInPlace />
-        {onSkip && <button type="button" disabled={busy} onClick={onSkip} className="min-h-10 rounded-lg px-3 text-sm text-neutral-600 hover:bg-neutral-100">Skip</button>}</div> : null}
+        {onSkip && <button type="button" disabled={busy} onClick={onSkip} className={secondaryApprovalActionClass}>Skip</button>}</div> : null}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;
 }

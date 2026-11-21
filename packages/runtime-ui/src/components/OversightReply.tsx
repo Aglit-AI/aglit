@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { RuntimeAPI, runtimeAPI } from '../api/runtime-api';
+import { secondaryApprovalActionClass } from './approvalActionStyles';
 import type { OversightItem } from './approvalOversightModel';
 
 type Reply = Extract<OversightItem, { kind: 'reply' }>;
@@ -92,7 +93,7 @@ export function OversightReply({ row, onBusyChange, onAnswered, onSkip }: {
       <div className="flex items-center gap-2"><button type="submit" disabled={busy || !draft.trim()}
         className="min-h-10 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white disabled:opacity-50">
         {busy ? 'Sending…' : 'Send reply'}
-      </button>{onSkip && <button type="button" disabled={busy} onClick={onSkip} className="min-h-10 rounded-lg px-3 text-sm text-neutral-600 hover:bg-neutral-100">Skip</button>}</div>
+      </button>{onSkip && <button type="button" disabled={busy} onClick={onSkip} className={secondaryApprovalActionClass}>Skip</button>}</div>
     </form>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div>;

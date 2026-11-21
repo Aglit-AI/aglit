@@ -14,6 +14,7 @@ import { NotificationUpdates } from './NotificationUpdates';
 import { NotificationPreferencesSettings } from './settings/NotificationPreferencesSettings';
 import { OversightClarification } from './OversightClarification';
 import { OversightReply } from './OversightReply';
+import { secondaryApprovalActionClass } from './approvalActionStyles';
 import {
   type OversightApproval,
   type OversightItem,
@@ -105,10 +106,12 @@ function OversightRequest({ row, busy, onClose, onDecision, onReplyBusyChange, o
         pendingApproval={pending}
         approvalRequest={resolvePendingApprovalRequest(pending) || row.reason}
         sessionId={sessionId}
+        employeeId={employeeId}
+        deviceId={deviceId}
         onClose={onClose}
         onApprove={() => void onDecision(row, 'approve')}
         onReject={reason => void onDecision(row, 'reject', reason)}
-        approvalSecondaryAction={onSkip ? <button type="button" className={button} disabled={Boolean(busy)} onClick={onSkip}>Skip</button> : undefined}
+        approvalSecondaryAction={onSkip ? <button type="button" className={secondaryApprovalActionClass} disabled={Boolean(busy)} onClick={onSkip}>Skip</button> : undefined}
         isApproving={busy === 'approve'}
         isRejecting={busy === 'reject'}
         canDecide={row.canApprove}
