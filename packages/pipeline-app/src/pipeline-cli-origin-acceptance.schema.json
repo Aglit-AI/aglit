@@ -994,7 +994,8 @@
           "enum": [
             "deploy:staging",
             "deploy:staging-check",
-            "deploy:staging-verify"
+            "deploy:staging-verify",
+            "deploy"
           ]
         },
         "scriptSha256": {
