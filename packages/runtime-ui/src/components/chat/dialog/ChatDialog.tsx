@@ -6926,7 +6926,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         deviceId={effectiveRemoteDeviceId}
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         employeeId={employeeId}
-        followUpSuggestionsRef={canShowStoredSuggestions ? setSuggestionContainer : undefined}
+        followUpSuggestionsRef={canReplyToNativeInput || canShowStoredSuggestions ? setSuggestionContainer : undefined}
         taskTriggerBanner={
           linkedTaskId ? (
             <TaskTriggerSettingsCard
@@ -7336,14 +7336,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showUnsafeWarning={false}
           followUpMessage={message}
           awaitingSuggestedReply={canReplyToNativeInput}
-          suggestedFollowUpsContainer={canReplyToNativeInput ? undefined : suggestionContainer}
+          suggestedFollowUpsContainer={suggestionContainer}
           suggestedFollowUps={nativeHistoryReadOnly ? undefined : canReplyToNativeInput
             ? nativeReplyQuestion?.options?.map(option => option.label)
             : canShowStoredSuggestions
               ? (storedSuggestions?.length ? storedSuggestions :
                 displayedSuggestions?.sessionId === suggestionSessionId ? displayedSuggestions.phrases : undefined)
               : undefined}
-          onSuggestedFollowUpsDisplayed={canShowStoredSuggestions ? acknowledgeDisplayedSuggestions : undefined}
+          onSuggestedFollowUpsDisplayed={!canReplyToNativeInput && canShowStoredSuggestions ? acknowledgeDisplayedSuggestions : undefined}
           followUpHelperText={canReplyToNativeInput && (pendingNativeInput?.userInputRequest?.questions.length ?? 0) > 1
             ? nativeReplyQuestion?.question : undefined}
           placeholder={messagePlaceholder}
