@@ -4053,8 +4053,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const draftModelEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || primaryAssistantId;
   const draftModelEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const draftModelScope = JSON.stringify([selectedEmployee.id, effectiveRemoteDeviceId, draftModelEmployeeId, draftModelEpoch]);
-  const [draftModel, setDraftModel] = React.useState<{ scope: string; selection: ProviderModelSettings }>();
-  const draftModelSelection = draftModel?.scope === draftModelScope ? draftModel.selection : undefined;
+  const [draftModel, setDraftModel] = React.useState<{ scope: string; selection?: ProviderModelSettings }>({ scope: draftModelScope });
+  if (draftModel.scope !== draftModelScope) {
+    setDraftModel({ scope: draftModelScope });
+  }
+  const draftModelSelection = draftModel.scope === draftModelScope ? draftModel.selection : undefined;
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -4176,7 +4179,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               pendingAttachments
             );
           }
-          setDraftModel(undefined);
           setDraftSessionId(null);
           retainSubmissionHandoff(
             { ...submissionScope, sessionId: resolvedSessionId, employeeId: launchEmployeeId },
