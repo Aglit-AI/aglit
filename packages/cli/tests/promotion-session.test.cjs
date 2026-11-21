@@ -13,7 +13,8 @@ function fixture(t,{owned=true,selectedSource=source}={}){
   if(args.action==='get'&&body.params.name==='p1_pipeline')value={activeRunId:run,gateRevision:7,currentRun:{id:run,sourceCommit:selectedSource}};
   if(args.action==='get'&&body.params.name==='p1_chat')value=owned?{success:true,conversation:{}}:{success:false};
   if(args.action==='promote'){
-   if(body._meta?.sessionId!==session||body._meta?.conversationSessionId!==session)throw Error('Cannot request tool approval without a durable session path.');
+   assert.equal(args.__userInitiated,true);assert.equal(body._meta.source,'user');
+   assert.equal(body._meta.sessionId,body._meta.conversationSessionId);
    value={id:run,status:'running'};
   }
   return {jsonrpc:'2.0',id:body.id,result:{_meta:{result:value}}};
@@ -21,10 +22,10 @@ function fixture(t,{owned=true,selectedSource=source}={}){
  return calls;
 }
 const values={'to':'prod','run':run,'source':source,'request-id':'44444444-4444-4444-8444-444444444444'};
-test('standalone promotion creates a canonical durable approval chat',async t=>{
+test('standalone CLI promotion uses the hidden session and binds the original request',async t=>{
  const calls=fixture(t);const result=await managementCommand('unused',null,'pipelines-promote',pipeline,values);
- assert.equal(result.run_id,run);const init=calls.find(c=>c.path==='/chats/init');assert.deepEqual(init.body,{employeeId:employee,focus:false,context:'CLI Pipeline promotion'});
- const mutations=calls.filter(c=>c.body?.params?.arguments.action==='promote');assert.equal(mutations.length,1);assert.equal(mutations[0].body.params.arguments.request_id,values['request-id']);
+ assert.equal(result.run_id,run);assert(!calls.some(c=>c.path==='/chats/init'));
+ const mutations=calls.filter(c=>c.body?.params?.arguments.action==='promote');assert.equal(mutations.length,1);assert.equal(mutations[0].body._meta.sessionId,'hidden');assert.equal(mutations[0].body.params.arguments.request_id,values['request-id']);
 });
 test('an explicit original session is verified and reused without another chat',async t=>{
  const calls=fixture(t);assert(options['pipelines-promote'].includes('source-session'));
