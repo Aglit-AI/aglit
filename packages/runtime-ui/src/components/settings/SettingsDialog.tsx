@@ -1975,7 +1975,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         return (
           <div className="space-y-6">
 
-            <AnywhereAccessSettings onChange={setBuilderAccessEnabled} onSignInRequired={async () => {
+            <AnywhereAccessSettings onOpenReview={onClose} onChange={setBuilderAccessEnabled} onSignInRequired={async () => {
               await checkAuth();
               setIsLoginDialogOpen(true);
             }} />
