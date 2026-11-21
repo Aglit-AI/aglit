@@ -1,3 +1,4 @@
+import { selectModelConnection } from '@aglit-ai/runtime-api/provider/model-connections';
 import { PathManager } from '../../utils/path-manager';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -32,17 +33,13 @@ export async function resolveUserModelConnection(storage: FileStorageManager, pr
   if (!useModelProxy) return service.directConnection(provider, configuredModel);
   const connectionId = endpointId && !/^(?:local|remote|account):/.test(endpointId) ? 'local:custom:' + endpointId : endpointId;
   const snapshot = await service.snapshot(configuredModel, { connectionId, provider, configuredCodexModel: provider === 'codex' && Boolean(configuredModel) });
-  // Explicit proxy endpoints and pools remain fail-closed; no direct-account fallback.
   const candidates = snapshot.connections.filter(value => value.available && value.models.some(model =>
     model.provider === provider && (!configuredModel || model.id === configuredModel)));
-  if (endpointId) {
-    const selected = candidates.find(value => value.id === endpointId || value.id === 'local:custom:'+endpointId || value.connection_ids?.includes(endpointId));
-    if (!selected) throw Error('Selected model account is unavailable');
-    return selected;
-  }
-  const preferred = candidates.find(value => value.id === snapshot.preferred_connection_id);
-  if (snapshot.preferred_connection_id && !preferred) throw Error('Preferred model account is unavailable for this provider');
-  const selected = preferred ?? candidates.find(value => value.id === snapshot.selection.connection_id) ?? candidates[0];
+  const requested = connectionId ?? snapshot.preferred_connection_id;
+  const preferred = candidates.find(value => value.id === requested || value.connection_ids?.includes(requested ?? ''));
+  const selection = selectModelConnection(candidates, preferred?.id ?? requested ?? null, configuredModel);
+  const selected = candidates.find(value => value.id === selection.connection_id);
+  if (requested && !selected) throw Error('Selected model account is unavailable for this provider');
   if (!selected) throw Error('Connect a '+provider+' account to use its models');
   return selected;
 }
