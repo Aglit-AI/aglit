@@ -700,8 +700,12 @@ function createDevicePipelineService(options = {}) {
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
-          if (recoverCurrentCommand && receipt?.unstartedAdmissionFenced === true &&
-              receipt.status === 'failed' && receipt.closureConfirmed === true) {
+          if (recoverCurrentCommand && receipt?.status === 'failed' && receipt.closureConfirmed === true &&
+              (receipt.unstartedAdmissionFenced === true || receipt.inventoryUnavailableBeforeExecution === true)) {
+            if (receipt.inventoryUnavailableBeforeExecution === true) {
+              command.waitReason = 'Waiting for the enrolled Pipeline owner inventory';
+              command.capacityRetryAt = Date.now() + pendingCommandDelay(run, command);
+            }
             // Keep the closed attempt. Normal admission rechecks the current gate and prerequisites.
             command.status='pending';
           }
