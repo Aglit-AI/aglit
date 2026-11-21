@@ -1102,7 +1102,7 @@ async function sendAPNsNotification(
 
     let transportUrl = url;
     const transportHeaders: Record<string, string> = {};
-    if (env.ENVIRONMENT === 'development' && env.AGLIT_DEV_APNS_URL) {
+    if ((env.ENVIRONMENT === 'development' || env.AGLIT_DEPLOYMENT_MODE === 'self-hosted') && env.AGLIT_DEV_APNS_URL) {
       const bridge = new URL(env.AGLIT_DEV_APNS_URL);
       if (bridge.protocol !== 'http:' || bridge.hostname !== '127.0.0.1' ||
           bridge.pathname !== '/' || bridge.search || bridge.hash || bridge.username ||
