@@ -54,6 +54,8 @@ import {
   hasFormattedView,
 } from '../FormattedToolRequestAndResponse';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
+import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX, updatePreviewOverflowMask } from '../tool-previews/TimelineToolPreviewContext';
 
 const TODO_BATCH_SIZE = 12;
 const EMPTY_TOOL_EXECUTIONS: ToolExecutionRecord[] = [];
@@ -229,6 +231,7 @@ const TodoItemCard = memo(function TodoItemCard({
   proofStream,
   proofExecution,
   onViewProof,
+  onViewToolExecution,
   onCancelTodo,
   onMarkTodoDone,
 }: TodoItemProps) {
@@ -238,6 +241,20 @@ const TodoItemCard = memo(function TodoItemCard({
     () => resolveProofFrameSrc(item.proof, proofExecution, proofStream),
     [item.proof, proofExecution, proofStream]
   );
+  const proofViewportRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = proofViewportRef.current;
+    if (!viewport) return;
+    const updateMask = () => updatePreviewOverflowMask(viewport);
+    updateMask();
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateMask);
+    resize?.observe(viewport);
+    viewport.addEventListener('load', updateMask, true);
+    return () => {
+      resize?.disconnect();
+      viewport.removeEventListener('load', updateMask, true);
+    };
+  }, [item.status, proofFrameSrc]);
   const canExpandProofStream = Boolean(proofStream && item.proof && onViewProof);
   const streamId = proofStream?.streamId ?? null;
   const proofActionRaw =
@@ -251,6 +268,11 @@ const TodoItemCard = memo(function TodoItemCard({
   const isManualUserCompletionProof =
     item.proof?.toolName === 'user_action' ||
     (typeof item.proof?.id === 'string' && item.proof.id.startsWith('user-completed-'));
+  const manualCompletionFallback = isManualUserCompletionProof ? (
+    <span className="block bg-emerald-50 px-3 py-2 text-xs text-emerald-900 [overflow-wrap:anywhere]">
+      {item.proof?.description || 'Manually completed by user'}
+    </span>
+  ) : null;
   const cardToneClassName =
     item.status === 'completed'
       ? 'border-emerald-200 bg-emerald-50/60'
@@ -337,13 +359,13 @@ const TodoItemCard = memo(function TodoItemCard({
               </div>
             )}
           </div>
-          {item.status === 'completed' && item.proof && (!isManualUserCompletionProof || proofFrameSrc) && (
+          {item.status === 'completed' && item.proof && (
             <div className="w-full overflow-hidden border-t border-neutral-200 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
               <div
                 {...(canExpandProofStream ? { role: 'button', tabIndex: 0 } : {})}
                 onClick={canExpandProofStream ? () => onViewProof?.(item.proof!) : undefined}
                 onKeyDown={e => {
-                  if (canExpandProofStream && (e.key === 'Enter' || e.key === ' ')) {
+                  if (canExpandProofStream && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
                     onViewProof?.(item.proof!);
                   }
@@ -354,7 +376,11 @@ const TodoItemCard = memo(function TodoItemCard({
                   {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
                 </div>
                 {proofFrameSrc ? (
-                  <div className={`${glassInsetClassName} overflow-hidden`}>
+                  <div
+                    ref={proofViewportRef}
+                    className={`${glassInsetClassName} overflow-hidden`}
+                    style={{ maxHeight: TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX }}
+                  >
                     <ExpandableSecureImage
                       src={proofFrameSrc}
                       alt={isManualUserCompletionProof ? item.proof.description || proofLabel : `${proofLabel} screenshot proof`}
@@ -362,16 +388,22 @@ const TodoItemCard = memo(function TodoItemCard({
                       containerClassName="w-full"
                       className="block h-auto w-full object-contain"
                       loading="lazy"
+                      {...(manualCompletionFallback ? { fallback: manualCompletionFallback, errorFallback: manualCompletionFallback } : {})}
                     />
                   </div>
                 ) : hasFormattedProof && proofExecution ? (
-                  <FormattedToolRequestAndResponse
+                  <TimelinePreviewViewport
                     execution={proofExecution}
-                    sessionId={proofStream?.sessionId}
-                    showResponse={true}
-                    hideStreamPreview={true}
-                  />
-                ) : (
+                    onOpen={execution => onViewToolExecution(execution.id)}
+                  >
+                    <FormattedToolRequestAndResponse
+                      execution={proofExecution}
+                      sessionId={proofStream?.sessionId}
+                      showResponse={true}
+                      hideStreamPreview={true}
+                    />
+                  </TimelinePreviewViewport>
+                ) : manualCompletionFallback ?? (
                   <div className="py-2 text-center text-[11px] text-neutral-500">{proofLabel}</div>
                 )}
               </div>
@@ -392,14 +424,6 @@ const TodoItemCard = memo(function TodoItemCard({
               )}
             </div>
           )}
-          {item.status === 'completed' &&
-            item.proof &&
-            !proofExecution &&
-            isManualUserCompletionProof && (
-              <div className="flex w-full items-center justify-center border-t border-neutral-200 bg-white/70 p-3 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
-                <span className="text-[11px] text-neutral-500">Manually completed by user</span>
-              </div>
-            )}
         </div>
       </div>
     </div>
